@@ -4,6 +4,7 @@ import SwiftData
 import MediaPlayer
 import Combine
 import MLX
+import os
 
 enum ReaderFontDesign: String, CaseIterable, Identifiable {
     case standard = "Standard"
@@ -1204,7 +1205,7 @@ struct TranscriptTextView: UIViewRepresentable {
         }
 
 
-        // Selection menu: prepend "Add to Notes" to the system actions (Copy, Look Up, …).
+        // Selection menu: add "Add to Notes" alongside the system actions (Copy, Look Up, Translate, …).
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
                       suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard range.length > 0 else { return nil }
@@ -1222,7 +1223,50 @@ struct TranscriptTextView: UIViewRepresentable {
                 self.parent.onAddNote(trimmed, text.substring(with: trimmed))
                 textView.selectedTextRange = nil
             }
-            return UIMenu(children: [addNote] + suggestedActions)
+            return UIMenu(children: Self.menuElements(suggestedActions, inserting: addNote))
+        }
+
+        private static let menuLog = Logger(subsystem: "com.koro.reader", category: "editMenu")
+
+        /// Arranges the selection menu so Translate and "Add to Notes" both stay among
+        /// the first visible quick actions. Inside the system lookup group the order
+        /// becomes Translate, Add to Notes, Look Up, …; whatever groups the system puts
+        /// before it (Copy, possibly Select All / Share) are left untouched.
+        /// Fallbacks keep "Add to Notes" near the front rather than in the overflow:
+        /// - no Translate in the lookup group → first item of the lookup group;
+        /// - no lookup group → right after the standard edit group (Copy), else first.
+        private static func menuElements(_ suggested: [UIMenuElement], inserting addNote: UIAction) -> [UIMenuElement] {
+            var elements = suggested
+            guard let lookupIndex = elements.firstIndex(where: { ($0 as? UIMenu)?.identifier == .lookup }),
+                  let lookup = elements[lookupIndex] as? UIMenu else {
+                menuLog.debug("Edit menu has no lookup group; placing Add to Notes after standard edit actions")
+                let editIndex = elements.firstIndex(where: { ($0 as? UIMenu)?.identifier == .standardEdit })
+                elements.insert(addNote, at: editIndex.map { $0 + 1 } ?? 0)
+                return elements
+            }
+
+            var lookupChildren = lookup.children
+            if let translateIndex = lookupChildren.firstIndex(where: { Self.isTranslate($0) }) {
+                let translate = lookupChildren.remove(at: translateIndex)
+                lookupChildren.insert(contentsOf: [translate, addNote], at: 0)
+            } else {
+                menuLog.debug("Translate not found in lookup group; placing Add to Notes first in it")
+                lookupChildren.insert(addNote, at: 0)
+            }
+            elements[lookupIndex] = lookup.replacingChildren(lookupChildren)
+            return elements
+        }
+
+        /// System Translate item. Its title is localized, so match on the command's
+        /// selector (currently `_translate:`) or, if it's a UIAction, its identifier.
+        private static func isTranslate(_ element: UIMenuElement) -> Bool {
+            if let command = element as? UICommand {
+                return NSStringFromSelector(command.action).lowercased().contains("translate")
+            }
+            if let action = element as? UIAction {
+                return action.identifier.rawValue.lowercased().contains("translate")
+            }
+            return false
         }
 
         // Let the touch observer run alongside every other gesture (selection,
