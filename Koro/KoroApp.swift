@@ -39,6 +39,6 @@ struct KoroApp: App {
         WindowGroup {
             ContentView()
         }
-        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self])
+        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self])
     }
 }

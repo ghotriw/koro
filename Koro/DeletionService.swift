@@ -12,6 +12,7 @@ enum DeletionService {
         for entry in folder.entries {
             writeEntryTombstone(entry, in: context)
             removeEntryFiles(entry)
+            deleteNotes(ofEntry: entry.id, in: context)
         }
 
         // Write tombstone for the folder itself
@@ -29,7 +30,23 @@ enum DeletionService {
     static func delete(_ entry: Entry, in context: ModelContext) {
         writeEntryTombstone(entry, in: context)
         removeEntryFiles(entry)
+        deleteNotes(ofEntry: entry.id, in: context)
         context.delete(entry)
+    }
+
+    static func delete(_ note: Note, in context: ModelContext) {
+        writeNoteTombstone(note, in: context)
+        context.delete(note)
+    }
+
+    /// Notes are linked by `entryId`, not a relationship, so the entry's cascade doesn't reach them.
+    /// No note tombstones here: the entry's tombstone covers them (sync never inserts notes of a
+    /// tombstoned entry), and if the entry is resurrected by sync its notes come back with it.
+    private static func deleteNotes(ofEntry entryId: UUID, in context: ModelContext) {
+        let descriptor = FetchDescriptor<Note>(predicate: #Predicate { $0.entryId == entryId })
+        for note in (try? context.fetch(descriptor)) ?? [] {
+            context.delete(note)
+        }
     }
 
     // MARK: - Private helpers
@@ -56,6 +73,17 @@ enum DeletionService {
             entityType: "entry",
             deletedAt: .now,
             version: entry.version + 1
+        )
+        context.insert(tombstone)
+    }
+
+    private static func writeNoteTombstone(_ note: Note, in context: ModelContext) {
+        guard hasEverPaired else { return }
+        let tombstone = Tombstone(
+            id: note.id,
+            entityType: "note",
+            deletedAt: .now,
+            version: note.version + 1
         )
         context.insert(tombstone)
     }

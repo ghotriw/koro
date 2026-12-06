@@ -38,5 +38,5 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self], inMemory: true)
+        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self], inMemory: true)
 }

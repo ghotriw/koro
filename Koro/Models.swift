@@ -88,7 +88,7 @@ final class Entry: Versionable {
 @Model
 final class Tombstone {
     @Attribute(.unique) var id: UUID
-    var entityType: String   // "folder" | "entry"
+    var entityType: String   // "folder" | "entry" | "note"
     var deletedAt: Date
     var version: Int64
 
@@ -107,4 +107,48 @@ struct WordToken: Codable {
     let nsRange: NSRange
     let startTime: TimeInterval
     let endTime: TimeInterval
+}
+
+// MARK: - Note
+
+/// A user-saved quote from an entry's text, optionally with a comment.
+///
+/// Linked to its entry by `entryId` (not a SwiftData relationship) so a note received via sync
+/// can be stored before its entry has finished arriving. `rangeLocation`/`rangeLength` are offsets
+/// in the *displayed* (Markdown-stripped) text — the same coordinate space as `WordToken.nsRange`.
+/// `rangeLocation == NSNotFound` means the quote no longer exists in the entry text (body was edited).
+@Model
+final class Note: Versionable {
+    @Attribute(.unique) var id: UUID
+    var entryId: UUID
+    var quote: String
+    var comment: String = ""
+    var rangeLocation: Int
+    var rangeLength: Int
+    var createdAt: Date
+    var updatedAt: Date
+
+    // Sync fields
+    var version: Int64 = 0
+    var observedVersion: Int64 = 0
+
+    init(id: UUID = UUID(), entryId: UUID, quote: String, comment: String = "", range: NSRange, createdAt: Date = .now, updatedAt: Date = .now) {
+        self.id = id
+        self.entryId = entryId
+        self.quote = quote
+        self.comment = comment
+        self.rangeLocation = range.location
+        self.rangeLength = range.length
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    var range: NSRange? {
+        rangeLocation == NSNotFound ? nil : NSRange(location: rangeLocation, length: rangeLength)
+    }
+
+    /// Text placed on the clipboard: the quote, followed by the comment if there is one.
+    var clipboardText: String {
+        comment.isEmpty ? quote : "\(quote)\n\n\(comment)"
+    }
 }

@@ -7,6 +7,8 @@ struct SyncManifest: Codable {
     var folders: [FolderRecord]
     var entries: [EntryRecord]
     var tombstones: [TombstoneRecord]
+    /// Optional for wire compatibility: peers built before notes existed omit the key.
+    var notes: [NoteRecord]?
 
     struct FolderRecord: Codable {
         let id: UUID
@@ -37,6 +39,20 @@ struct SyncManifest: Codable {
         let lastPositionUpdatedAt: Date?
     }
 
+    /// Notes are small, so they travel inline in the manifest (no separate resource transfer).
+    struct NoteRecord: Codable {
+        let id: UUID
+        let entryId: UUID
+        let quote: String
+        let comment: String
+        let rangeLocation: Int
+        let rangeLength: Int
+        let createdAt: Date
+        let updatedAt: Date
+        let version: Int64
+        let observedVersion: Int64
+    }
+
     struct TombstoneRecord: Codable {
         let id: UUID
         let entityType: String
@@ -53,7 +69,8 @@ struct SyncManifest: Codable {
 
         guard let folders = try? context.fetch(folderDesc),
               let entries = try? context.fetch(entryDesc),
-              let tombstones = try? context.fetch(tombstoneDesc) else { return nil }
+              let tombstones = try? context.fetch(tombstoneDesc),
+              let notes = try? context.fetch(FetchDescriptor<Note>()) else { return nil }
 
         let folderRecords = folders.map { f in
             FolderRecord(
@@ -92,10 +109,26 @@ struct SyncManifest: Codable {
             TombstoneRecord(id: t.id, entityType: t.entityType, version: t.version, deletedAt: t.deletedAt)
         }
 
-        let manifest = SyncManifest(folders: folderRecords, entries: entryRecords, tombstones: tombstoneRecords)
+        let noteRecords = notes.map { n in
+            NoteRecord(
+                id: n.id,
+                entryId: n.entryId,
+                quote: n.quote,
+                comment: n.comment,
+                rangeLocation: n.rangeLocation,
+                rangeLength: n.rangeLength,
+                createdAt: n.createdAt,
+                updatedAt: n.updatedAt,
+                version: n.version,
+                observedVersion: n.observedVersion
+            )
+        }
+
+        let manifest = SyncManifest(folders: folderRecords, entries: entryRecords, tombstones: tombstoneRecords, notes: noteRecords)
         let folderTombs = tombstoneRecords.filter { $0.entityType == "folder" }.count
         let entryTombs = tombstoneRecords.filter { $0.entityType == "entry" }.count
-        syncLog("📦 SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs))")
+        let noteTombs = tombstoneRecords.filter { $0.entityType == "note" }.count
+        syncLog("📦 SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) notes=\(noteRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs), note=\(noteTombs))")
         return manifest
     }
 }

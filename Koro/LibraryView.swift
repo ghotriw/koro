@@ -93,6 +93,12 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack {
+                        NavigationLink {
+                            NotesView()
+                        } label: {
+                            Label("Notes", systemImage: "note.text")
+                        }
+
                         Button(action: { showingSync = true }) {
                             Label("Sync", systemImage: "arrow.triangle.2.circlepath")
                         }
@@ -515,7 +521,7 @@ struct LibrarySettingsView: View {
 
 #Preview {
     LibraryView()
-        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self], inMemory: true)
+        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self], inMemory: true)
 }
 
 private extension UInt32 {

@@ -67,6 +67,12 @@ class PlaybackViewModel: ObservableObject {
 
     private var timeObserver: Any?
     private let entry: Entry
+    /// Target of the latest explicit seek. Until the player reports a time near it, the periodic
+    /// observer must not overwrite the seek's highlight with the pre-seek time. Tracked through
+    /// the observer rather than a seek completion handler: a completion-handler seek on an item
+    /// that isn't `.readyToPlay` yet (right after `setupPlayer`) raises an exception.
+    private var seekTarget: TimeInterval?
+    private var seekDeadline = Date.distantPast
 
     init(entry: Entry) {
         self.entry = entry
@@ -105,7 +111,9 @@ class PlaybackViewModel: ObservableObject {
         }
     }
 
-    func setupPlayer() {
+    /// - Parameter restorePosition: seek to `entry.lastPosition`; pass false when the caller
+    ///   positions playback itself (e.g. opening at a note).
+    func setupPlayer(restorePosition: Bool = true) {
         guard let savedURL = entry.audioFileURL else { return }
 
         // Reconstruct the URL to handle iOS Sandbox path changes across app launches
@@ -122,12 +130,17 @@ class PlaybackViewModel: ObservableObject {
         let player = AVPlayer(playerItem: playerItem)
         self.player = player
 
-        if let lastPos = entry.lastPosition, lastPos > 0 {
+        if restorePosition, let lastPos = entry.lastPosition, lastPos > 0 {
             player.seek(to: CMTime(seconds: lastPos, preferredTimescale: 600))
         }
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
             guard let self = self else { return }
+            if let target = self.seekTarget {
+                // Ignore stale pre-seek times; give up waiting after the deadline.
+                guard abs(time.seconds - target) < 0.25 || Date() > self.seekDeadline else { return }
+                self.seekTarget = nil
+            }
             self.currentTime = time.seconds
             self.updateHighlight(at: time.seconds)
             self.updateNowPlayingPlaybackValues()
@@ -168,11 +181,25 @@ class PlaybackViewModel: ObservableObject {
     }
 
     func seekToWord(at nsRange: NSRange) {
-        if let token = wordTokens.first(where: { NSIntersectionRange($0.nsRange, nsRange).length > 0 }) {
-            player?.seek(to: CMTime(seconds: token.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            if !isPlaying {
-                togglePlayback()
-            }
+        seek(to: nsRange, autoplay: true)
+    }
+
+    /// Whether `nsRange` covers at least one spoken word (a quote of only punctuation doesn't).
+    func canSeek(to nsRange: NSRange) -> Bool {
+        player != nil && wordTokens.contains { NSIntersectionRange($0.nsRange, nsRange).length > 0 }
+    }
+
+    /// Seeks to the first word overlapping `nsRange` and highlights it immediately (even while paused).
+    func seek(to nsRange: NSRange, autoplay: Bool) {
+        guard let token = wordTokens.first(where: { NSIntersectionRange($0.nsRange, nsRange).length > 0 }) else { return }
+        guard let player else { return }
+        seekTarget = token.startTime
+        seekDeadline = Date().addingTimeInterval(2)
+        player.seek(to: CMTime(seconds: token.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = token.startTime
+        activeRange = token.nsRange
+        if autoplay && !isPlaying {
+            togglePlayback()
         }
     }
 
@@ -254,13 +281,26 @@ class PlaybackViewModel: ObservableObject {
 
 struct ReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
     @Bindable var entry: Entry
     @StateObject private var viewModel: PlaybackViewModel
     @ObservedObject private var ttsService = TTSService.shared
 
-    init(entry: Entry) {
+    /// Where to position playback on open (e.g. a note tapped in the global Notes screen).
+    private let startRange: NSRange?
+
+    @Query private var notes: [Note]
+    @State private var showingNotes = false
+    /// `startRange` applies to the first appearance only; later ones keep the listener's position.
+    @State private var didApplyStartRange = false
+    @State private var toast: ToastMessage?
+
+    init(entry: Entry, startRange: NSRange? = nil) {
         self.entry = entry
+        self.startRange = startRange
         _viewModel = StateObject(wrappedValue: PlaybackViewModel(entry: entry))
+        let entryId = entry.id
+        _notes = Query(filter: #Predicate<Note> { $0.entryId == entryId })
     }
 
     // Reader appearance
@@ -316,6 +356,10 @@ struct ReaderView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack {
+                    Button(action: { showingNotes = true }) {
+                        Image(systemName: "note.text")
+                    }
+
                     Button(action: { showingSettings = true }) {
                         Image(systemName: "textformat.size")
                     }
@@ -353,6 +397,18 @@ struct ReaderView: View {
             SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, theme: $theme, textOpacity: $textOpacity, highlightColor: $highlightColor)
                 .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showingNotes) {
+            NavigationStack {
+                NotesView(entry: entry, canSelect: { note in
+                    note.range.map(viewModel.canSeek(to:)) ?? false
+                }, onSelect: { note in
+                    if let range = note.range {
+                        viewModel.seek(to: range, autoplay: false)
+                    }
+                })
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showingEditSheet) {
             NavigationStack {
                 EntryEditView(entry: entry)
@@ -371,6 +427,18 @@ struct ReaderView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
+                if let toast {
+                    Text(toast.text)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .glassEffect(in: Capsule())
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .task(id: toast) {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation { self.toast = nil }
+                        }
+                }
                 if ttsService.isGenerating {
                     generationProgress
                         .padding(.horizontal, 16)
@@ -383,10 +451,16 @@ struct ReaderView: View {
                 }
             }
             .padding(.bottom, hasAudio ? 0 : 8)
+            .animation(.spring(duration: 0.3), value: toast)
         }
         .onAppear {
             if hasAudio {
-                viewModel.setupPlayer()
+                let openAtNote = startRange != nil && !didApplyStartRange
+                viewModel.setupPlayer(restorePosition: !openAtNote)
+                if openAtNote, let startRange {
+                    viewModel.seek(to: startRange, autoplay: false)
+                }
+                didApplyStartRange = true
             }
             viewModel.playbackRate = Float(playbackRate)
         }
@@ -424,8 +498,18 @@ struct ReaderView: View {
             fontDesign: fontDesign,
             textOpacity: textOpacity,
             highlightColor: highlightColor,
-            onWordTapped: viewModel.seekToWord
+            noteRanges: notes.compactMap(\.range),
+            onWordTapped: viewModel.seekToWord,
+            onAddNote: addNote
         )
+    }
+
+    private func addNote(range: NSRange, quote: String) {
+        let note = Note(entryId: entry.id, quote: quote, range: range)
+        note.markAsUpdated()
+        modelContext.insert(note)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        toast = ToastMessage("Added to Notes")
     }
 
     private var playerBar: some View {
@@ -887,7 +971,11 @@ struct TranscriptTextView: UIViewRepresentable {
     let fontDesign: ReaderFontDesign
     let textOpacity: Double
     let highlightColor: HighlightColor
+    /// Ranges of saved notes, drawn underlined.
+    var noteRanges: [NSRange] = []
     var onWordTapped: (NSRange) -> Void
+    /// Called from the selection menu with the selected range (displayed-text offsets) and its text.
+    var onAddNote: (NSRange, String) -> Void = { _, _ in }
 
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView(usingTextLayoutManager: true)
@@ -925,6 +1013,7 @@ struct TranscriptTextView: UIViewRepresentable {
 
     func updateUIView(_ uiView: UITextView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.parent = self
 
         // Check if visual settings changed
         let settingsChanged = coordinator.lastFontSize != fontSize ||
@@ -947,8 +1036,40 @@ struct TranscriptTextView: UIViewRepresentable {
             coordinator.lastFontDesign = fontDesign
             coordinator.lastTextOpacity = textOpacity
             coordinator.lastText = text
-            // Reset active range so it gets re-highlighted
+            // Reset active range and note underlines so they get re-applied
             coordinator.lastActiveRange = nil
+            coordinator.lastNoteRanges = nil
+        }
+
+        // Note underlines: a different attribute from the active-word background, so the two never clash.
+        // Only the ranges that changed are touched: a full-text attribute edit makes TextKit 2
+        // re-lay out the whole document (scroll jumps) and can drop a selection in progress.
+        if coordinator.lastNoteRanges != noteRanges || coordinator.lastHighlightColor != highlightColor {
+            let storage = uiView.textStorage
+            let fits = { (r: NSRange) in NSMaxRange(r) <= storage.length }
+            let old = Set(coordinator.lastNoteRanges ?? [])
+            let new = Set(noteRanges)
+            let colorChanged = coordinator.lastHighlightColor != highlightColor
+            let removed = colorChanged ? old : old.subtracting(new)
+            // Re-add removed-range overlaps too: removing one note's underline must not erase another's.
+            let toAdd = colorChanged ? new : new.filter { r in
+                !old.contains(r) || removed.contains { NSIntersectionRange($0, r).length > 0 }
+            }
+            if !removed.isEmpty || !toAdd.isEmpty {
+                storage.beginEditing()
+                for range in removed where fits(range) {
+                    storage.removeAttribute(.underlineStyle, range: range)
+                    storage.removeAttribute(.underlineColor, range: range)
+                }
+                for range in toAdd where fits(range) {
+                    storage.addAttributes([
+                        .underlineStyle: NSUnderlineStyle.thick.rawValue,
+                        .underlineColor: highlightColor.uiColor.withAlphaComponent(0.7)
+                    ], range: range)
+                }
+                storage.endEditing()
+            }
+            coordinator.lastNoteRanges = noteRanges
         }
 
         // Handle highlight updates without resetting the entire text view
@@ -1040,6 +1161,7 @@ struct TranscriptTextView: UIViewRepresentable {
         var lastText: String?
         var lastActiveRange: NSRange?
         var lastHighlightColor: HighlightColor?
+        var lastNoteRanges: [NSRange]?
 
         init(_ parent: TranscriptTextView) {
             self.parent = parent
@@ -1081,6 +1203,27 @@ struct TranscriptTextView: UIViewRepresentable {
             parent.onWordTapped(nsRange)
         }
 
+
+        // Selection menu: prepend "Add to Notes" to the system actions (Copy, Look Up, …).
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard range.length > 0 else { return nil }
+            let addNote = UIAction(title: "Add to Notes", image: UIImage(systemName: "note.text.badge.plus")) { [weak self, weak textView] _ in
+                guard let self, let textView else { return }
+                let text = textView.textStorage.string as NSString
+                guard NSMaxRange(range) <= text.length else { return }
+                // Drop leading/trailing whitespace from both the quote and its range.
+                let selected = text.substring(with: range) as NSString
+                let content = selected.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted)
+                guard content.location != NSNotFound else { return }
+                let last = selected.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted, options: .backwards)
+                let trimmed = NSRange(location: range.location + content.location,
+                                      length: NSMaxRange(last) - content.location)
+                self.parent.onAddNote(trimmed, text.substring(with: trimmed))
+                textView.selectedTextRange = nil
+            }
+            return UIMenu(children: [addNote] + suggestedActions)
+        }
 
         // Let the touch observer run alongside every other gesture (selection,
         // scrolling, tap-to-seek) so it never blocks them. Scoped to the observer only.

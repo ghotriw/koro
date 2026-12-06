@@ -63,6 +63,9 @@ enum SyncEngine {
         /// Received audio, staged OUTSIDE Documents until the entry is complete (audio + tokens must swap together).
         var audioLocalURL: URL?
         var tokensData: Data?
+        /// Remote notes of this entry, applied together with it in flushIfComplete: their ranges
+        /// point into the incoming body, and they must not appear if the entry never arrives.
+        var notes: [SyncManifest.NoteRecord] = []
 
         var isComplete: Bool {
             (!needsBody || bodyReceived) && (!needsAudio || (audioReceived && tokensReceived))
@@ -86,8 +89,10 @@ enum SyncEngine {
         let remoteEntryTombs = remote.tombstones.filter { $0.entityType == "entry" }.count
         let localFolderTombs = localTombstones.filter { $0.entityType == "folder" }.count
         let localEntryTombs = localTombstones.filter { $0.entityType == "entry" }.count
-        syncLog("📦 Remote manifest: folders=\(remote.folders.count) entries=\(remote.entries.count) tombstones(folder=\(remoteFolderTombs), entry=\(remoteEntryTombs))")
-        syncLog("📦 Local state:     folders=\(localFolders.count) entries=\(localEntries.count) tombstones(folder=\(localFolderTombs), entry=\(localEntryTombs))")
+        let remoteNoteTombs = remote.tombstones.filter { $0.entityType == "note" }.count
+        let localNoteTombs = localTombstones.filter { $0.entityType == "note" }.count
+        syncLog("📦 Remote manifest: folders=\(remote.folders.count) entries=\(remote.entries.count) notes=\(remote.notes?.count ?? 0) tombstones(folder=\(remoteFolderTombs), entry=\(remoteEntryTombs), note=\(remoteNoteTombs))")
+        syncLog("📦 Local state:     folders=\(localFolders.count) entries=\(localEntries.count) tombstones(folder=\(localFolderTombs), entry=\(localEntryTombs), note=\(localNoteTombs))")
 
         var localFolderMap = Dictionary(uniqueKeysWithValues: localFolders.map { ($0.id, $0) })
         let localEntryMap = Dictionary(uniqueKeysWithValues: localEntries.map { ($0.id, $0) })
@@ -142,6 +147,37 @@ enum SyncEngine {
             )
         }
 
+        // Notes — after entries, so entry deletions (and the notes they take along) have happened
+        // and resurrected entries are already staged in pendingEntryResources.
+        let localNotes = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter { !$0.isDeleted }
+        let localNoteMap = Dictionary(uniqueKeysWithValues: localNotes.map { ($0.id, $0) })
+        let remoteNoteMap = Dictionary(uniqueKeysWithValues: (remote.notes ?? []).map { ($0.id, $0) })
+        let allNoteIDs = Set(localNoteMap.keys)
+            .union(remoteNoteMap.keys)
+            .union(localTombstoneMap.filter { $0.value.entityType == "note" }.keys)
+            .union(remoteTombstoneMap.filter { $0.value.entityType == "note" }.keys)
+
+        var entriesWithAppliedNotes: Set<UUID> = []
+        for id in allNoteIDs {
+            // Entry arriving or getting a new body in this sync → apply its notes with it.
+            if let r = remoteNoteMap[id], let p = pendingEntryResources[r.entryId], p.isInsert || p.needsBody {
+                syncLog("📝 Note \(id): deferred until entry \(r.entryId) is flushed")
+                pendingEntryResources[r.entryId]?.notes.append(r)
+                continue
+            }
+            if let entryId = processNoteDiff(
+                id: id,
+                local: localNoteMap[id], remote: remoteNoteMap[id],
+                localTomb: localTombstoneMap[id], remoteTomb: remoteTombstoneMap[id],
+                context: context
+            ) {
+                entriesWithAppliedNotes.insert(entryId)
+            }
+        }
+        // Applied notes carry ranges into the peer's body; anchor them to ours (equal bodies → no-op).
+        NoteAnchoring.reanchorNotes(ofEntries: entriesWithAppliedNotes, in: context)
+        let liveNoteIDs = Set(((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter { !$0.isDeleted }.map(\.id))
+
         // Tombstone sync
         for rt in remote.tombstones {
             if let lt = localTombstoneMap[rt.id] {
@@ -150,6 +186,9 @@ enum SyncEngine {
                     lt.version = rt.version
                     lt.deletedAt = rt.deletedAt
                 }
+            } else if rt.entityType == "note" && liveNoteIDs.contains(rt.id) {
+                // The note outranked this tombstone (kept or resurrected above) — don't hold both.
+                syncLog("⏭️ SyncEngine: Not importing tombstone for live note \(rt.id)")
             } else if pendingEntryResources[rt.id] == nil {
                 // Don't import a tombstone for an id we're currently staging as a resurrection
                 syncLog("🪦 SyncEngine: Importing tombstone \(rt.entityType) \(rt.id) v\(rt.version)")
@@ -465,6 +504,112 @@ enum SyncEngine {
         }
     }
 
+    // MARK: - Note diff
+
+    /// Notes need no resource transfer: the remote record is the whole note, so it's applied directly.
+    /// When the local copy is newer nothing is sent — the peer applies it from our manifest.
+    /// Returns the note's entry id when a remote record was applied or inserted.
+    private static func processNoteDiff(
+        id: UUID, local: Note?, remote: SyncManifest.NoteRecord?,
+        localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
+        context: ModelContext
+    ) -> UUID? {
+        switch (local, remote, localTomb, remoteTomb) {
+
+        case let (l?, r?, _, _):
+            if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+                syncLog("📝 Note \(id): remote newer (v\(r.version) vs local v\(l.version)) → update")
+                applyNoteRecord(r, to: l)
+                return r.entryId
+            }
+
+        case let (l?, nil, _, rt?):
+            if rt.version > l.version {
+                syncLog("🗑️ Note \(id): remote tombstone v\(rt.version) > local v\(l.version) → delete")
+                DeletionService.delete(l, in: context)
+            }
+
+        case let (nil, r?, lt?, _):
+            if r.version > lt.version {
+                syncLog("📝 Note \(id): remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)")
+                // Drop the tombstone only if the note really comes back; otherwise the deletion is kept.
+                if insertNote(r, context: context) {
+                    context.delete(lt)
+                    return r.entryId
+                }
+            } else {
+                syncLog("⏭️ Note \(id): SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
+            }
+
+        case let (nil, r?, nil, _):
+            if insertNote(r, context: context) {
+                return r.entryId
+            }
+
+        case (_?, nil, _, nil), (nil, nil, _, _):
+            break
+        }
+        return nil
+    }
+
+    /// Inserts a remote note only if its entry exists locally. Notes of entries arriving in this sync
+    /// are deferred (`PendingEntry.notes`); anything else would be an orphan (entry deleted here,
+    /// or its tombstone already vacuumed). Checks the context, so entries deleted earlier in this
+    /// same merge count as gone.
+    @discardableResult
+    private static func insertNote(_ r: SyncManifest.NoteRecord, context: ModelContext) -> Bool {
+        let entryId = r.entryId
+        let entryDesc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
+        guard ((try? context.fetch(entryDesc)) ?? []).contains(where: { !$0.isDeleted }) else {
+            syncLog("⏭️ Note \(r.id): SKIPPED — its entry \(entryId) doesn't exist locally")
+            return false
+        }
+        syncLog("📝 Note \(r.id): new remote → insert")
+        let note = Note(id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
+                        range: NSRange(location: r.rangeLocation, length: r.rangeLength),
+                        createdAt: r.createdAt, updatedAt: r.updatedAt)
+        note.version = r.version
+        note.observedVersion = max(r.observedVersion, r.version)
+        context.insert(note)
+        return true
+    }
+
+    /// Applies notes deferred until their entry was flushed, with the same rules as processNoteDiff
+    /// against the current local state.
+    private static func applyDeferredNotes(_ records: [SyncManifest.NoteRecord], context: ModelContext) {
+        for r in records {
+            let noteId = r.id
+            let noteDesc = FetchDescriptor<Note>(predicate: #Predicate { $0.id == noteId })
+            if let l = ((try? context.fetch(noteDesc)) ?? []).first(where: { !$0.isDeleted }) {
+                if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+                    applyNoteRecord(r, to: l)
+                }
+                continue
+            }
+            let tombDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == noteId })
+            if let lt = try? context.fetch(tombDesc).first {
+                guard r.version > lt.version else {
+                    syncLog("⏭️ Note \(noteId): SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
+                    continue
+                }
+                if insertNote(r, context: context) { context.delete(lt) }
+            } else {
+                insertNote(r, context: context)
+            }
+        }
+    }
+
+    private static func applyNoteRecord(_ r: SyncManifest.NoteRecord, to l: Note) {
+        l.entryId = r.entryId
+        l.quote = r.quote
+        l.comment = r.comment
+        l.rangeLocation = r.rangeLocation
+        l.rangeLength = r.rangeLength
+        l.updatedAt = r.updatedAt
+        l.version = r.version
+        l.observedVersion = max(r.observedVersion, r.version)
+    }
+
     // MARK: - Push helpers (what WE send TO peer)
 
     private static func pushFolder(_ folder: Folder, remote: SyncManifest.FolderRecord?,
@@ -712,6 +857,8 @@ enum SyncEngine {
                 entry.tokens = pending.tokensData
             }
             context.insert(entry)
+            applyDeferredNotes(pending.notes, context: context)
+            NoteAnchoring.reanchorNotes(of: entry, in: context)
 
         } else {
             guard let entry = existingEntry else { return }
@@ -724,6 +871,9 @@ enum SyncEngine {
                 entry.body = pending.bodyText
                 entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
             }
+            // Peer notes point into the new body; notes created only here still point into the old one.
+            applyDeferredNotes(pending.notes, context: context)
+            NoteAnchoring.reanchorNotes(of: entry, in: context)
             if let audioURL = installedAudioURL {
                 // Delete old audio file if it differs
                 if let oldURL = entry.audioFileURL, oldURL.lastPathComponent != audioURL.lastPathComponent {

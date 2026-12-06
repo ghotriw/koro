@@ -84,6 +84,7 @@ struct EntryEditView: View {
                 entry.body = bodyText
                 invalidateAudio(for: entry)
                 entry.bodyHash = FileHashing.sha256(string: bodyText)
+                NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
             }
             if titleChanged || bodyChanged {
                 entry.markAsUpdated()
