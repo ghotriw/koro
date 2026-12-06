@@ -899,13 +899,26 @@ struct TranscriptTextView: UIViewRepresentable {
         textView.showsVerticalScrollIndicator = true
         textView.contentInsetAdjustmentBehavior = .always
 
-        textView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 400, right: 0)
+        // Bottom inset = room for the player controls overlaid at the bottom.
+        // Keep it small: UIKit treats the inset as covered area, and selection
+        // auto-scroll kicks in as soon as the finger reaches it (a 400pt inset made
+        // that happen from the middle of the screen).
+        textView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 80, right: 0)
         textView.textContainerInset = UIEdgeInsets(top: 10, left: 20, bottom: 0, right: 20)
 
         textView.delegate = context.coordinator
 
         let tapGesture = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         textView.addGestureRecognizer(tapGesture)
+
+        // Passive observer: reports finger down/up without affecting other gestures.
+        let touchObserver = TouchObserverGestureRecognizer { [weak coordinator = context.coordinator] isDown in
+            guard let coordinator else { return }
+            coordinator.isTouching = isDown
+            coordinator.lastUserInteraction = Date()
+        }
+        touchObserver.delegate = context.coordinator
+        textView.addGestureRecognizer(touchObserver)
 
         return textView
     }
@@ -951,9 +964,12 @@ struct TranscriptTextView: UIViewRepresentable {
             if let range = activeRange, range.location + range.length <= storage.length {
                 storage.addAttribute(.backgroundColor, value: highlightColor.uiColor.withAlphaComponent(0.4), range: range)
 
-                // 3. Scroll if needed (auto-center logic)
+                // 3. Scroll if needed (auto-center logic).
+                // Never auto-scroll while a finger is on the text (e.g. mid-selection);
+                // after it lifts, wait the usual 3 s grace period.
                 let now = Date()
-                if now.timeIntervalSince(coordinator.lastUserInteraction) > 3.0 {
+                if !coordinator.isTouching,
+                   now.timeIntervalSince(coordinator.lastUserInteraction) > 3.0 {
                     scrollToRange(range, in: uiView)
                 }
             }
@@ -1010,9 +1026,11 @@ struct TranscriptTextView: UIViewRepresentable {
         Coordinator(self)
     }
 
-    class Coordinator: NSObject, UITextViewDelegate {
+    class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: TranscriptTextView
         var lastUserInteraction = Date.distantPast
+        /// True while at least one finger is on the text view; suppresses auto-scroll.
+        var isTouching = false
 
         // State tracking to optimize updates
         var lastFontSize: Double?
@@ -1064,6 +1082,14 @@ struct TranscriptTextView: UIViewRepresentable {
         }
 
 
+        // Let the touch observer run alongside every other gesture (selection,
+        // scrolling, tap-to-seek) so it never blocks them. Scoped to the observer only.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            gestureRecognizer is TouchObserverGestureRecognizer
+                || otherGestureRecognizer is TouchObserverGestureRecognizer
+        }
+
         // Detect manual scrolling
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             lastUserInteraction = Date()
@@ -1075,6 +1101,63 @@ struct TranscriptTextView: UIViewRepresentable {
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             lastUserInteraction = Date()
+        }
+    }
+}
+
+/// Observes whether any finger is on the view. Never recognizes, never delays or
+/// cancels touches, so UITextView's own selection/scroll gestures are unaffected.
+final class TouchObserverGestureRecognizer: UIGestureRecognizer {
+    private let onChange: (Bool) -> Void
+    private var activeTouches = 0
+
+    init(onChange: @escaping (Bool) -> Void) {
+        self.onChange = onChange
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    // Never let another recognizer (e.g. UITextView's selection/loupe gestures) force
+    // us to fail mid-drag — we'd stop receiving touches and miss the finger lifting.
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if activeTouches == 0 { onChange(true) }
+        activeTouches += touches.count
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        touchesFinished(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        touchesFinished(touches)
+    }
+
+    private func touchesFinished(_ touches: Set<UITouch>) {
+        activeTouches = max(0, activeTouches - touches.count)
+        if activeTouches == 0 {
+            onChange(false)
+            state = .failed // end this sequence so UIKit resets us
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        if activeTouches > 0 {
+            activeTouches = 0
+            onChange(false)
         }
     }
 }
