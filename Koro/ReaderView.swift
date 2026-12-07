@@ -74,11 +74,21 @@ class PlaybackViewModel: ObservableObject {
     /// that isn't `.readyToPlay` yet (right after `setupPlayer`) raises an exception.
     private var seekTarget: TimeInterval?
     private var seekDeadline = Date.distantPast
+    /// Identifies this player to `AudioSessionController` (unique, unlike `ObjectIdentifier`).
+    private let audioSessionToken = UUID()
+    private var interruptionObserver: NSObjectProtocol?
+    private var resumeAfterInterruption = false
 
     init(entry: Entry) {
         self.entry = entry
         loadTokens()
-        setupAudioSession()
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated { self?.handleInterruption(note) }
+        }
     }
 
     deinit {
@@ -90,15 +100,11 @@ class PlaybackViewModel: ObservableObject {
         MPRemoteCommandCenter.shared().pauseCommand.removeTarget(nil)
         MPRemoteCommandCenter.shared().skipForwardCommand.removeTarget(nil)
         MPRemoteCommandCenter.shared().skipBackwardCommand.removeTarget(nil)
-    }
-
-    func setupAudioSession() {
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            print("❌ Failed to set audio session category: \(error)")
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
         }
+        let token = audioSessionToken
+        Task { @MainActor in AudioSessionController.shared.release(token) }
     }
 
     func loadTokens() {
@@ -168,11 +174,55 @@ class PlaybackViewModel: ObservableObject {
         if isPlaying {
             player?.pause()
         } else {
+            let activation = AudioSessionController.shared.acquire(audioSessionToken)
             player?.play()
             player?.rate = playbackRate
+            Task { [weak self] in
+                let activated = await activation.value
+                self?.reconcileAfterActivation(activated: activated)
+            }
         }
         isPlaying.toggle()
         updateNowPlayingInfo()
+    }
+
+    /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
+    /// on failure, show the player as paused; on success, restart the player if a deactivation
+    /// that was already in flight stopped it in the meantime.
+    private func reconcileAfterActivation(activated: Bool) {
+        guard isPlaying, let player else { return }
+        if !activated {
+            player.pause()
+            isPlaying = false
+            updateNowPlayingInfo()
+        } else if player.rate == 0 {
+            player.play()
+            player.rate = playbackRate
+        }
+    }
+
+    /// Calls and Siri pause the player and deactivate the session; keep `isPlaying` truthful so the
+    /// next Play tap re-acquires the session, and resume when the system says it's appropriate.
+    private func handleInterruption(_ note: Notification) {
+        guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        switch type {
+        case .began:
+            resumeAfterInterruption = isPlaying
+            if isPlaying {
+                isPlaying = false
+                updateNowPlayingInfo()
+            }
+        case .ended:
+            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
+            if resumeAfterInterruption && shouldResume && !isPlaying {
+                togglePlayback()
+            }
+            resumeAfterInterruption = false
+        @unknown default:
+            break
+        }
     }
 
     func skip(by seconds: TimeInterval) {

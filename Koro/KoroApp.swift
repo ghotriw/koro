@@ -26,6 +26,9 @@ struct KoroApp: App {
 
         print("🚀 MLX configured: Memory Limit = \(memoryLimitMB)MB, Cache Limit = \(cacheLimitMB)MB")
 
+        // Category only; the session is activated lazily on first Play (see AudioSessionController).
+        AudioSessionController.shared.configure()
+
         // Print the documents directory path for easier debugging on Mac/Simulator
         if let docsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path {
             print("📂 DATA PATH: \(docsPath)")
