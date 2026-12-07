@@ -59,6 +59,15 @@ enum HighlightColor: String, CaseIterable, Identifiable {
     }
 }
 
+/// Cheap `onChange` key for "the entry's audio may have changed". Regeneration rewrites the same
+/// file name, so the URL alone isn't enough; token size and audio hash change with new audio.
+/// It only triggers a check — `setupPlayer` compares the full tokens before rebuilding.
+private struct AudioIdentity: Equatable {
+    let url: URL?
+    let tokensSize: Int?
+    let audioHash: String?
+}
+
 class PlaybackViewModel: ObservableObject {
     @Published var player: AVPlayer?
     @Published var currentTime: TimeInterval = 0
@@ -78,10 +87,22 @@ class PlaybackViewModel: ObservableObject {
     private let audioSessionToken = UUID()
     private var interruptionObserver: NSObjectProtocol?
     private var resumeAfterInterruption = false
+    /// Targets this view model added to the shared `MPRemoteCommandCenter`.
+    private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+    /// The view model whose handlers the lock-screen controls and Now Playing info currently belong to.
+    private static weak var remoteCommandOwner: PlaybackViewModel?
+    /// Every live view model, so controls can be handed to one still playing when the owner goes away.
+    private static let liveModels = NSHashTable<PlaybackViewModel>.weakObjects()
+    private var endObserver: NSObjectProtocol?
+    /// File the current `player` was built from, to tell a re-appearance from new audio.
+    private var loadedAudioURL: URL?
+    /// Tokens the current `player` was built with; same file name + same tokens = same audio.
+    private var loadedTokens: Data?
 
     init(entry: Entry) {
         self.entry = entry
         loadTokens()
+        Self.liveModels.add(self)
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
@@ -96,15 +117,21 @@ class PlaybackViewModel: ObservableObject {
         if let observer = timeObserver {
             player?.removeTimeObserver(observer)
         }
-        MPRemoteCommandCenter.shared().playCommand.removeTarget(nil)
-        MPRemoteCommandCenter.shared().pauseCommand.removeTarget(nil)
-        MPRemoteCommandCenter.shared().skipForwardCommand.removeTarget(nil)
-        MPRemoteCommandCenter.shared().skipBackwardCommand.removeTarget(nil)
+        // Only our own targets: another reader may already own the shared command center.
+        for (command, target) in remoteCommandTargets {
+            command.removeTarget(target)
+        }
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
         let token = audioSessionToken
-        Task { @MainActor in AudioSessionController.shared.release(token) }
+        Task { @MainActor in
+            AudioSessionController.shared.release(token)
+            PlaybackViewModel.reassignRemoteCommands()
+        }
     }
 
     func loadTokens() {
@@ -118,8 +145,10 @@ class PlaybackViewModel: ObservableObject {
         }
     }
 
+    /// Builds the player for the entry's current audio. If a player for the same audio (same file and
+    /// tokens) already exists it's kept, with its playback — e.g. back from Notes.
     /// - Parameter restorePosition: seek to `entry.lastPosition`; pass false when the caller
-    ///   positions playback itself (e.g. opening at a note).
+    ///   positions playback itself (e.g. opening at a note) or the audio is new.
     func setupPlayer(restorePosition: Bool = true) {
         guard let savedURL = entry.audioFileURL else { return }
 
@@ -128,17 +157,26 @@ class PlaybackViewModel: ObservableObject {
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let currentURL = documentsURL.appendingPathComponent(savedURL.lastPathComponent)
 
+        if player != nil, loadedAudioURL == currentURL, loadedTokens == entry.tokens { return }
+        teardownPlayer()
+        wordTokens = []
+        loadTokens()
+
         if !fileManager.fileExists(atPath: currentURL.path) {
             print("❌ Audio file NOT found at: \(currentURL.path)")
+            resignRemoteCommands()
             return
         }
 
         let playerItem = AVPlayerItem(url: currentURL)
         let player = AVPlayer(playerItem: playerItem)
         self.player = player
+        loadedAudioURL = currentURL
+        loadedTokens = entry.tokens
 
         if restorePosition, let lastPos = entry.lastPosition, lastPos > 0 {
             player.seek(to: CMTime(seconds: lastPos, preferredTimescale: 600))
+            currentTime = lastPos
         }
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -153,14 +191,56 @@ class PlaybackViewModel: ObservableObject {
             self.updateNowPlayingPlaybackValues()
         }
 
-        NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
             self?.isPlaying = false
             self?.player?.seek(to: .zero)
+            self?.currentTime = 0
+            self?.activeRange = nil
             self?.updateNowPlayingInfo()
         }
 
-        setupRemoteCommandCenter()
+        // Take the lock-screen/headphone controls unless another reader is playing (another window
+        // on iPad/Mac): merely opening a reader must not steal them from audio that's running.
+        if !(Self.remoteCommandOwner?.isPlaying ?? false) {
+            claimRemoteCommands()
+        }
         updateNowPlayingInfo()
+    }
+
+    /// The entry's audio changed underneath us: regenerated (same file name, new tokens), replaced by
+    /// sync, or removed by a text edit. Rebuild the player, or tear everything down if there's no audio.
+    /// New audio starts from the beginning: positions in the old audio don't map onto it.
+    func audioDidChange() {
+        if entry.audioFileURL == nil {
+            teardownPlayer()
+            wordTokens = []
+            resignRemoteCommands()
+        } else {
+            setupPlayer(restorePosition: false)
+        }
+    }
+
+    private func teardownPlayer() {
+        player?.pause()
+        if let timeObserver {
+            player?.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+        endObserver = nil
+        player = nil
+        loadedAudioURL = nil
+        loadedTokens = nil
+        if isPlaying {
+            isPlaying = false
+        }
+        currentTime = 0
+        activeRange = nil
+        seekTarget = nil
+        resumeAfterInterruption = false
+        AudioSessionController.shared.release(audioSessionToken)
     }
 
     var playbackRate: Float = 1.0 {
@@ -175,6 +255,7 @@ class PlaybackViewModel: ObservableObject {
             player?.pause()
         } else {
             let activation = AudioSessionController.shared.acquire(audioSessionToken)
+            claimRemoteCommands()
             player?.play()
             player?.rate = playbackRate
             Task { [weak self] in
@@ -267,11 +348,27 @@ class PlaybackViewModel: ObservableObject {
 
     // MARK: - Now Playing & Remote Command Center
 
-    private func setupRemoteCommandCenter() {
+    /// Makes this view model the sole handler of the lock-screen controls. Called when it starts
+    /// playing (so the reader that's actually playing always owns them), when its player is set up
+    /// and no other reader is playing, and by `reassignRemoteCommands` when the owner goes away.
+    private func claimRemoteCommands() {
+        guard Self.remoteCommandOwner !== self else { return }
+        Self.remoteCommandOwner = self
+
         let commandCenter = MPRemoteCommandCenter.shared()
+        let commands: [MPRemoteCommand] = [
+            commandCenter.playCommand, commandCenter.pauseCommand,
+            commandCenter.skipForwardCommand, commandCenter.skipBackwardCommand,
+        ]
+        // Drop every target, the previous owner's included, so one press never drives two players.
+        // Its deinit then removes only its own (already gone) targets — harmless.
+        for command in commands {
+            command.removeTarget(nil)
+        }
+        remoteCommandTargets.removeAll()
 
         commandCenter.playCommand.isEnabled = true
-        commandCenter.playCommand.addTarget { [weak self] _ in
+        addRemoteTarget(commandCenter.playCommand) { [weak self] _ in
             guard let self = self else { return .commandFailed }
             if !self.isPlaying {
                 self.togglePlayback()
@@ -281,7 +378,7 @@ class PlaybackViewModel: ObservableObject {
         }
 
         commandCenter.pauseCommand.isEnabled = true
-        commandCenter.pauseCommand.addTarget { [weak self] _ in
+        addRemoteTarget(commandCenter.pauseCommand) { [weak self] _ in
             guard let self = self else { return .commandFailed }
             if self.isPlaying {
                 self.togglePlayback()
@@ -292,20 +389,58 @@ class PlaybackViewModel: ObservableObject {
 
         commandCenter.skipForwardCommand.isEnabled = true
         commandCenter.skipForwardCommand.preferredIntervals = [10]
-        commandCenter.skipForwardCommand.addTarget { [weak self] _ in
+        addRemoteTarget(commandCenter.skipForwardCommand) { [weak self] _ in
             self?.skip(by: 10)
             return .success
         }
 
         commandCenter.skipBackwardCommand.isEnabled = true
         commandCenter.skipBackwardCommand.preferredIntervals = [10]
-        commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
+        addRemoteTarget(commandCenter.skipBackwardCommand) { [weak self] _ in
             self?.skip(by: -10)
             return .success
         }
     }
 
+    /// After the owner went away: hand the controls to a reader that's still playing, or clear the
+    /// lock screen so it doesn't show a closed entry with dead buttons.
+    private static func reassignRemoteCommands() {
+        guard remoteCommandOwner == nil else { return }
+        let candidates = liveModels.allObjects.filter { $0.player != nil }
+        if let next = candidates.first(where: { $0.isPlaying }) ?? candidates.first {
+            next.claimRemoteCommands()
+            next.updateNowPlayingInfo()
+            return
+        }
+        let commandCenter = MPRemoteCommandCenter.shared()
+        for command in [commandCenter.playCommand, commandCenter.pauseCommand,
+                        commandCenter.skipForwardCommand, commandCenter.skipBackwardCommand] {
+            command.removeTarget(nil)
+            command.isEnabled = false
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    /// Gives up the controls (this reader no longer has audio) and hands them on.
+    private func resignRemoteCommands() {
+        guard Self.remoteCommandOwner === self else { return }
+        Self.remoteCommandOwner = nil
+        for (command, target) in remoteCommandTargets {
+            command.removeTarget(target)
+        }
+        remoteCommandTargets.removeAll()
+        Self.reassignRemoteCommands()
+    }
+
+    private func addRemoteTarget(
+        _ command: MPRemoteCommand,
+        handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus
+    ) {
+        remoteCommandTargets.append((command, command.addTarget(handler: handler)))
+    }
+
     private func updateNowPlayingInfo() {
+        guard Self.remoteCommandOwner === self else { return }
         var nowPlayingInfo = [String: Any]()
         nowPlayingInfo[MPMediaItemPropertyTitle] = entry.title
         nowPlayingInfo[MPMediaItemPropertyArtist] = entry.folder?.name ?? "Koro"
@@ -321,7 +456,8 @@ class PlaybackViewModel: ObservableObject {
     }
 
     private func updateNowPlayingPlaybackValues() {
-        guard var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        guard Self.remoteCommandOwner === self,
+              var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
 
         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(playbackRate) : 0.0
@@ -518,11 +654,8 @@ struct ReaderView: View {
         .onChange(of: playbackRate) { _, newValue in
             viewModel.playbackRate = Float(newValue)
         }
-        .onChange(of: entry.audioFileURL) { _, newValue in
-            if newValue != nil {
-                viewModel.loadTokens()
-                viewModel.setupPlayer()
-            }
+        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokensSize: entry.tokens?.count, audioHash: entry.audioHash)) { _, _ in
+            viewModel.audioDidChange()
         }
         .onDisappear {
             if hasAudio {
