@@ -1,0 +1,621 @@
+import Foundation
+import AVFoundation
+
+struct Word { let text: String; let range: NSRange }
+struct FeatureMatrix {
+    let coefficients: [Float]
+    let frameCount: Int
+    let dimension: Int
+    subscript(_ frame: Int, _ coefficient: Int) -> Float { coefficients[frame*dimension+coefficient] }
+}
+struct DTWCheckpoint { let row: Int; let lower: Int; let costs: [Float] }
+struct MFCCParameters {
+    let filters: Int
+    let lowHz: Double
+    let highHz: Double
+    let preEmphasis: Float
+    static let legacyFine=MFCCParameters(filters:26,lowHz:0,highHz:7600,preEmphasis:0)
+    static let legacyCoarse=MFCCParameters(filters:40,lowHz:0,highHz:7600,preEmphasis:0)
+    static let echogarden=MFCCParameters(filters:40,lowHz:133.33,highHz:6855.5,preEmphasis:0.97)
+}
+public struct WordMark { public let range: NSRange; public let time: Double; public init(range: NSRange, time: Double) { self.range=range; self.time=time } }
+public struct PhonemeMark { public let range: NSRange; public let time: Double; public let symbol: String; public init(range: NSRange, time: Double, symbol: String) { self.range=range; self.time=time; self.symbol=symbol } }
+
+public enum AlignmentError: Error, LocalizedError {
+    case invalidInput(String)
+    public var errorDescription: String? { switch self { case .invalidInput(let message): return message } }
+}
+
+public typealias AlignmentProgressHandler = @Sendable (String) -> Void
+
+func words(_ text: String) -> [Word] {
+    let ns = text as NSString
+    let re = try! NSRegularExpression(pattern: "[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*")
+    return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
+        Word(text: ns.substring(with: $0.range), range: $0.range)
+    }
+}
+
+func decodeMono16k(_ url: URL, progress: AlignmentProgressHandler, onChunk: (UnsafeBufferPointer<Float>) throws -> Void) throws {
+    let file = try AVAudioFile(forReading: url)
+    let inputFormat = file.processingFormat
+    progress("[audio] decoding \(url.lastPathComponent): \(inputFormat), \(file.length) frames")
+    guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
+          let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+        throw NSError(domain: "AVSpeechDTW", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create 16 kHz mono audio converter"])
+    }
+    converter.downmix = true
+
+    let inputChunkFrames: AVAudioFrameCount = 65536
+    guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: inputChunkFrames) else {
+        throw NSError(domain: "AVSpeechDTW", code: 2)
+    }
+    let outputCapacity = AVAudioFrameCount(ceil(Double(inputChunkFrames) * outputFormat.sampleRate / inputFormat.sampleRate) + 4096)
+    guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity),
+          let outputSamples = outputBuffer.floatChannelData?[0] else {
+        throw NSError(domain: "AVSpeechDTW", code: 3)
+    }
+
+    var reachedEnd = false
+    var readError: Error?
+    var framesRead: Int64 = 0
+    while true {
+        outputBuffer.frameLength = 0
+        var conversionError: NSError?
+        let status = converter.convert(to: outputBuffer, error: &conversionError) { _, inputStatus in
+            if reachedEnd {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            let remaining = file.length - framesRead
+            guard remaining > 0 else {
+                reachedEnd = true
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            do {
+                let count = AVAudioFrameCount(min(Int64(inputChunkFrames), remaining))
+                try file.read(into: inputBuffer, frameCount: count)
+                framesRead += Int64(inputBuffer.frameLength)
+                if inputBuffer.frameLength == 0 {
+                    reachedEnd = true
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                inputStatus.pointee = .haveData
+                return inputBuffer
+            } catch {
+                readError = error
+                reachedEnd = true
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+        }
+        if let readError {
+            progress("[audio] decoder read failed after \(framesRead) source frames: \(readError.localizedDescription)")
+            throw readError
+        }
+        if let conversionError {
+            progress("[audio] converter failed after \(framesRead) source frames: \(conversionError.localizedDescription)")
+            throw conversionError
+        }
+        if outputBuffer.frameLength > 0 {
+            try onChunk(UnsafeBufferPointer(start: outputSamples, count: Int(outputBuffer.frameLength)))
+        }
+        switch status {
+        case .haveData, .inputRanDry:
+            continue
+        case .endOfStream:
+            return
+        case .error:
+            throw NSError(domain: "AVSpeechDTW", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio conversion failed"])
+        @unknown default:
+            throw NSError(domain: "AVSpeechDTW", code: 5, userInfo: [NSLocalizedDescriptionKey: "Unknown audio conversion status"])
+        }
+    }
+}
+
+func resample(_ x: [Float], from rate: Double) -> [Float] {
+    guard abs(rate - 16000) > 1 else { return x }
+    let count = Int(Double(x.count) * 16000 / rate)
+    return (0..<count).map { i in
+        let p = Double(i) * rate / 16000, a = min(Int(p), x.count - 1), b = min(a + 1, x.count - 1)
+        return x[a] * Float(1 - (p - Double(a))) + x[b] * Float(p - Double(a))
+    }
+}
+
+func fft(_ realIn: [Float]) -> [Float] {
+    let n = realIn.count
+    var re = realIn, im = [Float](repeating: 0, count: n)
+    var j = 0
+    for i in 1..<n {
+        var bit = n >> 1
+        while j & bit != 0 { j ^= bit; bit >>= 1 }
+        j ^= bit
+        if i < j { re.swapAt(i,j); im.swapAt(i,j) }
+    }
+    var len = 2
+    while len <= n {
+        let angle = -2 * Double.pi / Double(len), wr0 = Float(cos(angle)), wi0 = Float(sin(angle))
+        for base in stride(from: 0, to: n, by: len) {
+            var wr: Float = 1, wi: Float = 0
+            for k in 0..<(len/2) {
+                let u = base+k, v = u+len/2
+                let tr = wr*re[v] - wi*im[v], ti = wr*im[v] + wi*re[v]
+                re[v] = re[u]-tr; im[v] = im[u]-ti; re[u] += tr; im[u] += ti
+                let nw = wr*wr0 - wi*wi0; wi = wr*wi0 + wi*wr0; wr = nw
+            }
+        }
+        len <<= 1
+    }
+    return (0...(n/2)).map { i in re[i]*re[i] + im[i]*im[i] }
+}
+
+func hzMel(_ hz: Double) -> Double { 2595 * log10(1 + hz / 700) }
+func melHz(_ mel: Double) -> Double { 700 * (pow(10, mel / 2595) - 1) }
+
+final class StreamingFeatureExtractor {
+    private let hop: Int, win: Int, size: Int, filters: Int, bins: Int, frameCountEstimate: Int
+    private let preEmphasis: Float
+    private let progress: AlignmentProgressHandler
+    private let points: [Int]
+    private var pending=[Float](), pendingBase=0, totalSamples=0, nextFrameStart=0
+    private var previousSample:Float?
+    private(set) var result=[Float]()
+
+    init(hop: Int, win: Int, size: Int, parameters: MFCCParameters, frameCountEstimate: Int,
+         progress: @escaping AlignmentProgressHandler) {
+        self.hop=hop; self.win=win; self.size=size; self.filters=parameters.filters
+        self.preEmphasis=parameters.preEmphasis
+        self.progress=progress
+        let binCount=size/2+1
+        self.bins=binCount; self.frameCountEstimate=max(1,frameCountEstimate)
+        let lo=hzMel(parameters.lowHz), hi=hzMel(parameters.highHz)
+        self.points=(0...(parameters.filters+1)).map { melHz(lo+(hi-lo)*Double($0)/Double(parameters.filters+1)) }
+            .map { min(binCount-1,max(0,Int(Double(size)*$0/16000))) }
+        result.reserveCapacity(frameCountEstimate*13)
+    }
+
+    func append(_ samples: UnsafeBufferPointer<Float>) {
+        if preEmphasis==0 {
+            pending.append(contentsOf:samples)
+            totalSamples += samples.count
+        } else {
+            for sample in samples {
+                pending.append(previousSample.map{sample-preEmphasis*$0} ?? sample)
+                previousSample=sample
+                totalSamples += 1
+            }
+        }
+        process(final:false)
+    }
+
+    func finish() -> FeatureMatrix {
+        process(final:true)
+        return FeatureMatrix(coefficients:result,frameCount:result.count/13,dimension:13)
+    }
+
+    private func process(final: Bool) {
+        if final && totalSamples==0 && result.isEmpty { appendFrame(start:0) }
+        while nextFrameStart < totalSamples && (final || nextFrameStart+win <= totalSamples) {
+            appendFrame(start:nextFrameStart)
+            nextFrameStart += hop
+        }
+        let discard=min(pending.count,max(0,nextFrameStart-pendingBase))
+        if discard>0 { pending.removeFirst(discard); pendingBase += discard }
+    }
+
+    private func appendFrame(start: Int) {
+        var frame=[Float](repeating:0,count:size)
+        for i in 0..<win {
+            let absolute=start+i
+            if absolute < totalSamples {
+                let phase=2.0*Double.pi*Double(i)/Double(win-1)
+                frame[i]=pending[absolute-pendingBase]*Float(0.54-0.46*cos(phase))
+            }
+        }
+        let power=fft(frame)
+        var mel=[Double](repeating:0,count:filters)
+        for m in 0..<filters {
+            let a=points[m], b=max(points[m]+1,points[m+1]), c=max(points[m+1]+1,points[m+2])
+            if a<b { for k in a..<min(b,bins) { mel[m] += Double(power[k])*Double(k-a)/Double(b-a) } }
+            if b<c { for k in b..<min(c,bins) { mel[m] += Double(power[k])*Double(c-k)/Double(c-b) } }
+            mel[m]=log(max(mel[m],1e-10))
+        }
+        var coefficients=[Float](repeating:0,count:13)
+        for c in 0..<13 {
+            var sum=0.0
+            for m in 0..<filters { sum += mel[m]*cos(Double.pi*Double(c)*(Double(m)+0.5)/Double(filters)) }
+            coefficients[c]=Float(sum)
+        }
+        result.append(contentsOf:coefficients)
+        let index=result.count/13
+        if index>0 && index%5000==0 {
+            progress("[mfcc] \(index)/\(frameCountEstimate) frames (\(index*100/frameCountEstimate)%)")
+        }
+    }
+}
+
+final class StreamingRMSExtractor {
+    private var pending=[Float]()
+    private(set) var values=[Float]()
+
+    func append(_ samples: UnsafeBufferPointer<Float>) {
+        pending.append(contentsOf:samples)
+        let completeFrames=pending.count/160
+        guard completeFrames>0 else{return}
+        for frame in 0..<completeFrames {
+            let start=frame*160
+            var energy:Float=0
+            for i in start..<(start+160) { energy += pending[i]*pending[i] }
+            values.append(sqrt(energy/160))
+        }
+        pending.removeFirst(completeFrames*160)
+    }
+
+    func finish() -> [Float] {
+        if !pending.isEmpty {
+            var energy:Float=0
+            for sample in pending { energy += sample*sample }
+            values.append(sqrt(energy/Float(pending.count)))
+            pending.removeAll(keepingCapacity:false)
+        }
+        return values
+    }
+}
+
+struct AudioFeatures {
+    let coarse: FeatureMatrix?
+    let fine: FeatureMatrix
+    let rms: [Float]?
+}
+
+func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool, profile: String,
+                          progress: @escaping AlignmentProgressHandler) throws -> AudioFeatures {
+    let file=try AVAudioFile(forReading:url)
+    let estimatedSamples=Int(Double(file.length)*16000/file.processingFormat.sampleRate)
+    let fineParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyFine
+    let coarseParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyCoarse
+    let fine=StreamingFeatureExtractor(hop:160,win:400,size:512,parameters:fineParameters,frameCountEstimate:(estimatedSamples+159)/160,progress:progress)
+    let coarse=includeCoarse ? StreamingFeatureExtractor(hop:1280,win:2560,size:4096,parameters:coarseParameters,frameCountEstimate:(estimatedSamples+1279)/1280,progress:progress) : nil
+    let rms=includeRMS ? StreamingRMSExtractor() : nil
+    try decodeMono16k(url,progress:progress) { chunk in
+        fine.append(chunk)
+        coarse?.append(chunk)
+        rms?.append(chunk)
+    }
+    return AudioFeatures(coarse:coarse?.finish(),fine:fine.finish(),rms:rms?.finish())
+}
+
+func distance(_ a: FeatureMatrix, _ ai: Int, _ b: FeatureMatrix, _ bi: Int) -> Float {
+    var s: Float = 0
+    for i in 1..<a.dimension { let d=a[ai,i]-b[bi,i]; s += d*d }
+    return sqrt(s)
+}
+
+func lastActiveFrame(_ rms: [Float], from startFrame: Int, through endFrame: Int, thresholdDB: Float = -40) -> Int? {
+    let threshold=pow(10,thresholdDB/20)
+    let lo=max(0,startFrame), hi=min(endFrame,rms.count)
+    guard hi>lo else{return nil}
+    for frame in stride(from:hi-1,through:lo,by:-1) {
+        if rms[frame]>=threshold { return frame+1 }
+    }
+    return nil
+}
+
+func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil,
+             midpointPath: Bool = false, progress: @escaping AlignmentProgressHandler) throws -> [Int] {
+    let n=ref.frameCount, m=src.frameCount, inf=Float.greatestFiniteMagnitude/4
+    let width=2*radius+1
+    var back=[UInt8](repeating: 0,count:(n*width+3)/4)
+    var prev=[Float](repeating: inf,count:m)
+    var cur=[Float](repeating: inf,count:m)
+    for i in 0..<n {
+        let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let center=min(m-1,max(0,rawCenter))
+        let l=max(0,center-radius), r=min(m-1,center+radius)
+        if l>r { throw AlignmentError.invalidInput("DTW row \(i) has an empty search band") }
+        if l>0 { cur[l-1]=inf }
+        for j in l...r { cur[j]=inf }
+        for j in l...r {
+            let cost=distance(ref,i,src,j)
+            if i==0 && j==0 { cur[j]=cost; continue }
+            var best=inf; var move:UInt8=255
+            if i>0 && j>0 && prev[j-1]<best { best=prev[j-1]; move=0 }
+            if i>0 && prev[j]<best { best=prev[j]; move=1 }
+            if j>0 && cur[j-1]<best { best=cur[j-1]; move=2 }
+            if best<inf {
+                cur[j]=best+cost
+                let cell=i*width+(j-l), shift=(cell & 3)*2
+                back[cell >> 2] = (back[cell >> 2] & ~(UInt8(3) << shift)) | (move << shift)
+            }
+        }
+        swap(&prev,&cur)
+        if i % 500 == 0 { progress("[dtw] \(i)/\(n) reference frames") }
+    }
+    if prev[m-1] >= inf { throw AlignmentError.invalidInput("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
+    var i=n-1, j=m-1, path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n), edgeSteps=0, audioBoundarySteps=0
+    var maxLinearDeviation=0.0
+    while i>=0 && j>=0 {
+        pathMin[i]=min(pathMin[i],j)
+        pathMax[i]=max(pathMax[i],j)
+        if i==0 && j==0 { break }
+        let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let center=min(m-1,max(0,rawCenter))
+        let l=max(0,center-radius), idx=i*width+(j-l)
+        guard idx>=0 && idx<n*width && j>=l && j<=min(m-1,center+radius) else { throw AlignmentError.invalidInput("DTW backtrace left its search band at row \(i)") }
+        let upper=min(m-1,center+radius)
+        if (center-radius>0 && j-l<=1) || (center+radius<m-1 && upper-j<=1) { edgeSteps += 1 }
+        if (center-radius<=0 && j<=1) || (center+radius>=m-1 && m-1-j<=1) { audioBoundarySteps += 1 }
+        let linear=n>1 ? Double(i)*Double(m-1)/Double(n-1) : 0
+        maxLinearDeviation=max(maxLinearDeviation,abs(Double(j)-linear))
+        let move=(back[idx >> 2] >> ((idx & 3)*2)) & 3
+        switch move { case 0: i-=1; j-=1; case 1: i-=1; case 2: j-=1; default: throw AlignmentError.invalidInput("DTW backtrace encountered an unset pointer at row \(i)") }
+    }
+    for k in 0..<n {
+        if pathMax[k]>=0 {
+            path[k]=midpointPath ? (pathMin[k]+pathMax[k])/2 : pathMin[k]
+        }
+    }
+    if i>0 { for k in 0..<i { path[k]=path[i] } }
+    progress("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
+    return path
+}
+
+func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil,
+                     blockRows: Int, midpointPath: Bool = false,
+                     progress: @escaping AlignmentProgressHandler) throws -> [Int] {
+    let n=ref.frameCount, m=src.frameCount, inf=Float.greatestFiniteMagnitude/4
+    guard n>0 && m>0 else { throw AlignmentError.invalidInput("DTW requires non-empty feature matrices") }
+    let width=2*radius+1, block=max(1,blockRows)
+    func band(_ row:Int) -> (center:Int,lower:Int,upper:Int) {
+        let raw=centers?[row] ?? (n>1 ? Int(Double(row)*Double(m-1)/Double(n-1)):0)
+        let center=min(m-1,max(0,raw))
+        return (center,max(0,center-radius),min(m-1,center+radius))
+    }
+
+    var checkpoints=[DTWCheckpoint]()
+    var prev=[Float](repeating:inf,count:m), cur=[Float](repeating:inf,count:m)
+    var prevBand:(Int,Int)?, curBand:(Int,Int)?
+    for row in 0..<n {
+        let b=band(row)
+        if let stale=curBand {
+            if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { cur[k]=inf } }
+            if stale.1>b.upper { for k in max(stale.0,b.upper+1)...stale.1 { cur[k]=inf } }
+        }
+        if b.lower>0 { cur[b.lower-1]=inf }
+        for j in b.lower...b.upper {
+            cur[j]=inf
+            let cost=distance(ref,row,src,j)
+            if row==0 && j==0 { cur[j]=cost; continue }
+            var best=inf
+            if row>0 && j>0 && prev[j-1]<best { best=prev[j-1] }
+            if row>0 && prev[j]<best { best=prev[j] }
+            if j>0 && cur[j-1]<best { best=cur[j-1] }
+            if best<inf { cur[j]=best+cost }
+        }
+        if row%block==0 { checkpoints.append(DTWCheckpoint(row:row,lower:b.lower,costs:Array(cur[b.lower...b.upper]))) }
+        swap(&prev,&cur)
+        curBand=prevBand; prevBand=(b.lower,b.upper)
+        if row%500==0 { progress("[dtw] forward \(row)/\(n) reference frames") }
+    }
+    guard prev[m-1]<inf else { throw AlignmentError.invalidInput("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
+    let checkpointBytes=checkpoints.reduce(0){$0+$1.costs.count*MemoryLayout<Float>.stride}
+    let checkpointMiB=Double(checkpointBytes)/Double(1024*1024)
+    let pointerMiB=Double((min(block,n)*width+3)/4)/1024/1024
+    progress(String(format:"[dtw] checkpoints: %d, cost rows ~%.2f MiB; block backpointers ≤%.2f MiB",checkpoints.count,checkpointMiB,pointerMiB))
+
+    var path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n)
+    var edgeSteps=0, audioBoundarySteps=0, maxLinearDeviation=0.0
+    var endRow=n-1, j=m-1
+    while endRow>0 {
+        let startRow=((endRow-1)/block)*block
+        guard let checkpoint=checkpoints.first(where:{$0.row==startRow}) else { throw AlignmentError.invalidInput("Missing DTW checkpoint at row \(startRow)") }
+        var blockPrev=[Float](repeating:inf,count:m), blockCur=[Float](repeating:inf,count:m)
+        for offset in checkpoint.costs.indices { blockPrev[checkpoint.lower+offset]=checkpoint.costs[offset] }
+        var blockPrevBand:(Int,Int)?=(band(startRow).lower,band(startRow).upper), blockCurBand:(Int,Int)?
+        let rowCount=endRow-startRow
+        var back=[UInt8](repeating:0,count:(rowCount*width+3)/4)
+        for row in (startRow+1)...endRow {
+            let b=band(row)
+            if let stale=blockCurBand {
+                if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { blockCur[k]=inf } }
+                if stale.1>b.upper { for k in max(stale.0,b.upper+1)...stale.1 { blockCur[k]=inf } }
+            }
+            if b.lower>0 { blockCur[b.lower-1]=inf }
+            let localRow=row-startRow-1
+            for k in b.lower...b.upper {
+                blockCur[k]=inf
+                let cost=distance(ref,row,src,k)
+                var best=inf; var move:UInt8=255
+                if k>0 && blockPrev[k-1]<best { best=blockPrev[k-1]; move=0 }
+                if blockPrev[k]<best { best=blockPrev[k]; move=1 }
+                if k>0 && blockCur[k-1]<best { best=blockCur[k-1]; move=2 }
+                if best<inf {
+                    blockCur[k]=best+cost
+                    let cell=localRow*width+(k-b.lower), shift=(cell&3)*2
+                    back[cell>>2]=(back[cell>>2] & ~(UInt8(3)<<shift)) | (move<<shift)
+                }
+            }
+            swap(&blockPrev,&blockCur)
+            blockCurBand=blockPrevBand; blockPrevBand=(b.lower,b.upper)
+        }
+        var row=endRow
+        while row>startRow {
+            pathMin[row]=min(pathMin[row],j); pathMax[row]=max(pathMax[row],j)
+            let b=band(row)
+            guard j>=b.lower && j<=b.upper else { throw AlignmentError.invalidInput("DTW checkpoint backtrace left its search band at row \(row)") }
+            let cell=(row-startRow-1)*width+(j-b.lower)
+            if (b.center-radius>0 && j-b.lower<=1) || (b.center+radius<m-1 && b.upper-j<=1) { edgeSteps += 1 }
+            if (b.center-radius<=0 && j<=1) || (b.center+radius>=m-1 && m-1-j<=1) { audioBoundarySteps += 1 }
+            maxLinearDeviation=max(maxLinearDeviation,abs(Double(j)-(n>1 ? Double(row)*Double(m-1)/Double(n-1):0)))
+            let move=(back[cell>>2] >> ((cell&3)*2))&3
+            switch move { case 0: row-=1; j-=1; case 1: row-=1; case 2: j-=1; default: throw AlignmentError.invalidInput("DTW checkpoint backtrace hit an unset pointer at row \(row)") }
+        }
+        pathMin[startRow]=min(pathMin[startRow],j); pathMax[startRow]=max(pathMax[startRow],j)
+        endRow=startRow
+    }
+    while j>=0 {
+        pathMin[0]=min(pathMin[0],j); pathMax[0]=max(pathMax[0],j)
+        if j==0 { break }
+        j-=1
+    }
+    for row in 0..<n where pathMax[row]>=0 { path[row]=midpointPath ? (pathMin[row]+pathMax[row])/2 : pathMin[row] }
+    progress("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
+    return path
+}
+
+func alignDTW(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil,
+              blockRows: Int, midpointPath: Bool = false, memoryMode: String,
+              progress: @escaping AlignmentProgressHandler) throws -> [Int] {
+    if memoryMode=="full" { return try dtwFull(ref,src,radius:radius,centers:centers,midpointPath:midpointPath,progress:progress) }
+    return try dtwCheckpointed(ref,src,radius:radius,centers:centers,blockRows:blockRows,midpointPath:midpointPath,progress:progress)
+}
+
+func interpolatedFineCenters(coarsePath: [Int], coarseHopSeconds: Double, fineFrameCount: Int, fineSourceFrameCount: Int, fineHopSeconds: Double) -> [Int] {
+    guard !coarsePath.isEmpty else { return [] }
+    return (0..<fineFrameCount).map { frame in
+        let coarsePos=Double(frame)*fineHopSeconds/coarseHopSeconds
+        let lo=min(coarsePath.count-1,Int(coarsePos)), hi=min(coarsePath.count-1,lo+1)
+        let fraction=coarsePos-Double(lo)
+        let sourceCoarse=Double(coarsePath[lo])*(1-fraction)+Double(coarsePath[hi])*fraction
+        return min(fineSourceFrameCount-1,max(0,Int((sourceCoarse*coarseHopSeconds/fineHopSeconds).rounded())))
+    }
+}
+
+
+
+public enum AlignmentMode: String { case single, multipass }
+public enum AlignmentMemoryMode: String { case full, checkpointed }
+public enum AlignmentMFCCProfile: String { case legacy, echogarden }
+
+public struct AlignmentOptions {
+    public var mode: AlignmentMode
+    public var memoryMode: AlignmentMemoryMode
+    public var mfccProfile: AlignmentMFCCProfile
+    public var coarseRadiusSeconds: Double
+    public var fineRadiusSeconds: Double
+    public var singleRadiusSeconds: Double
+    public init(mode: AlignmentMode = .multipass, memoryMode: AlignmentMemoryMode = .checkpointed,
+                mfccProfile: AlignmentMFCCProfile = .legacy, coarseRadiusSeconds: Double = 360,
+                fineRadiusSeconds: Double = 10, singleRadiusSeconds: Double = 45) {
+        self.mode=mode; self.memoryMode=memoryMode; self.mfccProfile=mfccProfile
+        self.coarseRadiusSeconds=coarseRadiusSeconds; self.fineRadiusSeconds=fineRadiusSeconds
+        self.singleRadiusSeconds=singleRadiusSeconds
+    }
+}
+
+public struct AlignmentToken: Codable, Equatable {
+    public let word: String
+    public let nsRange: [Int]
+    public let startTime: Double
+    public let endTime: Double
+    fileprivate init(word: String, range: NSRange, startTime: Double, endTime: Double) {
+        self.word=word; self.nsRange=[range.location,range.length]; self.startTime=startTime; self.endTime=endTime
+    }
+}
+
+public struct AlignmentResult: Codable, Equatable {
+    public let tokens: [AlignmentToken]
+    public let interpolatedWordIndices: [Int]
+    public let adjustedStartWordIndices: [Int]
+    public let phonemeEndWordCount: Int
+}
+
+public enum SpeechAlignment {
+    public static func align(sourceAudioURL: URL, referenceAudioURL: URL, transcript: String,
+                             wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
+                             options: AlignmentOptions = AlignmentOptions(),
+                             mappedWordRanges: [NSRange]? = nil,
+                             progress: @escaping AlignmentProgressHandler = { _ in }) throws -> AlignmentResult {
+        let wordList=words(transcript)
+        guard !wordList.isEmpty else { throw AlignmentError.invalidInput("No words found in transcript") }
+        if let mappedWordRanges, mappedWordRanges.count != wordList.count {
+            throw AlignmentError.invalidInput("Mapped display range count does not match spoken word count")
+        }
+        guard wordMarks.count >= Int(Double(wordList.count)*0.8) else {
+            throw AlignmentError.invalidInput("Only \(wordMarks.count)/\(wordList.count) word markers were generated; refusing to align truncated speech")
+        }
+        let profile=options.mfccProfile.rawValue, memoryMode=options.memoryMode.rawValue
+        progress("[mfcc] profile: \(profile)")
+        progress("[audio] streaming reference through MFCC")
+        let refFeatures=try extractAudioFeatures(referenceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:false,profile:profile,progress:progress)
+        progress("[audio] streaming source through MFCC")
+        let sourceFeatures=try extractAudioFeatures(sourceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:true,profile:profile,progress:progress)
+        let rf=refFeatures.fine, sf=sourceFeatures.fine, sourceRMS=sourceFeatures.rms ?? []
+        let fineHopSeconds=0.01
+        let path:[Int]
+        if options.mode == .multipass {
+            let coarseHop=1280, coarseHopSeconds=Double(coarseHop)/16000
+            guard let coarseRef=refFeatures.coarse, let coarseSrc=sourceFeatures.coarse else { throw AlignmentError.invalidInput("Coarse features are missing") }
+            let coarseRadiusFrames=max(2,Int(options.coarseRadiusSeconds/coarseHopSeconds))
+            progress("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(options.coarseRadiusSeconds)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
+            let coarsePath=try alignDTW(coarseRef,coarseSrc,radius:coarseRadiusFrames,blockRows:750,midpointPath:true,memoryMode:memoryMode,progress:progress)
+            let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.frameCount,fineSourceFrameCount:sf.frameCount,fineHopSeconds:fineHopSeconds)
+            let fineRadiusFrames=max(2,Int(options.fineRadiusSeconds/fineHopSeconds))
+            progress("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.fineRadiusSeconds)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
+            path=try alignDTW(rf,sf,radius:fineRadiusFrames,centers:centers,blockRows:6000,memoryMode:memoryMode,progress:progress)
+        } else {
+            let radiusFrames=max(100,Int(options.singleRadiusSeconds/fineHopSeconds))
+            progress("[dtw] single pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.singleRadiusSeconds)s; packed backpointers ~\((rf.frameCount*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
+            path=try alignDTW(rf,sf,radius:radiusFrames,blockRows:6000,memoryMode:memoryMode,progress:progress)
+        }
+        var wordStarts=[Int?](repeating:nil,count:wordList.count)
+        var phonemeEnds=[Int?](repeating:nil,count:wordList.count)
+        for i in wordList.indices {
+            let word=wordList[i]
+            if let mark=wordMarks.first(where: { $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) }) {
+                let frame=max(0,min(rf.frameCount-1,Int(mark.time*100)))
+                wordStarts[i]=max(0,min(sf.frameCount-1,path[frame]))
+            }
+            let inWord=phonemeMarks.filter {
+                $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) &&
+                !$0.symbol.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("_")
+            }
+            if let last=inWord.last {
+                let following=phonemeMarks.first(where:{$0.time > last.time})?.time
+                let phonemeDuration=following.map{min(0.25,max(0.03,$0-last.time))} ?? 0.12
+                let endFrame=min(rf.frameCount-1,Int((last.time+phonemeDuration)*100))
+                phonemeEnds[i]=max(0,min(sf.frameCount-1,path[endFrame]))
+            }
+        }
+        let interpolatedWordIndices=wordStarts.indices.filter { wordStarts[$0] == nil }
+        for i in wordStarts.indices where wordStarts[i] == nil {
+            let left=(0..<i).reversed().first(where:{wordStarts[$0] != nil})
+            let right=((i+1)..<wordStarts.count).first(where:{wordStarts[$0] != nil})
+            if let left,let right,let a=wordStarts[left],let b=wordStarts[right] { wordStarts[i]=a+(b-a)*(i-left)/(right-left) }
+            else if let left,let a=wordStarts[left] { wordStarts[i]=a+max(1,wordList[i].text.count*3) }
+            else if let right,let b=wordStarts[right] { wordStarts[i]=max(0,b-max(1,wordList[i].text.count*3)) }
+            else { wordStarts[i]=0 }
+        }
+        var adjustedStartWordIndices=[Int]()
+        if wordStarts.count>1 {
+            for i in 1..<wordStarts.count {
+                let minimum=(wordStarts[i-1] ?? 0)+1
+                if (wordStarts[i] ?? 0)<minimum { wordStarts[i]=minimum; adjustedStartWordIndices.append(i) }
+            }
+        }
+        let tokens=wordList.enumerated().map { index, word -> AlignmentToken in
+            let start=wordStarts[index] ?? 0
+            let next=index+1<wordStarts.count ? wordStarts[index+1] : nil
+            let upper=min(sf.frameCount,next ?? start+max(8,word.range.length*4))
+            let fallback=max(start+1,upper)
+            let candidate=phonemeEnds[index].map{min(upper,max(start+1,$0))} ?? fallback
+            let end=lastActiveFrame(sourceRMS,from:start,through:candidate) ?? candidate
+            return AlignmentToken(word:word.text,range:mappedWordRanges?[index] ?? word.range,
+                                  startTime:Double(start)*0.01,endTime:Double(end)*0.01)
+        }
+        return AlignmentResult(tokens:tokens,interpolatedWordIndices:interpolatedWordIndices,
+                               adjustedStartWordIndices:adjustedStartWordIndices,
+                               phonemeEndWordCount:phonemeEnds.filter{$0 != nil}.count)
+    }
+
+    public static func align(sourceAudioURL: URL, referenceAudioURL: URL, transcript: AlignmentTranscript,
+                             wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
+                             options: AlignmentOptions = AlignmentOptions(),
+                             progress: @escaping AlignmentProgressHandler = { _ in }) throws -> AlignmentResult {
+        try align(sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL,
+                  transcript: transcript.speechText, wordMarks: wordMarks, phonemeMarks: phonemeMarks,
+                  options: options, mappedWordRanges: transcript.displayWordRanges, progress: progress)
+    }
+}

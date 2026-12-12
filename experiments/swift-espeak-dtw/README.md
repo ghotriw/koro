@@ -1,16 +1,22 @@
 # Swift + eSpeak DTW experiment
 
-Experimental macOS command-line prototype for word-level audio alignment.
-eSpeak produces the reference audio and word events; Swift computes MFCC-like
-features and performs windowed DTW.
+Experimental Swift Package and macOS command-line tool for word-level audio
+alignment. The `SpeechAlignmentCore` library owns feature extraction and DTW;
+the separate CLI invokes eSpeak to produce reference audio and word events.
+The previous monolithic implementation remains in `EspeakDTW.swift` as the
+baseline for parity comparisons.
 
 ## Run
 
-Requirements: macOS, Xcode Command Line Tools, Homebrew `espeak`.
+CLI requirements: macOS, Xcode Command Line Tools, Homebrew `espeak`. The core
+library also builds for iOS Simulator.
 
 ```sh
 sh experiments/swift-espeak-dtw/run.sh input.mp3 transcript.txt tokens.json en-us
 ```
+
+The script builds `SpeechAlignment` and runs its `AlignmentCLI` product. For
+direct library use, see [SpeechAlignment/README.md](SpeechAlignment/README.md).
 
 The voice defaults to `en-us`.
 The output is a JSON array with `word`, UTF-16 `nsRange`, `startTime`, and
@@ -44,7 +50,14 @@ python3 experiments/swift-espeak-dtw/benchmark.py \
 
 When `--audio` is provided, the HTML report lets you mark actual word starts
 and ends while listening, then download the hand-labeled rows as JSON. It
-shows words with at least 250 ms disagreement for focused review.
+shows words with at least 250 ms disagreement for focused review. For a
+reproducible sample, `--annotation-random N --annotation-worst M
+--random-seed 42` selects N random matched words from the full set and M words
+with the largest Swift/Echogarden boundary difference. These groups may
+overlap; exported labels retain both sample types, and `--manual-labels
+labels.json` reports each group separately. The editor currently shows system
+results and has no blind mode or waveform editor, so it is not ready for
+ground-truth annotation.
 
 The sidecar records word indices whose start times were interpolated. Runtime
 and peak RSS can be supplied with `--runtime-seconds` and `--peak-memory-mib`
@@ -63,8 +76,10 @@ when measured around the alignment run.
 - Word starts use eSpeak word events. Missing event matches are interpolated.
 - Word ends use eSpeak phoneme events when available and trim trailing source
   silence; fallback boundaries are used when phoneme events are absent.
-- The input should be plain text. Markdown cleanup and directive processing
-  from the Koro SAF script are not included.
+- Pass `--markdown` to the CLI for Markdown and `{unspoken}…{endunspoken}`
+  input. Returned ranges then index `AlignmentTranscript.displayText`; use
+  that same clean text for rendering. Plain-text CLI input retains historical
+  synthesis and coordinate behavior for parity runs.
 - eSpeak is GPL licensed; distribution with an app needs a license review.
 
 The implementation is based on experiments under `.tmp/`; generated audio,
