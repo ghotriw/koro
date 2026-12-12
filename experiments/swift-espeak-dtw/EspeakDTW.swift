@@ -142,6 +142,21 @@ func distance(_ a: Feature, _ b: Feature) -> Float {
     return sqrt(s)
 }
 
+func lastActiveFrame(_ samples: [Float], from startFrame: Int, through endFrame: Int, thresholdDB: Float = -40) -> Int? {
+    let threshold=pow(10,thresholdDB/20), hop=160
+    let lo=max(0,startFrame), hi=min(endFrame,(samples.count+hop-1)/hop)
+    guard hi>lo else{return nil}
+    for frame in stride(from:hi-1,through:lo,by:-1) {
+        let a=frame*hop,b=min(samples.count,a+hop)
+        guard b>a else{continue}
+        var energy:Float=0
+        for i in a..<b { energy += samples[i]*samples[i] }
+        let rms=sqrt(energy/Float(b-a))
+        if rms>=threshold { return frame+1 }
+    }
+    return nil
+}
+
 func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil) -> [Int] {
     let n=ref.count, m=src.count, inf=Float.greatestFiniteMagnitude/4
     let width=2*radius+1
@@ -215,7 +230,10 @@ func main() throws {
             let frame=max(0,min(rf.count-1,Int(mark.time*100)))
             wordStarts[i]=max(0,min(sf.count-1,path[frame]))
         }
-        let inWord=phonemes.filter { $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) }
+        let inWord=phonemes.filter {
+            $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) &&
+            !$0.symbol.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("_")
+        }
         if let last=inWord.last {
             let following=phonemes.first(where:{$0.time > last.time})?.time
             let phonemeDuration=following.map{min(0.25,max(0.03,$0-last.time))} ?? 0.12
@@ -235,9 +253,10 @@ func main() throws {
     let tokens: [[String:Any]] = wordList.enumerated().map { index, word in
         let start=wordStarts[index] ?? 0
         let next=index+1<wordStarts.count ? wordStarts[index+1] : nil
-        let fallback=max(start+1,min(sf.count,next ?? start+max(8,word.range.length*4)))
-        let phonemeEnd=phonemeEnds[index].map{min(sf.count,max(start+1,$0))}
-        let end=phonemeEnd ?? fallback
+        let upper=min(sf.count,next ?? start+max(8,word.range.length*4))
+        let fallback=max(start+1,upper)
+        let candidate=phonemeEnds[index].map{min(upper,max(start+1,$0))} ?? fallback
+        let end=lastActiveFrame(srcAudio,from:start,through:candidate) ?? candidate
         return ["word":word.text,"nsRange":[word.range.location,word.range.length],"startTime":Double(start)*0.01,"endTime":Double(end)*0.01]
     }
     try FileManager.default.createDirectory(at:outURL.deletingLastPathComponent(),withIntermediateDirectories:true)
