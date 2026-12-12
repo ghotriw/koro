@@ -155,8 +155,13 @@ struct ContentView: View {
             status = "Fine radius must be a positive number of seconds."
             return
         }
+        let tempo = Self.launchDoubleArgument("--atempo", default: 1)
+        guard tempo.isFinite, (0.5...2).contains(tempo) else {
+            status = "Tempo must be between 0.5 and 2.0."
+            return
+        }
         isRunning = true
-        status = String(format: "Synthesizing eSpeak-NG, then aligning with a ±%.1f s fine window…", fineRadiusSeconds)
+        status = String(format: "Preparing M4A, synthesizing eSpeak-NG, then aligning at %.2f× with a ±%.1f s fine window…", tempo, fineRadiusSeconds)
         log = ""
         let progress: AlignmentProgressHandler = { message in
             print(message)
@@ -170,10 +175,23 @@ struct ContentView: View {
                 let rawText = try String(contentsOf: transcript, encoding: .utf8)
                 let preparedTranscript = try AlignmentTranscript.prepare(markdown: rawText)
                 let outputFolder = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ESpeakAlignment-\(UUID().uuidString)", isDirectory: true)
+                    .appendingPathComponent("KoroBook-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
                 let referenceAudio = outputFolder.appendingPathComponent("reference.wav")
                 let marks = outputFolder.appendingPathComponent("marks.tsv")
+                let finalAudio = outputFolder.appendingPathComponent("audio.m4a")
+                let alignmentAudio = outputFolder.appendingPathComponent("alignment-muted.m4a")
+                let audioPreparationBegan = Date()
+                try AlignmentAudioPreparation.prepare(
+                    sourceURL: sourceAudio,
+                    finalAudioURL: finalAudio,
+                    alignmentAudioURL: preparedTranscript.ignoreRanges.isEmpty ? nil : alignmentAudio,
+                    skipSeconds: preparedTranscript.skipSeconds,
+                    tempo: tempo,
+                    ignoreRanges: preparedTranscript.ignoreRanges
+                )
+                let audioPreparationSeconds = Date().timeIntervalSince(audioPreparationBegan)
+                progress(String(format: "[audio] prepared AAC/M4A in %.2f s", audioPreparationSeconds))
                 let synthesisBegan = Date()
                 try Self.synthesizeReference(text: preparedTranscript.speechText, voice: "en-us",
                                              wavURL: referenceAudio, eventsURL: marks)
@@ -188,38 +206,60 @@ struct ContentView: View {
                     log += String(format: "[dtw] fine radius: ±%.1f s\n", fineRadiusSeconds)
                 }
                 let alignmentBegan = Date()
+                let alignmentSource = preparedTranscript.ignoreRanges.isEmpty ? finalAudio : alignmentAudio
+                let alignmentOptions = AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds)
                 let result = try SpeechAlignment.align(
-                    sourceAudioURL: sourceAudio,
+                    sourceAudioURL: alignmentSource,
                     referenceAudioURL: referenceAudio,
                     transcript: preparedTranscript,
                     wordMarks: parsedMarks.words,
                     phonemeMarks: parsedMarks.phonemes,
-                    options: AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds),
+                    options: alignmentOptions,
+                    applyTranscriptAudioDirectives: false,
                     progress: progress
                 )
                 let alignmentSeconds = Date().timeIntervalSince(alignmentBegan)
-                let output = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("alignment-\(Int(Date().timeIntervalSince1970)).json")
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(result.tokens).write(to: output)
+                try encoder.encode(result.tokens).write(to: outputFolder.appendingPathComponent("tokens.json"))
+                try preparedTranscript.displayText.write(to: outputFolder.appendingPathComponent("body.txt"), atomically: true, encoding: .utf8)
+                let title = preparedTranscript.title ?? sourceAudio.deletingPathExtension().lastPathComponent
+                let manifest: [String: Any] = [
+                    "version": 1,
+                    "title": title,
+                    "audio_filename": "audio.m4a",
+                    "text_filename": "body.txt",
+                    "tokens_filename": "tokens.json"
+                ]
+                let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+                try manifestData.write(to: outputFolder.appendingPathComponent("manifest.json"))
+                for intermediate in [referenceAudio, marks, alignmentAudio] {
+                    try? FileManager.default.removeItem(at: intermediate)
+                }
+                let archiveName = title.components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { !$0.isEmpty }.joined(separator: "_")
+                let archiveURL = outputFolder.deletingLastPathComponent()
+                    .appendingPathComponent("\(archiveName.isEmpty ? "KoroBook" : archiveName)-\(UUID().uuidString.prefix(8)).zip")
+                try SAFBookArchive.create(from: outputFolder, to: archiveURL)
+                try? FileManager.default.removeItem(at: outputFolder)
                 let elapsed = Date().timeIntervalSince(began)
                 let peakMiB = Self.peakResidentMiB()
                 print(String(format: "[bench] synthesis: %.2f s, alignment: %.2f s, total: %.2f s, process peak RSS: %.1f MiB",
                              synthesisSeconds, alignmentSeconds, elapsed, peakMiB))
-                print("[output] \(output.path)")
-                let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nfine radius seconds: %.1f\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\noutput: %@\n",
+                print("[output] \(archiveURL.path)")
+                let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nfine radius seconds: %.1f\ntempo: %.3f\naudio preparation seconds: %.2f\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\nbook archive: %@\n",
                                      result.tokens.count, result.interpolatedWordIndices.count,
                                      result.phonemeEndWordCount, parsedMarks.words.count,
-                                     parsedMarks.phonemes.count, fineRadiusSeconds, synthesisSeconds,
-                                     alignmentSeconds, elapsed, peakMiB, output.lastPathComponent)
+                                     parsedMarks.phonemes.count, fineRadiusSeconds, tempo,
+                                     audioPreparationSeconds, synthesisSeconds, alignmentSeconds,
+                                     elapsed, peakMiB, archiveURL.lastPathComponent)
                 try summary.write(to: reportURL, atomically: true, encoding: .utf8)
                 await MainActor.run {
                     log += String(format: "\n[done] words: %d, interpolated: %d, phoneme ends: %d\n", result.tokens.count,
                                   result.interpolatedWordIndices.count, result.phonemeEndWordCount)
-                    log += String(format: "[bench] synthesis: %.2f s, alignment: %.2f s, total: %.2f s, peak RSS: %.1f MiB\n[output] %@",
-                                  synthesisSeconds, alignmentSeconds, elapsed, peakMiB, output.path)
-                    status = "Synthesis and alignment complete. JSON saved in the app's temporary folder."
+                    log += String(format: "[bench] audio prep: %.2f s, synthesis: %.2f s, alignment: %.2f s, total: %.2f s, peak RSS: %.1f MiB\n[book ZIP] %@",
+                                  audioPreparationSeconds, synthesisSeconds, alignmentSeconds, elapsed, peakMiB, archiveURL.path)
+                    status = "Koro book ZIP created in the app's temporary folder."
                     isRunning = false
                 }
             } catch {

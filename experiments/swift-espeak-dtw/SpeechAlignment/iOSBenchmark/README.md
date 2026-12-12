@@ -10,17 +10,23 @@ an experiment and is not part of Koro's application target.
 
 The full-cycle action needs only a source audio file and transcript. Select the
 two files, then choose **Synthesize eSpeak-NG + align**. The app normalizes
-Markdown and removes `{unspoken}…{endunspoken}` sections through
+Markdown, keeps `{unspoken}…{endunspoken}` content visible while excluding it
+from speech, applies `{skip}` and `{ignore}` during source analysis through
 `AlignmentTranscript`, synthesizes a temporary 22.05 kHz WAV plus word and
-phoneme event TSV, and runs the checkpointed multipass alignment. The report
-includes synthesis time, alignment time, total time, event counts, token count,
-and process peak RSS.
+phoneme event TSV, creates a trimmed AAC/M4A analysis copy when `{skip}` or
+`{ignore}` is present, and runs the checkpointed multipass alignment. Ignore
+ranges are muted only in the analysis copy; the generated final M4A remains
+unmuted. The app writes the SAF book files (`manifest.json`, `audio.m4a`,
+`body.txt`, and `tokens.json`) and creates a ZIP archive ready for Koro's
+existing importer. It also records audio-preparation, synthesis, and alignment
+times, event counts, token count, and process peak RSS.
 
-For repeatable radius experiments, pass `--fine-radius-seconds N` at app
-launch. For example, append `--run-full-cycle --fine-radius-seconds 20` to the
-`devicectl device process launch` command. The eSpeak-NG iPhone full-cycle
-harness, shared core, and desktop CLI all default to a 20-second fine radius
-unless a caller overrides it.
+For repeatable radius and tempo settings, pass `--fine-radius-seconds N` and
+`--atempo N` at app launch. For example, append
+`--run-full-cycle --fine-radius-seconds 20 --atempo 1.05` to the `devicectl
+device process launch` command. Tempo defaults to `1.0`; supported values are
+0.5–2.0. The eSpeak-NG iPhone full-cycle harness, shared core, and desktop CLI
+default to a 20-second fine radius unless a caller overrides it.
 
 The project depends on `mlalma/eSpeakNGSwift` 1.0.1 for its XCFramework. The
 benchmark calls the low-level C API through `Sources/ESpeakBridge`; it does not
@@ -73,8 +79,8 @@ Use **Probe source decoder** to compare AVAudioFile with AVAssetReader; use
 **Run full alignment** to run the entire checkpointed multipass pipeline.
 
 The app can auto-load a staged fixture from its temporary directory. The log
-reports elapsed wall time and `getrusage` process peak RSS; JSON and text reports
-are written to that directory. Retrieve them from the host with:
+reports elapsed wall time and `getrusage` process peak RSS; the book ZIP and
+text report are written to that directory. Retrieve them from the host with:
 
 ```sh
 xcrun devicectl device copy from \

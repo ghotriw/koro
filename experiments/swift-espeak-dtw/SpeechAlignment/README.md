@@ -35,16 +35,29 @@ swift run --package-path experiments/swift-espeak-dtw/SpeechAlignment \
 It prints the TTS text, clean display text, and one UTF-16 `[location, length]`
 pair per spoken word.
 
-Preparation removes `{unspoken}…{endunspoken}` sections, then uses the same
-Foundation Markdown mode as Koro's current inline cleanup. Speech normalization
-matches Koro's smart-quote, punctuation-spacing, and compound-hyphen rules.
-Ranges are derived from the clean display string, so normalization does not
-shift the returned UTF-16 coordinates.
+Preparation parses leading `{title}`, `{skip}`, and `{ignore}` directives.
+`{unspoken}…{endunspoken}` and the static/vocabulary markers supported by the
+original Koro alignment script remain in `displayText` but are omitted from
+`speechText`. The transcript carries an explicit UTF-16 map from speech words
+to displayed words, including one-to-many mappings such as a hyphenated display
+word normalized into two spoken words; alignment merges those timings back into
+one displayed token. Speech normalization matches Koro's smart-quote,
+punctuation-spacing, and compound-hyphen rules.
+
+Pass the prepared transcript directly to `SpeechAlignment.align` to apply its
+`{skip}` and `{ignore}` directives. `{skip}` trims the source-analysis
+timeline; `{ignore}` masks its listed ranges during feature extraction.
+
+`AlignmentAudioPreparation.prepare` creates the final trimmed and tempo-adjusted
+M4A. When given `alignmentAudioURL`, it also creates a second M4A with ignore
+ranges muted for alignment only; the final book audio remains unchanged in those
+ranges. The CLI exposes this flow with `--markdown`, `--atempo`, and
+`--audio-output`.
 
 `AlignmentMode`, `AlignmentMemoryMode`, and `AlignmentMFCCProfile` are
-configurable through `AlignmentOptions`. The library API accepts already
-synthesized reference audio and eSpeak-compatible word/phoneme events so a
-future iOS synthesizer can replace the CLI adapter.
+configurable through `AlignmentOptions`. The alignment core accepts already
+synthesized reference audio and eSpeak-compatible word/phoneme events; TTS stays
+outside the core so platform-specific synthesizers can provide those inputs.
 
 ## Build
 
@@ -56,6 +69,5 @@ swift build --package-path experiments/swift-espeak-dtw/SpeechAlignment \
 
 The first command builds the macOS library and CLI. The second compiles only
 the library for iOS Simulator. The package has not yet been integrated into the
-Koro app or exercised on a physical iPhone. The eSpeak CLI bridge is GPL
-licensed; the app still needs a synthesis backend and a distribution-license
-decision before it can ship.
+Koro app's production import flow. The eSpeak CLI bridge is GPL licensed; the
+app still needs a distribution-license decision before it can ship.

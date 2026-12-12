@@ -36,10 +36,19 @@ func words(_ text: String) -> [Word] {
     }
 }
 
-func decodeMono16k(_ url: URL, progress: AlignmentProgressHandler, onChunk: (UnsafeBufferPointer<Float>) throws -> Void) throws {
+func decodeMono16k(_ url: URL, startSeconds: Double = 0, progress: AlignmentProgressHandler,
+                   onChunk: (UnsafeBufferPointer<Float>) throws -> Void) throws {
     let file = try AVAudioFile(forReading: url)
     let inputFormat = file.processingFormat
     progress("[audio] decoding \(url.lastPathComponent): \(inputFormat), \(file.length) frames")
+    guard startSeconds.isFinite, startSeconds >= 0 else {
+        throw AlignmentError.invalidInput("Audio skip must be finite and nonnegative")
+    }
+    let startFrame = Int64(startSeconds * inputFormat.sampleRate)
+    guard startFrame < file.length else {
+        throw AlignmentError.invalidInput("Audio skip starts at or beyond the end of the file")
+    }
+    file.framePosition = startFrame
     guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
           let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
         throw NSError(domain: "AVSpeechDTW", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create 16 kHz mono audio converter"])
@@ -67,7 +76,7 @@ func decodeMono16k(_ url: URL, progress: AlignmentProgressHandler, onChunk: (Uns
                 inputStatus.pointee = .endOfStream
                 return nil
             }
-            let remaining = file.length - framesRead
+            let remaining = file.length - file.framePosition
             guard remaining > 0 else {
                 reachedEnd = true
                 inputStatus.pointee = .endOfStream
@@ -271,18 +280,49 @@ struct AudioFeatures {
 }
 
 func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool, profile: String,
+                          skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = [],
                           progress: @escaping AlignmentProgressHandler) throws -> AudioFeatures {
     let file=try AVAudioFile(forReading:url)
-    let estimatedSamples=Int(Double(file.length)*16000/file.processingFormat.sampleRate)
+    guard skipSeconds.isFinite, skipSeconds >= 0 else {
+        throw AlignmentError.invalidInput("Audio skip must be finite and nonnegative")
+    }
+    let startFrame=Int64(skipSeconds*file.processingFormat.sampleRate)
+    guard startFrame < file.length else {
+        throw AlignmentError.invalidInput("Audio skip starts at or beyond the end of the file")
+    }
+    for range in ignoreRanges where !range.start.isFinite || !range.end.isFinite || range.start < 0 || range.end <= range.start {
+        throw AlignmentError.invalidInput("Audio ignore ranges must be finite, nonnegative, and have positive duration")
+    }
+    let estimatedSamples=Int(Double(file.length-startFrame)*16000/file.processingFormat.sampleRate)
     let fineParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyFine
     let coarseParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyCoarse
     let fine=StreamingFeatureExtractor(hop:160,win:400,size:512,parameters:fineParameters,frameCountEstimate:(estimatedSamples+159)/160,progress:progress)
     let coarse=includeCoarse ? StreamingFeatureExtractor(hop:1280,win:2560,size:4096,parameters:coarseParameters,frameCountEstimate:(estimatedSamples+1279)/1280,progress:progress) : nil
     let rms=includeRMS ? StreamingRMSExtractor() : nil
-    try decodeMono16k(url,progress:progress) { chunk in
-        fine.append(chunk)
-        coarse?.append(chunk)
-        rms?.append(chunk)
+    var sampleOffset=0
+    try decodeMono16k(url,startSeconds:skipSeconds,progress:progress) { chunk in
+        if ignoreRanges.isEmpty {
+            fine.append(chunk)
+            coarse?.append(chunk)
+            rms?.append(chunk)
+        } else {
+            var masked=Array(chunk)
+            let chunkStart=sampleOffset
+            let chunkEnd=chunkStart+masked.count
+            for range in ignoreRanges {
+                let lower=max(chunkStart,Int((range.start*16000).rounded(.down)))
+                let upper=min(chunkEnd,Int((range.end*16000).rounded(.up)))
+                if lower<upper {
+                    for index in (lower-chunkStart)..<(upper-chunkStart) { masked[index]=0 }
+                }
+            }
+            masked.withUnsafeBufferPointer { buffer in
+                fine.append(buffer)
+                coarse?.append(buffer)
+                rms?.append(buffer)
+            }
+        }
+        sampleOffset += chunk.count
     }
     return AudioFeatures(coarse:coarse?.finish(),fine:fine.finish(),rms:rms?.finish())
 }
@@ -497,12 +537,16 @@ public struct AlignmentOptions {
     public var coarseRadiusSeconds: Double
     public var fineRadiusSeconds: Double
     public var singleRadiusSeconds: Double
+    public var skipSeconds: Double
+    public var ignoreRanges: [AlignmentTimeRange]
     public init(mode: AlignmentMode = .multipass, memoryMode: AlignmentMemoryMode = .checkpointed,
                 mfccProfile: AlignmentMFCCProfile = .legacy, coarseRadiusSeconds: Double = 360,
-                fineRadiusSeconds: Double = defaultFineRadiusSeconds, singleRadiusSeconds: Double = 45) {
+                fineRadiusSeconds: Double = defaultFineRadiusSeconds, singleRadiusSeconds: Double = 45,
+                skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = []) {
         self.mode=mode; self.memoryMode=memoryMode; self.mfccProfile=mfccProfile
         self.coarseRadiusSeconds=coarseRadiusSeconds; self.fineRadiusSeconds=fineRadiusSeconds
         self.singleRadiusSeconds=singleRadiusSeconds
+        self.skipSeconds=skipSeconds; self.ignoreRanges=ignoreRanges
     }
 }
 
@@ -542,7 +586,8 @@ public enum SpeechAlignment {
         progress("[audio] streaming reference through MFCC")
         let refFeatures=try extractAudioFeatures(referenceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:false,profile:profile,progress:progress)
         progress("[audio] streaming source through MFCC")
-        let sourceFeatures=try extractAudioFeatures(sourceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:true,profile:profile,progress:progress)
+        let sourceFeatures=try extractAudioFeatures(sourceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:true,profile:profile,
+                                                   skipSeconds:options.skipSeconds,ignoreRanges:options.ignoreRanges,progress:progress)
         let rf=refFeatures.fine, sf=sourceFeatures.fine, sourceRMS=sourceFeatures.rms ?? []
         let fineHopSeconds=0.01
         let path:[Int]
@@ -614,20 +659,35 @@ public enum SpeechAlignment {
     public static func align(sourceAudioURL: URL, referenceAudioURL: URL, transcript: AlignmentTranscript,
                              wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
                              options: AlignmentOptions = AlignmentOptions(),
+                             applyTranscriptAudioDirectives: Bool = true,
                              progress: @escaping AlignmentProgressHandler = { _ in }) throws -> AlignmentResult {
+        var effectiveOptions = options
+        if applyTranscriptAudioDirectives {
+            effectiveOptions.skipSeconds = transcript.skipSeconds
+            effectiveOptions.ignoreRanges = transcript.ignoreRanges
+        }
+        let mappedRanges = transcript.speechWordToDisplayWord.map { transcript.displayWordRanges[$0] }
         let aligned = try align(sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL,
                                 transcript: transcript.speechText, wordMarks: wordMarks, phonemeMarks: phonemeMarks,
-                                options: options, mappedWordRanges: transcript.displayWordRanges, progress: progress)
+                                options: effectiveOptions, mappedWordRanges: mappedRanges, progress: progress)
         let display = transcript.displayText as NSString
-        let tokens = aligned.tokens.map { token -> AlignmentToken in
-            let range = NSRange(location: token.nsRange[0], length: token.nsRange[1])
-            let displayWord = display.substring(with: range)
-            return AlignmentToken(word: displayWord, range: range,
-                                  startTime: token.startTime, endTime: token.endTime)
+        var startTimes=[Double?](repeating:nil,count:transcript.displayWordRanges.count)
+        var endTimes=[Double?](repeating:nil,count:transcript.displayWordRanges.count)
+        for (speechIndex,displayIndex) in transcript.speechWordToDisplayWord.enumerated() {
+            let token=aligned.tokens[speechIndex]
+            startTimes[displayIndex]=min(startTimes[displayIndex] ?? token.startTime,token.startTime)
+            endTimes[displayIndex]=max(endTimes[displayIndex] ?? token.endTime,token.endTime)
+        }
+        let tokens = transcript.displayWordRanges.enumerated().compactMap { index, range -> AlignmentToken? in
+            guard let start=startTimes[index],let end=endTimes[index] else { return nil }
+            return AlignmentToken(word:display.substring(with:range),range:range,startTime:start,endTime:end)
+        }
+        func mapWordIndices(_ indices:[Int]) -> [Int] {
+            Array(Set(indices.compactMap { transcript.speechWordToDisplayWord.indices.contains($0) ? transcript.speechWordToDisplayWord[$0] : nil })).sorted()
         }
         return AlignmentResult(tokens: tokens,
-                               interpolatedWordIndices: aligned.interpolatedWordIndices,
-                               adjustedStartWordIndices: aligned.adjustedStartWordIndices,
-                               phonemeEndWordCount: aligned.phonemeEndWordCount)
+                               interpolatedWordIndices: mapWordIndices(aligned.interpolatedWordIndices),
+                               adjustedStartWordIndices: mapWordIndices(aligned.adjustedStartWordIndices),
+                               phonemeEndWordCount: min(aligned.phonemeEndWordCount,transcript.displayWordRanges.count))
     }
 }

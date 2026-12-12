@@ -1,79 +1,257 @@
 import Foundation
 
-/// Markdown-clean display text and its TTS-normalized form, with token ranges
-/// expressed in the display text's UTF-16 coordinate space.
+public struct AlignmentTimeRange: Equatable, Sendable {
+    public let start: Double
+    public let end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// Header directives and text prepared for display and speech alignment.
 public struct AlignmentTranscript {
+    public let title: String?
+    public let skipSeconds: Double
+    /// Ranges use the source timeline after the `{skip: ...}` trim and before tempo adjustment.
+    public let ignoreRanges: [AlignmentTimeRange]
     public let displayText: String
     public let speechText: String
+    /// One range per displayed spoken word, in UTF-16 coordinates.
     public let displayWordRanges: [NSRange]
+    /// One entry per speech word; maps that speech word to `displayWordRanges`.
+    /// Multiple speech words may map to one displayed word (for example, `hobbit-hole`).
+    public let speechWordToDisplayWord: [Int]
+
+    /// Ignore ranges expressed on the tempo-adjusted output timeline.
+    public func alignmentIgnoreRanges(tempo: Double = 1) throws -> [AlignmentTimeRange] {
+        guard tempo.isFinite, tempo > 0 else {
+            throw AlignmentError.invalidInput("Tempo must be finite and positive")
+        }
+        return ignoreRanges.map { AlignmentTimeRange(start: $0.start / tempo, end: $0.end / tempo) }
+    }
 
     public static func prepare(markdown: String) throws -> AlignmentTranscript {
-        let withoutUnspoken=try removeUnspokenSections(from: markdown)
-        let displayText: String
-        if let attributed=try? AttributedString(
-            markdown: withoutUnspoken,
+        let header = try parseHeader(markdown)
+        let segments = try speechSegments(in: header.body)
+        var display = ""
+        var speechPieces = [String]()
+        var displayRanges = [NSRange]()
+        var speechWordMap = [Int]()
+
+        for segment in segments {
+            let rendered = renderMarkdown(segment.text)
+            let displayBase = (display as NSString).length
+            display += rendered
+            guard segment.isSpoken else { continue }
+
+            let normalized = normalizeForSpeech(rendered)
+            if !normalized.isEmpty { speechPieces.append(normalized) }
+
+            let mappedStart = speechWordMap.count
+            for word in words(rendered) {
+                let displayWordIndex = displayRanges.count
+                displayRanges.append(NSRange(location: displayBase + word.range.location,
+                                             length: word.range.length))
+                let spokenParts = words(normalizeForSpeech(word.text))
+                guard !spokenParts.isEmpty else {
+                    throw AlignmentError.invalidInput("A displayed word normalized to no speech words")
+                }
+                speechWordMap.append(contentsOf: repeatElement(displayWordIndex, count: spokenParts.count))
+            }
+
+            guard words(normalized).count == speechWordMap.count - mappedStart else {
+                throw AlignmentError.invalidInput("Speech normalization changed word boundaries in a way that cannot be mapped safely")
+            }
+        }
+
+        let speechText = speechPieces.joined(separator: "\n\n")
+        guard words(speechText).count == speechWordMap.count else {
+            throw AlignmentError.invalidInput("Could not map every spoken word to the displayed text")
+        }
+        return AlignmentTranscript(title: header.title, skipSeconds: header.skipSeconds,
+                                   ignoreRanges: header.ignoreRanges, displayText: display,
+                                   speechText: speechText, displayWordRanges: displayRanges,
+                                   speechWordToDisplayWord: speechWordMap)
+    }
+
+    private init(title: String?, skipSeconds: Double, ignoreRanges: [AlignmentTimeRange],
+                 displayText: String, speechText: String, displayWordRanges: [NSRange],
+                 speechWordToDisplayWord: [Int]) {
+        self.title = title
+        self.skipSeconds = skipSeconds
+        self.ignoreRanges = ignoreRanges
+        self.displayText = displayText
+        self.speechText = speechText
+        self.displayWordRanges = displayWordRanges
+        self.speechWordToDisplayWord = speechWordToDisplayWord
+    }
+
+    private struct Header {
+        var title: String?
+        var skipSeconds: Double = 0
+        var ignoreRanges: [AlignmentTimeRange] = []
+        var body: String
+    }
+
+    private struct Segment {
+        var text: String
+        var isSpoken: Bool
+    }
+
+    private static func parseHeader(_ text: String) throws -> Header {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+                              .replacingOccurrences(of: "\r", with: "\n")
+        var lines = normalized.components(separatedBy: "\n")
+        var header = Header(body: "")
+        var index = 0
+        while index < lines.count {
+            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            if let value = quotedValue(line, key: "title") {
+                header.title = value
+            } else if let value = quotedValue(line, key: "skip") {
+                header.skipSeconds = try parseTime(value)
+            } else if let value = quotedValue(line, key: "ignore") {
+                header.ignoreRanges = try parseTimeRanges(value)
+            } else if line.hasPrefix("{title:") || line.hasPrefix("{skip:") || line.hasPrefix("{ignore:") {
+                throw AlignmentError.invalidInput("Malformed header directive: \(line)")
+            } else {
+                break
+            }
+            index += 1
+        }
+        lines = Array(lines.dropFirst(index))
+        while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+        header.body = lines.joined(separator: "\n")
+        return header
+    }
+
+    private static func quotedValue(_ line: String, key: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: key)
+        guard let regex = try? NSRegularExpression(pattern: "^\\{\\s*\(escaped):\\s*\"([^\"]*)\"\\s*\\}$"),
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let range = Range(match.range(at: 1), in: line) else { return nil }
+        return String(line[range])
+    }
+
+    private static func parseTime(_ value: String) throws -> Double {
+        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Double($0) }
+        guard (1...3).contains(parts.count), numbers.count == parts.count else {
+            throw AlignmentError.invalidInput("Invalid time value '\(value)'")
+        }
+        let seconds: Double
+        switch numbers.count {
+        case 1: seconds = numbers[0]
+        case 2: seconds = numbers[0] * 60 + numbers[1]
+        default: seconds = numbers[0] * 3600 + numbers[1] * 60 + numbers[2]
+        }
+        guard seconds.isFinite, seconds >= 0 else {
+            throw AlignmentError.invalidInput("Time must be finite and nonnegative: '\(value)'")
+        }
+        return seconds
+    }
+
+    private static func parseTimeRanges(_ value: String) throws -> [AlignmentTimeRange] {
+        try value.split(separator: ",", omittingEmptySubsequences: false).map { item in
+            let pieces = item.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pieces.count == 2 else {
+                throw AlignmentError.invalidInput("Invalid ignore range '\(item)'; expected start-end")
+            }
+            let start = try parseTime(String(pieces[0]).trimmingCharacters(in: .whitespaces))
+            let end = try parseTime(String(pieces[1]).trimmingCharacters(in: .whitespaces))
+            guard end > start else { throw AlignmentError.invalidInput("Ignore range end must be after its start") }
+            return AlignmentTimeRange(start: start, end: end)
+        }
+    }
+
+    private static func speechSegments(in body: String) throws -> [Segment] {
+        let normalized = body.replacingOccurrences(of: "\r\n", with: "\n")
+                             .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var isSpoken = true
+        var segments = [Segment]()
+
+        func append(_ text: String, spoken: Bool) {
+            guard !text.isEmpty else { return }
+            if let last = segments.last, last.isSpoken == spoken {
+                segments[segments.count - 1].text += text
+            } else {
+                segments.append(Segment(text: text, isSpoken: spoken))
+            }
+        }
+
+        for (index, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = trimmed.lowercased()
+            let startsStatic = ["{unspoken}", "[unspoken]", "{static}", "[static]", "{vocabulary}"].contains(lower)
+            let endsStatic = ["{endunspoken}", "[/unspoken]", "[endunspoken]", "{endstatic}", "[/static]", "{spoken}"].contains(lower)
+            let vocabularyBracket = lower == "[vocabulary]" || lower == "[vocabulary:]"
+            let standaloneBracket = trimmed.count > 2 && trimmed.hasPrefix("[") && trimmed.hasSuffix("]")
+            let opensBracketBlock = trimmed.hasPrefix("[") && !trimmed.contains("]")
+            let closesBracketBlock = trimmed.hasSuffix("]") && !trimmed.contains("[") && !isSpoken
+
+            if startsStatic {
+                isSpoken = false
+            } else if endsStatic {
+                isSpoken = true
+            } else if vocabularyBracket {
+                append(line + (index < lines.count - 1 ? "\n" : ""), spoken: false)
+                isSpoken = false
+                continue
+            } else if standaloneBracket {
+                append(line + (index < lines.count - 1 ? "\n" : ""), spoken: false)
+                continue
+            } else if opensBracketBlock {
+                append(line + (index < lines.count - 1 ? "\n" : ""), spoken: false)
+                isSpoken = false
+                continue
+            } else if closesBracketBlock {
+                append(line + (index < lines.count - 1 ? "\n" : ""), spoken: false)
+                isSpoken = true
+                continue
+            } else {
+                append(line + (index < lines.count - 1 ? "\n" : ""), spoken: isSpoken)
+                continue
+            }
+            append(index < lines.count - 1 ? "\n" : "", spoken: isSpoken)
+        }
+        guard isSpoken else {
+            throw AlignmentError.invalidInput("Found an unmatched static/unspoken block marker")
+        }
+        return segments
+    }
+
+    private static func renderMarkdown(_ text: String) -> String {
+        guard let attributed = try? AttributedString(
+            markdown: text,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            displayText=String(attributed.characters)
-        } else {
-            displayText=withoutUnspoken
-        }
-
-        let speechText=normalizeForSpeech(displayText)
-        let displayWords=words(displayText)
-        let speechWords=words(speechText)
-        guard displayWords.count == speechWords.count else {
-            throw AlignmentError.invalidInput("Text normalization changed word count; cannot safely map displayed UTF-16 ranges")
-        }
-        return AlignmentTranscript(displayText: displayText, speechText: speechText,
-                                   displayWordRanges: displayWords.map(\.range))
-    }
-
-    private init(displayText: String, speechText: String, displayWordRanges: [NSRange]) {
-        self.displayText=displayText
-        self.speechText=speechText
-        self.displayWordRanges=displayWordRanges
-    }
-
-    private static func removeUnspokenSections(from text: String) throws -> String {
-        let nsText=text as NSString
-        let block=try NSRegularExpression(pattern: #"\{unspoken\}.*?\{endunspoken\}"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
-        let markers=try NSRegularExpression(pattern: #"\{(?:unspoken|endunspoken)\}"#, options: [.caseInsensitive])
-        let matches=block.matches(in: text, range: NSRange(location: 0, length: nsText.length))
-        let result=NSMutableString(string: text)
-        for match in matches.reversed() {
-            let section=nsText.substring(with: match.range)
-            let newlines=section.filter(\.isNewline).count
-            result.replaceCharacters(in: match.range, with: newlines > 0 ? "\n" : " ")
-        }
-        let remaining=markers.matches(in: result as String, range: NSRange(location: 0, length: result.length))
-        guard remaining.isEmpty else {
-            throw AlignmentError.invalidInput("Found an unmatched {unspoken} or {endunspoken} marker")
-        }
-        return result as String
+        ) else { return text }
+        return String(attributed.characters)
     }
 
     private static func normalizeForSpeech(_ text: String) -> String {
-        var value=text
-        let protectedDot="\u{E000}"
-        if let domains=try? NSRegularExpression(pattern: #"[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#) {
-            let ns=value as NSString
-            let result=NSMutableString(string:value)
-            for match in domains.matches(in:value,range:NSRange(location:0,length:ns.length)).reversed() {
-                let domain=ns.substring(with:match.range).replacingOccurrences(of:".",with:protectedDot)
-                result.replaceCharacters(in:match.range,with:domain)
+        var value = text
+        let protectedDot = "\u{E000}"
+        if let domains = try? NSRegularExpression(pattern: #"[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#) {
+            let ns = value as NSString
+            let result = NSMutableString(string: value)
+            for match in domains.matches(in: value, range: NSRange(location: 0, length: ns.length)).reversed() {
+                let domain = ns.substring(with: match.range).replacingOccurrences(of: ".", with: protectedDot)
+                result.replaceCharacters(in: match.range, with: domain)
             }
-            value=result as String
+            value = result as String
         }
-        for (source,target) in [("“","\""),("”","\""),("‘","'"),("’","'"),("«","\""),("»","\"")] {
-            value=value.replacingOccurrences(of: source, with: target)
+        for (source, target) in [("“", "\""), ("”", "\""), ("‘", "'"), ("’", "'"), ("«", "\""), ("»", "\"")] {
+            value = value.replacingOccurrences(of: source, with: target)
         }
-        if let punctuation=try? NSRegularExpression(pattern: #"([.!?])(\w)"#) {
-            value=punctuation.stringByReplacingMatches(in: value, range: NSRange(value.startIndex...,in:value), withTemplate: "$1 $2")
+        if let punctuation = try? NSRegularExpression(pattern: #"([.!?])(\w)"#) {
+            value = punctuation.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "$1 $2")
         }
-        if let hyphen=try? NSRegularExpression(pattern: #"(?<=\p{L})-(?=\p{L})"#) {
-            value=hyphen.stringByReplacingMatches(in: value, range: NSRange(value.startIndex...,in:value), withTemplate: " ")
+        if let hyphen = try? NSRegularExpression(pattern: #"(?<=\p{L})-(?=\p{L})"#) {
+            value = hyphen.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: " ")
         }
-        return value.replacingOccurrences(of:protectedDot,with:".").trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.replacingOccurrences(of: protectedDot, with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

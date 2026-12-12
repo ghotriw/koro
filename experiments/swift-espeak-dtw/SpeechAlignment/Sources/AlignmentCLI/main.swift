@@ -50,16 +50,20 @@ private func run() throws {
         let input=try String(contentsOf: URL(fileURLWithPath: arguments[2]), encoding: .utf8)
         let prepared=try AlignmentTranscript.prepare(markdown: input)
         let json:[String:Any]=[
+            "title":prepared.title as Any? ?? NSNull(),
+            "skipSeconds":prepared.skipSeconds,
+            "ignoreRanges":prepared.ignoreRanges.map { [ $0.start, $0.end ] },
             "displayText":prepared.displayText,
             "speechText":prepared.speechText,
-            "displayWordRanges":prepared.displayWordRanges.map { [$0.location,$0.length] }
+            "displayWordRanges":prepared.displayWordRanges.map { [$0.location,$0.length] },
+            "speechWordToDisplayWord":prepared.speechWordToDisplayWord
         ]
         let data=try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted,.sortedKeys])
         print(String(decoding:data,as:UTF8.self))
         return
     }
     guard arguments.count >= 4 else {
-        fail("Usage: AlignmentCLI AUDIO TRANSCRIPT.txt tokens.json [espeak-voice] [--mode multipass|single]")
+        fail("Usage: AlignmentCLI AUDIO TRANSCRIPT.txt tokens.json [espeak-voice] [--markdown] [--atempo VALUE] [--audio-output FILE]")
     }
     let audioURL=URL(fileURLWithPath: arguments[1])
     let transcriptURL=URL(fileURLWithPath: arguments[2])
@@ -77,6 +81,30 @@ private func run() throws {
     let bridgePath=ProcessInfo.processInfo.environment["ESPEAK_BRIDGE_PATH"]
         ?? URL(fileURLWithPath: arguments[0]).deletingLastPathComponent().appendingPathComponent(".espeak_bridge").path
     let (referenceURL,wordMarks,phonemeMarks)=try synthesize(speechText,voice:voice,bridgeURL:URL(fileURLWithPath:bridgePath))
+    let tempo = option("--atempo", in: arguments, default: 1)
+    guard tempo.isFinite, (0.5...2).contains(tempo) else {
+        throw AlignmentError.invalidInput("--atempo must be between 0.5 and 2.0")
+    }
+    let audioOutput = arguments.firstIndex(of: "--audio-output").flatMap { $0 + 1 < arguments.count ? URL(fileURLWithPath: arguments[$0 + 1]) : nil }
+    let skipSeconds = preparedTranscript?.skipSeconds ?? 0
+    let ignoreRanges = preparedTranscript?.ignoreRanges ?? []
+    let shouldPrepareAudio = skipSeconds > 0 || !ignoreRanges.isEmpty || tempo != 1 || audioOutput != nil
+    let preparationDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("AlignmentAudio-\(UUID().uuidString)", isDirectory: true)
+    var sourceForAlignment = audioURL
+    var effectiveIgnoreRanges = ignoreRanges
+    if shouldPrepareAudio {
+        try FileManager.default.createDirectory(at: preparationDirectory, withIntermediateDirectories: true)
+        let finalAudioURL = audioOutput ?? preparationDirectory.appendingPathComponent("prepared.m4a")
+        let mutedAudioURL = preparationDirectory.appendingPathComponent("alignment-muted.m4a")
+        try AlignmentAudioPreparation.prepare(sourceURL: audioURL, finalAudioURL: finalAudioURL,
+                                              alignmentAudioURL: ignoreRanges.isEmpty ? nil : mutedAudioURL,
+                                              skipSeconds: skipSeconds, tempo: tempo,
+                                              ignoreRanges: ignoreRanges)
+        sourceForAlignment = ignoreRanges.isEmpty ? finalAudioURL : mutedAudioURL
+        effectiveIgnoreRanges = []
+        print("[audio] prepared \(finalAudioURL.path)")
+    }
+    defer { try? FileManager.default.removeItem(at: preparationDirectory) }
     let modeValue=arguments.firstIndex(of: "--mode").flatMap { $0+1 < arguments.count ? arguments[$0+1] : nil } ?? "multipass"
     let memoryValue=arguments.firstIndex(of: "--dtw-memory").flatMap { $0+1 < arguments.count ? arguments[$0+1] : nil } ?? "checkpointed"
     let profileValue=arguments.firstIndex(of: "--mfcc-profile").flatMap { $0+1 < arguments.count ? arguments[$0+1] : nil } ?? "legacy"
@@ -86,14 +114,17 @@ private func run() throws {
     let options=AlignmentOptions(mode: mode, memoryMode: memoryMode, mfccProfile: profile,
                                  coarseRadiusSeconds: option("--coarse-radius-seconds",in:arguments,default:360),
                                  fineRadiusSeconds: option("--fine-radius-seconds",in:arguments,default:AlignmentOptions.defaultFineRadiusSeconds),
-                                 singleRadiusSeconds: option("--radius-seconds",in:arguments,default:45))
+                                 singleRadiusSeconds: option("--radius-seconds",in:arguments,default:45),
+                                 skipSeconds: shouldPrepareAudio ? 0 : skipSeconds,
+                                 ignoreRanges: shouldPrepareAudio ? effectiveIgnoreRanges : ignoreRanges)
     let result: AlignmentResult
     if let preparedTranscript {
-        result=try SpeechAlignment.align(sourceAudioURL: audioURL, referenceAudioURL: referenceURL,
+        result=try SpeechAlignment.align(sourceAudioURL: sourceForAlignment, referenceAudioURL: referenceURL,
                                          transcript: preparedTranscript, wordMarks: wordMarks,
-                                         phonemeMarks: phonemeMarks, options: options, progress: progress)
+                                         phonemeMarks: phonemeMarks, options: options,
+                                         applyTranscriptAudioDirectives: !shouldPrepareAudio, progress: progress)
     } else {
-        result=try SpeechAlignment.align(sourceAudioURL: audioURL, referenceAudioURL: referenceURL,
+        result=try SpeechAlignment.align(sourceAudioURL: sourceForAlignment, referenceAudioURL: referenceURL,
                                          transcript: speechText, wordMarks: wordMarks,
                                          phonemeMarks: phonemeMarks, options: options, progress: progress)
     }
