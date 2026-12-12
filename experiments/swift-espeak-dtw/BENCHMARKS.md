@@ -61,6 +61,9 @@ directly to WAV; the 54 MiB WAV and all 3,869 word events matched the previous
 bridge output exactly.
 
 These timings are reference agreement, not hand-labeled absolute accuracy.
-`benchmark.py --audio ... --html ...` now adds controls for marking actual
-start/end times on flagged words and exports the annotations as JSON. No
-hand-labeled set has been collected yet.
+`benchmark.py --audio ... --html ...` can mark start/end times and export
+annotations. Random and worst-word samples are selected independently, so a
+word may belong to both groups; manual metrics are reported separately by
+sample type. The current editor still exposes algorithm outputs and has no
+blind mode or waveform editor, so it is not ready for collecting a ground-truth
+set.
