@@ -100,8 +100,8 @@ func fft(_ realIn: [Float]) -> [Float] {
 func hzMel(_ hz: Double) -> Double { 2595 * log10(1 + hz / 700) }
 func melHz(_ mel: Double) -> Double { 700 * (pow(10, mel / 2595) - 1) }
 
-func features(_ samples: [Float]) -> [Feature] {
-    let size = 512, win = 400, hop = 160, bins = size/2+1, filters = 26, coeffs = 13
+func features(_ samples: [Float], hop: Int = 160, win: Int = 400, size: Int = 512, filters: Int = 26) -> [Feature] {
+    let bins = size/2+1, coeffs = 13
     let lo = hzMel(0), hi = hzMel(7600)
     let points = (0...(filters+1)).map { melHz(lo + (hi-lo) * Double($0) / Double(filters+1)) }
         .map { min(bins-1, max(0, Int(Double(size) * $0 / 16000))) }
@@ -164,8 +164,10 @@ func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil)
     var prev=[Float](repeating: inf,count:m)
     var cur=[Float](repeating: inf,count:m)
     for i in 0..<n {
-        let center = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let center=min(m-1,max(0,rawCenter))
         let l=max(0,center-radius), r=min(m-1,center+radius)
+        if l>r { die("DTW row \(i) has an empty search band") }
         if l>0 { cur[l-1]=inf }
         for j in l...r { cur[j]=inf }
         for j in l...r {
@@ -184,18 +186,36 @@ func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil)
         swap(&prev,&cur)
         if i % 500 == 0 { log("[dtw] \(i)/\(n) reference frames") }
     }
-    var i=n-1, j=m-1, path=[Int](repeating:0,count:n)
+    if prev[m-1] >= inf { die("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
+    var i=n-1, j=m-1, path=[Int](repeating:0,count:n), edgeSteps=0
+    var maxLinearDeviation=0.0
     while i>=0 && j>=0 {
         path[i]=j
         if i==0 && j==0 { break }
-        let center = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
+        let center=min(m-1,max(0,rawCenter))
         let l=max(0,center-radius), idx=i*width+(j-l)
-        guard idx>=0 && idx<n*width else { break }
+        guard idx>=0 && idx<n*width && j>=l && j<=min(m-1,center+radius) else { die("DTW backtrace left its search band at row \(i)") }
+        if j-l<=1 || min(m-1,center+radius)-j<=1 { edgeSteps += 1 }
+        let linear=n>1 ? Double(i)*Double(m-1)/Double(n-1) : 0
+        maxLinearDeviation=max(maxLinearDeviation,abs(Double(j)-linear))
         let move=(back[idx >> 2] >> ((idx & 3)*2)) & 3
-        switch move { case 0: i-=1; j-=1; case 1: i-=1; case 2: j-=1; default: break }
+        switch move { case 0: i-=1; j-=1; case 1: i-=1; case 2: j-=1; default: die("DTW backtrace encountered an unset pointer at row \(i)") }
     }
     if i>0 { for k in 0..<i { path[k]=path[i] } }
+    log("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; near-band-edge path steps: \(edgeSteps)")
     return path
+}
+
+func interpolatedFineCenters(coarsePath: [Int], coarseHopSeconds: Double, fineFrameCount: Int, fineSourceFrameCount: Int, fineHopSeconds: Double) -> [Int] {
+    guard !coarsePath.isEmpty else { return [] }
+    return (0..<fineFrameCount).map { frame in
+        let coarsePos=Double(frame)*fineHopSeconds/coarseHopSeconds
+        let lo=min(coarsePath.count-1,Int(coarsePos)), hi=min(coarsePath.count-1,lo+1)
+        let fraction=coarsePos-Double(lo)
+        let sourceCoarse=Double(coarsePath[lo])*(1-fraction)+Double(coarsePath[hi])*fraction
+        return min(fineSourceFrameCount-1,max(0,Int((sourceCoarse*coarseHopSeconds/fineHopSeconds).rounded())))
+    }
 }
 
 func main() throws {
@@ -213,15 +233,37 @@ func main() throws {
     let refAudio=try readMono16k(refURL)
     log("[audio] reading source")
     let srcAudio=try readMono16k(audioURL)
-    log("[mfcc] extracting features")
-    let rf=features(refAudio), sf=features(srcAudio)
-    log("[dtw] \(rf.count) reference frames × \(sf.count) source frames")
-    let radiusSeconds: Double = {
-        if let i=args.firstIndex(of:"--radius-seconds"), i+1<args.count, let v=Double(args[i+1]) { return v }
-        return 45
-    }()
-    log("[dtw] global pass, ±\(radiusSeconds)s")
-    let path=dtw(rf,sf,radius:max(100,Int(radiusSeconds*100)))
+    let optionDouble: (String,Double)->Double = { key,defaultValue in
+        if let i=args.firstIndex(of:key),i+1<args.count,let v=Double(args[i+1]) { return v }
+        return defaultValue
+    }
+    let mode=args.contains("--mode") && args.firstIndex(of:"--mode").map({$0+1<args.count && args[$0+1]=="multipass"}) == true ? "multipass" : "single"
+    let fineHopSeconds=0.01
+    let rf:[Feature], sf:[Feature], path:[Int]
+    if mode=="multipass" {
+        let coarseHop=1280, coarseWin=2560, coarseFFT=4096, coarseHopSeconds=Double(coarseHop)/16000
+        let coarseRadius=optionDouble("--coarse-radius-seconds",360)
+        log("[mfcc] coarse pass: hop 80ms, window 160ms, FFT 4096, 40 mel filters")
+        let coarseRef=features(refAudio,hop:coarseHop,win:coarseWin,size:coarseFFT,filters:40)
+        let coarseSrc=features(srcAudio,hop:coarseHop,win:coarseWin,size:coarseFFT,filters:40)
+        let coarseRadiusFrames=max(2,Int(coarseRadius/coarseHopSeconds))
+        log("[dtw] coarse pass: \(coarseRef.count) × \(coarseSrc.count), ±\(coarseRadius)s; packed backpointers ~\((coarseRef.count*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
+        let coarsePath=dtw(coarseRef,coarseSrc,radius:coarseRadiusFrames)
+        log("[mfcc] fine pass: hop 10ms, window 25ms, FFT 512, 26 mel filters")
+        rf=features(refAudio); sf=features(srcAudio)
+        let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.count,fineSourceFrameCount:sf.count,fineHopSeconds:fineHopSeconds)
+        let fineRadius=optionDouble("--fine-radius-seconds",3)
+        let fineRadiusFrames=max(2,Int(fineRadius/fineHopSeconds))
+        log("[dtw] fine pass: \(rf.count) × \(sf.count), ±\(fineRadius)s around coarse path; packed backpointers ~\((rf.count*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
+        path=dtw(rf,sf,radius:fineRadiusFrames,centers:centers)
+    } else {
+        log("[mfcc] extracting fine features")
+        rf=features(refAudio); sf=features(srcAudio)
+        let radiusSeconds=optionDouble("--radius-seconds",45)
+        let radiusFrames=max(100,Int(radiusSeconds/fineHopSeconds))
+        log("[dtw] single pass: \(rf.count) × \(sf.count), ±\(radiusSeconds)s; packed backpointers ~\((rf.count*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
+        path=dtw(rf,sf,radius:radiusFrames)
+    }
     var wordStarts=[Int?](repeating:nil,count:wordList.count)
     var phonemeEnds=[Int?](repeating:nil,count:wordList.count)
     for i in wordList.indices {
@@ -241,6 +283,7 @@ func main() throws {
             phonemeEnds[i]=max(0,min(sf.count-1,path[endFrame]))
         }
     }
+    let interpolatedWordIndices=wordStarts.indices.filter { wordStarts[$0] == nil }
     // Keep exact eSpeak timings where available; interpolate only event gaps.
     for i in wordStarts.indices where wordStarts[i] == nil {
         let left=(0..<i).reversed().first(where:{wordStarts[$0] != nil})
@@ -249,6 +292,16 @@ func main() throws {
         else if let left,let a=wordStarts[left] { wordStarts[i]=a+max(1,wordList[i].text.count*3) }
         else if let right,let b=wordStarts[right] { wordStarts[i]=max(0,b-max(1,wordList[i].text.count*3)) }
         else { wordStarts[i]=0 }
+    }
+    var adjustedStartWordIndices=[Int]()
+    if wordStarts.count>1 {
+        for i in 1..<wordStarts.count {
+            let minimum=(wordStarts[i-1] ?? 0)+1
+            if (wordStarts[i] ?? 0)<minimum {
+                wordStarts[i]=minimum
+                adjustedStartWordIndices.append(i)
+            }
+        }
     }
     let tokens: [[String:Any]] = wordList.enumerated().map { index, word in
         let start=wordStarts[index] ?? 0
@@ -262,6 +315,9 @@ func main() throws {
     try FileManager.default.createDirectory(at:outURL.deletingLastPathComponent(),withIntermediateDirectories:true)
     let data=try JSONSerialization.data(withJSONObject:tokens,options:[.prettyPrinted,.sortedKeys])
     try data.write(to:outURL)
+    let sourceReport:[String:Any]=["interpolatedWordIndices":interpolatedWordIndices,"adjustedStartWordIndices":adjustedStartWordIndices,"phonemeEndWordCount":phonemeEnds.filter{$0 != nil}.count]
+    let sourceData=try JSONSerialization.data(withJSONObject:sourceReport,options:[.prettyPrinted,.sortedKeys])
+    try sourceData.write(to:outURL.deletingPathExtension().appendingPathExtension("sources.json"))
     log("[done] wrote \(tokens.count)/\(wordList.count) words to \(outURL.path)")
 }
 

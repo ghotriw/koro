@@ -16,13 +16,42 @@ The voice defaults to `en-us`; the search radius defaults to 45 seconds.
 The output is a JSON array with `word`, UTF-16 `nsRange`, `startTime`, and
 `endTime` fields.
 
+For long recordings, an experimental two-pass mode is available:
+
+```sh
+sh experiments/swift-espeak-dtw/run.sh input.mp3 transcript.txt tokens.json en-us --mode multipass
+```
+
+It first aligns coarse 80 ms features in a wide ±360 s band, then aligns the
+10 ms features in a ±3 s band centered on the interpolated coarse path. Both
+radii can be changed with `--coarse-radius-seconds` and
+`--fine-radius-seconds`. The output sidecar (`tokens.sources.json`) records
+interpolated words and starts adjusted to remain strictly increasing.
+
+Compare a run to a reference timeline and build a listenable report:
+
+```sh
+python3 experiments/swift-espeak-dtw/benchmark.py \
+  .tmp/tokens_without_ra.json .tmp/tokens_espeak_swift_phoneme_ends.json \
+  --sources .tmp/tokens_espeak_swift_phoneme_ends.sources.json \
+  --audio .tmp/test.mp3 --html .tmp/alignment-report.html \
+  --csv .tmp/alignment-words.csv
+```
+
+The sidecar records word indices whose start times were interpolated. Runtime
+and peak RSS can be supplied with `--runtime-seconds` and `--peak-memory-mib`
+when measured around the alignment run.
+
 ## Current limits
 
 - This is an experiment, not a production aligner.
-- The DTW search uses a broad global band; multi-pass alignment is not enabled.
+- Multipass mode has only been evaluated on a small set of English chapters.
+- Multipass reduces DTW backpointer storage, but feature arrays and decoded
+  audio still consume substantial memory. The long chapter used about 2 GiB
+  peak RSS on macOS, so this prototype is not yet suitable for iOS as-is.
 - Word starts use eSpeak word events. Missing event matches are interpolated.
-- Word ends currently fall back to the next word start; phoneme callbacks are
-  not enabled in the installed eSpeak build.
+- Word ends use eSpeak phoneme events when available and trim trailing source
+  silence; fallback boundaries are used when phoneme events are absent.
 - The input should be plain text. Markdown cleanup and directive processing
   from the Koro SAF script are not included.
 - eSpeak is GPL licensed; distribution with an app needs a license review.
