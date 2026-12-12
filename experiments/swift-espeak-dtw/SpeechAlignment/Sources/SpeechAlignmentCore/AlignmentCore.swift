@@ -30,7 +30,7 @@ public typealias AlignmentProgressHandler = @Sendable (String) -> Void
 
 func words(_ text: String) -> [Word] {
     let ns = text as NSString
-    let re = try! NSRegularExpression(pattern: "[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*")
+    let re = try! NSRegularExpression(pattern: #"(?:[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*"#)
     return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
         Word(text: ns.substring(with: $0.range), range: $0.range)
     }
@@ -614,8 +614,19 @@ public enum SpeechAlignment {
                              wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
                              options: AlignmentOptions = AlignmentOptions(),
                              progress: @escaping AlignmentProgressHandler = { _ in }) throws -> AlignmentResult {
-        try align(sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL,
-                  transcript: transcript.speechText, wordMarks: wordMarks, phonemeMarks: phonemeMarks,
-                  options: options, mappedWordRanges: transcript.displayWordRanges, progress: progress)
+        let aligned = try align(sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL,
+                                transcript: transcript.speechText, wordMarks: wordMarks, phonemeMarks: phonemeMarks,
+                                options: options, mappedWordRanges: transcript.displayWordRanges, progress: progress)
+        let display = transcript.displayText as NSString
+        let tokens = aligned.tokens.map { token -> AlignmentToken in
+            let range = NSRange(location: token.nsRange[0], length: token.nsRange[1])
+            let displayWord = display.substring(with: range)
+            return AlignmentToken(word: displayWord, range: range,
+                                  startTime: token.startTime, endTime: token.endTime)
+        }
+        return AlignmentResult(tokens: tokens,
+                               interpolatedWordIndices: aligned.interpolatedWordIndices,
+                               adjustedStartWordIndices: aligned.adjustedStartWordIndices,
+                               phonemeEndWordCount: aligned.phonemeEndWordCount)
     }
 }

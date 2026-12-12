@@ -55,6 +55,16 @@ public struct AlignmentTranscript {
 
     private static func normalizeForSpeech(_ text: String) -> String {
         var value=text
+        let protectedDot="\u{E000}"
+        if let domains=try? NSRegularExpression(pattern: #"[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+"#) {
+            let ns=value as NSString
+            let result=NSMutableString(string:value)
+            for match in domains.matches(in:value,range:NSRange(location:0,length:ns.length)).reversed() {
+                let domain=ns.substring(with:match.range).replacingOccurrences(of:".",with:protectedDot)
+                result.replaceCharacters(in:match.range,with:domain)
+            }
+            value=result as String
+        }
         for (source,target) in [("“","\""),("”","\""),("‘","'"),("’","'"),("«","\""),("»","\"")] {
             value=value.replacingOccurrences(of: source, with: target)
         }
@@ -64,6 +74,6 @@ public struct AlignmentTranscript {
         if let hyphen=try? NSRegularExpression(pattern: #"(?<=\p{L})-(?=\p{L})"#) {
             value=hyphen.stringByReplacingMatches(in: value, range: NSRange(value.startIndex...,in:value), withTemplate: " ")
         }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.replacingOccurrences(of:protectedDot,with:".").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
