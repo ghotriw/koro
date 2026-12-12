@@ -4,7 +4,12 @@ import AVFoundation
 import Accelerate
 
 struct Word { let text: String; let range: NSRange }
-struct Feature { let values: [Float] }
+struct FeatureMatrix {
+    let coefficients: [Float]
+    let frameCount: Int
+    let dimension: Int
+    subscript(_ frame: Int, _ coefficient: Int) -> Float { coefficients[frame*dimension+coefficient] }
+}
 struct WordMark { let range: NSRange; let time: Double }
 struct PhonemeMark { let range: NSRange; let time: Double; let symbol: String }
 
@@ -19,25 +24,74 @@ func words(_ text: String) -> [Word] {
     }
 }
 
-func readMono16k(_ url: URL) throws -> [Float] {
+func decodeMono16k(_ url: URL, onChunk: (UnsafeBufferPointer<Float>) throws -> Void) throws {
     let file = try AVAudioFile(forReading: url)
-    let format = file.processingFormat
-    let capacity = AVAudioFrameCount(file.length)
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { throw NSError(domain: "AVSpeechDTW", code: 1) }
-    try file.read(into: buffer)
-    guard let channels = buffer.floatChannelData else { throw NSError(domain: "AVSpeechDTW", code: 2, userInfo: [NSLocalizedDescriptionKey: "Expected float PCM audio"]) }
-    let n = Int(buffer.frameLength), c = Int(format.channelCount)
-    var mono = [Float](repeating: 0, count: n)
-    for ch in 0..<c { for i in 0..<n { mono[i] += channels[ch][i] / Float(c) } }
-    let rate = format.sampleRate
-    if abs(rate - 16000) < 1 { return mono }
-    let outCount = Int(Double(n) * 16000 / rate)
-    var out = [Float](repeating: 0, count: outCount)
-    for i in 0..<outCount {
-        let x = Double(i) * rate / 16000, lo = min(Int(x), n - 1), hi = min(lo + 1, n - 1)
-        let f = Float(x - Double(lo)); out[i] = mono[lo] * (1 - f) + mono[hi] * f
+    let inputFormat = file.processingFormat
+    guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
+          let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+        throw NSError(domain: "AVSpeechDTW", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not create 16 kHz mono audio converter"])
     }
-    return out
+    converter.downmix = true
+
+    let inputChunkFrames: AVAudioFrameCount = 65536
+    guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: inputChunkFrames) else {
+        throw NSError(domain: "AVSpeechDTW", code: 2)
+    }
+    let outputCapacity = AVAudioFrameCount(ceil(Double(inputChunkFrames) * outputFormat.sampleRate / inputFormat.sampleRate) + 4096)
+    guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity),
+          let outputSamples = outputBuffer.floatChannelData?[0] else {
+        throw NSError(domain: "AVSpeechDTW", code: 3)
+    }
+
+    var reachedEnd = false
+    var readError: Error?
+    while true {
+        outputBuffer.frameLength = 0
+        var conversionError: NSError?
+        let status = converter.convert(to: outputBuffer, error: &conversionError) { _, inputStatus in
+            if reachedEnd {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            let remaining = file.length - file.framePosition
+            guard remaining > 0 else {
+                reachedEnd = true
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            do {
+                let count = AVAudioFrameCount(min(Int64(inputChunkFrames), remaining))
+                try file.read(into: inputBuffer, frameCount: count)
+                if inputBuffer.frameLength == 0 {
+                    reachedEnd = true
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                inputStatus.pointee = .haveData
+                return inputBuffer
+            } catch {
+                readError = error
+                reachedEnd = true
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+        }
+        if let readError { throw readError }
+        if let conversionError { throw conversionError }
+        if outputBuffer.frameLength > 0 {
+            try onChunk(UnsafeBufferPointer(start: outputSamples, count: Int(outputBuffer.frameLength)))
+        }
+        switch status {
+        case .haveData, .inputRanDry:
+            continue
+        case .endOfStream:
+            return
+        case .error:
+            throw NSError(domain: "AVSpeechDTW", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio conversion failed"])
+        @unknown default:
+            throw NSError(domain: "AVSpeechDTW", code: 5, userInfo: [NSLocalizedDescriptionKey: "Unknown audio conversion status"])
+        }
+    }
 }
 
 func synthesize(_ text: String, voice: String) throws -> (URL, [WordMark], [PhonemeMark]) {
@@ -100,65 +154,139 @@ func fft(_ realIn: [Float]) -> [Float] {
 func hzMel(_ hz: Double) -> Double { 2595 * log10(1 + hz / 700) }
 func melHz(_ mel: Double) -> Double { 700 * (pow(10, mel / 2595) - 1) }
 
-func features(_ samples: [Float], hop: Int = 160, win: Int = 400, size: Int = 512, filters: Int = 26) -> [Feature] {
-    let bins = size/2+1, coeffs = 13
-    let lo = hzMel(0), hi = hzMel(7600)
-    let points = (0...(filters+1)).map { melHz(lo + (hi-lo) * Double($0) / Double(filters+1)) }
-        .map { min(bins-1, max(0, Int(Double(size) * $0 / 16000))) }
-    let frameCount = max(1, (samples.count + hop - 1) / hop)
-    var result: [Feature] = []; result.reserveCapacity(frameCount)
-    for (frameIndex, start) in stride(from: 0, to: max(samples.count,1), by: hop).enumerated() {
-        var frame = [Float](repeating: 0, count: size)
-        for i in 0..<win where start+i < samples.count {
-            let phase = 2.0 * Double.pi * Double(i) / Double(win - 1)
-            let window = Float(0.54 - 0.46 * cos(phase))
-            frame[i] = samples[start+i] * window
+final class StreamingFeatureExtractor {
+    private let hop: Int, win: Int, size: Int, filters: Int, bins: Int, frameCountEstimate: Int
+    private let points: [Int]
+    private var pending=[Float](), pendingBase=0, totalSamples=0, nextFrameStart=0
+    private(set) var result=[Float]()
+
+    init(hop: Int, win: Int, size: Int, filters: Int, frameCountEstimate: Int) {
+        self.hop=hop; self.win=win; self.size=size; self.filters=filters
+        let binCount=size/2+1
+        self.bins=binCount; self.frameCountEstimate=max(1,frameCountEstimate)
+        let lo=hzMel(0), hi=hzMel(7600)
+        self.points=(0...(filters+1)).map { melHz(lo+(hi-lo)*Double($0)/Double(filters+1)) }
+            .map { min(binCount-1,max(0,Int(Double(size)*$0/16000))) }
+        result.reserveCapacity(frameCountEstimate*13)
+    }
+
+    func append(_ samples: UnsafeBufferPointer<Float>) {
+        pending.append(contentsOf:samples)
+        totalSamples += samples.count
+        process(final:false)
+    }
+
+    func finish() -> FeatureMatrix {
+        process(final:true)
+        return FeatureMatrix(coefficients:result,frameCount:result.count/13,dimension:13)
+    }
+
+    private func process(final: Bool) {
+        if final && totalSamples==0 && result.isEmpty { appendFrame(start:0,index:0) }
+        while nextFrameStart < totalSamples && (final || nextFrameStart+win <= totalSamples) {
+            appendFrame(start:nextFrameStart,index:result.count)
+            nextFrameStart += hop
         }
-        let power = fft(frame)
-        var mel = [Double](repeating: 0, count: filters)
+        let discard=min(pending.count,max(0,nextFrameStart-pendingBase))
+        if discard>0 { pending.removeFirst(discard); pendingBase += discard }
+    }
+
+    private func appendFrame(start: Int, index: Int) {
+        var frame=[Float](repeating:0,count:size)
+        for i in 0..<win {
+            let absolute=start+i
+            if absolute < totalSamples {
+                let phase=2.0*Double.pi*Double(i)/Double(win-1)
+                frame[i]=pending[absolute-pendingBase]*Float(0.54-0.46*cos(phase))
+            }
+        }
+        let power=fft(frame)
+        var mel=[Double](repeating:0,count:filters)
         for m in 0..<filters {
-            let a=points[m], b=max(points[m]+1, points[m+1]), c=max(points[m+1]+1, points[m+2])
-            if a < b { for k in a..<min(b,bins) { mel[m] += Double(power[k]) * Double(k-a)/Double(b-a) } }
-            if b < c { for k in b..<min(c,bins) { mel[m] += Double(power[k]) * Double(c-k)/Double(c-b) } }
-            mel[m] = log(max(mel[m], 1e-10))
+            let a=points[m], b=max(points[m]+1,points[m+1]), c=max(points[m+1]+1,points[m+2])
+            if a<b { for k in a..<min(b,bins) { mel[m] += Double(power[k])*Double(k-a)/Double(b-a) } }
+            if b<c { for k in b..<min(c,bins) { mel[m] += Double(power[k])*Double(c-k)/Double(c-b) } }
+            mel[m]=log(max(mel[m],1e-10))
         }
-        var v = [Float](repeating: 0, count: coeffs)
-        for c in 0..<coeffs {
-            var sum = 0.0
-            for m in 0..<filters { sum += mel[m] * cos(Double.pi * Double(c) * (Double(m)+0.5) / Double(filters)) }
-            v[c] = Float(sum)
+        var coefficients=[Float](repeating:0,count:13)
+        for c in 0..<13 {
+            var sum=0.0
+            for m in 0..<filters { sum += mel[m]*cos(Double.pi*Double(c)*(Double(m)+0.5)/Double(filters)) }
+            coefficients[c]=Float(sum)
         }
-        result.append(Feature(values: v))
-        if frameIndex > 0 && frameIndex % 5000 == 0 {
-            log("[mfcc] \(frameIndex)/\(frameCount) frames (\(frameIndex * 100 / frameCount)%)")
+        result.append(contentsOf:coefficients)
+        if index>0 && index%5000==0 {
+            log("[mfcc] \(index)/\(frameCountEstimate) frames (\(index*100/frameCountEstimate)%)")
         }
     }
-    return result
 }
 
-func distance(_ a: Feature, _ b: Feature) -> Float {
+final class StreamingRMSExtractor {
+    private var pending=[Float]()
+    private(set) var values=[Float]()
+
+    func append(_ samples: UnsafeBufferPointer<Float>) {
+        pending.append(contentsOf:samples)
+        let completeFrames=pending.count/160
+        guard completeFrames>0 else{return}
+        for frame in 0..<completeFrames {
+            let start=frame*160
+            var energy:Float=0
+            for i in start..<(start+160) { energy += pending[i]*pending[i] }
+            values.append(sqrt(energy/160))
+        }
+        pending.removeFirst(completeFrames*160)
+    }
+
+    func finish() -> [Float] {
+        if !pending.isEmpty {
+            var energy:Float=0
+            for sample in pending { energy += sample*sample }
+            values.append(sqrt(energy/Float(pending.count)))
+            pending.removeAll(keepingCapacity:false)
+        }
+        return values
+    }
+}
+
+struct AudioFeatures {
+    let coarse: FeatureMatrix?
+    let fine: FeatureMatrix
+    let rms: [Float]?
+}
+
+func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool) throws -> AudioFeatures {
+    let file=try AVAudioFile(forReading:url)
+    let estimatedSamples=Int(Double(file.length)*16000/file.processingFormat.sampleRate)
+    let fine=StreamingFeatureExtractor(hop:160,win:400,size:512,filters:26,frameCountEstimate:(estimatedSamples+159)/160)
+    let coarse=includeCoarse ? StreamingFeatureExtractor(hop:1280,win:2560,size:4096,filters:40,frameCountEstimate:(estimatedSamples+1279)/1280) : nil
+    let rms=includeRMS ? StreamingRMSExtractor() : nil
+    try decodeMono16k(url) { chunk in
+        fine.append(chunk)
+        coarse?.append(chunk)
+        rms?.append(chunk)
+    }
+    return AudioFeatures(coarse:coarse?.finish(),fine:fine.finish(),rms:rms?.finish())
+}
+
+func distance(_ a: FeatureMatrix, _ ai: Int, _ b: FeatureMatrix, _ bi: Int) -> Float {
     var s: Float = 0
-    for i in 1..<a.values.count { let d=a.values[i]-b.values[i]; s += d*d }
+    for i in 1..<a.dimension { let d=a[ai,i]-b[bi,i]; s += d*d }
     return sqrt(s)
 }
 
-func lastActiveFrame(_ samples: [Float], from startFrame: Int, through endFrame: Int, thresholdDB: Float = -40) -> Int? {
-    let threshold=pow(10,thresholdDB/20), hop=160
-    let lo=max(0,startFrame), hi=min(endFrame,(samples.count+hop-1)/hop)
+func lastActiveFrame(_ rms: [Float], from startFrame: Int, through endFrame: Int, thresholdDB: Float = -40) -> Int? {
+    let threshold=pow(10,thresholdDB/20)
+    let lo=max(0,startFrame), hi=min(endFrame,rms.count)
     guard hi>lo else{return nil}
     for frame in stride(from:hi-1,through:lo,by:-1) {
-        let a=frame*hop,b=min(samples.count,a+hop)
-        guard b>a else{continue}
-        var energy:Float=0
-        for i in a..<b { energy += samples[i]*samples[i] }
-        let rms=sqrt(energy/Float(b-a))
-        if rms>=threshold { return frame+1 }
+        if rms[frame]>=threshold { return frame+1 }
     }
     return nil
 }
 
-func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil) -> [Int] {
-    let n=ref.count, m=src.count, inf=Float.greatestFiniteMagnitude/4
+func dtw(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil, midpointPath: Bool = false) -> [Int] {
+    let n=ref.frameCount, m=src.frameCount, inf=Float.greatestFiniteMagnitude/4
     let width=2*radius+1
     var back=[UInt8](repeating: 0,count:(n*width+3)/4)
     var prev=[Float](repeating: inf,count:m)
@@ -171,7 +299,7 @@ func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil)
         if l>0 { cur[l-1]=inf }
         for j in l...r { cur[j]=inf }
         for j in l...r {
-            let cost=distance(ref[i],src[j])
+            let cost=distance(ref,i,src,j)
             if i==0 && j==0 { cur[j]=cost; continue }
             var best=inf; var move:UInt8=255
             if i>0 && j>0 && prev[j-1]<best { best=prev[j-1]; move=0 }
@@ -187,23 +315,31 @@ func dtw(_ ref: [Feature], _ src: [Feature], radius: Int, centers: [Int]? = nil)
         if i % 500 == 0 { log("[dtw] \(i)/\(n) reference frames") }
     }
     if prev[m-1] >= inf { die("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
-    var i=n-1, j=m-1, path=[Int](repeating:0,count:n), edgeSteps=0
+    var i=n-1, j=m-1, path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n), edgeSteps=0, audioBoundarySteps=0
     var maxLinearDeviation=0.0
     while i>=0 && j>=0 {
-        path[i]=j
+        pathMin[i]=min(pathMin[i],j)
+        pathMax[i]=max(pathMax[i],j)
         if i==0 && j==0 { break }
         let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
         let center=min(m-1,max(0,rawCenter))
         let l=max(0,center-radius), idx=i*width+(j-l)
         guard idx>=0 && idx<n*width && j>=l && j<=min(m-1,center+radius) else { die("DTW backtrace left its search band at row \(i)") }
-        if j-l<=1 || min(m-1,center+radius)-j<=1 { edgeSteps += 1 }
+        let upper=min(m-1,center+radius)
+        if (center-radius>0 && j-l<=1) || (center+radius<m-1 && upper-j<=1) { edgeSteps += 1 }
+        if (center-radius<=0 && j<=1) || (center+radius>=m-1 && m-1-j<=1) { audioBoundarySteps += 1 }
         let linear=n>1 ? Double(i)*Double(m-1)/Double(n-1) : 0
         maxLinearDeviation=max(maxLinearDeviation,abs(Double(j)-linear))
         let move=(back[idx >> 2] >> ((idx & 3)*2)) & 3
         switch move { case 0: i-=1; j-=1; case 1: i-=1; case 2: j-=1; default: die("DTW backtrace encountered an unset pointer at row \(i)") }
     }
+    for k in 0..<n {
+        if pathMax[k]>=0 {
+            path[k]=midpointPath ? (pathMin[k]+pathMax[k])/2 : pathMin[k]
+        }
+    }
     if i>0 { for k in 0..<i { path[k]=path[i] } }
-    log("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; near-band-edge path steps: \(edgeSteps)")
+    log("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
     return path
 }
 
@@ -230,38 +366,34 @@ func main() throws {
     guard markerCount >= Int(Double(wordList.count)*0.8) else {
         throw NSError(domain:"AVSpeechDTW",code:5,userInfo:[NSLocalizedDescriptionKey:"Only \(markerCount)/\(wordList.count) word markers were generated; refusing to align truncated speech"])
     }
-    let refAudio=try readMono16k(refURL)
-    log("[audio] reading source")
-    let srcAudio=try readMono16k(audioURL)
     let optionDouble: (String,Double)->Double = { key,defaultValue in
         if let i=args.firstIndex(of:key),i+1<args.count,let v=Double(args[i+1]) { return v }
         return defaultValue
     }
     let mode=args.contains("--mode") && args.firstIndex(of:"--mode").map({$0+1<args.count && args[$0+1]=="multipass"}) == true ? "multipass" : "single"
+    log("[audio] streaming reference through MFCC")
+    let refFeatures=try extractAudioFeatures(refURL,includeCoarse:mode=="multipass",includeRMS:false)
+    log("[audio] streaming source through MFCC")
+    let sourceFeatures=try extractAudioFeatures(audioURL,includeCoarse:mode=="multipass",includeRMS:true)
+    let rf=refFeatures.fine, sf=sourceFeatures.fine, sourceRMS=sourceFeatures.rms ?? []
     let fineHopSeconds=0.01
-    let rf:[Feature], sf:[Feature], path:[Int]
+    let path:[Int]
     if mode=="multipass" {
         let coarseHop=1280, coarseWin=2560, coarseFFT=4096, coarseHopSeconds=Double(coarseHop)/16000
         let coarseRadius=optionDouble("--coarse-radius-seconds",360)
-        log("[mfcc] coarse pass: hop 80ms, window 160ms, FFT 4096, 40 mel filters")
-        let coarseRef=features(refAudio,hop:coarseHop,win:coarseWin,size:coarseFFT,filters:40)
-        let coarseSrc=features(srcAudio,hop:coarseHop,win:coarseWin,size:coarseFFT,filters:40)
+        guard let coarseRef=refFeatures.coarse,let coarseSrc=sourceFeatures.coarse else { die("Coarse features are missing") }
         let coarseRadiusFrames=max(2,Int(coarseRadius/coarseHopSeconds))
-        log("[dtw] coarse pass: \(coarseRef.count) × \(coarseSrc.count), ±\(coarseRadius)s; packed backpointers ~\((coarseRef.count*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
-        let coarsePath=dtw(coarseRef,coarseSrc,radius:coarseRadiusFrames)
-        log("[mfcc] fine pass: hop 10ms, window 25ms, FFT 512, 26 mel filters")
-        rf=features(refAudio); sf=features(srcAudio)
-        let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.count,fineSourceFrameCount:sf.count,fineHopSeconds:fineHopSeconds)
-        let fineRadius=optionDouble("--fine-radius-seconds",3)
+        log("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(coarseRadius)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
+        let coarsePath=dtw(coarseRef,coarseSrc,radius:coarseRadiusFrames,midpointPath:true)
+        let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.frameCount,fineSourceFrameCount:sf.frameCount,fineHopSeconds:fineHopSeconds)
+        let fineRadius=optionDouble("--fine-radius-seconds",10)
         let fineRadiusFrames=max(2,Int(fineRadius/fineHopSeconds))
-        log("[dtw] fine pass: \(rf.count) × \(sf.count), ±\(fineRadius)s around coarse path; packed backpointers ~\((rf.count*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
+        log("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(fineRadius)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
         path=dtw(rf,sf,radius:fineRadiusFrames,centers:centers)
     } else {
-        log("[mfcc] extracting fine features")
-        rf=features(refAudio); sf=features(srcAudio)
         let radiusSeconds=optionDouble("--radius-seconds",45)
         let radiusFrames=max(100,Int(radiusSeconds/fineHopSeconds))
-        log("[dtw] single pass: \(rf.count) × \(sf.count), ±\(radiusSeconds)s; packed backpointers ~\((rf.count*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
+        log("[dtw] single pass: \(rf.frameCount) × \(sf.frameCount), ±\(radiusSeconds)s; packed backpointers ~\((rf.frameCount*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
         path=dtw(rf,sf,radius:radiusFrames)
     }
     var wordStarts=[Int?](repeating:nil,count:wordList.count)
@@ -269,8 +401,8 @@ func main() throws {
     for i in wordList.indices {
         let word=wordList[i]
         if let mark=markers.first(where: { $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) }) {
-            let frame=max(0,min(rf.count-1,Int(mark.time*100)))
-            wordStarts[i]=max(0,min(sf.count-1,path[frame]))
+            let frame=max(0,min(rf.frameCount-1,Int(mark.time*100)))
+            wordStarts[i]=max(0,min(sf.frameCount-1,path[frame]))
         }
         let inWord=phonemes.filter {
             $0.range.location >= word.range.location && $0.range.location < NSMaxRange(word.range) &&
@@ -279,8 +411,8 @@ func main() throws {
         if let last=inWord.last {
             let following=phonemes.first(where:{$0.time > last.time})?.time
             let phonemeDuration=following.map{min(0.25,max(0.03,$0-last.time))} ?? 0.12
-            let endFrame=min(rf.count-1,Int((last.time+phonemeDuration)*100))
-            phonemeEnds[i]=max(0,min(sf.count-1,path[endFrame]))
+            let endFrame=min(rf.frameCount-1,Int((last.time+phonemeDuration)*100))
+            phonemeEnds[i]=max(0,min(sf.frameCount-1,path[endFrame]))
         }
     }
     let interpolatedWordIndices=wordStarts.indices.filter { wordStarts[$0] == nil }
@@ -306,10 +438,10 @@ func main() throws {
     let tokens: [[String:Any]] = wordList.enumerated().map { index, word in
         let start=wordStarts[index] ?? 0
         let next=index+1<wordStarts.count ? wordStarts[index+1] : nil
-        let upper=min(sf.count,next ?? start+max(8,word.range.length*4))
+        let upper=min(sf.frameCount,next ?? start+max(8,word.range.length*4))
         let fallback=max(start+1,upper)
         let candidate=phonemeEnds[index].map{min(upper,max(start+1,$0))} ?? fallback
-        let end=lastActiveFrame(srcAudio,from:start,through:candidate) ?? candidate
+        let end=lastActiveFrame(sourceRMS,from:start,through:candidate) ?? candidate
         return ["word":word.text,"nsRange":[word.range.location,word.range.length],"startTime":Double(start)*0.01,"endTime":Double(end)*0.01]
     }
     try FileManager.default.createDirectory(at:outURL.deletingLastPathComponent(),withIntermediateDirectories:true)

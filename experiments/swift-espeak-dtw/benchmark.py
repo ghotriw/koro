@@ -83,8 +83,12 @@ def main():
         for field in ("startTime", "endTime"):
             v=values(rows,field)
             print(f"  {field}: P50={percentile(v,.50)*1000:.0f}ms P90={percentile(v,.90)*1000:.0f}ms "
-                  f"P95={percentile(v,.95)*1000:.0f}ms P99={percentile(v,.99)*1000:.0f}ms "
+                  f"P95={percentile(v,.95)*1000:.0f}ms P99={percentile(v,.99)*1000:.0f}ms max={max(v,default=0)*1000:.0f}ms "
                   f">250={sum(x>.25 for x in v)} >500={sum(x>.5 for x in v)} >1000={sum(x>1 for x in v)}")
+        worst=[max(abs(float(r["startTime"])-float(c["startTime"])),abs(float(r["endTime"])-float(c["endTime"]))) for _,_,r,c in rows]
+        print(f"  worst boundary: P50={percentile(worst,.50)*1000:.0f}ms P90={percentile(worst,.90)*1000:.0f}ms "
+              f"P95={percentile(worst,.95)*1000:.0f}ms P99={percentile(worst,.99)*1000:.0f}ms max={max(worst,default=0)*1000:.0f}ms "
+              f">250={sum(x>.25 for x in worst)} >500={sum(x>.5 for x in worst)} >1000={sum(x>1 for x in worst)}")
     if args.runtime_seconds is not None: print(f"alignment runtime: {args.runtime_seconds:.2f}s")
     if args.peak_memory_mib is not None: print(f"alignment peak RSS: {args.peak_memory_mib:.1f} MiB")
     print(f"report generation: {time.perf_counter()-t0:.2f}s")
