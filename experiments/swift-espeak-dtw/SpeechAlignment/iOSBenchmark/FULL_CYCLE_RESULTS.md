@@ -35,6 +35,37 @@ The Talking About Colours benchmark initially counted the two occurrences of
 The transcript tokenizer now keeps dotted domains as one token, matching the
 displayed text; the final output matches all 760 Echogarden words.
 
+## Fine-window A/B on An Unexpected Party
+
+The same iPhone, Release build, M4A source, and eSpeak-NG reference were used;
+only the fine DTW radius changed. The local interval is defined by Echogarden
+word starts from 26:00 through 27:00 (85 words). Errors are the maximum of
+each word's start and end boundary differences.
+
+| Fine radius | Synthesis | Alignment | Total | Peak RSS | Global P90 / P99 / max vs Echogarden | 26:00–27:00 P50 / P90 / max | Local words >1 s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| ±10 s | 1.69 s | 36.05 s | 37.85 s | 268.2 MiB | 390 ms / 2.60 s / 11.65 s | 4.47 s / 9.95 s / 11.65 s | 63 |
+| ±15 s | 1.68 s | 43.36 s | 45.18 s | 275.4 MiB | 380 ms / 2.02 s / 4.70 s | 190 ms / 2.44 s / 4.13 s | 25 |
+| ±20 s | 1.69 s | 49.99 s | 51.82 s | 273.1 MiB | 380 ms / 1.95 s / 4.70 s | 80 ms / 1.64 s / 4.31 s | 14 |
+| ±30 s | 1.68 s | 64.29 s | 66.10 s | 275.7 MiB | 380 ms / 1.95 s / 4.70 s | 80 ms / 1.64 s / 4.31 s | 14 |
+
+The ±20 s and ±30 s runs produced byte-identical token JSON. The wider window
+did not improve the result further. At ±20 s, the word “deep” at Echogarden
+1,589.76 s aligned to 1,590.78 s (end 1,591.28 s), compared with 1,601.41 s
+in the ±10 s run. It is within 1.02 s of Echogarden and 0.23 s of the previous
+Swift/eSpeak start.
+
+The ±20 s radius was also checked on the other two chapters:
+
+| Chapter | Total at ±10 s | Total at ±20 s | Peak RSS at ±20 s | Token JSON |
+|---|---:|---:|---:|---|
+| Talking About Colours | 3.31 s | 4.47 s | 131.5 MiB | Byte-identical |
+| The Letters from No One | 17.13 s | 23.47 s | 180.1 MiB | Byte-identical |
+
+The iPhone eSpeak-NG harness now defaults to ±20 s. The shared alignment core
+and desktop CLI retain ±10 s by default; callers can continue to select either
+radius explicitly.
+
 The package embeds `mlalma/eSpeakNGSwift` 1.0.1 and calls its XCFramework's C
 API from the benchmark bridge. The package is GPL-3.0; licensing review is
 still needed before distribution.

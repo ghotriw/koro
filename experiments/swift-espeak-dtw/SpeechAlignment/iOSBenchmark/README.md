@@ -16,6 +16,12 @@ phoneme event TSV, and runs the checkpointed multipass alignment. The report
 includes synthesis time, alignment time, total time, event counts, token count,
 and process peak RSS.
 
+For repeatable radius experiments, pass `--fine-radius-seconds N` at app
+launch. For example, append `--run-full-cycle --fine-radius-seconds 20` to the
+`devicectl device process launch` command. The eSpeak-NG iPhone full-cycle
+harness defaults to 20 seconds. The shared core and desktop CLI retain their
+10-second default unless a caller overrides it.
+
 The project depends on `mlalma/eSpeakNGSwift` 1.0.1 for its XCFramework. The
 benchmark calls the low-level C API through `Sources/ESpeakBridge`; it does not
 use the package's phonemization wrapper. The XCFramework's minimum iOS version

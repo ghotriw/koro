@@ -148,8 +148,13 @@ struct ContentView: View {
 
     private func runFullCycle() {
         guard let sourceAudio, let transcript else { return }
+        let fineRadiusSeconds = Self.launchDoubleArgument("--fine-radius-seconds", default: 20)
+        guard fineRadiusSeconds.isFinite, fineRadiusSeconds > 0 else {
+            status = "Fine radius must be a positive number of seconds."
+            return
+        }
         isRunning = true
-        status = "Synthesizing eSpeak-NG reference, then aligning…"
+        status = String(format: "Synthesizing eSpeak-NG, then aligning with a ±%.1f s fine window…", fineRadiusSeconds)
         log = ""
         let progress: AlignmentProgressHandler = { message in
             print(message)
@@ -178,6 +183,7 @@ struct ContentView: View {
                 let parsedMarks = try Self.parseMarks(at: marks)
                 await MainActor.run {
                     log += "[tts] events: \(parsedMarks.words.count) words, \(parsedMarks.phonemes.count) phonemes\n"
+                    log += String(format: "[dtw] fine radius: ±%.1f s\n", fineRadiusSeconds)
                 }
                 let alignmentBegan = Date()
                 let result = try SpeechAlignment.align(
@@ -186,6 +192,7 @@ struct ContentView: View {
                     transcript: preparedTranscript,
                     wordMarks: parsedMarks.words,
                     phonemeMarks: parsedMarks.phonemes,
+                    options: AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds),
                     progress: progress
                 )
                 let alignmentSeconds = Date().timeIntervalSince(alignmentBegan)
@@ -199,10 +206,10 @@ struct ContentView: View {
                 print(String(format: "[bench] synthesis: %.2f s, alignment: %.2f s, total: %.2f s, process peak RSS: %.1f MiB",
                              synthesisSeconds, alignmentSeconds, elapsed, peakMiB))
                 print("[output] \(output.path)")
-                let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\noutput: %@\n",
+                let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nfine radius seconds: %.1f\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\noutput: %@\n",
                                      result.tokens.count, result.interpolatedWordIndices.count,
                                      result.phonemeEndWordCount, parsedMarks.words.count,
-                                     parsedMarks.phonemes.count, synthesisSeconds,
+                                     parsedMarks.phonemes.count, fineRadiusSeconds, synthesisSeconds,
                                      alignmentSeconds, elapsed, peakMiB, output.lastPathComponent)
                 try summary.write(to: reportURL, atomically: true, encoding: .utf8)
                 await MainActor.run {
@@ -306,6 +313,14 @@ struct ContentView: View {
             let message = String(cString: errorBuffer)
             throw AlignmentError.invalidInput(message.isEmpty ? "eSpeak-NG synthesis failed" : message)
         }
+    }
+
+    private static func launchDoubleArgument(_ name: String, default defaultValue: Double) -> Double {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: name),
+              arguments.indices.contains(index + 1),
+              let value = Double(arguments[index + 1]) else { return defaultValue }
+        return value
     }
 
     private static func parseMarks(at url: URL) throws -> (words: [WordMark], phonemes: [PhonemeMark]) {
