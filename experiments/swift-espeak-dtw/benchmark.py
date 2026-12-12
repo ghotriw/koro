@@ -95,7 +95,7 @@ def main():
 
     records=[]
     for ri,ci,r,c in pairs:
-        records.append({"word":c.get("word",""),"refStart":r["startTime"],"candidateStart":c["startTime"],
+        records.append({"word":c.get("word",""),"nsRange":c.get("nsRange",[]),"refStart":r["startTime"],"candidateStart":c["startTime"],
                         "startDelta":abs(r["startTime"]-c["startTime"]),"refEnd":r["endTime"],
                         "candidateEnd":c["endTime"],"endDelta":abs(r["endTime"]-c["endTime"]),
                         "interpolated":ci in indices})
@@ -111,15 +111,31 @@ def main():
             if delta < .25: break
             w=html.escape(rec["word"])
             seek=max(0,rec["candidateStart"]-1.5)
-            rows.append(f'<tr><td>{w}</td><td>{rec["candidateStart"]:.2f}s</td><td>{rec["refStart"]:.2f}s</td>'
+            if args.audio:
+                word_attr=html.escape(rec["word"],quote=True)
+                range_attr=html.escape(json.dumps(rec["nsRange"]),quote=True)
+                rows.append(f'<tr data-word="{word_attr}" data-range="{range_attr}" data-candidate-start="{rec["candidateStart"]:.6f}" data-candidate-end="{rec["candidateEnd"]:.6f}" data-reference-start="{rec["refStart"]:.6f}" data-reference-end="{rec["refEnd"]:.6f}">'
+                            f'<td>{w}</td><td>{rec["candidateStart"]:.2f}s</td><td>{rec["refStart"]:.2f}s</td>'
+                            f'<td>{rec["startDelta"]*1000:.0f}ms</td><td>{rec["endDelta"]*1000:.0f}ms</td>'
+                            f'<td>{"interpolated" if rec["interpolated"] else "event"}</td>'
+                            f'<td><button onclick="playAt({seek:.3f})">Listen</button></td>'
+                            f'<td><button onclick="markBoundary(this,\'start\')">Mark</button><input aria-label="Manual start for {w}" data-manual="start" type="number" step="0.01"></td>'
+                            f'<td><button onclick="markBoundary(this,\'end\')">Mark</button><input aria-label="Manual end for {w}" data-manual="end" type="number" step="0.01"></td></tr>')
+            else:
+                rows.append(f'<tr><td>{w}</td><td>{rec["candidateStart"]:.2f}s</td><td>{rec["refStart"]:.2f}s</td>'
                         f'<td>{rec["startDelta"]*1000:.0f}ms</td><td>{rec["endDelta"]*1000:.0f}ms</td>'
                         f'<td>{"interpolated" if rec["interpolated"] else "event"}</td>'
                         f'<td><button onclick="playAt({seek:.3f})">Listen</button></td></tr>')
         player=f'<audio id="audio" controls src="{audio_src}"></audio>' if args.audio else "Audio not attached."
+        manual=('<p>Mark the actual spoken start and end while listening, then export labels.</p>'
+                '<button onclick="exportLabels()">Download manual labels</button>') if args.audio else ""
+        extra_headers='<th>Manual start</th><th>Manual end</th>' if args.audio else ""
         page='''<!doctype html><meta charset="utf-8"><title>Alignment benchmark</title>
-<style>body{font:14px system-ui;margin:2rem}table{border-collapse:collapse}td,th{padding:.4rem .7rem;border-bottom:1px solid #ddd;text-align:left}tr:hover{background:#f3f6fa}</style>
-<h1>Alignment benchmark</h1><p>Rows show words with at least 250 ms difference on either boundary.</p>'''+player+'''<table><thead><tr><th>Word</th><th>Candidate</th><th>Reference</th><th>Start Δ</th><th>End Δ</th><th>Source</th><th></th></tr></thead><tbody>'''+"".join(rows)+'''</tbody></table>
-<script>function playAt(t){let a=document.getElementById('audio');if(!a)return;a.currentTime=t;a.play()}</script>'''
+<style>body{font:14px system-ui;margin:2rem}table{border-collapse:collapse}td,th{padding:.4rem .7rem;border-bottom:1px solid #ddd;text-align:left}tr:hover{background:#f3f6fa}input{width:6rem}</style>
+<h1>Alignment benchmark</h1><p>Rows show words with at least 250 ms difference on either boundary.</p>'''+player+manual+f'''<table><thead><tr><th>Word</th><th>Candidate</th><th>Reference</th><th>Start Δ</th><th>End Δ</th><th>Source</th><th></th>{extra_headers}</tr></thead><tbody>''' + "".join(rows) + '''</tbody></table>
+<script>function playAt(t){let a=document.getElementById('audio');if(!a)return;a.currentTime=t;a.play()}
+function markBoundary(button,which){let a=document.getElementById('audio');let input=button.parentElement.querySelector('[data-manual="'+which+'"]');if(a&&input)input.value=a.currentTime.toFixed(3)}
+function exportLabels(){let labels=[...document.querySelectorAll('tr[data-word]')].map(r=>{let x={word:r.dataset.word,nsRange:JSON.parse(r.dataset.range),candidateStart:Number(r.dataset.candidateStart),candidateEnd:Number(r.dataset.candidateEnd),referenceStart:Number(r.dataset.referenceStart),referenceEnd:Number(r.dataset.referenceEnd)};for(let k of ['start','end']){let v=r.querySelector('[data-manual="'+k+'"]').value;if(v!=='')x['manual'+k[0].toUpperCase()+k.slice(1)]=Number(v)}return x}).filter(x=>x.manualStart!==undefined||x.manualEnd!==undefined);let b=new Blob([JSON.stringify(labels,null,2)],{type:'application/json'});let u=URL.createObjectURL(b);let a=document.createElement('a');a.href=u;a.download='manual-alignment-labels.json';a.click();URL.revokeObjectURL(u)}</script>'''
         Path(args.html_path).write_text(page,encoding="utf-8")
         print(f"HTML report: {args.html_path} ({len(rows)} flagged words)")
 

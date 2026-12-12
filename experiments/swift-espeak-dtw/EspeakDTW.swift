@@ -10,6 +10,16 @@ struct FeatureMatrix {
     let dimension: Int
     subscript(_ frame: Int, _ coefficient: Int) -> Float { coefficients[frame*dimension+coefficient] }
 }
+struct DTWCheckpoint { let row: Int; let lower: Int; let costs: [Float] }
+struct MFCCParameters {
+    let filters: Int
+    let lowHz: Double
+    let highHz: Double
+    let preEmphasis: Float
+    static let legacyFine=MFCCParameters(filters:26,lowHz:0,highHz:7600,preEmphasis:0)
+    static let legacyCoarse=MFCCParameters(filters:40,lowHz:0,highHz:7600,preEmphasis:0)
+    static let echogarden=MFCCParameters(filters:40,lowHz:133.33,highHz:6855.5,preEmphasis:0.97)
+}
 struct WordMark { let range: NSRange; let time: Double }
 struct PhonemeMark { let range: NSRange; let time: Double; let symbol: String }
 
@@ -156,23 +166,34 @@ func melHz(_ mel: Double) -> Double { 700 * (pow(10, mel / 2595) - 1) }
 
 final class StreamingFeatureExtractor {
     private let hop: Int, win: Int, size: Int, filters: Int, bins: Int, frameCountEstimate: Int
+    private let preEmphasis: Float
     private let points: [Int]
     private var pending=[Float](), pendingBase=0, totalSamples=0, nextFrameStart=0
+    private var previousSample:Float?
     private(set) var result=[Float]()
 
-    init(hop: Int, win: Int, size: Int, filters: Int, frameCountEstimate: Int) {
-        self.hop=hop; self.win=win; self.size=size; self.filters=filters
+    init(hop: Int, win: Int, size: Int, parameters: MFCCParameters, frameCountEstimate: Int) {
+        self.hop=hop; self.win=win; self.size=size; self.filters=parameters.filters
+        self.preEmphasis=parameters.preEmphasis
         let binCount=size/2+1
         self.bins=binCount; self.frameCountEstimate=max(1,frameCountEstimate)
-        let lo=hzMel(0), hi=hzMel(7600)
-        self.points=(0...(filters+1)).map { melHz(lo+(hi-lo)*Double($0)/Double(filters+1)) }
+        let lo=hzMel(parameters.lowHz), hi=hzMel(parameters.highHz)
+        self.points=(0...(parameters.filters+1)).map { melHz(lo+(hi-lo)*Double($0)/Double(parameters.filters+1)) }
             .map { min(binCount-1,max(0,Int(Double(size)*$0/16000))) }
         result.reserveCapacity(frameCountEstimate*13)
     }
 
     func append(_ samples: UnsafeBufferPointer<Float>) {
-        pending.append(contentsOf:samples)
-        totalSamples += samples.count
+        if preEmphasis==0 {
+            pending.append(contentsOf:samples)
+            totalSamples += samples.count
+        } else {
+            for sample in samples {
+                pending.append(previousSample.map{sample-preEmphasis*$0} ?? sample)
+                previousSample=sample
+                totalSamples += 1
+            }
+        }
         process(final:false)
     }
 
@@ -182,16 +203,16 @@ final class StreamingFeatureExtractor {
     }
 
     private func process(final: Bool) {
-        if final && totalSamples==0 && result.isEmpty { appendFrame(start:0,index:0) }
+        if final && totalSamples==0 && result.isEmpty { appendFrame(start:0) }
         while nextFrameStart < totalSamples && (final || nextFrameStart+win <= totalSamples) {
-            appendFrame(start:nextFrameStart,index:result.count)
+            appendFrame(start:nextFrameStart)
             nextFrameStart += hop
         }
         let discard=min(pending.count,max(0,nextFrameStart-pendingBase))
         if discard>0 { pending.removeFirst(discard); pendingBase += discard }
     }
 
-    private func appendFrame(start: Int, index: Int) {
+    private func appendFrame(start: Int) {
         var frame=[Float](repeating:0,count:size)
         for i in 0..<win {
             let absolute=start+i
@@ -215,6 +236,7 @@ final class StreamingFeatureExtractor {
             coefficients[c]=Float(sum)
         }
         result.append(contentsOf:coefficients)
+        let index=result.count/13
         if index>0 && index%5000==0 {
             log("[mfcc] \(index)/\(frameCountEstimate) frames (\(index*100/frameCountEstimate)%)")
         }
@@ -255,11 +277,13 @@ struct AudioFeatures {
     let rms: [Float]?
 }
 
-func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool) throws -> AudioFeatures {
+func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool, profile: String) throws -> AudioFeatures {
     let file=try AVAudioFile(forReading:url)
     let estimatedSamples=Int(Double(file.length)*16000/file.processingFormat.sampleRate)
-    let fine=StreamingFeatureExtractor(hop:160,win:400,size:512,filters:26,frameCountEstimate:(estimatedSamples+159)/160)
-    let coarse=includeCoarse ? StreamingFeatureExtractor(hop:1280,win:2560,size:4096,filters:40,frameCountEstimate:(estimatedSamples+1279)/1280) : nil
+    let fineParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyFine
+    let coarseParameters=profile=="echogarden" ? MFCCParameters.echogarden : MFCCParameters.legacyCoarse
+    let fine=StreamingFeatureExtractor(hop:160,win:400,size:512,parameters:fineParameters,frameCountEstimate:(estimatedSamples+159)/160)
+    let coarse=includeCoarse ? StreamingFeatureExtractor(hop:1280,win:2560,size:4096,parameters:coarseParameters,frameCountEstimate:(estimatedSamples+1279)/1280) : nil
     let rms=includeRMS ? StreamingRMSExtractor() : nil
     try decodeMono16k(url) { chunk in
         fine.append(chunk)
@@ -285,7 +309,7 @@ func lastActiveFrame(_ rms: [Float], from startFrame: Int, through endFrame: Int
     return nil
 }
 
-func dtw(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil, midpointPath: Bool = false) -> [Int] {
+func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil, midpointPath: Bool = false) -> [Int] {
     let n=ref.frameCount, m=src.frameCount, inf=Float.greatestFiniteMagnitude/4
     let width=2*radius+1
     var back=[UInt8](repeating: 0,count:(n*width+3)/4)
@@ -343,6 +367,112 @@ func dtw(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]
     return path
 }
 
+func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil, blockRows: Int, midpointPath: Bool = false) -> [Int] {
+    let n=ref.frameCount, m=src.frameCount, inf=Float.greatestFiniteMagnitude/4
+    guard n>0 && m>0 else { die("DTW requires non-empty feature matrices") }
+    let width=2*radius+1, block=max(1,blockRows)
+    func band(_ row:Int) -> (center:Int,lower:Int,upper:Int) {
+        let raw=centers?[row] ?? (n>1 ? Int(Double(row)*Double(m-1)/Double(n-1)):0)
+        let center=min(m-1,max(0,raw))
+        return (center,max(0,center-radius),min(m-1,center+radius))
+    }
+
+    var checkpoints=[DTWCheckpoint]()
+    var prev=[Float](repeating:inf,count:m), cur=[Float](repeating:inf,count:m)
+    var prevBand:(Int,Int)?, curBand:(Int,Int)?
+    for row in 0..<n {
+        let b=band(row)
+        if let stale=curBand {
+            if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { cur[k]=inf } }
+            if stale.1>b.upper { for k in max(stale.0,b.upper+1)...stale.1 { cur[k]=inf } }
+        }
+        if b.lower>0 { cur[b.lower-1]=inf }
+        for j in b.lower...b.upper {
+            cur[j]=inf
+            let cost=distance(ref,row,src,j)
+            if row==0 && j==0 { cur[j]=cost; continue }
+            var best=inf
+            if row>0 && j>0 && prev[j-1]<best { best=prev[j-1] }
+            if row>0 && prev[j]<best { best=prev[j] }
+            if j>0 && cur[j-1]<best { best=cur[j-1] }
+            if best<inf { cur[j]=best+cost }
+        }
+        if row%block==0 { checkpoints.append(DTWCheckpoint(row:row,lower:b.lower,costs:Array(cur[b.lower...b.upper]))) }
+        swap(&prev,&cur)
+        curBand=prevBand; prevBand=(b.lower,b.upper)
+        if row%500==0 { log("[dtw] forward \(row)/\(n) reference frames") }
+    }
+    guard prev[m-1]<inf else { die("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
+    let checkpointBytes=checkpoints.reduce(0){$0+$1.costs.count*MemoryLayout<Float>.stride}
+    let checkpointMiB=Double(checkpointBytes)/Double(1024*1024)
+    let pointerMiB=Double((min(block,n)*width+3)/4)/1024/1024
+    log(String(format:"[dtw] checkpoints: %d, cost rows ~%.2f MiB; block backpointers ≤%.2f MiB",checkpoints.count,checkpointMiB,pointerMiB))
+
+    var path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n)
+    var edgeSteps=0, audioBoundarySteps=0, maxLinearDeviation=0.0
+    var endRow=n-1, j=m-1
+    while endRow>0 {
+        let startRow=((endRow-1)/block)*block
+        guard let checkpoint=checkpoints.first(where:{$0.row==startRow}) else { die("Missing DTW checkpoint at row \(startRow)") }
+        var blockPrev=[Float](repeating:inf,count:m), blockCur=[Float](repeating:inf,count:m)
+        for offset in checkpoint.costs.indices { blockPrev[checkpoint.lower+offset]=checkpoint.costs[offset] }
+        var blockPrevBand:(Int,Int)?=(band(startRow).lower,band(startRow).upper), blockCurBand:(Int,Int)?
+        let rowCount=endRow-startRow
+        var back=[UInt8](repeating:0,count:(rowCount*width+3)/4)
+        for row in (startRow+1)...endRow {
+            let b=band(row)
+            if let stale=blockCurBand {
+                if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { blockCur[k]=inf } }
+                if stale.1>b.upper { for k in max(stale.0,b.upper+1)...stale.1 { blockCur[k]=inf } }
+            }
+            if b.lower>0 { blockCur[b.lower-1]=inf }
+            let localRow=row-startRow-1
+            for k in b.lower...b.upper {
+                blockCur[k]=inf
+                let cost=distance(ref,row,src,k)
+                var best=inf; var move:UInt8=255
+                if k>0 && blockPrev[k-1]<best { best=blockPrev[k-1]; move=0 }
+                if blockPrev[k]<best { best=blockPrev[k]; move=1 }
+                if k>0 && blockCur[k-1]<best { best=blockCur[k-1]; move=2 }
+                if best<inf {
+                    blockCur[k]=best+cost
+                    let cell=localRow*width+(k-b.lower), shift=(cell&3)*2
+                    back[cell>>2]=(back[cell>>2] & ~(UInt8(3)<<shift)) | (move<<shift)
+                }
+            }
+            swap(&blockPrev,&blockCur)
+            blockCurBand=blockPrevBand; blockPrevBand=(b.lower,b.upper)
+        }
+        var row=endRow
+        while row>startRow {
+            pathMin[row]=min(pathMin[row],j); pathMax[row]=max(pathMax[row],j)
+            let b=band(row)
+            guard j>=b.lower && j<=b.upper else { die("DTW checkpoint backtrace left its search band at row \(row)") }
+            let cell=(row-startRow-1)*width+(j-b.lower)
+            if (b.center-radius>0 && j-b.lower<=1) || (b.center+radius<m-1 && b.upper-j<=1) { edgeSteps += 1 }
+            if (b.center-radius<=0 && j<=1) || (b.center+radius>=m-1 && m-1-j<=1) { audioBoundarySteps += 1 }
+            maxLinearDeviation=max(maxLinearDeviation,abs(Double(j)-(n>1 ? Double(row)*Double(m-1)/Double(n-1):0)))
+            let move=(back[cell>>2] >> ((cell&3)*2))&3
+            switch move { case 0: row-=1; j-=1; case 1: row-=1; case 2: j-=1; default: die("DTW checkpoint backtrace hit an unset pointer at row \(row)") }
+        }
+        pathMin[startRow]=min(pathMin[startRow],j); pathMax[startRow]=max(pathMax[startRow],j)
+        endRow=startRow
+    }
+    while j>=0 {
+        pathMin[0]=min(pathMin[0],j); pathMax[0]=max(pathMax[0],j)
+        if j==0 { break }
+        j-=1
+    }
+    for row in 0..<n where pathMax[row]>=0 { path[row]=midpointPath ? (pathMin[row]+pathMax[row])/2 : pathMin[row] }
+    log("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
+    return path
+}
+
+func alignDTW(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil, blockRows: Int, midpointPath: Bool = false, memoryMode: String) -> [Int] {
+    if memoryMode=="full" { return dtwFull(ref,src,radius:radius,centers:centers,midpointPath:midpointPath) }
+    return dtwCheckpointed(ref,src,radius:radius,centers:centers,blockRows:blockRows,midpointPath:midpointPath)
+}
+
 func interpolatedFineCenters(coarsePath: [Int], coarseHopSeconds: Double, fineFrameCount: Int, fineSourceFrameCount: Int, fineHopSeconds: Double) -> [Int] {
     guard !coarsePath.isEmpty else { return [] }
     return (0..<fineFrameCount).map { frame in
@@ -370,31 +500,36 @@ func main() throws {
         if let i=args.firstIndex(of:key),i+1<args.count,let v=Double(args[i+1]) { return v }
         return defaultValue
     }
-    let mode=args.contains("--mode") && args.firstIndex(of:"--mode").map({$0+1<args.count && args[$0+1]=="multipass"}) == true ? "multipass" : "single"
+    let mode=args.firstIndex(of:"--mode").flatMap{$0+1<args.count ? args[$0+1]:nil} ?? "multipass"
+    let memoryMode=args.firstIndex(of:"--dtw-memory").flatMap{$0+1<args.count ? args[$0+1]:nil} ?? "checkpointed"
+    let profile=args.firstIndex(of:"--mfcc-profile").flatMap{$0+1<args.count ? args[$0+1]:nil} ?? "legacy"
+    guard profile=="legacy" || profile=="echogarden" else { die("Unknown MFCC profile '\(profile)'; choose legacy or echogarden") }
+    guard memoryMode=="full" || memoryMode=="checkpointed" else { die("Unknown DTW memory mode '\(memoryMode)'; choose full or checkpointed") }
+    log("[mfcc] profile: \(profile)")
     log("[audio] streaming reference through MFCC")
-    let refFeatures=try extractAudioFeatures(refURL,includeCoarse:mode=="multipass",includeRMS:false)
+    let refFeatures=try extractAudioFeatures(refURL,includeCoarse:mode=="multipass",includeRMS:false,profile:profile)
     log("[audio] streaming source through MFCC")
-    let sourceFeatures=try extractAudioFeatures(audioURL,includeCoarse:mode=="multipass",includeRMS:true)
+    let sourceFeatures=try extractAudioFeatures(audioURL,includeCoarse:mode=="multipass",includeRMS:true,profile:profile)
     let rf=refFeatures.fine, sf=sourceFeatures.fine, sourceRMS=sourceFeatures.rms ?? []
     let fineHopSeconds=0.01
     let path:[Int]
     if mode=="multipass" {
-        let coarseHop=1280, coarseWin=2560, coarseFFT=4096, coarseHopSeconds=Double(coarseHop)/16000
+        let coarseHop=1280, coarseHopSeconds=Double(coarseHop)/16000
         let coarseRadius=optionDouble("--coarse-radius-seconds",360)
         guard let coarseRef=refFeatures.coarse,let coarseSrc=sourceFeatures.coarse else { die("Coarse features are missing") }
         let coarseRadiusFrames=max(2,Int(coarseRadius/coarseHopSeconds))
         log("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(coarseRadius)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
-        let coarsePath=dtw(coarseRef,coarseSrc,radius:coarseRadiusFrames,midpointPath:true)
+        let coarsePath=alignDTW(coarseRef,coarseSrc,radius:coarseRadiusFrames,blockRows:750,midpointPath:true,memoryMode:memoryMode)
         let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.frameCount,fineSourceFrameCount:sf.frameCount,fineHopSeconds:fineHopSeconds)
         let fineRadius=optionDouble("--fine-radius-seconds",10)
         let fineRadiusFrames=max(2,Int(fineRadius/fineHopSeconds))
         log("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(fineRadius)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
-        path=dtw(rf,sf,radius:fineRadiusFrames,centers:centers)
+        path=alignDTW(rf,sf,radius:fineRadiusFrames,centers:centers,blockRows:6000,memoryMode:memoryMode)
     } else {
         let radiusSeconds=optionDouble("--radius-seconds",45)
         let radiusFrames=max(100,Int(radiusSeconds/fineHopSeconds))
         log("[dtw] single pass: \(rf.frameCount) × \(sf.frameCount), ±\(radiusSeconds)s; packed backpointers ~\((rf.frameCount*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
-        path=dtw(rf,sf,radius:radiusFrames)
+        path=alignDTW(rf,sf,radius:radiusFrames,blockRows:6000,memoryMode:memoryMode)
     }
     var wordStarts=[Int?](repeating:nil,count:wordList.count)
     var phonemeEnds=[Int?](repeating:nil,count:wordList.count)

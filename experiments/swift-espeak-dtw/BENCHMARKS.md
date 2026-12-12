@@ -15,8 +15,8 @@ The small coverage gaps are tokenization differences between the transcript
 and reference, not missing tokens from the Swift output. `benchmark.py` matches
 words in sequence and prints unmatched counts for each run.
 
-For `An Unexpected Party`, the final ±10 s run took 33.18 s and peaked at
-287,096,832 bytes RSS (273.8 MiB) on macOS. Reducing the fine radius to ±8 s
+For `An Unexpected Party`, the full-backpointer ±10 s run took 33.18 s and
+peaked at 287,096,832 bytes RSS (273.8 MiB) on macOS. Reducing the fine radius to ±8 s
 lowered peak RSS to 249.2 MiB, but produced eight path steps touching the
 artificial band edge; ±10 s produced none. The ±8 s run also had a few more
 large errors around the two previously identified problem regions, so ±10 s
@@ -27,6 +27,33 @@ the radius beyond ±10 s. On the original resampler, ±10 and ±15 produced the
 same word times. The midpoint coarse-path experiment also left word times
 unchanged on the long chapter, while matching the intended path-collapse rule.
 
+## Checkpointed DTW
+
+Checkpointed and full backpointer modes produced identical word times on the
+5:45 and 55:46 recordings. Checkpoints are saved every 60 seconds, with only
+the active band stored. The final chapter run took 43.37 s and peaked at
+82,083,840 bytes RSS (78.3 MiB), compared with 33.18 s and 273.8 MiB for full
+backpointers. The extra runtime is the cost of recomputing each block during
+backtrace.
+
+## MFCC profile A/B
+
+Both profiles used the same 60-second checkpoint blocks and ±10 s fine band.
+The Echogarden profile was applied to both coarse and fine MFCC extraction.
+
+| Chapter | Profile | P90 worst boundary | Max worst boundary |
+|---|---|---:|---:|
+| The Letters from No One | Legacy | 148 ms | 2.59 s |
+|  | Echogarden | 207 ms | 7.52 s |
+| Talking About Colours | Legacy | 546 ms | 5.46 s |
+|  | Echogarden | 570 ms | 3.59 s |
+| An Unexpected Party | Legacy | 329 ms | 3.49 s |
+|  | Echogarden | 432 ms | 4.70 s |
+
+The Echogarden profile did not improve the aggregate error distribution across
+these recordings, so `legacy` remains the default. It improved the maximum
+error on Talking About Colours but worsened its P90 slightly.
+
 The streaming MFCC implementation produces identical word times to the
 array-based MFCC implementation on the long chapter. Its feature frames are
 stored in a flat Float32 buffer. The eSpeak C bridge now writes callback PCM
@@ -34,3 +61,6 @@ directly to WAV; the 54 MiB WAV and all 3,869 word events matched the previous
 bridge output exactly.
 
 These timings are reference agreement, not hand-labeled absolute accuracy.
+`benchmark.py --audio ... --html ...` now adds controls for marking actual
+start/end times on flagged words and exports the annotations as JSON. No
+hand-labeled set has been collected yet.
