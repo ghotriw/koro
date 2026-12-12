@@ -521,7 +521,7 @@ func main() throws {
         log("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(coarseRadius)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
         let coarsePath=alignDTW(coarseRef,coarseSrc,radius:coarseRadiusFrames,blockRows:750,midpointPath:true,memoryMode:memoryMode)
         let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.frameCount,fineSourceFrameCount:sf.frameCount,fineHopSeconds:fineHopSeconds)
-        let fineRadius=optionDouble("--fine-radius-seconds",10)
+        let fineRadius=optionDouble("--fine-radius-seconds",20)
         let fineRadiusFrames=max(2,Int(fineRadius/fineHopSeconds))
         log("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(fineRadius)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
         path=alignDTW(rf,sf,radius:fineRadiusFrames,centers:centers,blockRows:6000,memoryMode:memoryMode)

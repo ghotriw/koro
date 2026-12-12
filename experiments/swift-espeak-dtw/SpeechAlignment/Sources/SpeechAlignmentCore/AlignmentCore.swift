@@ -490,6 +490,7 @@ public enum AlignmentMemoryMode: String { case full, checkpointed }
 public enum AlignmentMFCCProfile: String { case legacy, echogarden }
 
 public struct AlignmentOptions {
+    public static let defaultFineRadiusSeconds: Double = 20
     public var mode: AlignmentMode
     public var memoryMode: AlignmentMemoryMode
     public var mfccProfile: AlignmentMFCCProfile
@@ -498,7 +499,7 @@ public struct AlignmentOptions {
     public var singleRadiusSeconds: Double
     public init(mode: AlignmentMode = .multipass, memoryMode: AlignmentMemoryMode = .checkpointed,
                 mfccProfile: AlignmentMFCCProfile = .legacy, coarseRadiusSeconds: Double = 360,
-                fineRadiusSeconds: Double = 10, singleRadiusSeconds: Double = 45) {
+                fineRadiusSeconds: Double = defaultFineRadiusSeconds, singleRadiusSeconds: Double = 45) {
         self.mode=mode; self.memoryMode=memoryMode; self.mfccProfile=mfccProfile
         self.coarseRadiusSeconds=coarseRadiusSeconds; self.fineRadiusSeconds=fineRadiusSeconds
         self.singleRadiusSeconds=singleRadiusSeconds

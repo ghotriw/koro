@@ -19,8 +19,8 @@ and process peak RSS.
 For repeatable radius experiments, pass `--fine-radius-seconds N` at app
 launch. For example, append `--run-full-cycle --fine-radius-seconds 20` to the
 `devicectl device process launch` command. The eSpeak-NG iPhone full-cycle
-harness defaults to 20 seconds. The shared core and desktop CLI retain their
-10-second default unless a caller overrides it.
+harness, shared core, and desktop CLI all default to a 20-second fine radius
+unless a caller overrides it.
 
 The project depends on `mlalma/eSpeakNGSwift` 1.0.1 for its XCFramework. The
 benchmark calls the low-level C API through `Sources/ESpeakBridge`; it does not

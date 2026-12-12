@@ -85,7 +85,7 @@ private func run() throws {
     guard let profile=AlignmentMFCCProfile(rawValue: profileValue) else { throw AlignmentError.invalidInput("Unknown MFCC profile '\(profileValue)'") }
     let options=AlignmentOptions(mode: mode, memoryMode: memoryMode, mfccProfile: profile,
                                  coarseRadiusSeconds: option("--coarse-radius-seconds",in:arguments,default:360),
-                                 fineRadiusSeconds: option("--fine-radius-seconds",in:arguments,default:10),
+                                 fineRadiusSeconds: option("--fine-radius-seconds",in:arguments,default:AlignmentOptions.defaultFineRadiusSeconds),
                                  singleRadiusSeconds: option("--radius-seconds",in:arguments,default:45))
     let result: AlignmentResult
     if let preparedTranscript {

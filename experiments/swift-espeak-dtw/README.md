@@ -27,12 +27,16 @@ backpointer run remains available for comparison with `--mode single
 --dtw-memory full`.
 
 It first aligns coarse 80 ms features in a wide ±360 s band, then aligns the
-10 ms features in a ±10 s band centered on the interpolated coarse path. Both
+10 ms features in a ±20 s band centered on the interpolated coarse path. Both
 radii can be changed with `--coarse-radius-seconds` and
 `--fine-radius-seconds`. `--dtw-memory full` selects the reference full-matrix
 implementation; `--dtw-memory checkpointed` selects the bounded-memory method.
+The fine-radius default is shared by the core, CLI, and iOS benchmark.
 Use `--mode single --radius-seconds 45` to run a single pass.
-The checkpoint block is 60 seconds for both passes. The coarse path uses the
+The recommended profile is eSpeak-NG, legacy MFCC, multipass checkpointed DTW,
+60-second checkpoint blocks, ±360 s coarse radius, ±20 s fine radius, 10 ms
+fine hop, and −40 dB silence threshold. Koro's final audio is AAC/M4A. The
+checkpoint block is 60 seconds for both passes. The coarse path uses the
 midpoint when one reference frame maps to multiple source frames. The MFCC
 profile defaults to `legacy`; use `--mfcc-profile echogarden` for a 40-filter
 profile with 133.33–6855.5 Hz and 0.97 pre-emphasis. The output sidecar

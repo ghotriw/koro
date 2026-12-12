@@ -148,7 +148,9 @@ struct ContentView: View {
 
     private func runFullCycle() {
         guard let sourceAudio, let transcript else { return }
-        let fineRadiusSeconds = Self.launchDoubleArgument("--fine-radius-seconds", default: 20)
+        let fineRadiusSeconds = Self.launchDoubleArgument(
+            "--fine-radius-seconds", default: AlignmentOptions.defaultFineRadiusSeconds
+        )
         guard fineRadiusSeconds.isFinite, fineRadiusSeconds > 0 else {
             status = "Fine radius must be a positive number of seconds."
             return
