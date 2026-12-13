@@ -62,7 +62,13 @@ struct ReaderView: View {
     @AppStorage("readerTheme") private var theme: ReaderTheme = .system
     @AppStorage("readerTextOpacity") private var textOpacity: Double = 1.0
     @AppStorage("readerHighlightColor") private var highlightColor: HighlightColor = .yellow
-    @State private var showingSettings = false
+    private enum ReaderSheet: Identifiable {
+        case settings, generation
+
+        var id: Self { self }
+    }
+
+    @State private var readerSheet: ReaderSheet?
 
     // Player settings
     @AppStorage("playerPlaybackRate") private var playbackRate: Double = 1.0
@@ -73,7 +79,6 @@ struct ReaderView: View {
     @AppStorage("lastSelectedVoice") private var selectedVoice = "af_heart"
     @AppStorage("lastSelectedSpeed") private var selectedSpeed: Double = 1.0
     @State private var showingAlignmentSheet = false
-    @State private var showingGenerationSheet = false
     @State private var errorMessage: String?
 
     // Edit / share
@@ -104,7 +109,7 @@ struct ReaderView: View {
                     Label("Notes", systemImage: "note.text")
                 }
 
-                Button(action: { showingSettings = true }) {
+                Button(action: { readerSheet = .settings }) {
                     Label("Reader Settings", systemImage: "textformat.size")
                 }
 
@@ -117,7 +122,7 @@ struct ReaderView: View {
 
                     if hasAudio {
                         Button {
-                            showingGenerationSheet = true
+                            readerSheet = .generation
                         } label: {
                             Label("Regenerate Audio", systemImage: "arrow.clockwise")
                         }
@@ -136,9 +141,16 @@ struct ReaderView: View {
             }
 
         }
-        .sheet(isPresented: $showingSettings) {
-            SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, theme: $theme, textOpacity: $textOpacity, highlightColor: $highlightColor)
-                .presentationDetents([.medium, .large])
+        .sheet(item: $readerSheet) { sheet in
+            Group {
+                switch sheet {
+                case .settings:
+                    SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, theme: $theme, textOpacity: $textOpacity, highlightColor: $highlightColor)
+                case .generation:
+                    generationSheet
+                }
+            }
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingNotes) {
             NavigationStack {
@@ -164,10 +176,6 @@ struct ReaderView: View {
             NavigationStack {
                 BookCreationView(aligning: entry)
             }
-        }
-        .sheet(isPresented: $showingGenerationSheet) {
-            generationSheet
-                .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $isSharing) {
             ShareSheet(activityItems: exportItems)
@@ -344,7 +352,7 @@ struct ReaderView: View {
                 HStack {
                     Spacer()
                     Button {
-                        showingGenerationSheet = true
+                        readerSheet = .generation
                     } label: {
                         Label("Generate Audio", systemImage: "waveform.badge.plus")
                     }
@@ -398,11 +406,11 @@ struct ReaderView: View {
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showingGenerationSheet = false }
+                    Button("Cancel") { readerSheet = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(ttsService.availableVoices.isEmpty ? "Loading…" : "Start") {
-                        showingGenerationSheet = false
+                        readerSheet = nil
                         generateAudio()
                     }
                     .disabled(!ttsService.canGenerate)
