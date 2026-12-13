@@ -84,11 +84,18 @@ struct BookCreationView: View {
     var body: some View {
         Form {
             if aligningExisting {
-                Text(title).font(.headline)
+                Text(title)
+                    .font(.headline)
+                    #if os(macOS)
+                    .fixedSize(horizontal: false, vertical: true)
+                    #endif
             } else {
                 Section {
                     TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
                         .font(.headline)
+                        #if os(macOS)
+                        .multilineTextAlignment(.leading)
+                        #endif
                     Button {
                         if markdown.isEmpty { picking = .text } else { replacingText = true }
                     } label: {
@@ -96,7 +103,11 @@ struct BookCreationView: View {
                                       icon: "doc.text")
                     }
                     TextEditor(text: $markdown)
+                        #if os(macOS)
+                        .frame(height: 128)
+                        #else
                         .frame(height: 190)
+                        #endif
                         .accessibilityLabel("Entry text")
                         .overlay(alignment: .topLeading) {
                             if markdown.isEmpty {
@@ -135,7 +146,8 @@ struct BookCreationView: View {
         .scrollDismissesKeyboard(.interactively)
         .disabled(busy)
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 480)
+        .formStyle(.grouped)
+        .frame(width: 540, height: 408)
         #endif
         .navigationTitle(aligningExisting ? "Align Audio" : "New Entry")
         .inlineTitle()
@@ -235,6 +247,9 @@ struct BookCreationView: View {
     private func filePickerRow(title: String, filename: String?, icon: String) -> some View {
         HStack {
             Label(title, systemImage: icon)
+                #if os(macOS)
+                .fixedSize()
+                #endif
             Spacer()
             Text(filename ?? "Choose…")
                 .foregroundStyle(.secondary)

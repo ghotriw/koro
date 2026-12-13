@@ -149,6 +149,9 @@ struct ReaderView: View {
                         navigateToNote(range)
                     }
                 })
+                #if os(macOS)
+                .frame(width: 480, height: 320)
+                #endif
             }
             .presentationDetents([.medium, .large])
         }
@@ -388,7 +391,8 @@ struct ReaderView: View {
                 SpeechSettings(selectedVoice: $selectedVoice, selectedSpeed: $selectedSpeed)
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .formStyle(.grouped)
+            .frame(width: 480, height: 350)
             #endif
             .navigationTitle("Generate Audio")
             .inlineTitle()
@@ -518,6 +522,9 @@ struct ReaderView: View {
 }
 
 struct SettingsView: View {
+    #if os(macOS)
+    @Environment(\.dismiss) private var dismiss
+    #endif
     @Binding var fontSize: Double
     @Binding var lineSpacing: Double
     @Binding var fontDesign: ReaderFontDesign
@@ -552,6 +559,43 @@ struct SettingsView: View {
                 }
 
                 Section("Text Settings") {
+                    #if os(macOS)
+                    Slider(value: $fontSize, in: 14...32, step: 1) {
+                        Text("Font Size")
+                    }
+                    LabeledContent("Text Opacity") {
+                        HStack {
+                            Slider(value: $textOpacity, in: 0.3...1.0, step: 0.05) {
+                                Text("Text Opacity")
+                            }
+                            .labelsHidden()
+                            .accessibilityLabel("Text Opacity")
+                            .accessibilityValue(Text(textOpacity, format: .percent.precision(.fractionLength(0))))
+                            Text(textOpacity, format: .percent.precision(.fractionLength(0)))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .trailing)
+                                .accessibilityHidden(true)
+                        }
+                        .accessibilityElement(children: .contain)
+                    }
+                    LabeledContent("Line Spacing") {
+                        HStack {
+                            Slider(value: $lineSpacing, in: 1.0...2.0, step: 0.1) {
+                                Text("Line Spacing")
+                            }
+                            .labelsHidden()
+                            .accessibilityLabel("Line Spacing")
+                            .accessibilityValue(Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×"))
+                            Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .trailing)
+                                .accessibilityHidden(true)
+                        }
+                        .accessibilityElement(children: .contain)
+                    }
+                    #else
                     HStack {
                         Image(systemName: "textformat.size.smaller")
                         Slider(value: $fontSize, in: 14...32, step: 1)
@@ -573,13 +617,24 @@ struct SettingsView: View {
                             .font(.caption.monospacedDigit())
                             .foregroundColor(.secondary)
                     }
+                    #endif
                 }
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .formStyle(.columns)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(24)
+            .frame(width: 440)
             #endif
             .navigationTitle("Reader Settings")
             .inlineTitle()
+            #if os(macOS)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            #endif
         }
     }
 }
@@ -595,26 +650,36 @@ struct PlayerSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(macOS)
+                Picker("Playback Speed", selection: $playbackRate) {
+                    rateOptions
+                }
+                .pickerStyle(.menu)
+                Picker("Skip Interval", selection: $skipSeconds) {
+                    intervalOptions
+                }
+                .pickerStyle(.menu)
+                #else
                 Section("Playback Speed") {
                     Picker("Speed", selection: $playbackRate) {
-                        ForEach(rates, id: \.self) { r in
-                            Text(String(format: "%g×", r)).tag(r)
-                        }
+                        rateOptions
                     }
                     .pickerStyle(.segmented)
                 }
 
                 Section("Skip Interval") {
                     Picker("Seconds", selection: $skipSeconds) {
-                        ForEach(skipOptions, id: \.self) { s in
-                            Text("\(s)s").tag(s)
-                        }
+                        intervalOptions
                     }
                     .pickerStyle(.segmented)
                 }
+                #endif
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .formStyle(.columns)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(24)
+            .frame(width: 340)
             #endif
             .navigationTitle("Player")
             .inlineTitle()
@@ -625,4 +690,17 @@ struct PlayerSettingsView: View {
             }
         }
     }
+
+    private var rateOptions: some View {
+        ForEach(rates, id: \.self) { rate in
+            Text(String(format: "%g×", rate)).tag(rate)
+        }
+    }
+
+    private var intervalOptions: some View {
+        ForEach(skipOptions, id: \.self) { seconds in
+            Text("\(seconds)s").tag(seconds)
+        }
+    }
+
 }

@@ -289,6 +289,10 @@ struct NoteCommentEditor: View {
                     .frame(minHeight: 120)
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        .frame(width: 460, height: 300)
+        #endif
         .navigationTitle("Comment")
         .inlineTitle()
         .toolbar {

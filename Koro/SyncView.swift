@@ -9,6 +9,8 @@ struct SyncView: View {
     @ObservedObject private var logger = SyncLogger.shared
     @ObservedObject private var netMonitor = NetworkMonitor.shared
 
+    private let syncInstructions = "Finds and syncs with Koro on other devices on the same Wi-Fi network. Keep this screen open during sync."
+
     var body: some View {
         NavigationStack {
             List {
@@ -21,8 +23,16 @@ struct SyncView: View {
                                 manager.stop()
                             }
                         }
+                    #if os(macOS)
+                    Text(syncInstructions)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    #endif
                 } footer: {
-                    Text("Finds and syncs with Koro on other devices on the same Wi-Fi network. Keep this screen open during sync.")
+                    #if os(iOS)
+                    Text(syncInstructions)
+                    #endif
                 }
 
                 if isActive {
@@ -75,13 +85,22 @@ struct SyncView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    #if os(macOS)
+                    if manager.estimatedTransport.isBluetooth {
+                        Text("Sync appears to be running over Bluetooth. Connect both devices to the same Wi-Fi network and allow Local Network access in System Settings.")
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    #endif
                 } header: {
                     Text("About Sync")
                 } footer: {
+                    #if os(iOS)
                     if manager.estimatedTransport.isBluetooth {
                         Text("⚠️ Low transfer speed detected. Sync appears to be running over Bluetooth instead of Wi-Fi. Ensure both devices are connected to the same Wi-Fi network and Local Network access is allowed in iOS Settings.")
                             .foregroundStyle(.orange)
                     }
+                    #endif
                 }
                 
                 if !logger.logs.isEmpty {
@@ -108,12 +127,12 @@ struct SyncView: View {
                 }
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .frame(width: 480, height: 330)
             #endif
             .navigationTitle("Sync")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .cancellationAction) {

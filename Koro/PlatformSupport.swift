@@ -38,3 +38,11 @@ enum Clipboard {
         #endif
     }
 }
+
+var dialogConfirmationPlacement: ToolbarItemPlacement {
+    #if os(macOS)
+    .confirmationAction
+    #else
+    .primaryAction
+    #endif
+}

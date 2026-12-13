@@ -35,7 +35,7 @@ struct EntryEditView: View {
         .background(Color(UIColor.systemGroupedBackground))
         #endif
         #if os(macOS)
-        .frame(minWidth: 480, minHeight: 480)
+        .frame(width: 540, height: 365)
         #endif
         .navigationTitle("Edit Entry")
         .inlineTitle()

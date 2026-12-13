@@ -276,10 +276,20 @@ struct FolderEditView: View {
         "graduationcap.fill", "briefcase.fill", "heart.fill"
     ]
 
+    #if os(macOS)
+    private let iconNames = [
+        "Folder", "Book", "Books", "Newspaper", "Document", "Globe",
+        "Microphone", "Broadcast", "AirPods", "Graduation Cap", "Briefcase", "Heart"
+    ]
+    #endif
+
+    private let isEditing: Bool
+
     init(folder: Folder? = nil, onSave: @escaping (String, String, String?) -> Void) {
         _name = State(initialValue: folder?.name ?? "")
         _selectedIcon = State(initialValue: folder?.iconName ?? "folder.fill")
         _coverImageName = State(initialValue: folder?.coverImageName)
+        isEditing = folder != nil
         self.onSave = onSave
     }
 
@@ -329,8 +339,20 @@ struct FolderEditView: View {
 
                 Section("Folder Details") {
                     TextField("Name", text: $name)
+                        #if os(macOS)
+                        .multilineTextAlignment(.leading)
+                        #endif
+                    #if os(macOS)
+                    Picker("Icon", selection: $selectedIcon) {
+                        ForEach(Array(zip(icons, iconNames)), id: \.0) { icon, name in
+                            Label(name, systemImage: icon).tag(icon)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    #endif
                 }
 
+                #if os(iOS)
                 Section("Icon") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
                         ForEach(icons, id: \.self) { icon in
@@ -346,17 +368,23 @@ struct FolderEditView: View {
                     }
                     .padding(.vertical, 8)
                 }
+                #endif
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .formStyle(.grouped)
+            .frame(width: 460, height: 400)
             #endif
+            #if os(macOS)
+            .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
+            #else
             .navigationTitle(name.isEmpty ? "New Folder" : "Edit Folder")
+            #endif
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Save") {
                         onSave(name, selectedIcon, coverImageName)
                         pendingCover = nil
@@ -470,12 +498,13 @@ struct LibrarySettingsView: View {
                 }
             }
             #if os(macOS)
-            .frame(minWidth: 480, minHeight: 480)
+            .formStyle(.grouped)
+            .frame(width: 410, height: 310)
             #endif
             .navigationTitle("Settings")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Done") {
                         dismiss()
                     }
