@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import UIKit
 import SwiftData
 import Combine
@@ -25,7 +26,7 @@ final class SyncLogger: ObservableObject {
     }
 }
 
-func syncLog(_ message: String) {
+nonisolated func syncLog(_ message: String) {
     Task { @MainActor in
         SyncLogger.shared.log(message)
     }
@@ -77,7 +78,7 @@ enum EstimatedTransport: Equatable {
 
 // MARK: - Wire payload
 
-struct HelloPayload: Codable {
+nonisolated struct HelloPayload: Codable {
     let peerUUID: UUID
     let displayName: String
     let manifest: SyncManifest
@@ -338,8 +339,7 @@ final class P2PManager: NSObject, ObservableObject {
     private func connect(to endpoint: NWEndpoint, displayName: String, expectedPeerID: UUID) {
         let params = createNetworkParameters()
         let conn = NWConnection(to: endpoint, using: params)
-        let peerConn = PeerConnection(connection: conn, displayName: displayName, endpoint: endpoint, isOutbound: true, manager: self)
-        peerConn.expectedPeerID = expectedPeerID
+        let peerConn = PeerConnection(connection: conn, displayName: displayName, endpoint: endpoint, isOutbound: true, manager: self, expectedPeerID: expectedPeerID)
         pendingConnections.append(peerConn)
         peerConn.start()
     }
@@ -407,7 +407,7 @@ final class P2PManager: NSObject, ObservableObject {
 
     // MARK: - Send Resource
 
-    func sendResource(at fileURL: URL, withName resourceName: String, to peerUUID: UUID, completion: @escaping (Error?) -> Void) {
+    func sendResource(at fileURL: URL, withName resourceName: String, to peerUUID: UUID, completion: @escaping @MainActor (Error?) -> Void) {
         guard let connection = activeConnections[peerUUID] else {
             completion(NSError(domain: "P2PManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No active connection to peer"]))
             return
@@ -461,14 +461,18 @@ final class P2PManager: NSObject, ObservableObject {
 
 // MARK: - PeerConnection
 
-final class PeerConnection: @unchecked Sendable {
+nonisolated final class PeerConnection: @unchecked Sendable {
     let connection: NWConnection
-    var displayName: String
+    private let name: Mutex<String>
+    var displayName: String {
+        get { name.withLock { $0 } }
+        set { name.withLock { $0 = newValue } }
+    }
     let endpoint: NWEndpoint?
     let isOutbound: Bool
     weak var manager: P2PManager?
     var peerUUID: UUID?
-    var expectedPeerID: UUID?
+    let expectedPeerID: UUID?
     private let finishLock = NSLock()
     private var finished = false
     private var _receivedHello = false
@@ -504,9 +508,10 @@ final class PeerConnection: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.koro.p2p.peerconnection", qos: .userInitiated)
 
-    init(connection: NWConnection, displayName: String, endpoint: NWEndpoint? = nil, isOutbound: Bool, manager: P2PManager) {
+    init(connection: NWConnection, displayName: String, endpoint: NWEndpoint? = nil, isOutbound: Bool, manager: P2PManager, expectedPeerID: UUID? = nil) {
+        self.expectedPeerID = expectedPeerID
         self.connection = connection
-        self.displayName = displayName
+        self.name = Mutex(displayName)
         self.endpoint = endpoint
         self.isOutbound = isOutbound
         self.manager = manager
@@ -617,6 +622,7 @@ final class PeerConnection: @unchecked Sendable {
 
     // MARK: - Framing & Sending
 
+    @MainActor
     func sendHello(manifest: SyncManifest) {
         let payload = HelloPayload(
             peerUUID: P2PManager.ownPeerUUID,
@@ -637,7 +643,8 @@ final class PeerConnection: @unchecked Sendable {
         })
     }
 
-    func sendResource(at fileURL: URL, name: String, completion: @escaping (Error?) -> Void) {
+    @MainActor
+    func sendResource(at fileURL: URL, name: String, completion: @escaping @MainActor (Error?) -> Void) {
         let sendStart = Date()
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
         guard let fileData = try? Data(contentsOf: fileURL) else {
@@ -660,7 +667,7 @@ final class PeerConnection: @unchecked Sendable {
                     self?.manager?.recordTransferMetric(bytes: fileSize, duration: duration, name: name)
                 }
             }
-            completion(error)
+            Task { @MainActor in completion(error) }
         })
     }
 
@@ -806,15 +813,14 @@ final class PeerConnection: @unchecked Sendable {
         }
     }
 
-    private func readExact(count: Int, toFile: FileHandle?, completion: @escaping (Data?, Error?) -> Void) {
+    private func readExact(count: Int, toFile: FileHandle?, completion: @escaping @Sendable (Data?, Error?) -> Void) {
         guard count > 0 else {
             completion(Data(), nil)
             return
         }
-        var remaining = count
-        var buffer = (toFile == nil) ? Data(capacity: min(count, 512 * 1024)) : nil
+        let buffer = Mutex(Data(capacity: toFile == nil ? min(count, 512 * 1024) : 0))
 
-        func nextChunk() {
+        @Sendable func nextChunk(remaining: Int) {
             let toRead = min(remaining, 64 * 1024)
             connection.receive(minimumIncompleteLength: 1, maximumLength: toRead) { [weak self] data, _, isComplete, error in
                 guard self != nil else { return }
@@ -832,17 +838,17 @@ final class PeerConnection: @unchecked Sendable {
                 if let toFile {
                     try? toFile.write(contentsOf: data)
                 } else {
-                    buffer?.append(data)
+                    buffer.withLock { $0.append(data) }
                 }
 
-                remaining -= data.count
-                if remaining <= 0 {
-                    completion(buffer, nil)
+                let left = remaining - data.count
+                if left <= 0 {
+                    completion(toFile == nil ? buffer.withLock { $0 } : nil, nil)
                 } else {
-                    nextChunk()
+                    nextChunk(remaining: left)
                 }
             }
         }
-        nextChunk()
+        nextChunk(remaining: count)
     }
 }

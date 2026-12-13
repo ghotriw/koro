@@ -69,7 +69,7 @@ final class NetworkMonitor: ObservableObject {
                         getnameinfo(ptr.pointee.ifa_addr, socklen_t(addr.sa_len),
                                     &hostname, socklen_t(hostname.count),
                                     nil, socklen_t(0), NI_NUMERICHOST)
-                        address = String(cString: hostname)
+                        address = String(decoding: hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                         break
                     }
                 }

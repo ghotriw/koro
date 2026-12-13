@@ -3,7 +3,7 @@ import SwiftData
 
 // MARK: - Versionable protocol
 
-protocol Versionable: AnyObject {
+nonisolated protocol Versionable: AnyObject {
     var version: Int64 { get set }
     var observedVersion: Int64 { get set }
     var updatedAt: Date { get set }
@@ -19,7 +19,7 @@ extension Versionable {
 // MARK: - Folder
 
 @Model
-final class Folder: Versionable {
+nonisolated final class Folder: Versionable {
     @Attribute(.unique) var id: UUID
     var name: String
     var createdAt: Date
@@ -50,7 +50,7 @@ final class Folder: Versionable {
 // MARK: - Entry
 
 @Model
-final class Entry: Versionable {
+nonisolated final class Entry: Versionable {
     @Attribute(.unique) var id: UUID
     var title: String
     var body: String
@@ -86,7 +86,7 @@ final class Entry: Versionable {
 // MARK: - Tombstone
 
 @Model
-final class Tombstone {
+nonisolated final class Tombstone {
     @Attribute(.unique) var id: UUID
     var entityType: String   // "folder" | "entry" | "note"
     var deletedAt: Date
@@ -102,7 +102,7 @@ final class Tombstone {
 
 // MARK: - WordToken
 
-struct WordToken: Codable {
+nonisolated struct WordToken: Codable {
     let word: String
     let nsRange: NSRange
     let startTime: TimeInterval
@@ -118,7 +118,7 @@ struct WordToken: Codable {
 /// in the *displayed* (Markdown-stripped) text — the same coordinate space as `WordToken.nsRange`.
 /// `rangeLocation == NSNotFound` means the quote no longer exists in the entry text (body was edited).
 @Model
-final class Note: Versionable {
+nonisolated final class Note: Versionable {
     @Attribute(.unique) var id: UUID
     var entryId: UUID
     var quote: String

@@ -13,8 +13,7 @@ import AudioProcessing
 final class TTSService: ObservableObject {
     nonisolated static let log = Logger(subsystem: "com.koro.tts", category: "generation")
 
-    nonisolated(unsafe) private var kokoro: KokoroTTS?
-    nonisolated(unsafe) private var voices: [String: MLXArray] = [:]
+    private var engine: Engine?
     private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
@@ -38,10 +37,17 @@ final class TTSService: ObservableObject {
         }
     }
 
-    // Helper struct for Swift 6 Concurrency to transport non-Sendable types
-    private struct InitializationResult: @unchecked Sendable {
+    private actor Engine {
         let kokoro: KokoroTTS
         let voices: [String: MLXArray]
+        nonisolated let voiceKeys: Set<String>
+
+        init(modelURL: URL, voicesURL: URL) {
+            kokoro = KokoroTTS(modelPath: modelURL, g2p: .misaki)
+            let loaded = NpyzReader.read(fileFromPath: voicesURL) ?? [:]
+            voices = loaded
+            voiceKeys = Set(loaded.keys)
+        }
     }
 
     private let voiceMap: [String: (name: String, flag: String, gender: String)] = [
@@ -117,21 +123,14 @@ final class TTSService: ObservableObject {
             return
         }
 
-        let result = await Task.detached(priority: .userInitiated) { () -> InitializationResult in
-            Self.log.info("📦 Loading model weights...")
-            let kokoro = KokoroTTS(modelPath: modelURL, g2p: .misaki)
-            Self.log.info("🗣️ Loading voices...")
-            let voices = NpyzReader.read(fileFromPath: voicesURL) ?? [:]
-            return InitializationResult(kokoro: kokoro, voices: voices)
+        let engine = await Task.detached(priority: .userInitiated) {
+            Engine(modelURL: modelURL, voicesURL: voicesURL)
         }.value
-
-        // 4. Update state on MainActor
-        self.kokoro = result.kokoro
-        self.voices = result.voices
+        self.engine = engine
 
         // Only generate availableVoices if they haven't been loaded yet
         if self.availableVoices.isEmpty {
-            let rawVoiceKeys = Array(result.voices.keys)
+            let rawVoiceKeys = engine.voiceKeys
                 .map { $0.replacingOccurrences(of: ".npy", with: "") }
 
             self.availableVoices = rawVoiceKeys.map { id in
@@ -159,7 +158,7 @@ final class TTSService: ObservableObject {
 
         self.isReady = true
         self.initializationTask = nil
-        Self.log.info("✅ TTS Engine Ready with \(self.voices.count, privacy: .public) voices.")
+        Self.log.info("✅ TTS Engine Ready with \(engine.voiceKeys.count, privacy: .public) voices.")
     }
 
     func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
@@ -186,18 +185,19 @@ final class TTSService: ObservableObject {
             await prepareEngine()
         }
 
-        guard let kokoro = kokoro else {
+        guard let engine else {
             Self.log.error("❌ Cannot generate audio: Engine not initialized")
             return
         }
 
         let fullVoiceName = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
-        guard let voiceArray = voices[fullVoiceName] else {
+        guard engine.voiceKeys.contains(fullVoiceName) else {
             Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
             return
         }
 
         isGenerating = true
+        defer { isGenerating = false }
         progress = 0.0
         estimatedTimeRemaining = nil
 
@@ -207,19 +207,6 @@ final class TTSService: ObservableObject {
 
         let chunks = splitIntoChunks(text, speed: speed)
         Self.log.info("📝 Split text into \(chunks.count, privacy: .public) chunks (speed: \(speed, privacy: .public))")
-
-        let totalChars = text.count
-        var charsDone = 0
-        let startTime = Date()
-
-        // Detect language based on voice ID prefix
-        // a = American (enUS), b = British (enGB)
-        let lang: Language = fullVoiceName.hasPrefix("b") ? .enGB : .enUS
-        Self.log.info("🌐 Using language: \(lang == .enGB ? "British" : "American", privacy: .public)")
-
-        var allWordTokens: [WordToken] = []
-        var currentAudioTime: Double = 0
-        var searchStartIndex = cleanText.startIndex
 
         // Prepare file for streaming
         let fileManager = FileManager.default
@@ -237,72 +224,10 @@ final class TTSService: ObservableObject {
             try? fileManager.removeItem(at: finalAudioURL)
         }
 
-        let sampleRate = 24000.0
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-
-        // Process chunks in a background task
-        try await Task.detached(priority: .userInitiated) { [cleanText, voiceArray, lang, kokoro] in
-            let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
-
-            for (index, chunk) in chunks.enumerated() {
-                try autoreleasepool {
-                    Self.log.info("🔄 Starting chunk \(index + 1, privacy: .public)/\(chunks.count, privacy: .public) (length: \(chunk.count, privacy: .public) chars)")
-                    let (audio, mTokens) = try kokoro.generateAudio(voice: voiceArray, language: lang, text: chunk, speed: speed)
-                    if let mTokens {
-                        let phonemeTokenCount = mTokens.reduce(0) { $0 + ($1.phonemes?.count ?? 0) }
-                        let modelTokenCount = phonemeTokenCount + 2 // + BOS/EOS
-                        let charsPerToken = modelTokenCount > 0 ? Double(chunk.count) / Double(modelTokenCount) : 0
-                        Self.log.info("   🔢 Chunk \(index + 1, privacy: .public): \(modelTokenCount, privacy: .public) phoneme tokens, \(mTokens.count, privacy: .public) words, \(String(format: "%.2f", charsPerToken), privacy: .public) chars/token")
-                    }
-
-                    // Write audio buffer immediately to disk
-                    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
-                    buffer.frameLength = buffer.frameCapacity
-                    for i in 0..<audio.count {
-                        buffer.floatChannelData![0][i] = audio[i]
-                    }
-                    try audioFile.write(from: buffer)
-
-                    // Update tokens
-                    if let mTokens = mTokens {
-                        for mToken in mTokens {
-                            let word = mToken.text
-                            guard !word.isEmpty else { continue }
-
-                            if let range = TTSService.findRange(for: word, in: cleanText, startingAt: searchStartIndex) {
-                                let nsRange = NSRange(range, in: cleanText)
-                                allWordTokens.append(WordToken(
-                                    word: word,
-                                    nsRange: nsRange,
-                                    startTime: (mToken.start_ts ?? 0) + currentAudioTime,
-                                    endTime: (mToken.end_ts ?? 0) + currentAudioTime
-                                ))
-                                searchStartIndex = range.upperBound
-                            }
-                        }
-                    }
-                    charsDone += chunk.count
-                    currentAudioTime += Double(audio.count) / sampleRate
-                }
-
-                let timeElapsed = Date().timeIntervalSince(startTime)
-                let progressValue = totalChars > 0 ? Float(charsDone) / Float(totalChars) : 0
-                let remainingTime: TimeInterval?
-                if charsDone > 0, timeElapsed > 0, charsDone < totalChars {
-                    let charsPerSecond = Double(charsDone) / timeElapsed
-                    remainingTime = Double(totalChars - charsDone) / charsPerSecond
-                } else {
-                    remainingTime = nil
-                }
-
-                await MainActor.run {
-                    self.progress = progressValue
-                    if let remainingTime {
-                        self.estimatedTimeRemaining = remainingTime
-                    }
-                }
-            }
-        }.value
+        let allWordTokens = try await Self.render(
+            engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
+            chunks: chunks, cleanText: cleanText, totalCharacters: text.count, tempAudioURL: tempAudioURL
+        )
 
         // Check if temp file exists and has content
         if let attrs = try? fileManager.attributesOfItem(atPath: tempAudioURL.path),
@@ -334,27 +259,109 @@ final class TTSService: ObservableObject {
         entry.markAsUpdated()
 
         // Audio SHA-256 streams a large file — push to background to avoid blocking UI
-        let audioURLForHash = finalAudioURL
-        let entryID = entry.id
-        Task.detached(priority: .utility) {
-            guard let hash = try? FileHashing.sha256(url: audioURLForHash) else { return }
-            await MainActor.run {
+        Task { @MainActor in
+            let hash = await Task.detached(priority: .utility) {
+                try? FileHashing.sha256(url: finalAudioURL)
+            }.value
+            if let hash, entry.audioFileURL == finalAudioURL {
                 entry.audioHash = hash
-                _ = entryID
             }
         }
 
-        await MainActor.run {
-            self.isGenerating = false
-            self.progress = 1.0
-            self.estimatedTimeRemaining = nil
-        }
+        progress = 1.0
+        estimatedTimeRemaining = nil
 
         // Memory Optimization: Clear GPU cache immediately after generation
         GPU.clearCache()
 
         // Start/Reset inactivity timer to unload weights after 2 minutes
         scheduleUnload()
+    }
+
+    private static func render(
+        engine: isolated Engine, service: TTSService, fullVoiceName: String, speed: Float,
+        chunks: [String], cleanText: String, totalCharacters: Int, tempAudioURL: URL
+    ) async throws -> [WordToken] {
+        guard let voiceArray = engine.voices[fullVoiceName] else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let totalChars = totalCharacters
+        var charsDone = 0
+        let startTime = Date()
+
+        // Detect language based on voice ID prefix
+        // a = American (enUS), b = British (enGB)
+        let lang: Language = fullVoiceName.hasPrefix("b") ? .enGB : .enUS
+        Self.log.info("🌐 Using language: \(lang == .enGB ? "British" : "American", privacy: .public)")
+
+        var allWordTokens: [WordToken] = []
+        var currentAudioTime: Double = 0
+        var searchStartIndex = cleanText.startIndex
+
+        let sampleRate = 24000.0
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+
+        let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
+
+        for (index, chunk) in chunks.enumerated() {
+            try autoreleasepool {
+                Self.log.info("🔄 Starting chunk \(index + 1, privacy: .public)/\(chunks.count, privacy: .public) (length: \(chunk.count, privacy: .public) chars)")
+                let (audio, mTokens) = try engine.kokoro.generateAudio(voice: voiceArray, language: lang, text: chunk, speed: speed)
+                if let mTokens {
+                    let phonemeTokenCount = mTokens.reduce(0) { $0 + ($1.phonemes?.count ?? 0) }
+                    let modelTokenCount = phonemeTokenCount + 2 // + BOS/EOS
+                    let charsPerToken = modelTokenCount > 0 ? Double(chunk.count) / Double(modelTokenCount) : 0
+                    Self.log.info("   🔢 Chunk \(index + 1, privacy: .public): \(modelTokenCount, privacy: .public) phoneme tokens, \(mTokens.count, privacy: .public) words, \(String(format: "%.2f", charsPerToken), privacy: .public) chars/token")
+                }
+
+                // Write audio buffer immediately to disk
+                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
+                buffer.frameLength = buffer.frameCapacity
+                for i in 0..<audio.count {
+                    buffer.floatChannelData![0][i] = audio[i]
+                }
+                try audioFile.write(from: buffer)
+
+                // Update tokens
+                if let mTokens = mTokens {
+                    for mToken in mTokens {
+                        let word = mToken.text
+                        guard !word.isEmpty else { continue }
+
+                        if let range = TTSService.findRange(for: word, in: cleanText, startingAt: searchStartIndex) {
+                            let nsRange = NSRange(range, in: cleanText)
+                            allWordTokens.append(WordToken(
+                                word: word,
+                                nsRange: nsRange,
+                                startTime: (mToken.start_ts ?? 0) + currentAudioTime,
+                                endTime: (mToken.end_ts ?? 0) + currentAudioTime
+                            ))
+                            searchStartIndex = range.upperBound
+                        }
+                    }
+                }
+                charsDone += chunk.count
+                currentAudioTime += Double(audio.count) / sampleRate
+            }
+
+            let timeElapsed = Date().timeIntervalSince(startTime)
+            let progressValue = totalChars > 0 ? Float(charsDone) / Float(totalChars) : 0
+            let remainingTime: TimeInterval?
+            if charsDone > 0, timeElapsed > 0, charsDone < totalChars {
+                let charsPerSecond = Double(charsDone) / timeElapsed
+                remainingTime = Double(totalChars - charsDone) / charsPerSecond
+            } else {
+                remainingTime = nil
+            }
+
+            await MainActor.run {
+                service.progress = progressValue
+                if let remainingTime {
+                    service.estimatedTimeRemaining = remainingTime
+                }
+            }
+        }
+        return allWordTokens
     }
 
     nonisolated private static func findRange(for word: String, in text: String, startingAt index: String.Index) -> Range<String.Index>? {
@@ -398,8 +405,7 @@ final class TTSService: ObservableObject {
         guard isReady && !isGenerating else { return }
 
         Self.log.info("🧹 Inactivity timeout: Unloading TTS Engine to free memory...")
-        kokoro = nil
-        voices = [:]
+        engine = nil
         isReady = false
         initializationTask = nil
         GPU.clearCache()

@@ -108,11 +108,13 @@ class PlaybackViewModel: ObservableObject {
             object: AVAudioSession.sharedInstance(),
             queue: .main
         ) { [weak self] note in
-            MainActor.assumeIsolated { self?.handleInterruption(note) }
+            guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            MainActor.assumeIsolated { self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
         }
     }
 
-    deinit {
+    isolated deinit {
         player?.pause()
         if let observer = timeObserver {
             player?.removeTimeObserver(observer)
@@ -180,23 +182,27 @@ class PlaybackViewModel: ObservableObject {
         }
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
-            guard let self = self else { return }
-            if let target = self.seekTarget {
-                // Ignore stale pre-seek times; give up waiting after the deadline.
-                guard abs(time.seconds - target) < 0.25 || Date() > self.seekDeadline else { return }
-                self.seekTarget = nil
+            MainActor.assumeIsolated {
+                guard let self = self else { return }
+                if let target = self.seekTarget {
+                    // Ignore stale pre-seek times; give up waiting after the deadline.
+                    guard abs(time.seconds - target) < 0.25 || Date() > self.seekDeadline else { return }
+                    self.seekTarget = nil
+                }
+                self.currentTime = time.seconds
+                self.updateHighlight(at: time.seconds)
+                self.updateNowPlayingPlaybackValues()
             }
-            self.currentTime = time.seconds
-            self.updateHighlight(at: time.seconds)
-            self.updateNowPlayingPlaybackValues()
         }
 
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
-            self?.isPlaying = false
-            self?.player?.seek(to: .zero)
-            self?.currentTime = 0
-            self?.activeRange = nil
-            self?.updateNowPlayingInfo()
+            MainActor.assumeIsolated {
+                self?.isPlaying = false
+                self?.player?.seek(to: .zero)
+                self?.currentTime = 0
+                self?.activeRange = nil
+                self?.updateNowPlayingInfo()
+            }
         }
 
         // Take the lock-screen/headphone controls unless another reader is playing (another window
@@ -284,9 +290,8 @@ class PlaybackViewModel: ObservableObject {
 
     /// Calls and Siri pause the player and deactivate the session; keep `isPlaying` truthful so the
     /// next Play tap re-acquires the session, and resume when the system says it's appropriate.
-    private func handleInterruption(_ note: Notification) {
-        guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+    private func handleInterruption(rawType: UInt, rawOptions: UInt) {
+        guard let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
         switch type {
         case .began:
             resumeAfterInterruption = isPlaying
@@ -295,7 +300,6 @@ class PlaybackViewModel: ObservableObject {
                 updateNowPlayingInfo()
             }
         case .ended:
-            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
             if resumeAfterInterruption && shouldResume && !isPlaying {
                 togglePlayback()
@@ -994,10 +998,10 @@ struct ReaderView: View {
             try? manifestData.write(to: manifestURL)
         }
 
-        let coordinator = NSFileCoordinator()
-        var coordinatorError: NSError?
-
         DispatchQueue.global(qos: .userInitiated).async {
+            let coordinator = NSFileCoordinator()
+            var coordinatorError: NSError?
+            let fm = FileManager.default
             coordinator.coordinate(readingItemAt: folderURL, options: .forUploading, error: &coordinatorError) { zipURL in
                 let finalZipURL = tempDir.appendingPathComponent("\(safeTitle).zip")
                 do {

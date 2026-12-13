@@ -3,7 +3,7 @@ import SwiftData
 
 // MARK: - SyncManifest (on-wire, not SAF/backup format)
 
-struct SyncManifest: Codable {
+nonisolated struct SyncManifest: Codable {
     var folders: [FolderRecord]
     var entries: [EntryRecord]
     var tombstones: [TombstoneRecord]
@@ -62,6 +62,7 @@ struct SyncManifest: Codable {
 
     // MARK: - Build from local SwiftData context
 
+    @MainActor
     static func build(from context: ModelContext) -> SyncManifest? {
         let folderDesc = FetchDescriptor<Folder>()
         let entryDesc = FetchDescriptor<Entry>()

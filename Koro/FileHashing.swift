@@ -68,30 +68,29 @@ enum FileHashing {
         let entryByID = Dictionary(uniqueKeysWithValues: entries.map { (ObjectIdentifier($0), $0) })
         let folderByID = Dictionary(uniqueKeysWithValues: folders.map { (ObjectIdentifier($0), $0) })
 
-        Task.detached(priority: .background) {
-            var entryResults: [(ObjectIdentifier, String, Int64)] = []
-            for snap in entrySnapshots {
-                guard let hash = try? FileHashing.sha256(url: snap.resolvedURL) else { continue }
-                let size = (try? fm.attributesOfItem(atPath: snap.resolvedURL.path)[.size] as? Int64) ?? 0
-                entryResults.append((snap.objectID, hash, size))
-            }
-
-            var folderResults: [(ObjectIdentifier, String)] = []
-            for snap in folderSnapshots {
-                guard let hash = try? FileHashing.sha256(url: snap.coverURL) else { continue }
-                folderResults.append((snap.objectID, hash))
-            }
-
-            let finalEntryResults = entryResults
-            let finalFolderResults = folderResults
-            await MainActor.run {
-                for (oid, hash, size) in finalEntryResults {
-                    entryByID[oid]?.audioHash = hash
-                    entryByID[oid]?.fileSize = size
+        Task { @MainActor in
+            let (finalEntryResults, finalFolderResults) = await Task.detached(priority: .background) {
+                var entryResults: [(ObjectIdentifier, String, Int64)] = []
+                for snap in entrySnapshots {
+                    guard let hash = try? FileHashing.sha256(url: snap.resolvedURL) else { continue }
+                    let size = (try? FileManager.default.attributesOfItem(atPath: snap.resolvedURL.path)[.size] as? Int64) ?? 0
+                    entryResults.append((snap.objectID, hash, size))
                 }
-                for (oid, hash) in finalFolderResults {
-                    folderByID[oid]?.coverHash = hash
+
+                var folderResults: [(ObjectIdentifier, String)] = []
+                for snap in folderSnapshots {
+                    guard let hash = try? FileHashing.sha256(url: snap.coverURL) else { continue }
+                    folderResults.append((snap.objectID, hash))
                 }
+                return (entryResults, folderResults)
+            }.value
+
+            for (oid, hash, size) in finalEntryResults {
+                entryByID[oid]?.audioHash = hash
+                entryByID[oid]?.fileSize = size
+            }
+            for (oid, hash) in finalFolderResults {
+                folderByID[oid]?.coverHash = hash
             }
         }
     }

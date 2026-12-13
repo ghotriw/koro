@@ -302,7 +302,7 @@ struct ContentView: View {
         return value
     }
 
-    private static func peakResidentMiB() -> Double {
+    private nonisolated static func peakResidentMiB() -> Double {
         var usage = rusage()
         guard getrusage(RUSAGE_SELF, &usage) == 0 else { return .nan }
         return Double(usage.ru_maxrss) / 1_048_576
