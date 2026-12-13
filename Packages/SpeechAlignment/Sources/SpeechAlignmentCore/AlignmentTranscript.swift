@@ -287,9 +287,7 @@ public struct AlignmentTranscript: Sendable {
                 continue
             } else {
                 append(line + (index < lines.count - 1 ? "\n" : ""), spoken: isSpoken)
-                continue
             }
-            append(index < lines.count - 1 ? "\n" : "", spoken: isSpoken)
         }
         guard isSpoken else {
             throw AlignmentError.invalidInput("Found an unmatched static/unspoken block marker")
