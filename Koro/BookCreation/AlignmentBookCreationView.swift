@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SwiftData
 import UniformTypeIdentifiers
 import SpeechAlignmentCore
@@ -18,8 +19,7 @@ struct AlignmentBookCreationView: View {
     @State private var manualTitle: String?
     @State private var transcriptTitle: String?
     @State private var tempo = 1.0
-    @State private var pickingAudio = false
-    @State private var pickingText = false
+    @State private var picking: AlignmentInput?
     @State private var isStagingInput = false
     @State private var errorMessage: String?
 
@@ -27,15 +27,11 @@ struct AlignmentBookCreationView: View {
         manualTitle ?? transcriptTitle ?? audioURL?.deletingPathExtension().lastPathComponent ?? ""
     }
 
-    private var markdownType: UTType {
-        UTType(filenameExtension: "md") ?? .plainText
-    }
-
     var body: some View {
         Form {
             Section("Book files") {
                 Button {
-                    pickingAudio = true
+                    picking = .audio
                 } label: {
                     filePickerRow(title: "Audio", filename: audioURL?.lastPathComponent,
                                   icon: "waveform")
@@ -43,7 +39,7 @@ struct AlignmentBookCreationView: View {
                 .disabled(service.isRunning || isStagingInput)
 
                 Button {
-                    pickingText = true
+                    picking = .text
                 } label: {
                     filePickerRow(title: "Text", filename: textFilename.isEmpty ? nil : textFilename,
                                   icon: "doc.text")
@@ -98,32 +94,22 @@ struct AlignmentBookCreationView: View {
                     .disabled(service.isRunning || isStagingInput)
             }
         }
-        .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
-            guard case .success(let urls) = result, let url = urls.first else {
-                if case .failure(let error) = result { errorMessage = error.localizedDescription }
-                else { errorMessage = "No audio file was selected" }
-                return
-            }
-            isStagingInput = true
-            Task {
-                defer { isStagingInput = false }
-                do { try await selectAudio(url) }
-                catch { errorMessage = error.localizedDescription }
-            }
-        }
-        .fileImporter(isPresented: $pickingText,
-                      allowedContentTypes: [.plainText, markdownType],
-                      allowsMultipleSelection: false) { result in
-            guard case .success(let urls) = result, let url = urls.first else {
-                if case .failure(let error) = result { errorMessage = error.localizedDescription }
-                else { errorMessage = "No text file was selected" }
-                return
-            }
-            isStagingInput = true
-            Task {
-                defer { isStagingInput = false }
-                do { try await selectText(url) }
-                catch { errorMessage = error.localizedDescription }
+        .sheet(item: $picking) { input in
+            AlignmentFilePicker(input: input) { url in
+                picking = nil
+                guard let url else { return }
+                isStagingInput = true
+                Task {
+                    defer { isStagingInput = false }
+                    do {
+                        switch input {
+                        case .audio: try await selectAudio(url)
+                        case .text: try await selectText(url)
+                        }
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
             }
         }
         .alert("Couldn’t create book", isPresented: Binding(
@@ -215,5 +201,51 @@ struct AlignmentBookCreationView: View {
             try? FileManager.default.removeItem(at: stagingDirectory)
         }
         stagingDirectory = nil
+    }
+}
+
+private enum AlignmentInput: Identifiable {
+    case audio, text
+
+    var id: Self { self }
+
+    var contentTypes: [UTType] {
+        switch self {
+        case .audio: [.audio]
+        case .text: [.plainText, UTType(filenameExtension: "md") ?? .plainText]
+        }
+    }
+}
+
+private struct AlignmentFilePicker: UIViewControllerRepresentable {
+    let input: AlignmentInput
+    let onSelection: (URL?) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelection: onSelection)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onSelection: (URL?) -> Void
+
+        init(onSelection: @escaping (URL?) -> Void) {
+            self.onSelection = onSelection
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onSelection(urls.first)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onSelection(nil)
+        }
     }
 }
