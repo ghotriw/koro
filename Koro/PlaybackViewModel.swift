@@ -6,6 +6,8 @@ import SwiftUI
 class PlaybackViewModel: ObservableObject {
     @Published var player: AVPlayer?
     @Published var currentTime: TimeInterval = 0
+    @Published private(set) var duration: TimeInterval?
+    private var durationSubscription: AnyCancellable?
     @Published var isPlaying = false
     @Published var activeRange: NSRange?
     @Published var wordTokens: [WordToken] = []
@@ -124,6 +126,11 @@ class PlaybackViewModel: ObservableObject {
         let playerItem = AVPlayerItem(url: currentURL)
         let player = AVPlayer(playerItem: playerItem)
         self.player = player
+        durationSubscription = playerItem.publisher(for: \.duration)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] time in
+                self?.duration = time.seconds.isFinite ? time.seconds : nil
+            }
         loadedAudioURL = currentURL
         loadedTokens = entry.tokens
 
@@ -188,6 +195,8 @@ class PlaybackViewModel: ObservableObject {
         }
         endObserver = nil
         player = nil
+        durationSubscription = nil
+        duration = nil
         loadedAudioURL = nil
         loadedTokens = nil
         if isPlaying {

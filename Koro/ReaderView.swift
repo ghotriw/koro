@@ -73,6 +73,7 @@ struct ReaderView: View {
     // Player settings
     @AppStorage("playerPlaybackRate") private var playbackRate: Double = 1.0
     @AppStorage("playerSkipSeconds") private var skipSeconds: Int = 10
+    @AppStorage("playerShowsRemainingTime") private var showsRemainingTime = false
     @State private var showingPlayerSettings = false
 
     // Generation
@@ -109,11 +110,11 @@ struct ReaderView: View {
                     Label("Notes", systemImage: "note.text")
                 }
 
-                Button(action: { readerSheet = .settings }) {
-                    Label("Reader Settings", systemImage: "textformat.size")
-                }
-
                 Menu {
+                    Button(action: { readerSheet = .settings }) {
+                        Label("Reader Settings", systemImage: "textformat.size")
+                    }
+
                     Button {
                         showingEditSheet = true
                     } label: {
@@ -136,7 +137,7 @@ struct ReaderView: View {
                         .disabled(isExporting)
                     }
                 } label: {
-                    Label("More", systemImage: "ellipsis.circle")
+                    Label("More", systemImage: "ellipsis")
                 }
             }
 
@@ -284,7 +285,7 @@ struct ReaderView: View {
     private var playerBar: some View {
         ZStack {
             GlassEffectContainer {
-                HStack {
+                HStack(spacing: 6) {
                     Button(action: { showingPlayerSettings = true }) {
                         Image(systemName: "ellipsis")
                             .font(.title2)
@@ -292,15 +293,18 @@ struct ReaderView: View {
                             .frame(width: 44, height: 44)
                     }
                     .glassEffect(in: Circle())
+                    .frame(width: 76, alignment: .leading)
 
-                    Spacer()
+                    Spacer(minLength: 0)
 
-                    HStack(spacing: 140) {
+                    HStack(spacing: 0) {
                         Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
                             Image(systemName: "gobackward.\(skipSeconds)")
                                 .font(.title2)
                                 .foregroundStyle(.white)
                         }
+                        Spacer(minLength: 56)
+                            .frame(maxWidth: 140)
                         Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
                             Image(systemName: "goforward.\(skipSeconds)")
                                 .font(.title2)
@@ -308,16 +312,27 @@ struct ReaderView: View {
                         }
                     }
                     .padding(.vertical, 9)
-                    .padding(.horizontal, 28)
+                    .padding(.horizontal, 14)
                     .glassEffect(in: Capsule())
 
-                    Spacer()
+                    Spacer(minLength: 0)
 
-                    Text(formatTimer(viewModel.currentTime))
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .glassEffect(in: Circle())
+                    Button {
+                        showsRemainingTime.toggle()
+                    } label: {
+                        Text(timerText)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .padding(.horizontal, 6)
+                            .frame(width: 76, height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(in: Capsule())
+                    .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Elapsed time")
+                    .accessibilityValue(Text(timerText))
                 }
                 .padding(.horizontal, 16)
             }
@@ -514,6 +529,13 @@ struct ReaderView: View {
                 }
             }
         }
+    }
+
+    private var timerText: String {
+        guard showsRemainingTime else { return formatTimer(viewModel.currentTime) }
+        guard let duration = viewModel.duration else { return "–:––" }
+        let remaining = max(0, duration - viewModel.currentTime)
+        return "−" + formatTimer(remaining.rounded(.up))
     }
 
     private func formatTimer(_ seconds: TimeInterval) -> String {
