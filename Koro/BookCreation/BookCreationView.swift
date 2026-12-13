@@ -9,7 +9,25 @@ struct BookCreationView: View {
     @Environment(\.modelContext) private var modelContext
     @StateObject private var service = AlignmentBookCreationService()
 
-    let folder: Folder
+    private let target: BookTarget
+
+    init(folder: Folder, onCreated: @escaping (Entry) -> Void) {
+        target = .new(folder)
+        self.onCreated = onCreated
+    }
+
+    init(aligning entry: Entry) {
+        target = .existing(entry)
+        _mode = State(initialValue: .alignment)
+        _markdown = State(initialValue: entry.body)
+        onCreated = { _ in }
+    }
+
+    private var aligningExisting: Bool {
+        if case .existing = target { return true }
+        return false
+    }
+
     let onCreated: (Entry) -> Void
 
     @State private var audioURL: URL?
@@ -31,12 +49,14 @@ struct BookCreationView: View {
     @State private var mode = Mode.text
     @State private var creation: Task<Void, Never>?
     @State private var cancelling = false
+    @State private var confirmingAlignmentChanges = false
     @State private var replacingText = false
     @ObservedObject private var speech = TTSService.shared
     @AppStorage("lastSelectedVoice") private var voice = "af_heart"
     @AppStorage("lastSelectedSpeed") private var speed = 1.0
 
     private var title: String {
+        if case let .existing(entry) = target { return entry.title }
         if let manualTitle { return manualTitle }
         if let inferred = try? AlignmentTranscript.headerTitle(in: markdown) { return inferred }
         if mode == .alignment, let audioURL {
@@ -48,7 +68,7 @@ struct BookCreationView: View {
     private var busy: Bool { creation != nil || isStagingInput }
 
     private var canCreate: Bool {
-        guard !busy, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard !busy, aligningExisting || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               markdown.contains(where: { !$0.isWhitespace }) else { return false }
         switch mode {
         case .speech: return speech.canGenerate
@@ -59,35 +79,41 @@ struct BookCreationView: View {
 
     var body: some View {
         Form {
-            Section {
-                TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
-                    .font(.headline)
-                Button {
-                    if markdown.isEmpty { picking = .text } else { replacingText = true }
-                } label: {
-                    filePickerRow(title: "Text file", filename: textFilename.isEmpty ? nil : textFilename,
-                                  icon: "doc.text")
-                }
-                TextEditor(text: $markdown)
-                    .frame(height: 190)
-                    .accessibilityLabel("Entry text")
-                    .overlay(alignment: .topLeading) {
-                        if markdown.isEmpty {
-                            Text("Type or paste text here…")
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 5).padding(.vertical, 8)
-                                .allowsHitTesting(false)
-                        }
+            if aligningExisting {
+                Text(title).font(.headline)
+            } else {
+                Section {
+                    TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
+                        .font(.headline)
+                    Button {
+                        if markdown.isEmpty { picking = .text } else { replacingText = true }
+                    } label: {
+                        filePickerRow(title: "Text file", filename: textFilename.isEmpty ? nil : textFilename,
+                                      icon: "doc.text")
                     }
-            } footer: {
-                Text("You can edit imported TXT and Markdown files here.")
+                    TextEditor(text: $markdown)
+                        .frame(height: 190)
+                        .accessibilityLabel("Entry text")
+                        .overlay(alignment: .topLeading) {
+                            if markdown.isEmpty {
+                                Text("Type or paste text here…")
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 5).padding(.vertical, 8)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                } footer: {
+                    Text("You can edit imported TXT and Markdown files here.")
+                }
             }
 
             Section("Audio") {
-                Picker("Audio", selection: $mode) {
-                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                if !aligningExisting {
+                    Picker("Audio", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
                 if mode == .alignment {
                     Button { picking = .audio } label: {
                         filePickerRow(title: "Audio file", filename: audioURL?.lastPathComponent,
@@ -104,7 +130,7 @@ struct BookCreationView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .disabled(busy)
-        .navigationTitle("New Entry")
+        .navigationTitle(aligningExisting ? "Align Audio" : "New Entry")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(busy)
         .toolbar {
@@ -126,7 +152,7 @@ struct BookCreationView: View {
                     } else if mode == .speech {
                         SpeechProgress()
                     }
-                    Button(cancelling ? "Cancelling…" : "Cancel creation", role: .destructive) {
+                    Button(cancelling ? "Cancelling…" : (aligningExisting ? "Cancel alignment" : "Cancel creation"), role: .destructive) {
                         cancelling = true
                         if mode == .alignment { service.cancel() } else { creation.cancel() }
                     }
@@ -135,6 +161,15 @@ struct BookCreationView: View {
                 .padding()
                 .background(.regularMaterial)
             }
+        }
+        .confirmationDialog("Replace the saved text during alignment?",
+                            isPresented: $confirmingAlignmentChanges, titleVisibility: .visible) {
+            Button("Replace Text and Align", role: .destructive) {
+                startCreation(replaceText: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("If alignment succeeds, the saved text will permanently lose any header directives, leading blank lines and speech-control markers. Keep a copy of the original if you need them later.")
         }
         .confirmationDialog("Replace the current text with a file?", isPresented: $replacingText,
                             titleVisibility: .visible) {
@@ -162,7 +197,7 @@ struct BookCreationView: View {
                 }
             }
         }
-        .alert("Couldn’t create book", isPresented: Binding(
+        .alert(aligningExisting ? "Couldn’t align audio" : "Couldn’t create book", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -215,7 +250,7 @@ struct BookCreationView: View {
         textFilename = url.lastPathComponent
     }
 
-    private func startCreation() {
+    private func startCreation(replaceText: Bool = false) {
         creation = Task {
             defer {
                 creation = nil
@@ -228,8 +263,10 @@ struct BookCreationView: View {
                     guard let audioURL else { return }
                     entry = try await service.create(audioURL: audioURL, markdown: markdown,
                                                      title: name, tempo: tempo,
-                                                     folder: folder, modelContext: modelContext)
+                                                     target: target, replaceText: replaceText,
+                                                     modelContext: modelContext)
                 } else {
+                    guard case let .new(folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
                     if mode == .speech {
                         try await speech.generateAudio(for: entry, voiceName: voice, speed: Float(speed))
@@ -249,6 +286,8 @@ struct BookCreationView: View {
                 }
                 onCreated(entry)
                 dismiss()
+            } catch is AlignmentBookCreationService.TextReplacementRequired {
+                confirmingAlignmentChanges = true
             } catch is CancellationError {
                 // Keep the draft and staged audio available for retry.
             } catch {

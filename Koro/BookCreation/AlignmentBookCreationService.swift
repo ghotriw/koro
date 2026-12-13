@@ -38,8 +38,10 @@ final class AlignmentBookCreationService: ObservableObject {
         stage = .cancelling
     }
 
+    struct TextReplacementRequired: Error {}
+
     func create(audioURL: URL, markdown: String, title: String, tempo: Double = 1,
-                folder: Folder, modelContext: ModelContext) async throws -> Entry {
+                target: BookTarget, replaceText: Bool = false, modelContext: ModelContext) async throws -> Entry {
         guard !isRunning else { throw CancellationError() }
         isRunning = true
         progress = 0.02
@@ -53,9 +55,14 @@ final class AlignmentBookCreationService: ObservableObject {
                 self.updateProgress(for: message)
             }
         }
+        let preserveText: Bool
+        switch target {
+        case .new: preserveText = false
+        case .existing: preserveText = !replaceText
+        }
         let worker = Task.detached(priority: .userInitiated) {
             try await Self.buildArtifact(audioURL: audioURL, markdown: markdown, title: title,
-                                   tempo: tempo, cancellation: cancellation,
+                                   tempo: tempo, preserveText: preserveText, cancellation: cancellation,
                                    progress: progressHandler)
         }
         self.worker = worker
@@ -76,23 +83,40 @@ final class AlignmentBookCreationService: ObservableObject {
             progress = 0.96
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let storedAudioURL = documents.appendingPathComponent("\(UUID().uuidString).m4a")
+            if case let .existing(entry) = target {
+                guard entry.modelContext === modelContext, !entry.isDeleted,
+                      entry.body.utf8.elementsEqual(markdown.utf8), entry.audioFileURL == nil else {
+                    throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
+                }
+            }
+            // Keep unrelated pending changes safe if saving the alignment fails.
+            try modelContext.save()
             try FileManager.default.moveItem(at: artifact.audioURL, to: storedAudioURL)
-            let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
-            let entry = Entry(title: artifact.title, body: artifact.body,
+            let entry: Entry
+            switch target {
+            case .new(let folder):
+                let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
+                entry = Entry(title: artifact.title, body: artifact.body,
                               sortOrder: nextOrder, folder: folder)
+                modelContext.insert(entry)
+            case .existing(let existing):
+                entry = existing
+                if !entry.body.utf8.elementsEqual(artifact.body.utf8) {
+                    entry.body = artifact.body
+                    NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+                }
+            }
             entry.audioFileURL = storedAudioURL
             entry.importedAudio = true
             entry.tokens = artifact.tokens
             entry.audioHash = artifact.audioHash
             entry.bodyHash = FileHashing.sha256(string: artifact.body)
             entry.fileSize = artifact.fileSize
-            modelContext.insert(entry)
             entry.markAsUpdated()
             do {
                 try modelContext.save()
             } catch {
-                modelContext.delete(entry)
-                try? modelContext.save()
+                modelContext.rollback()
                 try? FileManager.default.removeItem(at: storedAudioURL)
                 throw error
             }
@@ -132,7 +156,7 @@ final class AlignmentBookCreationService: ObservableObject {
     }
 
     private nonisolated static func buildArtifact(audioURL: URL, markdown: String, title: String,
-                                                  tempo: Double, cancellation: AlignmentCancellationToken,
+                                                  tempo: Double, preserveText: Bool, cancellation: AlignmentCancellationToken,
                                                   progress: @escaping @Sendable (BookProgress) -> Void) async throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
@@ -144,6 +168,10 @@ final class AlignmentBookCreationService: ObservableObject {
         }
         guard MarkdownTextHelper.cleanText(from: transcript.displayMarkdown) == transcript.displayText else {
             throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
+        }
+
+        if preserveText && !transcript.displayMarkdown.utf8.elementsEqual(markdown.utf8) {
+            throw TextReplacementRequired()
         }
 
         let workingDirectory = FileManager.default.temporaryDirectory
@@ -191,4 +219,10 @@ private struct AlignmentBookArtifact: Sendable {
     let tokens: Data
     let audioHash: String
     let fileSize: Int64?
+}
+
+
+enum BookTarget {
+    case new(Folder)
+    case existing(Entry)
 }

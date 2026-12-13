@@ -516,6 +516,7 @@ struct ReaderView: View {
     // Generation
     @AppStorage("lastSelectedVoice") private var selectedVoice = "af_heart"
     @AppStorage("lastSelectedSpeed") private var selectedSpeed: Double = 1.0
+    @State private var showingAlignmentSheet = false
     @State private var showingGenerationSheet = false
     @State private var errorMessage: String?
 
@@ -598,6 +599,11 @@ struct ReaderView: View {
         .sheet(isPresented: $showingEditSheet) {
             NavigationStack {
                 EntryEditView(entry: entry)
+            }
+        }
+        .sheet(isPresented: $showingAlignmentSheet) {
+            NavigationStack {
+                BookCreationView(aligning: entry)
             }
         }
         .sheet(isPresented: $showingGenerationSheet) {
@@ -771,11 +777,16 @@ struct ReaderView: View {
                     } label: {
                         Label("Generate Audio", systemImage: "waveform.badge.plus")
                     }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .disabled(entry.body.isEmpty)
+                    Button {
+                        showingAlignmentSheet = true
+                    } label: {
+                        Label("Align", systemImage: "waveform")
+                    }
                     Spacer()
                 }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .disabled(entry.body.isEmpty)
             }
 
             if let error = errorMessage {
