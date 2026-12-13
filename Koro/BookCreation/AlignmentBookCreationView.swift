@@ -102,6 +102,10 @@ struct AlignmentBookCreationView: View {
                 Task {
                     defer { isStagingInput = false }
                     do {
+                        guard input.accepts(url) else {
+                            throw AlignmentError.invalidInput(input == .audio
+                                ? "Choose an audio file." : "Choose a plain text or Markdown file.")
+                        }
                         switch input {
                         case .audio: try await selectAudio(url)
                         case .text: try await selectText(url)
@@ -145,17 +149,12 @@ struct AlignmentBookCreationView: View {
     }
 
     private nonisolated static func stageAudio(from url: URL) throws -> (URL, URL) {
-        let gotAccess = url.startAccessingSecurityScopedResource()
-        defer { if gotAccess { url.stopAccessingSecurityScopedResource() } }
-        guard gotAccess else {
-            throw AlignmentError.invalidInput("Koro could not access the selected audio file")
-        }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("KoroAlignmentInput-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let copy = directory.appendingPathComponent(url.lastPathComponent)
         do {
-            try FileManager.default.copyItem(at: url, to: copy)
+            try FileManager.default.moveItem(at: url, to: copy)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -165,11 +164,6 @@ struct AlignmentBookCreationView: View {
 
     private func selectText(_ url: URL) async throws {
         let value = try await Task.detached(priority: .utility) {
-            let gotAccess = url.startAccessingSecurityScopedResource()
-            defer { if gotAccess { url.stopAccessingSecurityScopedResource() } }
-            guard gotAccess else {
-                throw AlignmentError.invalidInput("Koro could not access the selected text file")
-            }
             let data = try Data(contentsOf: url)
             let text = try AlignmentTranscript.decode(data)
             return (text, try AlignmentTranscript.headerTitle(in: text))
@@ -209,6 +203,14 @@ private enum AlignmentInput: Identifiable {
 
     var id: Self { self }
 
+    func accepts(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if self == .text && ["txt", "md", "markdown"].contains(ext) { return true }
+        guard let type = UTType(filenameExtension: ext)
+            ?? (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) else { return false }
+        return contentTypes.contains { type.conforms(to: $0) }
+    }
+
     var contentTypes: [UTType] {
         switch self {
         case .audio: [.audio]
@@ -226,7 +228,7 @@ private struct AlignmentFilePicker: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes, asCopy: true)
         picker.delegate = context.coordinator
         return picker
     }
