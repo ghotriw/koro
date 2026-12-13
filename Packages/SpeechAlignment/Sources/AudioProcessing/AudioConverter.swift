@@ -1,0 +1,201 @@
+@preconcurrency import AVFoundation
+import CoreMedia
+import Foundation
+
+private struct ConversionSession: @unchecked Sendable {
+    let reader: AVAssetReader
+    let readerOutput: AVAssetReaderOutput
+    let writer: AVAssetWriter
+    let writerInput: AVAssetWriterInput
+}
+
+private final class ConversionCompletion: @unchecked Sendable {
+    let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var completed = false
+    private(set) var error: Error?
+
+    func finish(_ error: Error?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !completed else { return }
+        completed = true
+        self.error = error
+        semaphore.signal()
+    }
+}
+
+private struct EncodingFailure: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+/// Shared AAC encoder for Kokoro output and imported audiobooks.
+public enum AudioConverter {
+    public enum Profile: Sendable, Equatable {
+        /// Kept byte-for-byte equivalent in settings to Koro's existing Kokoro encoder.
+        case kokoroSpeech
+        /// Keeps the source sample rate and channel count when the AAC encoder supports them.
+        case audiobook
+    }
+
+    private static func streamDescription(for formatDescription: Any) -> UnsafePointer<AudioStreamBasicDescription>? {
+        let audioDescription = formatDescription as! CMAudioFormatDescription
+        return CMAudioFormatDescriptionGetStreamBasicDescription(audioDescription)
+    }
+
+    public static func copyIfCompatibleAACM4A(from sourceURL: URL, to destinationURL: URL) throws -> Bool {
+        guard sourceURL.pathExtension.lowercased() == "m4a" else { return false }
+        let asset = AVURLAsset(url: sourceURL)
+        guard let track = asset.tracks(withMediaType: .audio).first,
+              let description = track.formatDescriptions.first,
+              let stream = streamDescription(for: description),
+              stream.pointee.mFormatID == kAudioFormatMPEG4AAC else { return false }
+        try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: destinationURL)
+        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+        return true
+    }
+
+    public static func convert(inputURL: URL, outputURL: URL, profile: Profile,
+                               cancellationCheck: @escaping @Sendable () -> Bool = { false }) throws {
+        try encode(asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile,
+                   cancellationCheck: cancellationCheck)
+    }
+
+    /// Encodes an asset or edited composition. Supplying an audio mix preserves muted ignore ranges.
+    public static func encode(asset: AVAsset, audioMix: AVAudioMix? = nil, outputURL: URL,
+                              profile: Profile,
+                              cancellationCheck: @escaping @Sendable () -> Bool = { false }) throws {
+        guard let track = asset.tracks(withMediaType: .audio).first else {
+            throw EncodingFailure("Input audio has no audio track")
+        }
+        guard let description = track.formatDescriptions.first,
+              let stream = streamDescription(for: description) else {
+            throw EncodingFailure("Could not inspect source audio format")
+        }
+
+        let sampleRate: Double
+        var channelCount: Int
+        let bitRate: Int
+        switch profile {
+        case .kokoroSpeech:
+            sampleRate = 24_000
+            channelCount = 1
+            bitRate = 64_000
+        case .audiobook:
+            sampleRate = stream.pointee.mSampleRate > 0 ? stream.pointee.mSampleRate : 44_100
+            channelCount = max(1, Int(stream.pointee.mChannelsPerFrame))
+            bitRate = 96_000
+        }
+
+        func settings(channels: Int) -> [String: Any] {
+            [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVEncoderBitRateKey: bitRate,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+            ]
+        }
+        let readerSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+
+        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: outputURL)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+        var outputSettings = settings(channels: channelCount)
+        if !writer.canApply(outputSettings: outputSettings, forMediaType: .audio), profile == .audiobook,
+           channelCount > 2 {
+            channelCount = 2
+            outputSettings = settings(channels: channelCount)
+        }
+        guard writer.canApply(outputSettings: outputSettings, forMediaType: .audio) else {
+            throw EncodingFailure("AAC encoder does not support this source audio format")
+        }
+        let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: outputSettings)
+        writerInput.expectsMediaDataInRealTime = false
+        guard writer.canAdd(writerInput) else {
+            throw EncodingFailure("Could not add audio to AAC writer")
+        }
+        writer.add(writerInput)
+
+        let reader = try AVAssetReader(asset: asset)
+        let readerOutput: AVAssetReaderOutput
+        if let audioMix {
+            let mixOutput = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: readerSettings)
+            mixOutput.audioMix = audioMix
+            mixOutput.audioTimePitchAlgorithm = .spectral
+            readerOutput = mixOutput
+        } else {
+            let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: readerSettings)
+            trackOutput.audioTimePitchAlgorithm = .spectral
+            readerOutput = trackOutput
+        }
+        guard reader.canAdd(readerOutput) else {
+            throw EncodingFailure("Could not add source audio to decoder")
+        }
+        reader.add(readerOutput)
+        guard reader.startReading() else {
+            throw reader.error ?? EncodingFailure("Could not start audio decoder")
+        }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw writer.error ?? EncodingFailure("Could not start AAC encoder")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let session = ConversionSession(reader: reader, readerOutput: readerOutput,
+                                        writer: writer, writerInput: writerInput)
+        let completion = ConversionCompletion()
+        session.writerInput.requestMediaDataWhenReady(on: DispatchQueue(label: "com.koro.audio-converter")) {
+            while session.writerInput.isReadyForMoreMediaData {
+                if cancellationCheck() {
+                    session.reader.cancelReading()
+                    session.writer.cancelWriting()
+                    completion.finish(CancellationError())
+                    return
+                }
+                if let sampleBuffer = session.readerOutput.copyNextSampleBuffer() {
+                    guard session.writerInput.append(sampleBuffer) else {
+                        session.reader.cancelReading()
+                        session.writer.cancelWriting()
+                        completion.finish(session.writer.error ?? EncodingFailure("AAC encoding failed"))
+                        return
+                    }
+                } else {
+                    session.writerInput.markAsFinished()
+                    if session.reader.status == .failed {
+                        session.writer.cancelWriting()
+                        completion.finish(session.reader.error ?? EncodingFailure("Audio decoding failed"))
+                    } else {
+                        session.writer.finishWriting {
+                            if session.writer.status == .completed {
+                                completion.finish(nil)
+                            } else {
+                                completion.finish(session.writer.error ?? EncodingFailure("AAC encoding failed"))
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+        }
+
+        completion.semaphore.wait()
+        if let callbackError = completion.error {
+            try? FileManager.default.removeItem(at: outputURL)
+            throw callbackError
+        }
+        guard FileManager.default.fileExists(atPath: outputURL.path) else {
+            throw EncodingFailure("AAC encoder produced no output")
+        }
+    }
+}

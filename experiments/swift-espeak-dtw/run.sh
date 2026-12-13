@@ -7,8 +7,8 @@ ESPEAK_PREFIX="$(brew --prefix espeak)"
 cc -O2 -I"$ESPEAK_PREFIX/share/doc/espeak" "$SCRIPT_DIR/espeak_bridge.c" \
   -L"$ESPEAK_PREFIX/lib" -lespeak -Wl,-rpath,"$ESPEAK_PREFIX/lib" \
   -o "$BUILD_DIR/.espeak_bridge"
-swift build --package-path "$SCRIPT_DIR/SpeechAlignment" -c release
-BIN_PATH="$(swift build --package-path "$SCRIPT_DIR/SpeechAlignment" -c release --show-bin-path)"
+swift build --package-path "$SCRIPT_DIR/Tools" -c release
+BIN_PATH="$(swift build --package-path "$SCRIPT_DIR/Tools" -c release --show-bin-path)"
 CLI_BIN="$BIN_PATH/AlignmentCLI"
 ESPEAK_BRIDGE_PATH="$BUILD_DIR/.espeak_bridge" \
   exec "$CLI_BIN" "$@"

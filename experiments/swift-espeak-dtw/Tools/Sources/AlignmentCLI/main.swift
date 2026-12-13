@@ -1,5 +1,6 @@
 import Foundation
 import SpeechAlignmentCore
+import SpeechAlignmentRuntime
 
 private func fail(_ message: String) -> Never {
     fputs("error: \(message)\n", stderr)

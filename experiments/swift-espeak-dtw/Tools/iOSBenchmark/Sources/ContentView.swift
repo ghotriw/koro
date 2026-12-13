@@ -1,6 +1,6 @@
 import AVFoundation
-import eSpeakNGLib
 import SpeechAlignmentCore
+import SpeechAlignmentRuntime
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -178,14 +178,11 @@ struct ContentView: View {
                     .appendingPathComponent("KoroBook-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
                 let referenceAudio = outputFolder.appendingPathComponent("reference.wav")
-                let marks = outputFolder.appendingPathComponent("marks.tsv")
                 let finalAudio = outputFolder.appendingPathComponent("audio.m4a")
-                let alignmentAudio = outputFolder.appendingPathComponent("alignment-muted.m4a")
                 let audioPreparationBegan = Date()
                 try AlignmentAudioPreparation.prepare(
                     sourceURL: sourceAudio,
                     finalAudioURL: finalAudio,
-                    alignmentAudioURL: preparedTranscript.ignoreRanges.isEmpty ? nil : alignmentAudio,
                     skipSeconds: preparedTranscript.skipSeconds,
                     tempo: tempo,
                     ignoreRanges: preparedTranscript.ignoreRanges
@@ -193,27 +190,30 @@ struct ContentView: View {
                 let audioPreparationSeconds = Date().timeIntervalSince(audioPreparationBegan)
                 progress(String(format: "[audio] prepared AAC/M4A in %.2f s", audioPreparationSeconds))
                 let synthesisBegan = Date()
-                try Self.synthesizeReference(text: preparedTranscript.speechText, voice: "en-us",
-                                             wavURL: referenceAudio, eventsURL: marks)
+                let reference = try ESpeakReferenceSynthesizer.synthesize(
+                    text: preparedTranscript.speechText,
+                    voice: "en-us",
+                    directory: outputFolder,
+                    cancellation: AlignmentCancellationToken()
+                )
                 let synthesisSeconds = Date().timeIntervalSince(synthesisBegan)
                 await MainActor.run {
                     log += String(format: "[tts] eSpeak-NG synthesis: %.2f s\n", synthesisSeconds)
                     status = "Reference synthesized. Running alignment…"
                 }
-                let parsedMarks = try Self.parseMarks(at: marks)
                 await MainActor.run {
-                    log += "[tts] events: \(parsedMarks.words.count) words, \(parsedMarks.phonemes.count) phonemes\n"
+                    log += "[tts] events: \(reference.wordMarks.count) words, \(reference.phonemeMarks.count) phonemes\n"
                     log += String(format: "[dtw] fine radius: ±%.1f s\n", fineRadiusSeconds)
                 }
                 let alignmentBegan = Date()
-                let alignmentSource = preparedTranscript.ignoreRanges.isEmpty ? finalAudio : alignmentAudio
-                let alignmentOptions = AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds)
+                var alignmentOptions = AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds)
+                alignmentOptions.ignoreRanges = try preparedTranscript.alignmentIgnoreRanges(tempo: tempo)
                 let result = try SpeechAlignment.align(
-                    sourceAudioURL: alignmentSource,
+                    sourceAudioURL: finalAudio,
                     referenceAudioURL: referenceAudio,
                     transcript: preparedTranscript,
-                    wordMarks: parsedMarks.words,
-                    phonemeMarks: parsedMarks.phonemes,
+                    wordMarks: reference.wordMarks,
+                    phonemeMarks: reference.phonemeMarks,
                     options: alignmentOptions,
                     applyTranscriptAudioDirectives: false,
                     progress: progress
@@ -222,7 +222,7 @@ struct ContentView: View {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(result.tokens).write(to: outputFolder.appendingPathComponent("tokens.json"))
-                try preparedTranscript.displayText.write(to: outputFolder.appendingPathComponent("body.txt"), atomically: true, encoding: .utf8)
+                try preparedTranscript.displayMarkdown.write(to: outputFolder.appendingPathComponent("body.txt"), atomically: true, encoding: .utf8)
                 let title = preparedTranscript.title ?? sourceAudio.deletingPathExtension().lastPathComponent
                 let manifest: [String: Any] = [
                     "version": 1,
@@ -233,7 +233,7 @@ struct ContentView: View {
                 ]
                 let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
                 try manifestData.write(to: outputFolder.appendingPathComponent("manifest.json"))
-                for intermediate in [referenceAudio, marks, alignmentAudio] {
+                for intermediate in [referenceAudio] {
                     try? FileManager.default.removeItem(at: intermediate)
                 }
                 let archiveName = title.components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -249,8 +249,8 @@ struct ContentView: View {
                 print("[output] \(archiveURL.path)")
                 let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nfine radius seconds: %.1f\ntempo: %.3f\naudio preparation seconds: %.2f\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\nbook archive: %@\n",
                                      result.tokens.count, result.interpolatedWordIndices.count,
-                                     result.phonemeEndWordCount, parsedMarks.words.count,
-                                     parsedMarks.phonemes.count, fineRadiusSeconds, tempo,
+                                     result.phonemeEndWordCount, reference.wordMarks.count,
+                                     reference.phonemeMarks.count, fineRadiusSeconds, tempo,
                                      audioPreparationSeconds, synthesisSeconds, alignmentSeconds,
                                      elapsed, peakMiB, archiveURL.lastPathComponent)
                 try summary.write(to: reportURL, atomically: true, encoding: .utf8)
@@ -325,35 +325,6 @@ struct ContentView: View {
                     isRunning = false
                 }
             }
-        }
-    }
-
-    private static func synthesizeReference(text: String, voice: String, wavURL: URL, eventsURL: URL) throws {
-        _ = eSpeakNG.self
-        guard let frameworkBundle = Bundle(identifier: "com.kokoro.espeakng"),
-              let dataBundle = frameworkBundle.url(forResource: "espeak-ng-data", withExtension: "bundle") else {
-            throw AlignmentError.invalidInput("eSpeak-NG data bundle was not found in the app")
-        }
-
-        var errorBuffer = [CChar](repeating: 0, count: 1024)
-        let result = text.withCString { textPointer in
-            voice.withCString { voicePointer in
-                dataBundle.path.withCString { dataPath in
-                    wavURL.path.withCString { wavPath in
-                        eventsURL.path.withCString { eventsPath in
-                            errorBuffer.withUnsafeMutableBufferPointer { buffer in
-                                koro_espeak_synthesize(textPointer, voicePointer, dataPath,
-                                                       wavPath, eventsPath,
-                                                       buffer.baseAddress, buffer.count)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        guard result == 0 else {
-            let message = String(cString: errorBuffer)
-            throw AlignmentError.invalidInput(message.isEmpty ? "eSpeak-NG synthesis failed" : message)
         }
     }
 

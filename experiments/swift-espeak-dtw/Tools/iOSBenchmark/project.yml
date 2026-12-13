@@ -4,10 +4,7 @@ options:
     iOS: "18.2"
 packages:
   SpeechAlignment:
-    path: ..
-  eSpeakNGSwift:
-    url: https://github.com/mlalma/eSpeakNGSwift
-    from: 1.0.1
+    path: ../../../../Packages/SpeechAlignment
 targets:
   SpeechAlignmentIOSBenchmark:
     type: application
@@ -17,9 +14,8 @@ targets:
     dependencies:
       - package: SpeechAlignment
         product: SpeechAlignmentCore
-      - package: eSpeakNGSwift
-        product: eSpeakNGLib
-        embed: true
+      - package: SpeechAlignment
+        product: SpeechAlignmentRuntime
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.koro.SpeechAlignmentIOSBenchmark
@@ -29,4 +25,3 @@ targets:
         INFOPLIST_KEY_UIFileSharingEnabled: YES
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         TARGETED_DEVICE_FAMILY: "1,2"
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/ESpeakBridge/ESpeakBridge.h

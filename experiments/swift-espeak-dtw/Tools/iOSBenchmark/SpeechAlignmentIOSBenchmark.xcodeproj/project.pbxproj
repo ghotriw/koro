@@ -8,35 +8,19 @@
 
 /* Begin PBXBuildFile section */
 		08181B6454DE09FC34D09A77 /* AudioDecodeProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */; };
-		0CA5CA291904CB0C9E5748D2 /* eSpeakNGLib in Embed Frameworks */ = {isa = PBXBuildFile; productRef = 13CBA8C2944747EB8004A2DB /* eSpeakNGLib */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		2B0777ED9657A2BCB58C86B6 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = ED51B5803A02CD9685BB748E /* SpeechAlignmentCore */; };
+		380BBD362AAE76BACF7A4231 /* SAFBookArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */; };
 		52C20BE20F6EE4F789D42AFF /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31789A5AD36C7F6C8AD31F26 /* ContentView.swift */; };
-		6D740745756AF14B54DEC9D5 /* ESpeakBridge.c in Sources */ = {isa = PBXBuildFile; fileRef = C6634453B806F6CD344B0596 /* ESpeakBridge.c */; };
-		B96A57FFB063246FF6501542 /* eSpeakNGLib in Frameworks */ = {isa = PBXBuildFile; productRef = 13CBA8C2944747EB8004A2DB /* eSpeakNGLib */; };
+		B96A57FFB063246FF6501542 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = AD5BE4BADD0CEDEEBDC993BD /* SpeechAlignmentRuntime */; };
 		BB24E87FE8F23CE0B27D5FD1 /* SpeechAlignmentIOSBenchmarkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */; };
 /* End PBXBuildFile section */
 
-/* Begin PBXCopyFilesBuildPhase section */
-		13D7378BA0A1ED89E39F4FE0 /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				0CA5CA291904CB0C9E5748D2 /* eSpeakNGLib in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXCopyFilesBuildPhase section */
-
 /* Begin PBXFileReference section */
-		2484AAA0CA92FA5D1DAA592E /* ESpeakBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ESpeakBridge.h; sourceTree = "<group>"; };
 		31789A5AD36C7F6C8AD31F26 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechAlignmentIOSBenchmarkApp.swift; sourceTree = "<group>"; };
 		76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDecodeProbe.swift; sourceTree = "<group>"; };
-		B91FE5F3FABC53D31F1A5ADF /* SpeechAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SpeechAlignment; path = ..; sourceTree = SOURCE_ROOT; };
-		C6634453B806F6CD344B0596 /* ESpeakBridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ESpeakBridge.c; sourceTree = "<group>"; };
+		B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAFBookArchive.swift; sourceTree = "<group>"; };
+		B91FE5F3FABC53D31F1A5ADF /* SpeechAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SpeechAlignment; path = ../../../../Packages/SpeechAlignment; sourceTree = SOURCE_ROOT; };
 		FC3981FE2F00D43A393608CA /* SpeechAlignmentIOSBenchmark.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SpeechAlignmentIOSBenchmark.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -46,7 +30,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2B0777ED9657A2BCB58C86B6 /* SpeechAlignmentCore in Frameworks */,
-				B96A57FFB063246FF6501542 /* eSpeakNGLib in Frameworks */,
+				B96A57FFB063246FF6501542 /* SpeechAlignmentRuntime in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -58,8 +42,8 @@
 			children = (
 				76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */,
 				31789A5AD36C7F6C8AD31F26 /* ContentView.swift */,
+				B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */,
 				534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */,
-				A9F5673BDB3072918E0F44DF /* ESpeakBridge */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -80,15 +64,6 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		A9F5673BDB3072918E0F44DF /* ESpeakBridge */ = {
-			isa = PBXGroup;
-			children = (
-				C6634453B806F6CD344B0596 /* ESpeakBridge.c */,
-				2484AAA0CA92FA5D1DAA592E /* ESpeakBridge.h */,
-			);
-			path = ESpeakBridge;
-			sourceTree = "<group>";
-		};
 		B743EC96AE15286A6AA3BE1C = {
 			isa = PBXGroup;
 			children = (
@@ -107,7 +82,6 @@
 			buildPhases = (
 				7DC4D55A47E5F05FD373E574 /* Sources */,
 				0EF7EB421B31BC2DF97B612E /* Frameworks */,
-				13D7378BA0A1ED89E39F4FE0 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -116,7 +90,7 @@
 			name = SpeechAlignmentIOSBenchmark;
 			packageProductDependencies = (
 				ED51B5803A02CD9685BB748E /* SpeechAlignmentCore */,
-				13CBA8C2944747EB8004A2DB /* eSpeakNGLib */,
+				AD5BE4BADD0CEDEEBDC993BD /* SpeechAlignmentRuntime */,
 			);
 			productName = SpeechAlignmentIOSBenchmark;
 			productReference = FC3981FE2F00D43A393608CA /* SpeechAlignmentIOSBenchmark.app */;
@@ -143,8 +117,7 @@
 			mainGroup = B743EC96AE15286A6AA3BE1C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				D0B9407C52BE138094E39520 /* XCRemoteSwiftPackageReference "eSpeakNGSwift" */,
-				4F24870E51E492A0A5769539 /* XCLocalSwiftPackageReference ".." */,
+				AA4F3EAE0D54CD2E82A1EF44 /* XCLocalSwiftPackageReference "../../../../Packages/SpeechAlignment" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 9757D597C2A67EBB5FEC5D81 /* Products */;
@@ -163,7 +136,7 @@
 			files = (
 				08181B6454DE09FC34D09A77 /* AudioDecodeProbe.swift in Sources */,
 				52C20BE20F6EE4F789D42AFF /* ContentView.swift in Sources */,
-				6D740745756AF14B54DEC9D5 /* ESpeakBridge.c in Sources */,
+				380BBD362AAE76BACF7A4231 /* SAFBookArchive.swift in Sources */,
 				BB24E87FE8F23CE0B27D5FD1 /* SpeechAlignmentIOSBenchmarkApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -186,7 +159,6 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.koro.SpeechAlignmentIOSBenchmark;
 				PRODUCT_NAME = SpeechAlignmentIOSBenchmark;
 				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = Sources/ESpeakBridge/ESpeakBridge.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -326,7 +298,6 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.koro.SpeechAlignmentIOSBenchmark;
 				PRODUCT_NAME = SpeechAlignmentIOSBenchmark;
 				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = Sources/ESpeakBridge/ESpeakBridge.h;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -356,28 +327,16 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		4F24870E51E492A0A5769539 /* XCLocalSwiftPackageReference ".." */ = {
+		AA4F3EAE0D54CD2E82A1EF44 /* XCLocalSwiftPackageReference "../../../../Packages/SpeechAlignment" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ..;
+			relativePath = ../../../../Packages/SpeechAlignment;
 		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		D0B9407C52BE138094E39520 /* XCRemoteSwiftPackageReference "eSpeakNGSwift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mlalma/eSpeakNGSwift";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.0.1;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
-		13CBA8C2944747EB8004A2DB /* eSpeakNGLib */ = {
+		AD5BE4BADD0CEDEEBDC993BD /* SpeechAlignmentRuntime */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = D0B9407C52BE138094E39520 /* XCRemoteSwiftPackageReference "eSpeakNGSwift" */;
-			productName = eSpeakNGLib;
+			productName = SpeechAlignmentRuntime;
 		};
 		ED51B5803A02CD9685BB748E /* SpeechAlignmentCore */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -1,4 +1,5 @@
 import Foundation
+import SpeechAlignmentCore
 
 /// Creates the ZIP archive format consumed by Koro's SAF book importer.
 public enum SAFBookArchive {

@@ -55,3 +55,6 @@ KokoroAssets/kokoro-v1_0.safetensors
 .ref
 .tmp
 experiments/swift-espeak-dtw/files
+
+# Local Swift package sources
+!/Packages/

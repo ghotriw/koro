@@ -69,6 +69,7 @@ func decodeMono16k(_ url: URL, startSeconds: Double = 0, progress: AlignmentProg
     var readError: Error?
     var framesRead: Int64 = 0
     while true {
+        try Task.checkCancellation()
         outputBuffer.frameLength = 0
         var conversionError: NSError?
         let status = converter.convert(to: outputBuffer, error: &conversionError) { _, inputStatus in
@@ -185,7 +186,7 @@ final class StreamingFeatureExtractor {
         result.reserveCapacity(frameCountEstimate*13)
     }
 
-    func append(_ samples: UnsafeBufferPointer<Float>) {
+    func append(_ samples: UnsafeBufferPointer<Float>) throws {
         if preEmphasis==0 {
             pending.append(contentsOf:samples)
             totalSamples += samples.count
@@ -196,25 +197,26 @@ final class StreamingFeatureExtractor {
                 totalSamples += 1
             }
         }
-        process(final:false)
+        try process(final:false)
     }
 
-    func finish() -> FeatureMatrix {
-        process(final:true)
+    func finish() throws -> FeatureMatrix {
+        try process(final:true)
         return FeatureMatrix(coefficients:result,frameCount:result.count/13,dimension:13)
     }
 
-    private func process(final: Bool) {
-        if final && totalSamples==0 && result.isEmpty { appendFrame(start:0) }
+    private func process(final: Bool) throws {
+        if final && totalSamples==0 && result.isEmpty { try appendFrame(start:0) }
         while nextFrameStart < totalSamples && (final || nextFrameStart+win <= totalSamples) {
-            appendFrame(start:nextFrameStart)
+            try Task.checkCancellation()
+            try appendFrame(start:nextFrameStart)
             nextFrameStart += hop
         }
         let discard=min(pending.count,max(0,nextFrameStart-pendingBase))
         if discard>0 { pending.removeFirst(discard); pendingBase += discard }
     }
 
-    private func appendFrame(start: Int) {
+    private func appendFrame(start: Int) throws {
         var frame=[Float](repeating:0,count:size)
         for i in 0..<win {
             let absolute=start+i
@@ -301,9 +303,10 @@ func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool, pro
     let rms=includeRMS ? StreamingRMSExtractor() : nil
     var sampleOffset=0
     try decodeMono16k(url,startSeconds:skipSeconds,progress:progress) { chunk in
+        try Task.checkCancellation()
         if ignoreRanges.isEmpty {
-            fine.append(chunk)
-            coarse?.append(chunk)
+            try fine.append(chunk)
+            try coarse?.append(chunk)
             rms?.append(chunk)
         } else {
             var masked=Array(chunk)
@@ -316,15 +319,15 @@ func extractAudioFeatures(_ url: URL, includeCoarse: Bool, includeRMS: Bool, pro
                     for index in (lower-chunkStart)..<(upper-chunkStart) { masked[index]=0 }
                 }
             }
-            masked.withUnsafeBufferPointer { buffer in
-                fine.append(buffer)
-                coarse?.append(buffer)
+            try masked.withUnsafeBufferPointer { buffer in
+                try fine.append(buffer)
+                try coarse?.append(buffer)
                 rms?.append(buffer)
             }
         }
         sampleOffset += chunk.count
     }
-    return AudioFeatures(coarse:coarse?.finish(),fine:fine.finish(),rms:rms?.finish())
+    return AudioFeatures(coarse:try coarse?.finish(),fine:try fine.finish(),rms:rms?.finish())
 }
 
 func distance(_ a: FeatureMatrix, _ ai: Int, _ b: FeatureMatrix, _ bi: Int) -> Float {
@@ -351,6 +354,7 @@ func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [
     var prev=[Float](repeating: inf,count:m)
     var cur=[Float](repeating: inf,count:m)
     for i in 0..<n {
+        if i & 255 == 0 { try Task.checkCancellation() }
         let rawCenter = centers?[i] ?? (n > 1 ? Int(Double(i)*Double(m-1)/Double(n-1)) : 0)
         let center=min(m-1,max(0,rawCenter))
         let l=max(0,center-radius), r=min(m-1,center+radius)
@@ -377,6 +381,7 @@ func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [
     var i=n-1, j=m-1, path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n), edgeSteps=0, audioBoundarySteps=0
     var maxLinearDeviation=0.0
     while i>=0 && j>=0 {
+        if i & 255 == 0 { try Task.checkCancellation() }
         pathMin[i]=min(pathMin[i],j)
         pathMax[i]=max(pathMax[i],j)
         if i==0 && j==0 { break }
@@ -418,6 +423,7 @@ func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, ce
     var prev=[Float](repeating:inf,count:m), cur=[Float](repeating:inf,count:m)
     var prevBand:(Int,Int)?, curBand:(Int,Int)?
     for row in 0..<n {
+        if row & 255 == 0 { try Task.checkCancellation() }
         let b=band(row)
         if let stale=curBand {
             if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { cur[k]=inf } }
@@ -457,6 +463,7 @@ func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, ce
         let rowCount=endRow-startRow
         var back=[UInt8](repeating:0,count:(rowCount*width+3)/4)
         for row in (startRow+1)...endRow {
+            if row & 255 == 0 { try Task.checkCancellation() }
             let b=band(row)
             if let stale=blockCurBand {
                 if stale.0<b.lower { for k in stale.0..<min(stale.1+1,b.lower) { blockCur[k]=inf } }
@@ -482,6 +489,7 @@ func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, ce
         }
         var row=endRow
         while row>startRow {
+            if row & 255 == 0 { try Task.checkCancellation() }
             pathMin[row]=min(pathMin[row],j); pathMax[row]=max(pathMax[row],j)
             let b=band(row)
             guard j>=b.lower && j<=b.upper else { throw AlignmentError.invalidInput("DTW checkpoint backtrace left its search band at row \(row)") }

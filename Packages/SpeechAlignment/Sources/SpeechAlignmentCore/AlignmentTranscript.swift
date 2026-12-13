@@ -16,12 +16,15 @@ public struct AlignmentTranscript {
     public let skipSeconds: Double
     /// Ranges use the source timeline after the `{skip: ...}` trim and before tempo adjustment.
     public let ignoreRanges: [AlignmentTimeRange]
+    /// Markdown suitable for storage and display in Koro. Its rendered UTF-16 text is
+    /// `displayText`, so `displayWordRanges` apply to the reader's cleaned display string.
+    public let displayMarkdown: String
     public let displayText: String
     public let speechText: String
     /// One range per displayed spoken word, in UTF-16 coordinates.
     public let displayWordRanges: [NSRange]
     /// One entry per speech word; maps that speech word to `displayWordRanges`.
-    /// Multiple speech words may map to one displayed word (for example, `hobbit-hole`).
+    /// Multiple speech words may map to one displayed word when speech normalization expands it.
     public let speechWordToDisplayWord: [Int]
 
     /// Ignore ranges expressed on the tempo-adjusted output timeline.
@@ -67,21 +70,28 @@ public struct AlignmentTranscript {
         }
 
         let speechText = speechPieces.joined(separator: "\n\n")
+        let displayMarkdown = segments.map(\.text).joined()
         guard words(speechText).count == speechWordMap.count else {
             throw AlignmentError.invalidInput("Could not map every spoken word to the displayed text")
         }
+        guard renderMarkdown(displayMarkdown) == display else {
+            throw AlignmentError.invalidInput("Could not preserve Markdown while mapping displayed word ranges")
+        }
         return AlignmentTranscript(title: header.title, skipSeconds: header.skipSeconds,
-                                   ignoreRanges: header.ignoreRanges, displayText: display,
+                                   ignoreRanges: header.ignoreRanges, displayMarkdown: displayMarkdown,
+                                   displayText: display,
                                    speechText: speechText, displayWordRanges: displayRanges,
                                    speechWordToDisplayWord: speechWordMap)
     }
 
     private init(title: String?, skipSeconds: Double, ignoreRanges: [AlignmentTimeRange],
+                 displayMarkdown: String,
                  displayText: String, speechText: String, displayWordRanges: [NSRange],
                  speechWordToDisplayWord: [Int]) {
         self.title = title
         self.skipSeconds = skipSeconds
         self.ignoreRanges = ignoreRanges
+        self.displayMarkdown = displayMarkdown
         self.displayText = displayText
         self.speechText = speechText
         self.displayWordRanges = displayWordRanges

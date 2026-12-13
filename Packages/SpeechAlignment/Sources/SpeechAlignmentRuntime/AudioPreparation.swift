@@ -1,6 +1,7 @@
 import AVFoundation
-import CoreMedia
 import Foundation
+import AudioProcessing
+import SpeechAlignmentCore
 
 /// Creates the final trimmed/tempo-adjusted M4A and, when requested, an
 /// alignment-only copy with ignored source ranges muted.
@@ -8,7 +9,8 @@ public enum AlignmentAudioPreparation {
     public static func prepare(sourceURL: URL, finalAudioURL: URL,
                                alignmentAudioURL: URL? = nil,
                                skipSeconds: Double = 0, tempo: Double = 1,
-                               ignoreRanges: [AlignmentTimeRange] = []) throws {
+                               ignoreRanges: [AlignmentTimeRange] = [],
+                               cancellationCheck: @escaping @Sendable () -> Bool = { Task.isCancelled }) throws {
         guard skipSeconds.isFinite, skipSeconds >= 0 else {
             throw AlignmentError.invalidInput("Audio skip must be finite and nonnegative")
         }
@@ -46,7 +48,8 @@ public enum AlignmentAudioPreparation {
         compositionTrack.scaleTimeRange(CMTimeRange(start: .zero, duration: availableDuration),
                                         toDuration: outputDuration)
 
-        try export(composition: composition, audioMix: nil, outputURL: finalAudioURL)
+        try AudioConverter.encode(asset: composition, outputURL: finalAudioURL, profile: .audiobook,
+                                   cancellationCheck: cancellationCheck)
         if let alignmentAudioURL, !ignoreRanges.isEmpty {
             let availableSeconds = CMTimeGetSeconds(availableDuration)
             let sortedRanges = ignoreRanges
@@ -82,28 +85,9 @@ public enum AlignmentAudioPreparation {
             }
             let mix = AVMutableAudioMix()
             mix.inputParameters = [parameters]
-            try export(composition: composition, audioMix: mix, outputURL: alignmentAudioURL)
-        }
-    }
-
-    private static func export(composition: AVMutableComposition, audioMix: AVAudioMix?, outputURL: URL) throws {
-        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: outputURL)
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
-            throw AlignmentError.invalidInput("Could not create M4A export session")
-        }
-        session.outputURL = outputURL
-        session.outputFileType = .m4a
-        session.audioMix = audioMix
-        session.audioTimePitchAlgorithm = .spectral
-
-        let semaphore = DispatchSemaphore(value: 0)
-        session.exportAsynchronously { semaphore.signal() }
-        semaphore.wait()
-        guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: outputURL)
-            throw session.error ?? AlignmentError.invalidInput("M4A export failed (status: \(session.status.rawValue))")
+            try AudioConverter.encode(asset: composition, audioMix: mix,
+                                      outputURL: alignmentAudioURL, profile: .audiobook,
+                                      cancellationCheck: cancellationCheck)
         }
     }
 }

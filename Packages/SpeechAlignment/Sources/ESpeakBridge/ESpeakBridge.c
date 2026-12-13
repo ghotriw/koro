@@ -1,7 +1,12 @@
 #include "ESpeakBridge.h"
 
+#include <TargetConditionals.h>
+#include <stdio.h>
+#if TARGET_OS_IOS
 #include <ESpeakNG/speak_lib.h>
 #include <pthread.h>
+#include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +21,7 @@ typedef struct {
 } EventRecord;
 
 static pthread_mutex_t synth_mutex = PTHREAD_MUTEX_INITIALIZER;
+static atomic_bool synth_cancelled = false;
 static FILE *output_wav;
 static EventRecord *event_records;
 static size_t event_count;
@@ -24,9 +30,7 @@ static size_t pcm_sample_count;
 static int callback_failed;
 
 static void set_error(char *buffer, size_t capacity, const char *message) {
-    if (buffer && capacity > 0) {
-        snprintf(buffer, capacity, "%s", message);
-    }
+    if (buffer && capacity > 0) snprintf(buffer, capacity, "%s", message);
 }
 
 static void write_u16_le(FILE *file, uint16_t value) {
@@ -40,6 +44,10 @@ static void write_u32_le(FILE *file, uint32_t value) {
 }
 
 static int collect_output(short *samples, int count, espeak_EVENT *incoming) {
+    if (atomic_load(&synth_cancelled)) {
+        callback_failed = 1;
+        return 1;
+    }
     if (samples && count > 0) {
         if (!output_wav || fwrite(samples, sizeof(int16_t), (size_t)count, output_wav) != (size_t)count) {
             callback_failed = 1;
@@ -47,7 +55,6 @@ static int collect_output(short *samples, int count, espeak_EVENT *incoming) {
         }
         pcm_sample_count += (size_t)count;
     }
-
     if (!incoming) return callback_failed;
 
     for (espeak_EVENT *event = incoming; event->type != espeakEVENT_LIST_TERMINATED; event++) {
@@ -55,14 +62,10 @@ static int collect_output(short *samples, int count, espeak_EVENT *incoming) {
         if (event_count == event_capacity) {
             size_t new_capacity = event_capacity ? event_capacity * 2 : 1024;
             EventRecord *new_records = realloc(event_records, new_capacity * sizeof(EventRecord));
-            if (!new_records) {
-                callback_failed = 1;
-                return 1;
-            }
+            if (!new_records) { callback_failed = 1; return 1; }
             event_records = new_records;
             event_capacity = new_capacity;
         }
-
         EventRecord *record = &event_records[event_count++];
         record->type = event->type;
         record->text_position = event->text_position;
@@ -97,105 +100,63 @@ static void reset_state(void) {
     output_wav = NULL;
     free(event_records);
     event_records = NULL;
-    event_count = 0;
-    event_capacity = 0;
-    pcm_sample_count = 0;
+    event_count = event_capacity = pcm_sample_count = 0;
     callback_failed = 0;
 }
 
-int koro_espeak_synthesize(
-    const char *utf8_text,
-    const char *voice_name,
-    const char *data_path,
-    const char *wav_path,
-    const char *events_path,
-    char *error_buffer,
-    size_t error_buffer_size
-) {
+void koro_espeak_cancel(void) {
+    atomic_store(&synth_cancelled, true);
+}
+
+int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
+                           const char *data_path, const char *wav_path,
+                           const char *events_path, char *error_buffer,
+                           size_t error_buffer_size) {
     if (!utf8_text || !voice_name || !data_path || !wav_path || !events_path) {
         set_error(error_buffer, error_buffer_size, "Missing eSpeak input or output path");
         return 1;
     }
 
     pthread_mutex_lock(&synth_mutex);
+    atomic_store(&synth_cancelled, false);
     reset_state();
-    int initialized = 0;
-    int result = 1;
+    int initialized = 0, result = 1;
     FILE *events_file = NULL;
-
     output_wav = fopen(wav_path, "wb+");
-    if (!output_wav) {
-        set_error(error_buffer, error_buffer_size, "Could not create reference WAV");
-        goto cleanup;
-    }
+    if (!output_wav) { set_error(error_buffer, error_buffer_size, "Could not create reference WAV"); goto cleanup; }
     events_file = fopen(events_path, "w");
-    if (!events_file) {
-        set_error(error_buffer, error_buffer_size, "Could not create event TSV");
-        goto cleanup;
-    }
+    if (!events_file) { set_error(error_buffer, error_buffer_size, "Could not create event TSV"); goto cleanup; }
 
-    int sample_rate = espeak_Initialize(
-        AUDIO_OUTPUT_SYNCHRONOUS,
-        20,
-        data_path,
-        espeakINITIALIZE_PHONEME_EVENTS
-    );
-    if (sample_rate <= 0) {
-        set_error(error_buffer, error_buffer_size, "eSpeak-NG initialization failed");
-        goto cleanup;
-    }
+    int sample_rate = espeak_Initialize(AUDIO_OUTPUT_SYNCHRONOUS, 20, data_path, espeakINITIALIZE_PHONEME_EVENTS);
+    if (sample_rate <= 0) { set_error(error_buffer, error_buffer_size, "eSpeak-NG initialization failed"); goto cleanup; }
     initialized = 1;
     espeak_SetSynthCallback(collect_output);
-
-    if (espeak_SetVoiceByName(voice_name) != EE_OK) {
-        set_error(error_buffer, error_buffer_size, "Unknown eSpeak-NG voice");
-        goto cleanup;
-    }
-
-    if (!write_wav_header(output_wav, 0, (uint32_t)sample_rate)) {
-        set_error(error_buffer, error_buffer_size, "Could not write WAV header");
-        goto cleanup;
-    }
+    if (espeak_SetVoiceByName(voice_name) != EE_OK) { set_error(error_buffer, error_buffer_size, "Unknown eSpeak-NG voice"); goto cleanup; }
+    if (!write_wav_header(output_wav, 0, (uint32_t)sample_rate)) { set_error(error_buffer, error_buffer_size, "Could not write WAV header"); goto cleanup; }
 
     unsigned int identifier = 0;
-    espeak_ERROR synth_result = espeak_Synth(
-        utf8_text,
-        strlen(utf8_text) + 1,
-        0,
-        POS_CHARACTER,
-        0,
-        espeakCHARS_UTF8 | espeakENDPAUSE,
-        &identifier,
-        NULL
-    );
+    espeak_ERROR synth_result = espeak_Synth(utf8_text, strlen(utf8_text) + 1, 0, POS_CHARACTER, 0,
+                                              espeakCHARS_UTF8 | espeakENDPAUSE, &identifier, NULL);
+    if (atomic_load(&synth_cancelled)) { set_error(error_buffer, error_buffer_size, "cancelled"); goto cleanup; }
     if (synth_result != EE_OK || espeak_Synchronize() != EE_OK || callback_failed) {
-        set_error(error_buffer, error_buffer_size, "eSpeak-NG synthesis callback failed");
-        goto cleanup;
+        set_error(error_buffer, error_buffer_size, "eSpeak-NG synthesis callback failed"); goto cleanup;
     }
-
     if (pcm_sample_count > (UINT32_MAX - 36) / sizeof(int16_t)) {
-        set_error(error_buffer, error_buffer_size, "Reference WAV exceeds RIFF size limit");
-        goto cleanup;
+        set_error(error_buffer, error_buffer_size, "Reference WAV exceeds RIFF size limit"); goto cleanup;
     }
     if (!write_wav_header(output_wav, (uint32_t)(pcm_sample_count * sizeof(int16_t)), (uint32_t)sample_rate)) {
-        set_error(error_buffer, error_buffer_size, "Could not finalize WAV header");
-        goto cleanup;
+        set_error(error_buffer, error_buffer_size, "Could not finalize reference WAV"); goto cleanup;
     }
-
     for (size_t index = 0; index < event_count; index++) {
         const EventRecord *event = &event_records[index];
-        if (fprintf(events_file, "%d\t%d\t%d\t%d\t%s\n",
-                    event->type, event->text_position, event->length,
-                    event->audio_position, event->phoneme) < 0) {
-            set_error(error_buffer, error_buffer_size, "Could not write event TSV");
-            goto cleanup;
+        if (fprintf(events_file, "%d\t%d\t%d\t%d\t%s\n", event->type, event->text_position,
+                    event->length, event->audio_position, event->phoneme) < 0) {
+            set_error(error_buffer, error_buffer_size, "Could not write event TSV"); goto cleanup;
         }
     }
     if (fflush(output_wav) != 0 || fflush(events_file) != 0) {
-        set_error(error_buffer, error_buffer_size, "Could not flush synthesized output");
-        goto cleanup;
+        set_error(error_buffer, error_buffer_size, "Could not flush synthesized output"); goto cleanup;
     }
-
     result = 0;
 
 cleanup:
@@ -206,3 +167,16 @@ cleanup:
     pthread_mutex_unlock(&synth_mutex);
     return result;
 }
+#else
+int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
+                           const char *data_path, const char *wav_path,
+                           const char *events_path, char *error_buffer,
+                           size_t error_buffer_size) {
+    (void)utf8_text; (void)voice_name; (void)data_path; (void)wav_path; (void)events_path;
+    if (error_buffer && error_buffer_size > 0) {
+        snprintf(error_buffer, error_buffer_size, "eSpeak-NG synthesis is only available on iOS");
+    }
+    return 1;
+}
+void koro_espeak_cancel(void) {}
+#endif

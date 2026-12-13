@@ -1,5 +1,5 @@
-#ifndef ESPEAK_BRIDGE_H
-#define ESPEAK_BRIDGE_H
+#ifndef KORO_ESPEAK_BRIDGE_H
+#define KORO_ESPEAK_BRIDGE_H
 
 #include <stddef.h>
 
@@ -12,5 +12,7 @@ int koro_espeak_synthesize(
     char *error_buffer,
     size_t error_buffer_size
 );
+
+void koro_espeak_cancel(void);
 
 #endif

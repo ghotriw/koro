@@ -49,7 +49,7 @@ The transcript's UTF-8 text must match the reference events' source text.
 To package a consistent fixture into one ZIP for AirDrop, run:
 
 ```sh
-experiments/swift-espeak-dtw/SpeechAlignment/iOSBenchmark/prepare_fixture.sh \
+experiments/swift-espeak-dtw/Tools/iOSBenchmark/prepare_fixture.sh \
   experiments/swift-espeak-dtw/files/an_unexpected_party.mp3 \
   .tmp/an_unexpected_party_streaming_ref.wav \
   .tmp/an_unexpected_party_spoken.txt \
@@ -68,7 +68,7 @@ AirDrop the ZIP, extract it in Files, then select the needed files in the app.
 Install XcodeGen if needed, then generate and open the project:
 
 ```sh
-cd experiments/swift-espeak-dtw/SpeechAlignment/iOSBenchmark
+cd experiments/swift-espeak-dtw/Tools/iOSBenchmark
 xcodegen generate
 open SpeechAlignmentIOSBenchmark.xcodeproj
 ```

@@ -28,7 +28,7 @@ let result = try SpeechAlignment.align(
 The CLI can inspect the mapped transcript without audio:
 
 ```sh
-swift run --package-path experiments/swift-espeak-dtw/SpeechAlignment \
+swift run --package-path experiments/swift-espeak-dtw/Tools \
   AlignmentCLI prepare-transcript document.md
 ```
 
@@ -62,8 +62,8 @@ outside the core so platform-specific synthesizers can provide those inputs.
 ## Build
 
 ```sh
-swift build --package-path experiments/swift-espeak-dtw/SpeechAlignment -c release
-swift build --package-path experiments/swift-espeak-dtw/SpeechAlignment \
+swift build --package-path experiments/swift-espeak-dtw/Tools -c release
+swift build --package-path experiments/swift-espeak-dtw/Tools \
   --target SpeechAlignmentCore --triple arm64-apple-ios-simulator -c release
 ```
 
