@@ -6,7 +6,7 @@ extension TranscriptTextView: NSViewRepresentable {
     func makeCoordinator() -> Renderer { Renderer(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = TranscriptScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
 
@@ -31,12 +31,42 @@ extension TranscriptTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let view = scroll.documentView as? TranscriptView, let storage = view.textStorage else { return }
+        guard let scroll = scroll as? TranscriptScrollView,
+              let view = scroll.documentView as? TranscriptView, let storage = view.textStorage else { return }
+        let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
+        if initialLayout || context.coordinator.parent.activeRange != activeRange {
+            scroll.pendingReveal = nil
+        }
         render(
             in: storage,
             coordinator: context.coordinator,
             allowsPlaybackFollowing: view.selectedRange().length == 0
         ) { range in
+            if initialLayout || scroll.window == nil || scroll.contentView.bounds.isEmpty {
+                scroll.pendingReveal = range
+                scroll.needsLayout = true
+            } else {
+                scroll.pendingReveal = nil
+                view.scrollRangeToVisible(range)
+            }
+        }
+    }
+
+    // SwiftUI may restore the word before AppKit has sized the document to the clip view.
+    private final class TranscriptScrollView: NSScrollView {
+        var pendingReveal: NSRange?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if pendingReveal != nil { needsLayout = true }
+        }
+
+        override func layout() {
+            super.layout()
+            guard let range = pendingReveal, window != nil, !contentView.bounds.isEmpty,
+                  let view = documentView as? TranscriptView, view.bounds.width > 0 else { return }
+            pendingReveal = nil
+            view.layoutManager?.ensureLayout(forCharacterRange: range)
             view.scrollRangeToVisible(range)
         }
     }

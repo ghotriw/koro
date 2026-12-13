@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 private func transcript() -> TranscriptTextView {
@@ -94,4 +95,36 @@ private func transcript() -> TranscriptTextView {
     view.activeRange = NSRange(location: 8, length: 6)
     update()
     #expect(revealed.count == 2)
+}
+
+@Test func restoredWordIsVisibleAfterInitialLayout() throws {
+    _ = NSApplication.shared
+    let text = String(repeating: "👩🏽‍💻 **Привіт** *світ*\n", count: 300)
+    let target = (MarkdownTextHelper.cleanText(from: text) as NSString).range(of: "світ", options: .backwards)
+    let transcript = TranscriptTextView(
+        text: text, activeRange: target,
+        fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
+        textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }
+    )
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    let host = NSHostingView(rootView: transcript)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+
+    func findTextView(in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView { return text }
+        for child in view.subviews {
+            if let text = findTextView(in: child) { return text }
+        }
+        return nil
+    }
+
+    let view = try #require(findTextView(in: host))
+    let layout = try #require(view.layoutManager)
+    let container = try #require(view.textContainer)
+    let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
+    let origin = view.textContainerOrigin
+    let word = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+    #expect(view.visibleRect.contains(word))
 }
