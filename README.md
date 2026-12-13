@@ -11,6 +11,8 @@ a TXT or Markdown file, then choose how to create the book.
 Tap or click a word to seek to it, select a passage to add a note, or sync your library
 between nearby devices over the local network.
 
+![Koro on macOS in dark mode with the current word highlighted in green](docs/screenshot.webp)
+
 ## Run on an iPhone or Mac
 
 Use Xcode with the iOS 26 or macOS 26 SDK and Swift 6.2 support. The app requires iOS 26 or later
