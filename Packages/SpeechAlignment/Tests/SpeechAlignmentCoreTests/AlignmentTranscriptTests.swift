@@ -24,3 +24,14 @@ import Testing
     let display = transcript.displayText as NSString
     #expect(transcript.displayWordRanges.map { display.substring(with: $0) } == ["A", "hobbit", "hole"])
 }
+
+@Test func titleFollowsEditedHeader() throws {
+    let body = "Chapter one\n{title: \"Inside body\"}"
+    let prefix = "{skip: \"00:00:01\"}\r\n"
+    var draft = prefix + "  {title: \"Original\"}\r\n" + body
+    #expect(try AlignmentTranscript.headerTitle(in: draft) == "Original")
+    draft = draft.replacingOccurrences(of: "Original", with: "Edited")
+    #expect(try AlignmentTranscript.headerTitle(in: draft) == "Edited")
+    #expect(try AlignmentTranscript.headerTitle(in: prefix + body) == nil)
+    #expect(try AlignmentTranscript.headerTitle(in: "{title: \"Pasted\"}") == "Pasted")
+}

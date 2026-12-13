@@ -1,35 +1,19 @@
 import SwiftUI
 import SwiftData
 
-enum EntryEditMode {
-    case create(Folder, onCreate: (Entry) -> Void)
-    case edit(Entry)
-}
-
 struct EntryEditView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    private let mode: EntryEditMode
+    let entry: Entry
 
     @State private var title: String
     @State private var bodyText: String
 
-    init(folder: Folder, onCreate: @escaping (Entry) -> Void = { _ in }) {
-        self.mode = .create(folder, onCreate: onCreate)
-        _title = State(initialValue: "")
-        _bodyText = State(initialValue: "")
-    }
-
     init(entry: Entry) {
-        self.mode = .edit(entry)
+        self.entry = entry
         _title = State(initialValue: entry.title)
         _bodyText = State(initialValue: entry.body)
-    }
-
-    private var isEditMode: Bool {
-        if case .edit = mode { return true }
-        return false
     }
 
     var body: some View {
@@ -48,14 +32,14 @@ struct EntryEditView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(UIColor.systemGroupedBackground))
-        .navigationTitle(isEditMode ? "Edit Entry" : "New Entry")
+        .navigationTitle("Edit Entry")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(isEditMode ? "Save" : "Add") {
+                Button("Save") {
                     save()
                     dismiss()
                 }
@@ -65,38 +49,28 @@ struct EntryEditView: View {
     }
 
     private func save() {
-        switch mode {
-        case .create(let folder, let onCreate):
-            let maxOrder = folder.entries.map { $0.sortOrder }.max() ?? -1
-            let newEntry = Entry(title: title, body: bodyText, sortOrder: maxOrder + 1, folder: folder)
-            newEntry.bodyHash = FileHashing.sha256(string: bodyText)
-            modelContext.insert(newEntry)
-            onCreate(newEntry)
+        let titleChanged = entry.title != title
+        let bodyChanged = entry.body != bodyText
 
-        case .edit(let entry):
-            let titleChanged = entry.title != title
-            let bodyChanged = entry.body != bodyText
-
-            if titleChanged {
-                entry.title = title
-            }
-            if bodyChanged {
-                if entry.preservesAudioOnEdit {
-                    let old = MarkdownTextHelper.cleanText(from: entry.body)
-                    let new = MarkdownTextHelper.cleanText(from: bodyText)
-                    if !old.utf16.elementsEqual(new.utf16) {
-                        entry.tokens = WordToken.remapped(entry.tokens, from: old, to: new)
-                    }
-                } else {
-                    invalidateAudio(for: entry)
+        if titleChanged {
+            entry.title = title
+        }
+        if bodyChanged {
+            if entry.preservesAudioOnEdit {
+                let old = MarkdownTextHelper.cleanText(from: entry.body)
+                let new = MarkdownTextHelper.cleanText(from: bodyText)
+                if !old.utf16.elementsEqual(new.utf16) {
+                    entry.tokens = WordToken.remapped(entry.tokens, from: old, to: new)
                 }
-                entry.body = bodyText
-                entry.bodyHash = FileHashing.sha256(string: bodyText)
-                NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+            } else {
+                invalidateAudio(for: entry)
             }
-            if titleChanged || bodyChanged {
-                entry.markAsUpdated()
-            }
+            entry.body = bodyText
+            entry.bodyHash = FileHashing.sha256(string: bodyText)
+            NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+        }
+        if titleChanged || bodyChanged {
+            entry.markAsUpdated()
         }
     }
 

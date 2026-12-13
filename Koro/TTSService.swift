@@ -161,7 +161,14 @@ final class TTSService: ObservableObject {
         Self.log.info("✅ TTS Engine Ready with \(engine.voiceKeys.count, privacy: .public) voices.")
     }
 
+    // Voice choices survive idle unloading. Generation reloads the engine on demand.
+    var canGenerate: Bool { !isGenerating && !availableVoices.isEmpty }
+
     func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
+        isGenerating = true
+        progress = 0.0
+        estimatedTimeRemaining = nil
+
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "KokoroTTSGeneration") {
             if bgTask != .invalid {
@@ -173,6 +180,10 @@ final class TTSService: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
 
         defer {
+            isGenerating = false
+            estimatedTimeRemaining = nil
+            GPU.clearCache()
+            scheduleUnload()
             UIApplication.shared.isIdleTimerDisabled = false
             if bgTask != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTask)
@@ -185,21 +196,17 @@ final class TTSService: ObservableObject {
             await prepareEngine()
         }
 
+        try Task.checkCancellation()
         guard let engine else {
             Self.log.error("❌ Cannot generate audio: Engine not initialized")
-            return
+            throw CocoaError(.fileReadUnknown)
         }
 
         let fullVoiceName = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
         guard engine.voiceKeys.contains(fullVoiceName) else {
             Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
-            return
+            throw CocoaError(.fileNoSuchFile)
         }
-
-        isGenerating = true
-        defer { isGenerating = false }
-        progress = 0.0
-        estimatedTimeRemaining = nil
 
         let rawText = entry.body
         let cleanText = MarkdownTextHelper.cleanText(from: rawText)
@@ -212,17 +219,16 @@ final class TTSService: ObservableObject {
         let fileManager = FileManager.default
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
-        // Use a temporary CAF file for streaming
-        let tempAudioURL = documentsURL.appendingPathComponent("\(entry.persistentModelID.hashValue)_temp.caf")
-        // Final compressed destination
-        let finalAudioURL = documentsURL.appendingPathComponent("\(entry.persistentModelID.hashValue).m4a")
-
-        if fileManager.fileExists(atPath: tempAudioURL.path) {
-            try? fileManager.removeItem(at: tempAudioURL)
-        }
-        if fileManager.fileExists(atPath: finalAudioURL.path) {
-            try? fileManager.removeItem(at: finalAudioURL)
-        }
+        // A new draft has no permanent SwiftData identifier yet. Reuse its path on regeneration.
+        let draftName = "tts-\(entry.id.uuidString)"
+        let usesDraftName = entry.modelContext == nil || entry.audioFileURL?.lastPathComponent == "\(draftName).m4a"
+        let filename = usesDraftName ? draftName : String(entry.persistentModelID.hashValue)
+        let finalAudioURL = documentsURL.appendingPathComponent("\(filename).m4a")
+        let scratch = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: scratch) }
+        let tempAudioURL = scratch.appendingPathComponent("speech.caf")
+        let stagedAudioURL = scratch.appendingPathComponent("speech.m4a")
 
         let allWordTokens = try await Self.render(
             engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
@@ -240,18 +246,21 @@ final class TTSService: ObservableObject {
 
         // Convert temporary CAF to final M4A using AVAssetWriter for precise control
         Self.log.info("📦 Compressing audio to M4A (64kbps)...")
-        try await convertToM4A(inputURL: tempAudioURL, outputURL: finalAudioURL)
+        try Task.checkCancellation()
+        try await convertToM4A(inputURL: tempAudioURL, outputURL: stagedAudioURL)
+        let encodedTokens = try JSONEncoder().encode(allWordTokens)
 
-        // Clean up temp file
-        try? fileManager.removeItem(at: tempAudioURL)
+        // Publish only after all cancellable work has succeeded.
+        try Task.checkCancellation()
+        if fileManager.fileExists(atPath: finalAudioURL.path) {
+            _ = try fileManager.replaceItemAt(finalAudioURL, withItemAt: stagedAudioURL)
+        } else {
+            try fileManager.moveItem(at: stagedAudioURL, to: finalAudioURL)
+        }
 
-        // Update entry
         entry.audioFileURL = finalAudioURL
         entry.importedAudio = false
-        let encoder = JSONEncoder()
-        if let encodedTokens = try? encoder.encode(allWordTokens) {
-            entry.tokens = encodedTokens
-        }
+        entry.tokens = encodedTokens
         // Sync metadata. fileSize and bodyHash are cheap; audioHash is computed off-main.
         if let attrs = try? fileManager.attributesOfItem(atPath: finalAudioURL.path) {
             entry.fileSize = attrs[.size] as? Int64
@@ -270,13 +279,6 @@ final class TTSService: ObservableObject {
         }
 
         progress = 1.0
-        estimatedTimeRemaining = nil
-
-        // Memory Optimization: Clear GPU cache immediately after generation
-        GPU.clearCache()
-
-        // Start/Reset inactivity timer to unload weights after 2 minutes
-        scheduleUnload()
     }
 
     private static func render(
@@ -305,6 +307,7 @@ final class TTSService: ObservableObject {
         let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
 
         for (index, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
             try autoreleasepool {
                 Self.log.info("🔄 Starting chunk \(index + 1, privacy: .public)/\(chunks.count, privacy: .public) (length: \(chunk.count, privacy: .public) chars)")
                 let (audio, mTokens) = try engine.kokoro.generateAudio(voice: voiceArray, language: lang, text: chunk, speed: speed)

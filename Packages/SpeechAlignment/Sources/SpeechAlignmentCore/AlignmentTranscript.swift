@@ -36,7 +36,16 @@ public struct AlignmentTranscript: Sendable {
     }
 
     public static func headerTitle(in markdown: String) throws -> String? {
-        try parseHeader(markdown).title
+        // Live editing should not normalize and split the whole book on every keystroke.
+        var rest = markdown[...]
+        while rest.drop(while: { $0.isWhitespace && !$0.isNewline }).first == "{" {
+            guard let end = rest.firstIndex(where: { $0.isNewline }) else {
+                return try parseHeader(markdown).title
+            }
+            rest = rest[rest.index(after: end)...]
+        }
+        guard rest.startIndex != markdown.startIndex else { return nil }
+        return try parseHeader(String(markdown[..<rest.startIndex])).title
     }
 
     public static func decode(_ data: Data) throws -> String {
