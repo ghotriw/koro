@@ -1,0 +1,121 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+
+extension TranscriptTextView: NSViewRepresentable {
+    func makeCoordinator() -> Renderer { Renderer(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+
+        // Use the same layout manager for glyph hit testing and scrolling.
+        let view = TranscriptView(usingTextLayoutManager: false)
+        view.renderer = context.coordinator
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.textContainerInset = NSSize(width: 20, height: 12)
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        scroll.documentView = view
+        NotificationCenter.default.addObserver(view, selector: #selector(TranscriptView.liveScroll(_:)),
+                                               name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        NotificationCenter.default.addObserver(view, selector: #selector(TranscriptView.liveScroll(_:)),
+                                               name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? TranscriptView, let storage = view.textStorage else { return }
+        render(
+            in: storage,
+            coordinator: context.coordinator,
+            allowsPlaybackFollowing: view.selectedRange().length == 0
+        ) { range in
+            view.scrollRangeToVisible(range)
+        }
+    }
+
+    private final class TranscriptView: NSTextView {
+        weak var renderer: Renderer?
+        private var pendingClick: Task<Void, Never>?
+
+        @objc func liveScroll(_ notification: Notification) {
+            pendingClick?.cancel()
+            renderer?.isInteracting = notification.name == NSScrollView.willStartLiveScrollNotification
+            renderer?.lastUserInteraction = Date()
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            pendingClick?.cancel()
+            renderer?.lastUserInteraction = Date()
+            super.scrollWheel(with: event)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            pendingClick?.cancel()
+            renderer?.lastUserInteraction = Date()
+            super.keyDown(with: event)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            pendingClick?.cancel()
+            let hadSelection = selectedRange().length > 0
+            renderer?.isInteracting = true
+            // AppKit tracks dragging and multi-click selection inside mouseDown.
+            super.mouseDown(with: event)
+            renderer?.isInteracting = false
+            renderer?.lastUserInteraction = Date()
+            guard !hadSelection, selectedRange().length == 0, event.clickCount == 1,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  let range = word(at: convert(event.locationInWindow, from: nil)) else { return }
+
+            // Give a second click a chance to select the word without starting audio.
+            pendingClick = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) }
+                catch { return }
+                guard let self, window != nil, selectedRange().length == 0 else { return }
+                renderer?.parent.onWordTapped(range)
+            }
+        }
+
+        private func word(at point: NSPoint) -> NSRange? {
+            guard let layoutManager, let textContainer else { return nil }
+            let origin = textContainerOrigin
+            let location = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+            let glyph = layoutManager.glyphIndex(for: location, in: textContainer)
+            // glyphIndex returns the nearest glyph even in the empty margin.
+            guard glyph < layoutManager.numberOfGlyphs,
+                  layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1),
+                                             in: textContainer).contains(location) else { return nil }
+            let index = layoutManager.characterIndexForGlyph(at: glyph)
+            let range = selectionRange(forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
+            guard NSLocationInRange(index, range),
+                  (string as NSString).rangeOfCharacter(from: .alphanumerics, range: range).location != NSNotFound
+            else { return nil }
+            return range
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            pendingClick?.cancel()
+            let menu = super.menu(for: event) ?? NSMenu()
+            guard selectedRanges.count == 1, selectedRange().length > 0 else { return menu }
+            let item = menu.insertItem(withTitle: "Add to Notes", action: #selector(addNote(_:)),
+                                       keyEquivalent: "", at: 0)
+            item.target = self
+            return menu
+        }
+
+        @objc private func addNote(_ sender: NSMenuItem) {
+            let selection = selectedRange()
+            renderer?.parent.addNote(in: string as NSString, range: selection)
+            setSelectedRange(NSRange(location: selection.location, length: 0))
+        }
+    }
+}
+#endif

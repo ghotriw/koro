@@ -1,6 +1,10 @@
 import Foundation
-#if os(iOS)
+#if os(macOS)
+import AppKit
+private typealias ReaderFont = NSFont
+#else
 import UIKit
+private typealias ReaderFont = UIFont
 #endif
 import SwiftUI
 
@@ -17,7 +21,6 @@ struct MarkdownTextHelper {
         return markdown
     }
 
-    #if os(iOS)
     /// Converts Markdown text into an NSAttributedString with base font, design, line spacing, and opacity,
     /// while preserving bold and italic symbolic traits.
     static func attributedString(
@@ -29,9 +32,15 @@ struct MarkdownTextHelper {
     ) -> NSAttributedString {
         guard !markdown.isEmpty else { return NSAttributedString() }
 
-        let baseFont = UIFont.systemFont(ofSize: CGFloat(fontSize))
+        let baseFont = ReaderFont.systemFont(ofSize: CGFloat(fontSize))
         let designDescriptor = baseFont.fontDescriptor.withDesign(fontDesign.uiFontDesign) ?? baseFont.fontDescriptor
-        let baseColor = UIColor.label.withAlphaComponent(CGFloat(textOpacity))
+        #if os(macOS)
+        let baseColor = NSColor.labelColor.withAlphaComponent(textOpacity)
+        let defaultFont = NSFont(descriptor: designDescriptor, size: fontSize) ?? baseFont
+        #else
+        let baseColor = UIColor.label.withAlphaComponent(textOpacity)
+        let defaultFont = UIFont(descriptor: designDescriptor, size: fontSize)
+        #endif
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineHeightMultiple = CGFloat(lineSpacing)
@@ -40,7 +49,6 @@ struct MarkdownTextHelper {
             markdown: markdown,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else {
-            let defaultFont = UIFont(descriptor: designDescriptor, size: CGFloat(fontSize))
             return NSAttributedString(
                 string: markdown,
                 attributes: [
@@ -57,22 +65,20 @@ struct MarkdownTextHelper {
             let runText = String(attrString[run.range].characters)
             guard !runText.isEmpty else { continue }
 
-            var symbolicTraits = UIFontDescriptor.SymbolicTraits()
-            if let intent = run.inlinePresentationIntent {
-                if intent.contains(.stronglyEmphasized) {
-                    symbolicTraits.insert(.traitBold)
-                }
-                if intent.contains(.emphasized) {
-                    symbolicTraits.insert(.traitItalic)
-                }
-            }
-
-            var fontDescriptor = designDescriptor
-            if !symbolicTraits.isEmpty, let traitsDesc = fontDescriptor.withSymbolicTraits(symbolicTraits) {
-                fontDescriptor = traitsDesc
-            }
-
-            let runFont = UIFont(descriptor: fontDescriptor, size: CGFloat(fontSize))
+            let intent = run.inlinePresentationIntent
+            let bold = intent?.contains(.stronglyEmphasized) == true
+            let italic = intent?.contains(.emphasized) == true
+            #if os(macOS)
+            var runFont = defaultFont
+            if bold { runFont = NSFontManager.shared.convert(runFont, toHaveTrait: .boldFontMask) }
+            if italic { runFont = NSFontManager.shared.convert(runFont, toHaveTrait: .italicFontMask) }
+            #else
+            var traits = UIFontDescriptor.SymbolicTraits()
+            if bold { traits.insert(.traitBold) }
+            if italic { traits.insert(.traitItalic) }
+            let descriptor = traits.isEmpty ? designDescriptor : designDescriptor.withSymbolicTraits(traits) ?? designDescriptor
+            let runFont = UIFont(descriptor: descriptor, size: fontSize)
+            #endif
             let runAttributes: [NSAttributedString.Key: Any] = [
                 .font: runFont,
                 .foregroundColor: baseColor,
@@ -84,5 +90,4 @@ struct MarkdownTextHelper {
 
         return result
     }
-    #endif
 }

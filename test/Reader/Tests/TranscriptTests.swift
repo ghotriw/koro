@@ -1,0 +1,97 @@
+import AppKit
+import Testing
+
+private func transcript() -> TranscriptTextView {
+    TranscriptTextView(
+        text: "👩🏽‍💻 **Привіт** *світ*",
+        fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
+        textOpacity: 1, highlightColor: .yellow,
+        onWordTapped: { _ in }
+    )
+}
+
+@Test func noteUsesRenderedUTF16AfterEmojiAndTrimsWhitespace() {
+    var view = transcript()
+    let storage = NSTextStorage()
+    view.render(in: storage, coordinator: .init(view)) { _ in }
+    #expect(storage.string == "👩🏽‍💻 Привіт світ")
+    var quotes: [String] = []
+    view.onAddNote = { range, quote in
+        #expect(range == NSRange(location: 8, length: 6))
+        quotes.append(quote)
+    }
+    view.addNote(in: storage.string as NSString, range: NSRange(location: 7, length: 8))
+    view.addNote(in: storage.string as NSString, range: NSRange(location: 7, length: 1))
+    #expect(quotes == ["Привіт"])
+}
+
+@Test func removingOverlappingNotePreservesOtherUnderlineAndActiveWord() {
+    var view = transcript()
+    let storage = NSTextStorage()
+    let first = NSRange(location: 8, length: 6)
+    let second = NSRange(location: 15, length: 4)
+    let renderer = TranscriptTextView.Renderer(view)
+    view.noteRanges = [NSUnionRange(first, second), second, NSRange(location: NSNotFound, length: 1)]
+    view.activeRange = first
+    view.render(in: storage, coordinator: renderer) { _ in }
+    view.noteRanges = [second]
+    view.activeRange = second
+    view.render(in: storage, coordinator: renderer) { _ in }
+    for key in [NSAttributedString.Key.underlineStyle, .backgroundColor] {
+        #expect(storage.attribute(key, at: first.location, effectiveRange: nil) == nil)
+        #expect(storage.attribute(key, at: second.location, effectiveRange: nil) != nil)
+    }
+}
+
+@Test func manualScrollingPausesFollowingButKeepsHighlighting() {
+    var view = transcript()
+    let storage = NSTextStorage()
+    let renderer = TranscriptTextView.Renderer(view)
+    var revealed: [NSRange] = []
+    func update(_ location: Int) {
+        view.activeRange = NSRange(location: location, length: 1)
+        view.render(in: storage, coordinator: renderer) { revealed.append($0) }
+        #expect(storage.attribute(.backgroundColor, at: location, effectiveRange: nil) != nil)
+    }
+    renderer.isInteracting = true
+    update(8)
+    renderer.isInteracting = false
+    renderer.lastUserInteraction = .now
+    update(9)
+    #expect(revealed.isEmpty)
+    renderer.lastUserInteraction = .now.addingTimeInterval(-4)
+    update(10)
+    #expect(revealed == [NSRange(location: 10, length: 1)])
+}
+
+@Test func explicitNoteNavigationRevealsPausedWordOncePerRequest() {
+    var view = transcript()
+    let storage = NSTextStorage()
+    let renderer = TranscriptTextView.Renderer(view)
+    let destination = NSRange(location: 15, length: 4)
+    var revealed: [NSRange] = []
+    func update() {
+        view.render(in: storage, coordinator: renderer, allowsPlaybackFollowing: false) {
+            revealed.append($0)
+        }
+    }
+
+    view.activeRange = NSRange(location: 8, length: 6)
+    update()
+    #expect(revealed.isEmpty)
+
+    renderer.lastUserInteraction = .now
+    view.activeRange = destination
+    view.noteNavigationID += 1
+    update()
+    update()
+    #expect(revealed == [destination])
+
+    view.noteNavigationID += 1
+    update()
+    #expect(revealed == [destination, destination])
+
+    view.activeRange = NSRange(location: 8, length: 6)
+    update()
+    #expect(revealed.count == 2)
+}

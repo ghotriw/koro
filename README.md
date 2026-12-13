@@ -42,8 +42,9 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | Command | Result |
 | --- | --- |
 | `swift test --package-path Packages/SpeechAlignment` | Run the speech alignment package tests on the Mac. |
+| `swift test --package-path test/Reader` | Test transcript highlighting, scrolling and note ranges on macOS. |
 | `./build.sh ios` | Build an unsigned Release IPA at `dist/Koro.ipa`. Use Xcode for a signed device run. |
-| `./build.sh mac` | Build native macOS Release and replace `dist/Koro.app` only after a successful build and copy. See the current limitation below. |
+| `./build.sh mac` | Build native macOS Release and replace `dist/Koro.app` only after a successful build and copy. |
 | `./build.sh all` | Build the iOS IPA first, then the native Mac app. |
 | `./run-simulator.sh` | Choose a simulator and build configuration, then build, install and launch Koro. |
 
@@ -53,9 +54,10 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
   `KoroApp.init()` before the first screen appears, even after a successful build.
 - **Native macOS** — Choose **My Mac** in Xcode with the Debug configuration
   to try the library on macOS 26 or later. Debug uses a separate sandbox
-  (`ghotriw.Koro.NativeDebug`). Audio books currently show a plain text preview.
-  The native transcript view is pending. Until it is available, the macOS
-  Release step in `./build.sh mac` and `./build.sh all` cannot complete.
+  (`ghotriw.Koro.NativeDebug`).
+  Click a word to play from it. Double-click or drag to select text, then
+  use **Add to Notes** in the context menu. Manual scrolling pauses automatic
+  following for three seconds. A selection keeps it paused until cleared.
   Mac Catalyst is disabled. Existing Catalyst libraries are not migrated by Debug.
 
 ## Project layout
