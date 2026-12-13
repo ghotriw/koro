@@ -1,6 +1,6 @@
 # Koro
 
-Koro is an iOS reader that highlights words as audio plays. Paste text or import
+Koro is a reader for iOS and macOS that highlights words as audio plays. Paste text or import
 a TXT or Markdown file, then choose how to create the book.
 
 | Mode | What it does |
@@ -8,13 +8,13 @@ a TXT or Markdown file, then choose how to create the book.
 | **Generate** | Generate speech on device with Kokoro and MLX, then align the words to the recording. |
 | **Align** | Match the text to an existing audio file, such as an audiobook. |
 
-Tap a word to seek to it, select a passage to add a note, or sync your library
+Tap or click a word to seek to it, select a passage to add a note, or sync your library
 between nearby devices over the local network.
 
-## Run on an iPhone
+## Run on an iPhone or Mac
 
-Use Xcode with the iOS 26 SDK and Swift 6.2 support. The app targets iOS 26.0
-or later. A physical iPhone is recommended because MLX can crash at launch in
+Use Xcode with the iOS 26 or macOS 26 SDK and Swift 6.2 support. The app requires iOS 26 or later
+or macOS 26 or later. A physical iPhone is recommended because MLX can crash at launch in
 Simulator.
 
 1. From the repository root, initialize the pinned eSpeak-NG dependency and
@@ -27,12 +27,24 @@ Simulator.
 
 2. Open `Koro.xcodeproj` and select the `Koro` scheme. In **Signing & Capabilities**,
    select your development team and adjust the bundle identifier if needed.
-3. Select your connected iPhone and press **⌘R**. To check playback, generate
-   speech for a short paragraph and tap a word while listening.
+3. Select your connected iPhone or **My Mac** and press **⌘R**. To check
+   playback, generate speech for a short paragraph and tap or click a word
+   while listening.
 
 The repository includes the voice data and configuration. If the model download
 fails, save [kokoro-v1_0.safetensors](https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/main/kokoro-v1_0.safetensors)
 in `KokoroAssets/`. The setup script skips existing files, including partial downloads.
+
+### Using Koro on Mac
+
+Koro runs natively on macOS. Click a word to play from it. Double-click or
+drag to select text, then choose **Add to Notes** from the context menu.
+Manual scrolling temporarily pauses automatic scrolling. A selection keeps
+it paused until cleared.
+
+The Mac Debug build uses a separate sandbox (`ghotriw.Koro.NativeDebug`).
+It does not import your Mac Catalyst library. To run the Release build,
+run `./build.sh mac` and open `dist/Koro.app`.
 
 ## Build and test
 
@@ -52,17 +64,10 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 
 - **iOS Simulator** — MLX 0.29.1 can fail during Metal initialization in
   `KoroApp.init()` before the first screen appears, even after a successful build.
-- **Native macOS** — Choose **My Mac** in Xcode with the Debug configuration
-  to try the library on macOS 26 or later. Debug uses a separate sandbox
-  (`ghotriw.Koro.NativeDebug`).
-  Click a word to play from it. Double-click or drag to select text, then
-  use **Add to Notes** in the context menu. Manual scrolling pauses automatic
-  following for three seconds. A selection keeps it paused until cleared.
-  Mac Catalyst is disabled. Existing Catalyst libraries are not migrated by Debug.
 
 ## Project layout
 
-- [Koro](Koro/) contains the SwiftUI and UIKit interface, SwiftData models,
+- [Koro](Koro/) contains the SwiftUI, UIKit and AppKit interface, SwiftData models,
   playback, speech generation and library sync.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the
