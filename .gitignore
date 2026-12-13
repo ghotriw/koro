@@ -2,8 +2,7 @@
 build/
 dist/
 DerivedData/
-*.xcworkspace/xcuserdata/
-*.xcodeproj/xcuserdata/
+xcuserdata/
 *.xcuserstate
 *.xccheckout
 *.xcscmblueprint
