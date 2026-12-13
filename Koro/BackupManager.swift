@@ -99,6 +99,7 @@ class BackupManager {
                     let dest = audioDir.appendingPathComponent(newName)
                     try? fm.copyItem(at: currentAudioURL, to: dest)
                     item["audio_filename"] = newName
+                    item["imported_audio"] = entry.preservesAudioOnEdit
                 }
             }
             
@@ -293,6 +294,7 @@ class BackupManager {
                         }
 
                         entry.audioFileURL = destURL
+                        entry.importedAudio = item["imported_audio"] as? Bool
                         entry.audioHash = try? FileHashing.sha256(url: destURL)
                         if let attrs = try? fm.attributesOfItem(atPath: destURL.path) {
                             entry.fileSize = attrs[.size] as? Int64

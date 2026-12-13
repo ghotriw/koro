@@ -81,6 +81,7 @@ final class AlignmentBookCreationService: ObservableObject {
             let entry = Entry(title: artifact.title, body: artifact.body,
                               sortOrder: nextOrder, folder: folder)
             entry.audioFileURL = storedAudioURL
+            entry.importedAudio = true
             entry.tokens = artifact.tokens
             entry.audioHash = artifact.audioHash
             entry.bodyHash = FileHashing.sha256(string: artifact.body)

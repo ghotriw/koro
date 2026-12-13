@@ -5,7 +5,10 @@ enum FileHashing {
     /// SHA-256 of a file, streamed in 1 MB chunks. Safe for large files. Nonisolated — pure I/O.
     /// SHA-256 of a UTF-8 string. Cheap; safe on main actor for typical body sizes.
     nonisolated static func sha256(string: String) -> String {
-        let data = Data(string.utf8)
+        sha256(data: Data(string.utf8))
+    }
+
+    nonisolated static func sha256(data: Data) -> String {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 

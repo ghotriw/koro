@@ -34,6 +34,9 @@ nonisolated struct SyncManifest: Codable {
         let sortOrder: Int
         let fileSize: Int64?
         let audioHash: String?
+        // A missing key identifies older peers. Empty data represents absent timings.
+        let tokensHash: String?
+        let importedAudio: Bool?
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
@@ -100,6 +103,8 @@ nonisolated struct SyncManifest: Codable {
                 sortOrder: e.sortOrder,
                 fileSize: e.fileSize,
                 audioHash: e.audioHash,
+                tokensHash: FileHashing.sha256(data: e.tokens ?? Data()),
+                importedAudio: e.preservesAudioOnEdit,
                 bodyHash: e.bodyHash,
                 lastPosition: e.lastPosition,
                 lastPositionUpdatedAt: e.lastPositionUpdatedAt

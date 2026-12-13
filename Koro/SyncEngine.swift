@@ -55,6 +55,7 @@ enum SyncEngine {
         let isInsert: Bool          // true → create new Entry; false → update existing
         let needsBody: Bool
         let needsAudio: Bool
+        let needsTokens: Bool
 
         var bodyReceived = false
         var audioReceived = false
@@ -68,7 +69,7 @@ enum SyncEngine {
         var notes: [SyncManifest.NoteRecord] = []
 
         var isComplete: Bool {
-            (!needsBody || bodyReceived) && (!needsAudio || (audioReceived && tokensReceived))
+            (!needsBody || bodyReceived) && (!needsAudio || audioReceived) && (!needsTokens || tokensReceived)
         }
     }
 
@@ -205,7 +206,8 @@ enum SyncEngine {
         var incomingCount = pendingCovers
         for p in pendingEntryResources.values {
             if p.needsBody { incomingCount += 1 }
-            if p.needsAudio { incomingCount += 2 }
+            if p.needsAudio { incomingCount += 1 }
+            if p.needsTokens { incomingCount += 1 }
         }
 
         let total = outgoing + incomingCount
@@ -458,7 +460,10 @@ enum SyncEngine {
         let needsBody = (l.bodyHash != r.bodyHash)
         let needsAudio = hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
 
-        if !needsBody && !needsAudio {
+        let needsTokens = r.tokensHash.map { $0 != FileHashing.sha256(data: l.tokens ?? Data()) }
+            ?? (needsAudio || (needsBody && r.importedAudio == true))
+
+        if !needsBody && !needsAudio && !needsTokens {
             applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
             return
         }
@@ -466,7 +471,8 @@ enum SyncEngine {
             record: r,
             isInsert: false,
             needsBody: needsBody,
-            needsAudio: needsAudio
+            needsAudio: needsAudio,
+            needsTokens: needsTokens
         ))
     }
 
@@ -475,7 +481,8 @@ enum SyncEngine {
             record: r,
             isInsert: true,
             needsBody: true,
-            needsAudio: r.audioHash != nil
+            needsAudio: r.audioHash != nil,
+            needsTokens: r.tokensHash.map { $0 != FileHashing.sha256(data: Data()) } ?? (r.audioHash != nil)
         ))
     }
 
@@ -486,6 +493,7 @@ enum SyncEngine {
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
         l.audioHash = r.audioHash
+        if let imported = r.importedAudio { l.importedAudio = imported }
         l.fileSize = r.fileSize
         l.bodyHash = r.bodyHash
         l.folder = r.folderId.flatMap { localFolderMap[$0] }
@@ -679,7 +687,7 @@ enum SyncEngine {
         // Audio/tokens — same correction: if peer is missing the entry, always push (don't be fooled by nil==nil).
         let audioNeeded = (remote == nil) || hashesDisagree(localHash: entry.audioHash, remoteHash: remote?.audioHash)
         if !audioNeeded {
-            syncLog("⏭️ pushEntry \(entry.id) [\(entry.title)]: audio hash matches — skip audio/tokens")
+            syncLog("⏭️ pushEntry \(entry.id) [\(entry.title)]: audio hash matches — skip audio")
         }
         if audioNeeded {
             if entry.audioFileURL == nil {
@@ -703,18 +711,22 @@ enum SyncEngine {
                 }
             }
 
-            if let tokensData = entry.tokens {
-                let tokensTempURL = fm.temporaryDirectory.appendingPathComponent("\(entry.id.uuidString)_tokens.json")
-                try? tokensData.write(to: tokensTempURL)
-                let resName = "tokens:\(entry.id.uuidString)"
-                incrementSend(for: peerUUID)
-                syncLog("📤 SyncEngine: Sending tokens resource \(resName)")
-                manager.sendResource(at: tokensTempURL, withName: resName, to: peerUUID) { err in
-                    Task { @MainActor in
-                        try? fm.removeItem(at: tokensTempURL)
-                        if let err = err { syncLog("❌ SyncEngine: Send tokens error: \(err)") }
-                        decrementSend(for: peerUUID, manager: manager)
-                    }
+        }
+        // Text edits can move highlights without changing the recording.
+        let tokensData = entry.tokens ?? Data()
+        let tokensNeeded = remote?.tokensHash.map { $0 != FileHashing.sha256(data: tokensData) }
+            ?? (remote == nil ? !tokensData.isEmpty : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
+        if tokensNeeded {
+            let tokensTempURL = fm.temporaryDirectory.appendingPathComponent("\(entry.id.uuidString)_tokens.json")
+            try? tokensData.write(to: tokensTempURL)
+            let resName = "tokens:\(entry.id.uuidString)"
+            incrementSend(for: peerUUID)
+            syncLog("📤 SyncEngine: Sending tokens resource \(resName)")
+            manager.sendResource(at: tokensTempURL, withName: resName, to: peerUUID) { err in
+                Task { @MainActor in
+                    try? fm.removeItem(at: tokensTempURL)
+                    if let err = err { syncLog("❌ SyncEngine: Send tokens error: \(err)") }
+                    decrementSend(for: peerUUID, manager: manager)
                 }
             }
         }
@@ -763,10 +775,16 @@ enum SyncEngine {
 
         case "tokens":
             guard let entryId = UUID(uuidString: idStr) else { return }
-            let tokensData = (try? Data(contentsOf: tempURL)) ?? Data()
-            try? fm.removeItem(at: tempURL)
+            defer { try? fm.removeItem(at: tempURL) }
+            guard let pending = pendingEntryResources[entryId], pending.needsTokens else { return }
+            guard let tokensData = try? Data(contentsOf: tempURL),
+                  pending.record.tokensHash.map({ $0 == FileHashing.sha256(data: tokensData) }) ?? true else {
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
             pendingEntryResources[entryId]?.tokensReceived = true
-            pendingEntryResources[entryId]?.tokensData = tokensData
+            pendingEntryResources[entryId]?.tokensData = tokensData.isEmpty ? nil : tokensData
             flushIfComplete(entryId: entryId, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
 
         case "cover":
@@ -847,6 +865,7 @@ enum SyncEngine {
             entry.version = r.version
             entry.observedVersion = max(r.observedVersion, r.version)
             entry.audioHash = r.audioHash
+            entry.importedAudio = r.importedAudio
             entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
             entry.fileSize = r.fileSize
             entry.lastPosition = r.lastPosition
@@ -854,8 +873,8 @@ enum SyncEngine {
 
             if let audioURL = installedAudioURL {
                 entry.audioFileURL = audioURL
-                entry.tokens = pending.tokensData
             }
+            entry.tokens = pending.tokensData
             context.insert(entry)
             applyDeferredNotes(pending.notes, context: context)
             NoteAnchoring.reanchorNotes(of: entry, in: context)
@@ -871,6 +890,7 @@ enum SyncEngine {
                 entry.body = pending.bodyText
                 entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
             }
+            if pending.needsTokens { entry.tokens = pending.tokensData }
             // Peer notes point into the new body; notes created only here still point into the old one.
             applyDeferredNotes(pending.notes, context: context)
             NoteAnchoring.reanchorNotes(of: entry, in: context)
@@ -881,7 +901,6 @@ enum SyncEngine {
                     try? fm.removeItem(at: resolved)
                 }
                 entry.audioFileURL = audioURL
-                entry.tokens = pending.tokensData
                 entry.audioHash = (try? FileHashing.sha256(url: audioURL)) ?? r.audioHash
                 if let attrs = try? fm.attributesOfItem(atPath: audioURL.path) {
                     entry.fileSize = attrs[.size] as? Int64

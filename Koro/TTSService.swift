@@ -247,6 +247,7 @@ final class TTSService: ObservableObject {
 
         // Update entry
         entry.audioFileURL = finalAudioURL
+        entry.importedAudio = false
         let encoder = JSONEncoder()
         if let encodedTokens = try? encoder.encode(allWordTokens) {
             entry.tokens = encodedTokens

@@ -59,6 +59,14 @@ nonisolated final class Entry: Versionable {
     var sortOrder: Int = 0
     var lastPosition: TimeInterval?
     var audioFileURL: URL?
+    var importedAudio: Bool?
+
+    var preservesAudioOnEdit: Bool {
+        guard let audioFileURL else { return false }
+        // Legacy imports used UUIDs, local Kokoro renders used numeric filenames.
+        // Older backups and sync also used UUIDs, so preserve ambiguous recordings.
+        return importedAudio ?? (UUID(uuidString: audioFileURL.deletingPathExtension().lastPathComponent) != nil)
+    }
     var tokens: Data?
 
     // Sync fields

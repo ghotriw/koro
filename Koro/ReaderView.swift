@@ -59,12 +59,10 @@ enum HighlightColor: String, CaseIterable, Identifiable {
     }
 }
 
-/// Cheap `onChange` key for "the entry's audio may have changed". Regeneration rewrites the same
-/// file name, so the URL alone isn't enough; token size and audio hash change with new audio.
-/// It only triggers a check — `setupPlayer` compares the full tokens before rebuilding.
+/// Token-only sync can change ranges without changing the recording or encoded size.
 private struct AudioIdentity: Equatable {
     let url: URL?
-    let tokensSize: Int?
+    let tokens: Data?
     let audioHash: String?
 }
 
@@ -137,12 +135,20 @@ class PlaybackViewModel: ObservableObject {
     }
 
     func loadTokens() {
-        guard let data = entry.tokens else { return }
+        loadedTokens = entry.tokens
+        defer {
+            if player != nil { updateHighlight(at: currentTime) }
+        }
+        guard let data = loadedTokens else {
+            wordTokens = []
+            return
+        }
         let decoder = JSONDecoder()
         do {
             let decoded = try decoder.decode([WordToken].self, from: data)
             self.wordTokens = decoded
         } catch {
+            wordTokens = []
             print("❌ ReaderView: Failed to decode tokens: \(error)")
         }
     }
@@ -658,8 +664,12 @@ struct ReaderView: View {
         .onChange(of: playbackRate) { _, newValue in
             viewModel.playbackRate = Float(newValue)
         }
-        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokensSize: entry.tokens?.count, audioHash: entry.audioHash)) { _, _ in
-            viewModel.audioDidChange()
+        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) { old, new in
+            if entry.preservesAudioOnEdit, old.url == new.url, old.audioHash == new.audioHash {
+                viewModel.loadTokens()
+            } else {
+                viewModel.audioDidChange()
+            }
         }
         .onDisappear {
             if hasAudio {
