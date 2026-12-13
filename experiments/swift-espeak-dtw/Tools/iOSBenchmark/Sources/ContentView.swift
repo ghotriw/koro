@@ -129,7 +129,7 @@ struct ContentView: View {
         let reportURL = FileManager.default.temporaryDirectory.appendingPathComponent("decoder-probe.txt")
         try? FileManager.default.removeItem(at: reportURL)
         Task.detached(priority: .userInitiated) {
-            let report = AudioDecodeProbe.run(sourceAudio)
+            let report = await AudioDecodeProbe.run(sourceAudio)
             print(report)
             try? report.write(to: reportURL, atomically: true, encoding: .utf8)
             await MainActor.run {
@@ -178,7 +178,7 @@ struct ContentView: View {
                 let outputFolder = FileManager.default.temporaryDirectory
                     .appendingPathComponent("KoroBook-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
-                let run = try BookAlignment.run(source: sourceAudio, transcript: preparedTranscript,
+                let run = try await BookAlignment.run(source: sourceAudio, transcript: preparedTranscript,
                     directory: outputFolder, tempo: tempo, fineRadius: fineRadiusSeconds) { event in
                     if case .alignment(let update) = event { progress(update) }
                 }

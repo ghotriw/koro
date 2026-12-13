@@ -381,9 +381,7 @@ final class TTSService: ObservableObject {
     }
 
     private func convertToM4A(inputURL: URL, outputURL: URL) async throws {
-        try await Task.detached(priority: .userInitiated) {
-            try AudioConverter.convert(inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech)
-        }.value
+        try await AudioConverter.convert(inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech)
     }
 
     private func scheduleUnload() {

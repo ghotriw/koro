@@ -54,7 +54,7 @@ final class AlignmentBookCreationService: ObservableObject {
             }
         }
         let worker = Task.detached(priority: .userInitiated) {
-            try Self.buildArtifact(audioURL: audioURL, markdown: markdown, title: title,
+            try await Self.buildArtifact(audioURL: audioURL, markdown: markdown, title: title,
                                    tempo: tempo, cancellation: cancellation,
                                    progress: progressHandler)
         }
@@ -132,7 +132,7 @@ final class AlignmentBookCreationService: ObservableObject {
 
     private nonisolated static func buildArtifact(audioURL: URL, markdown: String, title: String,
                                                   tempo: Double, cancellation: AlignmentCancellationToken,
-                                                  progress: @escaping @Sendable (BookProgress) -> Void) throws -> AlignmentBookArtifact {
+                                                  progress: @escaping @Sendable (BookProgress) -> Void) async throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
             throw AlignmentError.invalidInput("Playback tempo must be between 0.5 and 2.0")
@@ -149,7 +149,7 @@ final class AlignmentBookCreationService: ObservableObject {
             .appendingPathComponent("KoroAlignment-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         do {
-            let run = try BookAlignment.run(source: audioURL, transcript: transcript,
+            let run = try await BookAlignment.run(source: audioURL, transcript: transcript,
                 directory: workingDirectory, tempo: tempo, cancellation: cancellation, progress: progress)
             let finalAudioURL = run.audioURL
             let aligned = run.result

@@ -40,7 +40,7 @@ public enum ESpeakReferenceSynthesizer {
         }
         if cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
         guard result == 0 else {
-            let message = String(cString: errorBuffer)
+            let message = String(decoding: errorBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
             throw AlignmentError.invalidInput(message.isEmpty ? "eSpeak-NG synthesis failed" : message)
         }
 

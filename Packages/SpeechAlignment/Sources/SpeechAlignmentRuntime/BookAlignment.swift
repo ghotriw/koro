@@ -21,7 +21,7 @@ public struct BookAlignment {
     public static func run(source: URL, transcript: AlignmentTranscript, directory: URL,
                            tempo: Double = 1, fineRadius: Double = AlignmentOptions.defaultFineRadiusSeconds,
                            cancellation: AlignmentCancellationToken = .init(),
-                           progress: @escaping @Sendable (BookProgress) -> Void = { _ in }) throws -> Self {
+                           progress: @escaping @Sendable (BookProgress) -> Void = { _ in }) async throws -> Self {
         let audio = directory.appendingPathComponent("audio.m4a")
         guard !transcript.displayWordRanges.isEmpty, tempo.isFinite, (0.5...2).contains(tempo),
               fineRadius.isFinite, fineRadius > 0,
@@ -33,9 +33,9 @@ public struct BookAlignment {
         let start = Date()
         progress(.preparingAudio)
         let canCopy = transcript.skipSeconds == 0 && tempo == 1
-        let copied = canCopy ? try AudioConverter.copyIfCompatibleAACM4A(from: source, to: audio) : false
+        let copied = canCopy ? try await AudioConverter.copyIfCompatibleAACM4A(from: source, to: audio) : false
         if !copied {
-            try AlignmentAudioPreparation.prepare(sourceURL: source, finalAudioURL: audio,
+            try await AlignmentAudioPreparation.prepare(sourceURL: source, finalAudioURL: audio,
                 skipSeconds: transcript.skipSeconds, tempo: tempo, cancellationCheck: cancelled)
         }
         if cancelled() { throw CancellationError() }

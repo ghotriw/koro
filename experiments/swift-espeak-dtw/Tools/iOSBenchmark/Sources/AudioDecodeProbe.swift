@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 
 enum AudioDecodeProbe {
-    static func run(_ url: URL) -> String {
+    static func run(_ url: URL) async -> String {
         var lines = ["[probe] \(url.lastPathComponent)"]
         do {
             let file = try AVAudioFile(forReading: url)
@@ -16,7 +16,7 @@ enum AudioDecodeProbe {
 
         do {
             let asset = AVURLAsset(url: url)
-            guard let track = asset.tracks(withMediaType: .audio).first else {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
                 lines.append("[AVAssetReader] FAILED; no audio track")
                 return lines.joined(separator: "\n")
             }
@@ -44,7 +44,7 @@ enum AudioDecodeProbe {
                 samples += Int64(CMSampleBufferGetNumSamples(sample))
             }
             if reader.status == .completed {
-                lines.append(String(format: "[AVAssetReader] OK; decoded=%.3f s (%.0f samples at 16 kHz); assetDuration=%.3f s", Double(samples) / 16_000, Double(samples), track.timeRange.duration.seconds))
+                lines.append(String(format: "[AVAssetReader] OK; decoded=%.3f s (%.0f samples at 16 kHz); assetDuration=%.3f s", Double(samples) / 16_000, Double(samples), try await track.load(.timeRange).duration.seconds))
             } else {
                 lines.append("[AVAssetReader] FAILED; status=\(reader.status.rawValue); \(reader.error?.localizedDescription ?? "unknown")")
             }

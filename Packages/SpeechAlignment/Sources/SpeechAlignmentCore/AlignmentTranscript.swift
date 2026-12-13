@@ -11,7 +11,7 @@ public struct AlignmentTimeRange: Equatable, Sendable {
 }
 
 /// Header directives and text prepared for display and speech alignment.
-public struct AlignmentTranscript {
+public struct AlignmentTranscript: Sendable {
     public let title: String?
     public let skipSeconds: Double
     /// Ranges use the source timeline after the `{skip: ...}` trim and before tempo adjustment.

@@ -36,7 +36,7 @@ private func option(_ name: String, in arguments: [String], default value: Doubl
     return parsed
 }
 
-private func run() throws {
+private func run() async throws {
     let arguments=CommandLine.arguments
     if arguments.count == 3 && arguments[1] == "prepare-transcript" {
         let input = try AlignmentTranscript.decode(Data(contentsOf: URL(fileURLWithPath: arguments[2])))
@@ -88,7 +88,7 @@ private func run() throws {
         try FileManager.default.createDirectory(at: preparationDirectory, withIntermediateDirectories: true)
         let finalAudioURL = audioOutput ?? preparationDirectory.appendingPathComponent("prepared.m4a")
         let mutedAudioURL = preparationDirectory.appendingPathComponent("alignment-muted.m4a")
-        try AlignmentAudioPreparation.prepare(sourceURL: audioURL, finalAudioURL: finalAudioURL,
+        try await AlignmentAudioPreparation.prepare(sourceURL: audioURL, finalAudioURL: finalAudioURL,
                                               alignmentAudioURL: ignoreRanges.isEmpty ? nil : mutedAudioURL,
                                               skipSeconds: skipSeconds, tempo: tempo,
                                               ignoreRanges: ignoreRanges)
@@ -131,4 +131,4 @@ private func run() throws {
     print("[done] wrote \(result.tokens.count) words to \(outputURL.path)")
 }
 
-do { try run() } catch { fail(error.localizedDescription) }
+do { try await run() } catch { fail(error.localizedDescription) }

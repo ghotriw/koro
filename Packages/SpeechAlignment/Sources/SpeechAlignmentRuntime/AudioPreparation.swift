@@ -10,7 +10,7 @@ public enum AlignmentAudioPreparation {
                                alignmentAudioURL: URL? = nil,
                                skipSeconds: Double = 0, tempo: Double = 1,
                                ignoreRanges: [AlignmentTimeRange] = [],
-                               cancellationCheck: @escaping @Sendable () -> Bool = { Task.isCancelled }) throws {
+                               cancellationCheck: @escaping @Sendable () -> Bool = { Task.isCancelled }) async throws {
         guard skipSeconds.isFinite, skipSeconds >= 0 else {
             throw AlignmentError.invalidInput("Audio skip must be finite and nonnegative")
         }
@@ -27,11 +27,12 @@ public enum AlignmentAudioPreparation {
         }
 
         let asset = AVURLAsset(url: sourceURL)
-        guard let sourceTrack = asset.tracks(withMediaType: .audio).first else {
+        guard let sourceTrack = try await asset.loadTracks(withMediaType: .audio).first else {
             throw AlignmentError.invalidInput("Input audio has no audio track")
         }
+        let timeRange = try await sourceTrack.load(.timeRange)
         let sourceStart = CMTime(seconds: skipSeconds, preferredTimescale: 600)
-        let availableDuration = CMTimeSubtract(sourceTrack.timeRange.duration, sourceStart)
+        let availableDuration = CMTimeSubtract(timeRange.duration, sourceStart)
         guard availableDuration.isNumeric, CMTimeGetSeconds(availableDuration) > 0 else {
             throw AlignmentError.invalidInput("Audio skip starts at or beyond the end of the file")
         }
@@ -41,14 +42,14 @@ public enum AlignmentAudioPreparation {
                                                                   preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw AlignmentError.invalidInput("Could not create audio composition track")
         }
-        let sourceRange = CMTimeRange(start: CMTimeAdd(sourceTrack.timeRange.start, sourceStart),
+        let sourceRange = CMTimeRange(start: CMTimeAdd(timeRange.start, sourceStart),
                                       duration: availableDuration)
         try compositionTrack.insertTimeRange(sourceRange, of: sourceTrack, at: .zero)
         let outputDuration = CMTimeMultiplyByFloat64(availableDuration, multiplier: 1 / tempo)
         compositionTrack.scaleTimeRange(CMTimeRange(start: .zero, duration: availableDuration),
                                         toDuration: outputDuration)
 
-        try AudioConverter.encode(asset: composition, outputURL: finalAudioURL, profile: .audiobook,
+        try await AudioConverter.encode(asset: composition, outputURL: finalAudioURL, profile: .audiobook,
                                    cancellationCheck: cancellationCheck)
         if let alignmentAudioURL, !ignoreRanges.isEmpty {
             let availableSeconds = CMTimeGetSeconds(availableDuration)
@@ -85,7 +86,7 @@ public enum AlignmentAudioPreparation {
             }
             let mix = AVMutableAudioMix()
             mix.inputParameters = [parameters]
-            try AudioConverter.encode(asset: composition, audioMix: mix,
+            try await AudioConverter.encode(asset: composition, audioMix: mix,
                                       outputURL: alignmentAudioURL, profile: .audiobook,
                                       cancellationCheck: cancellationCheck)
         }
