@@ -129,11 +129,15 @@ public enum AudioConverter {
         if let audioMix {
             let mixOutput = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: readerSettings)
             mixOutput.audioMix = audioMix
-            mixOutput.audioTimePitchAlgorithm = .spectral
+            if profile == .audiobook {
+                mixOutput.audioTimePitchAlgorithm = .timeDomain
+            }
             readerOutput = mixOutput
         } else {
             let trackOutput = AVAssetReaderTrackOutput(track: track, outputSettings: readerSettings)
-            trackOutput.audioTimePitchAlgorithm = .spectral
+            if profile == .audiobook {
+                trackOutput.audioTimePitchAlgorithm = .timeDomain
+            }
             readerOutput = trackOutput
         }
         guard reader.canAdd(readerOutput) else {
