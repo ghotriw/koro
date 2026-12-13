@@ -1,0 +1,50 @@
+# Repository Guidelines
+
+## Project Structure
+
+Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `Models.swift` for SwiftData models, and `ReaderView.swift` for playback and transcript interaction. Book creation lives in `Koro/BookCreation/`.
+
+`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/` and downloaded speech models in `KokoroAssets/`.
+
+## Setup, Build, and Run
+
+Run these commands from the repository root before opening Xcode.
+
+```sh
+git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
+bash setup_assets.sh
+```
+
+The first command initializes the pinned eSpeak-NG dependency. The second downloads the Kokoro model. Keep the model out of Git.
+
+- `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
+- `./run-simulator.sh` prompts for a simulator and build configuration.
+- `./build.sh mac` builds the Mac app. See [README.md](README.md) for platform limitations.
+
+## Architecture and Compatibility
+
+Share business logic across iOS and macOS. Isolate UIKit and AppKit in platform-specific views and services. Keep reusable alignment algorithms in `SpeechAlignmentCore`.
+
+Preserve upstream KokoroSwift compatibility. Change dependency declarations or pins in version-controlled files. Never edit generated checkouts under `build/SourcePackages/`.
+
+Preserve existing libraries when changing SwiftData models, file paths or sync formats. Test migrations on a copy and verify that older peers can still exchange data.
+
+## Coding Style
+
+Use four spaces for Swift indentation, UpperCamelCase for types, and lowerCamelCase for functions and properties.
+
+## Testing
+
+Run `swift test --package-path Packages/SpeechAlignment`. Use Swift Testing with `@Test` and `#expect`. Name tests after observable behavior, such as `markdownRangesUseRenderedUTF16Coordinates`. Include Unicode and Markdown regression cases when changing transcript offsets. For playback changes, verify seeking and word highlighting on device.
+
+Report build results separately from runtime checks. Verify speech generation on a physical iPhone.
+
+## Commits and Pull Requests
+
+Follow the history’s short, imperative subjects, such as “Add interactive simulator launch script”. Describe the user-visible change, link relevant issues, and report commands run and devices tested. Include screenshots for UI changes and flag any unverified behavior.
+
+Update README.md when build commands, dependencies or supported platforms change.
+
+## Agent Instructions
+
+Consult Apple Docs MCP first for Swift, Xcode, and Apple platform questions. Use web search when explicitly requested, required, or when Apple Docs and local tools cannot answer the question.
