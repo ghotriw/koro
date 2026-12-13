@@ -37,6 +37,9 @@ extension TranscriptTextView: NSViewRepresentable {
         if initialLayout || context.coordinator.parent.activeRange != activeRange {
             scroll.pendingReveal = nil
         }
+        // Silence between words clears the highlight while the line is still scrolling.
+        if initialLayout { scroll.stopFollowing() }
+        let navigating = context.coordinator.parent.noteNavigationID != noteNavigationID
         render(
             in: storage,
             coordinator: context.coordinator,
@@ -47,7 +50,7 @@ extension TranscriptTextView: NSViewRepresentable {
                 scroll.needsLayout = true
             } else {
                 scroll.pendingReveal = nil
-                view.scrollRangeToVisible(range)
+                scroll.reveal(range, in: view, animated: !navigating)
             }
         }
     }
@@ -55,6 +58,56 @@ extension TranscriptTextView: NSViewRepresentable {
     // SwiftUI may restore the word before AppKit has sized the document to the clip view.
     private final class TranscriptScrollView: NSScrollView {
         var pendingReveal: NSRange?
+
+        private var animation: Task<Void, Never>?
+        private var targetY: CGFloat?
+
+        func stopFollowing() {
+            animation?.cancel()
+            animation = nil
+            targetY = nil
+            pendingReveal = nil
+        }
+
+        func reveal(_ range: NSRange, in view: NSTextView, animated: Bool) {
+            guard let manager = view.layoutManager else { return }
+            manager.ensureLayout(forCharacterRange: range)
+            let glyph = manager.glyphIndexForCharacter(at: range.location)
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            var bounds = contentView.bounds
+            // Lazy layout may only have sized the document up to the active line.
+            if line.maxY + bounds.height > view.bounds.height, let container = view.textContainer {
+                manager.ensureLayout(forBoundingRect: NSRect(x: 0, y: line.minY, width: bounds.width,
+                                                             height: bounds.height), in: container)
+            }
+            let start = bounds.minY
+            bounds.origin.y = min(view.bounds.maxY - bounds.height,
+                                  view.textContainerOrigin.y + line.minY - bounds.height / 3)
+            let end = contentView.constrainBoundsRect(bounds).minY
+
+            // Subsequent words on the same line must not restart the animation.
+            if animated && targetY == end { return }
+            stopFollowing()
+            guard animated, abs(end - start) > 0.5,
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                view.scroll(bounds.origin)
+                return
+            }
+
+            targetY = end
+            animation = Task { @MainActor [weak self, weak view] in
+                let began = CACurrentMediaTime()
+                while !Task.isCancelled {
+                    guard let view, view.window != nil else { break }
+                    let t = min(1, (CACurrentMediaTime() - began) / 0.6)
+                    let y = end - (end - start) * (1 - t) * (1 - t) * (1 - t)
+                    view.scroll(NSPoint(x: bounds.minX, y: y))
+                    if t == 1 { break }
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                if !Task.isCancelled { self?.targetY = nil }
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -66,8 +119,7 @@ extension TranscriptTextView: NSViewRepresentable {
             guard let range = pendingReveal, window != nil, !contentView.bounds.isEmpty,
                   let view = documentView as? TranscriptView, view.bounds.width > 0 else { return }
             pendingReveal = nil
-            view.layoutManager?.ensureLayout(forCharacterRange: range)
-            view.scrollRangeToVisible(range)
+            reveal(range, in: view, animated: false)
         }
     }
 
@@ -76,24 +128,28 @@ extension TranscriptTextView: NSViewRepresentable {
         private var pendingClick: Task<Void, Never>?
 
         @objc func liveScroll(_ notification: Notification) {
+            (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
             pendingClick?.cancel()
             renderer?.isInteracting = notification.name == NSScrollView.willStartLiveScrollNotification
             renderer?.lastUserInteraction = Date()
         }
 
         override func scrollWheel(with event: NSEvent) {
+            (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
             pendingClick?.cancel()
             renderer?.lastUserInteraction = Date()
             super.scrollWheel(with: event)
         }
 
         override func keyDown(with event: NSEvent) {
+            (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
             pendingClick?.cancel()
             renderer?.lastUserInteraction = Date()
             super.keyDown(with: event)
         }
 
         override func mouseDown(with event: NSEvent) {
+            (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
             pendingClick?.cancel()
             let hadSelection = selectedRange().length > 0
             renderer?.isInteracting = true

@@ -97,12 +97,20 @@ private func transcript() -> TranscriptTextView {
     #expect(revealed.count == 2)
 }
 
-@Test func restoredWordIsVisibleAfterInitialLayout() throws {
+private enum RevealScenario: CaseIterable {
+    case restoredMiddle, restoredEnd, playbackGap
+}
+
+@Test(arguments: RevealScenario.allCases)
+private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async throws {
+    let atEnd = scenario == .restoredEnd
     _ = NSApplication.shared
     let text = String(repeating: "👩🏽‍💻 **Привіт** *світ*\n", count: 300)
-    let target = (MarkdownTextHelper.cleanText(from: text) as NSString).range(of: "світ", options: .backwards)
+    let plain = MarkdownTextHelper.cleanText(from: text) as NSString
+    let target = plain.range(of: "світ", options: atEnd ? .backwards : [],
+                             range: NSRange(location: plain.length / 2, length: plain.length / 2))
     let transcript = TranscriptTextView(
-        text: text, activeRange: target,
+        text: text, activeRange: scenario == .playbackGap ? nil : target,
         fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
         textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }
     )
@@ -121,10 +129,28 @@ private func transcript() -> TranscriptTextView {
     }
 
     let view = try #require(findTextView(in: host))
+    if scenario == .playbackGap {
+        host.rootView.activeRange = target
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<100 {
+            if view.visibleRect.minY > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.visibleRect.minY > 0)
+        host.rootView.activeRange = nil
+        host.layoutSubtreeIfNeeded()
+        #expect(view.textStorage?.attribute(.backgroundColor, at: target.location, effectiveRange: nil) == nil)
+        try await Task.sleep(for: .milliseconds(650))
+    }
     let layout = try #require(view.layoutManager)
     let container = try #require(view.textContainer)
     let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
     let origin = view.textContainerOrigin
     let word = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
     #expect(view.visibleRect.contains(word))
+    if !atEnd {
+        let line = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let position = line.minY + origin.y - view.visibleRect.minY
+        #expect(abs(position - view.visibleRect.height / 3) < 1)
+    }
 }
