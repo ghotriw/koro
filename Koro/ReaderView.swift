@@ -673,6 +673,8 @@ struct PlayerSettingsView: View {
                         rateOptions
                     }
                     .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
 
                 Section("Skip Interval") {
@@ -680,6 +682,8 @@ struct PlayerSettingsView: View {
                         intervalOptions
                     }
                     .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
                 #endif
             }
