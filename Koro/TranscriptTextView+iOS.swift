@@ -2,9 +2,27 @@
 import SwiftUI
 import os
 
+// SwiftUI can supply the restored word before the first usable layout.
+final class ReaderTextView: UITextView {
+    var pendingReveal: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard window != nil, !bounds.isEmpty, contentSize.height > 0,
+              let reveal = pendingReveal else { return }
+        pendingReveal = nil
+        reveal()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if pendingReveal != nil { setNeedsLayout() }
+    }
+}
+
 extension TranscriptTextView: UIViewRepresentable {
-    func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView(usingTextLayoutManager: true)
+    func makeUIView(context: Context) -> ReaderTextView {
+        let textView = ReaderTextView(usingTextLayoutManager: true)
         textView.isEditable = false
         textView.isSelectable = true
         textView.backgroundColor = .clear
@@ -37,17 +55,30 @@ extension TranscriptTextView: UIViewRepresentable {
         return textView
     }
 
-    func updateUIView(_ uiView: UITextView, context: Context) {
+    func updateUIView(_ uiView: ReaderTextView, context: Context) {
+        let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
+        if initialLayout || context.coordinator.parent.activeRange != activeRange {
+            uiView.pendingReveal = nil
+        }
         render(
             in: uiView.textStorage,
             coordinator: context.coordinator,
             allowsPlaybackFollowing: uiView.selectedRange.length == 0 && !uiView.isDragging && !uiView.isDecelerating
         ) { range in
-            scrollToRange(range, in: uiView)
+            if initialLayout || uiView.window == nil || uiView.bounds.isEmpty || uiView.contentSize.height <= 0 {
+                uiView.pendingReveal = { [weak uiView] in
+                    guard let uiView else { return }
+                    scrollToRange(range, in: uiView, animated: false)
+                }
+                uiView.setNeedsLayout()
+            } else {
+                uiView.pendingReveal = nil
+                scrollToRange(range, in: uiView, animated: true)
+            }
         }
     }
 
-    private func scrollToRange(_ range: NSRange, in textView: UITextView) {
+    private func scrollToRange(_ range: NSRange, in textView: UITextView, animated: Bool) {
         guard let layoutManager = textView.textLayoutManager,
               let textContentManager = layoutManager.textContentManager else { return }
 
@@ -86,6 +117,10 @@ extension TranscriptTextView: UIViewRepresentable {
         let maxOffset = textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom
         let clampedY = max(minOffset, min(targetY, maxOffset))
 
+        guard animated else {
+            textView.setContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
+            return
+        }
         UIView.animate(withDuration: 0.6, delay: 0, options: [.allowUserInteraction, .curveEaseOut], animations: {
             textView.contentOffset = CGPoint(x: 0, y: clampedY)
         })

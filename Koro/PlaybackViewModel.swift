@@ -135,8 +135,8 @@ class PlaybackViewModel: ObservableObject {
         loadedTokens = entry.tokens
 
         if restorePosition, let lastPos = entry.lastPosition, lastPos > 0 {
-            player.seek(to: CMTime(seconds: lastPos, preferredTimescale: 600))
-            currentTime = lastPos
+            seekPlayer(player, to: lastPos)
+            updateHighlight(at: lastPos)
         }
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -278,9 +278,19 @@ class PlaybackViewModel: ObservableObject {
     }
 
     #endif
+    private func seekPlayer(_ player: AVPlayer, to time: TimeInterval) {
+        // Each seek supersedes the previous target, even before the first observer callback.
+        seekTarget = time
+        seekDeadline = Date().addingTimeInterval(2)
+        player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = time
+    }
+
     func skip(by seconds: TimeInterval) {
-        let newTime = max(0, currentTime + seconds)
-        player?.seek(to: CMTime(seconds: newTime, preferredTimescale: 600))
+        guard let player else { return }
+        let newTime = max(0, min(currentTime + seconds, duration ?? .infinity))
+        seekPlayer(player, to: newTime)
+        updateHighlight(at: newTime)
         updateNowPlayingInfo()
     }
 
@@ -297,10 +307,7 @@ class PlaybackViewModel: ObservableObject {
     func seek(to nsRange: NSRange, autoplay: Bool) {
         guard let token = wordTokens.first(where: { NSIntersectionRange($0.nsRange, nsRange).length > 0 }) else { return }
         guard let player else { return }
-        seekTarget = token.startTime
-        seekDeadline = Date().addingTimeInterval(2)
-        player.seek(to: CMTime(seconds: token.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        currentTime = token.startTime
+        seekPlayer(player, to: token.startTime)
         activeRange = token.nsRange
         if autoplay && !isPlaying {
             togglePlayback()
@@ -308,7 +315,11 @@ class PlaybackViewModel: ObservableObject {
     }
 
     private func updateHighlight(at time: TimeInterval) {
-        let token = wordTokens.first { $0.startTime <= time && time < $0.endTime }
+        var token = wordTokens.first { $0.startTime <= time && time < $0.endTime }
+        // A saved pause can fall in silence between words.
+        if token == nil, !isPlaying, time > 0 {
+            token = wordTokens.last { $0.startTime <= time }
+        }
         if let token = token {
             if activeRange != token.nsRange {
                 activeRange = token.nsRange
