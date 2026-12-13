@@ -1,6 +1,8 @@
 import Foundation
 import OSLog
+#if os(iOS)
 import UIKit
+#endif
 @preconcurrency import AVFoundation
 import KokoroSwift
 import MLX
@@ -169,6 +171,11 @@ final class TTSService: ObservableObject {
         progress = 0.0
         estimatedTimeRemaining = nil
 
+        #if os(macOS)
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Generating book audio")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        #else
         var bgTask: UIBackgroundTaskIdentifier = .invalid
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "KokoroTTSGeneration") {
             if bgTask != .invalid {
@@ -178,17 +185,20 @@ final class TTSService: ObservableObject {
         }
 
         UIApplication.shared.isIdleTimerDisabled = true
+        #endif
 
         defer {
             isGenerating = false
             estimatedTimeRemaining = nil
             GPU.clearCache()
             scheduleUnload()
+            #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
             if bgTask != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTask)
                 bgTask = .invalid
             }
+            #endif
         }
 
         // Ensure engine is ready before starting

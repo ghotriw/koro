@@ -12,6 +12,7 @@ enum ReaderFontDesign: String, CaseIterable, Identifiable {
     case rounded = "Rounded"
     var id: String { self.rawValue }
 
+    #if os(iOS)
     var uiFontDesign: UIFontDescriptor.SystemDesign {
         switch self {
         case .standard: return .default
@@ -20,6 +21,7 @@ enum ReaderFontDesign: String, CaseIterable, Identifiable {
         case .rounded: return .rounded
         }
     }
+    #endif
 }
 
 enum ReaderTheme: String, CaseIterable, Identifiable {
@@ -31,9 +33,15 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
+        #if os(macOS)
+        case .system: return Color(nsColor: .textBackgroundColor)
+        case .soft: return Color(nsColor: .windowBackgroundColor)
+        case .dim: return Color(nsColor: .underPageBackgroundColor)
+        #else
         case .system: return Color(UIColor.systemBackground)
         case .soft: return Color(UIColor.secondarySystemBackground)
         case .dim: return Color(UIColor.tertiarySystemBackground)
+        #endif
         }
     }
 }
@@ -47,6 +55,7 @@ enum HighlightColor: String, CaseIterable, Identifiable {
 
     var id: String { self.rawValue }
 
+    #if os(iOS)
     var uiColor: UIColor {
         switch self {
         case .yellow: return .systemYellow
@@ -56,6 +65,7 @@ enum HighlightColor: String, CaseIterable, Identifiable {
         case .purple: return .systemPurple
         }
     }
+    #endif
 }
 
 /// Token-only sync can change ranges without changing the recording or encoded size.
@@ -80,10 +90,12 @@ class PlaybackViewModel: ObservableObject {
     /// that isn't `.readyToPlay` yet (right after `setupPlayer`) raises an exception.
     private var seekTarget: TimeInterval?
     private var seekDeadline = Date.distantPast
+    #if os(iOS)
     /// Identifies this player to `AudioSessionController` (unique, unlike `ObjectIdentifier`).
     private let audioSessionToken = UUID()
     private var interruptionObserver: NSObjectProtocol?
     private var resumeAfterInterruption = false
+    #endif
     /// Targets this view model added to the shared `MPRemoteCommandCenter`.
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
     /// The view model whose handlers the lock-screen controls and Now Playing info currently belong to.
@@ -100,6 +112,7 @@ class PlaybackViewModel: ObservableObject {
         self.entry = entry
         loadTokens()
         Self.liveModels.add(self)
+        #if os(iOS)
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
@@ -109,6 +122,7 @@ class PlaybackViewModel: ObservableObject {
             let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             MainActor.assumeIsolated { self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
         }
+        #endif
     }
 
     isolated deinit {
@@ -120,15 +134,19 @@ class PlaybackViewModel: ObservableObject {
         for (command, target) in remoteCommandTargets {
             command.removeTarget(target)
         }
+        #if os(iOS)
+        let token = audioSessionToken
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
+        #endif
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
-        let token = audioSessionToken
         Task { @MainActor in
+            #if os(iOS)
             AudioSessionController.shared.release(token)
+            #endif
             PlaybackViewModel.reassignRemoteCommands()
         }
     }
@@ -250,8 +268,10 @@ class PlaybackViewModel: ObservableObject {
         currentTime = 0
         activeRange = nil
         seekTarget = nil
+        #if os(iOS)
         resumeAfterInterruption = false
         AudioSessionController.shared.release(audioSessionToken)
+        #endif
     }
 
     var playbackRate: Float = 1.0 {
@@ -265,19 +285,24 @@ class PlaybackViewModel: ObservableObject {
         if isPlaying {
             player?.pause()
         } else {
+            #if os(iOS)
             let activation = AudioSessionController.shared.acquire(audioSessionToken)
+            #endif
             claimRemoteCommands()
             player?.play()
             player?.rate = playbackRate
+            #if os(iOS)
             Task { [weak self] in
                 let activated = await activation.value
                 self?.reconcileAfterActivation(activated: activated)
             }
+            #endif
         }
         isPlaying.toggle()
         updateNowPlayingInfo()
     }
 
+    #if os(iOS)
     /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
     /// on failure, show the player as paused; on success, restart the player if a deactivation
     /// that was already in flight stopped it in the meantime.
@@ -315,6 +340,7 @@ class PlaybackViewModel: ObservableObject {
         }
     }
 
+    #endif
     func skip(by seconds: TimeInterval) {
         let newTime = max(0, currentTime + seconds)
         player?.seek(to: CMTime(seconds: newTime, preferredTimescale: 600))
@@ -539,43 +565,41 @@ struct ReaderView: View {
         .background(theme.color)
         .ignoresSafeArea(edges: hasAudio ? .all : [])
         .navigationTitle(entry.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack {
-                    Button(action: { showingNotes = true }) {
-                        Image(systemName: "note.text")
-                    }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: { showingNotes = true }) {
+                    Label("Notes", systemImage: "note.text")
+                }
 
-                    Button(action: { showingSettings = true }) {
-                        Image(systemName: "textformat.size")
-                    }
+                Button(action: { showingSettings = true }) {
+                    Label("Reader Settings", systemImage: "textformat.size")
+                }
 
-                    Menu {
-                        Button {
-                            showingEditSheet = true
-                        } label: {
-                            Label("Edit Text", systemImage: "pencil")
-                        }
-
-                        if hasAudio {
-                            Button {
-                                showingGenerationSheet = true
-                            } label: {
-                                Label("Regenerate Audio", systemImage: "arrow.clockwise")
-                            }
-                            .disabled(ttsService.isGenerating)
-
-                            Button {
-                                exportData()
-                            } label: {
-                                Label("Share…", systemImage: "square.and.arrow.up")
-                            }
-                            .disabled(isExporting)
-                        }
+                Menu {
+                    Button {
+                        showingEditSheet = true
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Label("Edit Text", systemImage: "pencil")
                     }
+
+                    if hasAudio {
+                        Button {
+                            showingGenerationSheet = true
+                        } label: {
+                            Label("Regenerate Audio", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(ttsService.isGenerating)
+
+                        Button {
+                            exportData()
+                        } label: {
+                            Label("Share…", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(isExporting)
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
                 }
             }
 
@@ -683,6 +707,15 @@ struct ReaderView: View {
     // MARK: - Ready (text + player)
 
     private var readyContent: some View {
+        #if os(macOS) && DEBUG
+        ScrollView {
+            Text(MarkdownTextHelper.cleanText(from: entry.body))
+                .font(.system(size: fontSize))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+        }
+        #else
         TranscriptTextView(
             text: entry.body,
             activeRange: viewModel.activeRange,
@@ -695,13 +728,16 @@ struct ReaderView: View {
             onWordTapped: viewModel.seekToWord,
             onAddNote: addNote
         )
+        #endif
     }
 
     private func addNote(range: NSRange, quote: String) {
         let note = Note(entryId: entry.id, quote: quote, range: range)
         note.markAsUpdated()
         modelContext.insert(note)
+        #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
         toast = ToastMessage("Added to Notes")
     }
 
@@ -751,6 +787,9 @@ struct ReaderView: View {
                     .font(.system(size: 56))
                     .foregroundStyle(.white)
             }
+            #if os(macOS)
+            .keyboardShortcut(.space, modifiers: [])
+            #endif
         }
         .padding(.bottom, 8)
     }
@@ -819,8 +858,11 @@ struct ReaderView: View {
             Form {
                 SpeechSettings(selectedVoice: $selectedVoice, selectedSpeed: $selectedSpeed)
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle("Generate Audio")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { showingGenerationSheet = false }
@@ -1004,8 +1046,11 @@ struct SettingsView: View {
                     }
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle("Reader Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
         }
     }
 }
@@ -1039,8 +1084,11 @@ struct PlayerSettingsView: View {
                     .pickerStyle(.segmented)
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle("Player")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -1050,6 +1098,7 @@ struct PlayerSettingsView: View {
     }
 }
 
+#if os(iOS)
 struct TranscriptTextView: UIViewRepresentable {
     let text: String
     var activeRange: NSRange?
@@ -1442,3 +1491,4 @@ extension UITextView {
         return NSRange(location: location, length: length)
     }
 }
+#endif

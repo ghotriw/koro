@@ -15,9 +15,9 @@ struct CoverView: View {
         self.iconName = iconName
     }
 
-    private var uiImage: UIImage? {
+    private var uiImage: PlatformImage? {
         if let imageName, let url = CoverImageManager.shared.getURL(for: imageName) {
-            return UIImage(contentsOfFile: url.path)
+            return PlatformImage(contentsOfFile: url.path)
         }
         return nil
     }
@@ -57,7 +57,7 @@ struct CoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 if let uiImage {
-                    Image(uiImage: uiImage)
+                    Image(platformImage: uiImage)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size, height: size)

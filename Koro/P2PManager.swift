@@ -1,7 +1,9 @@
 import Foundation
 import Network
 import Synchronization
+#if os(iOS)
 import UIKit
+#endif
 import SwiftData
 import Combine
 
@@ -127,6 +129,17 @@ final class P2PManager: NSObject, ObservableObject {
 
     // MARK: Identity
 
+    static var deviceName: String {
+        #if os(macOS)
+        Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        #else
+        UIDevice.current.name
+        #endif
+    }
+
+    #if os(macOS)
+    static let ownPeerUUID = MacPeerIdentity.load()
+    #else
     static var ownPeerUUID: UUID {
         let defaults = UserDefaults.standard
         let vendorKey = "koro.vendorID"
@@ -143,6 +156,7 @@ final class P2PManager: NSObject, ObservableObject {
         defaults.set(currentVendorID, forKey: vendorKey)
         return fresh
     }
+    #endif
 
     static var hasEverPaired: Bool {
         get { UserDefaults.standard.bool(forKey: "koro.hasEverPaired") }
@@ -225,13 +239,13 @@ final class P2PManager: NSObject, ObservableObject {
             var txt = NWTXTRecord()
             txt[P2PManager.txtMarkerKey] = P2PManager.txtMarkerValue
             txt["id"] = P2PManager.ownPeerUUID.uuidString
-            l.service = NWListener.Service(name: UIDevice.current.name, type: serviceType, txtRecord: txt)
+            l.service = NWListener.Service(name: P2PManager.deviceName, type: serviceType, txtRecord: txt)
 
             l.stateUpdateHandler = { state in
                 Task { @MainActor in
                     switch state {
                     case .ready:
-                        syncLog("🎧 NWListener ready and advertising \(UIDevice.current.name) [\(serviceType)]")
+                        syncLog("🎧 NWListener ready and advertising \(P2PManager.deviceName) [\(serviceType)]")
                     case .waiting(let error):
                         syncLog("⏳ NWListener waiting [\(serviceType)]: \(error)")
                     case .failed(let error):
@@ -626,7 +640,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     func sendHello(manifest: SyncManifest) {
         let payload = HelloPayload(
             peerUUID: P2PManager.ownPeerUUID,
-            displayName: UIDevice.current.name,
+            displayName: P2PManager.deviceName,
             manifest: manifest
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }

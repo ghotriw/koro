@@ -50,24 +50,24 @@ struct FolderView: View {
             Text("Are you sure you want to delete '\(entry.title)'? This action cannot be undone.")
         }
         .toolbar {
+            #if os(iOS)
             ToolbarItem(placement: .navigationBarLeading) {
                 EditButton()
             }
+            #endif
 
-            ToolbarItem(placement: .navigationBarTrailing) {
-                HStack {
-                    Button(action: { showingImporter = true }) {
-                        if isImporting {
-                            ProgressView()
-                        } else {
-                            Label("Import ZIP", systemImage: "square.and.arrow.down")
-                        }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(action: { showingImporter = true }) {
+                    if isImporting {
+                        ProgressView()
+                    } else {
+                        Label("Import ZIP", systemImage: "square.and.arrow.down")
                     }
-                    .disabled(isImporting)
+                }
+                .disabled(isImporting)
 
-                    Button { showingAddEntrySheet = true } label: {
-                        Label("Add", systemImage: "plus")
-                    }
+                Button { showingAddEntrySheet = true } label: {
+                    Label("Add", systemImage: "plus")
                 }
             }
         }
@@ -122,8 +122,10 @@ struct FolderView: View {
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button {
-                            UIPasteboard.general.string = "\(entry.title)\n\n\(entry.body)"
+                            Clipboard.copy("\(entry.title)\n\n\(entry.body)")
+                            #if os(iOS)
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            #endif
                         } label: {
                             Label("Copy Text", systemImage: "doc.on.doc")
                         }
@@ -177,8 +179,10 @@ struct FolderView: View {
                     .tint(.orange)
 
                     Button {
-                        UIPasteboard.general.string = "\(entry.title)\n\n\(entry.body)"
+                        Clipboard.copy("\(entry.title)\n\n\(entry.body)")
+                        #if os(iOS)
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        #endif
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
                     }
@@ -207,10 +211,8 @@ struct FolderView: View {
         Task {
             do {
                 // 1. Gain access to the file
-                guard url.startAccessingSecurityScopedResource() else {
-                    throw NSError(domain: "Import", code: 1, userInfo: [NSLocalizedDescriptionKey: "Permission denied"])
-                }
-                defer { url.stopAccessingSecurityScopedResource() }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

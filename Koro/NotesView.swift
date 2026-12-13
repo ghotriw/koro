@@ -1,6 +1,8 @@
 import SwiftUI
 import SwiftData
+#if os(iOS)
 import UIKit
+#endif
 
 /// Lists saved notes. With an `entry` it shows that entry's notes in text order (presented as a
 /// sheet from `ReaderView`); without one it shows every note grouped by entry (pushed from `LibraryView`).
@@ -81,7 +83,7 @@ struct NotesView: View {
     var body: some View {
         content
             .navigationTitle("Notes")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 if entry != nil {
                     ToolbarItem(placement: .cancellationAction) {
@@ -222,8 +224,10 @@ struct NotesView: View {
     }
 
     private func copy(_ text: String, message: String) {
-        UIPasteboard.general.string = text
+        Clipboard.copy(text)
+        #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
         toast = ToastMessage(message)
     }
 }
@@ -286,7 +290,7 @@ struct NoteCommentEditor: View {
             }
         }
         .navigationTitle("Comment")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }

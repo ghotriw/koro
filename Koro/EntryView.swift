@@ -31,9 +31,14 @@ struct EntryEditView: View {
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        #if os(iOS)
         .background(Color(UIColor.systemGroupedBackground))
+        #endif
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 480)
+        #endif
         .navigationTitle("Edit Entry")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SpeechAlignment",
-    platforms: [.iOS("18.2"), .macOS(.v12)],
+    platforms: [.iOS("18.2"), .macOS(.v15)],
     products: [
         .library(name: "AudioProcessing", targets: ["AudioProcessing"]),
         .library(name: "SpeechAlignmentCore", targets: ["SpeechAlignmentCore"]),
@@ -15,7 +15,7 @@ let package = Package(
         .binaryTarget(name: "ESpeakNG",
                       path: "Dependencies/eSpeakNGSwift/Frameworks/ESpeakNG.xcframework"),
         .target(name: "ESpeakBridge", dependencies: [
-            .target(name: "ESpeakNG", condition: .when(platforms: [.iOS]))
+            .target(name: "ESpeakNG", condition: .when(platforms: [.iOS, .macOS]))
         ], publicHeadersPath: "include"),
         .target(name: "SpeechAlignmentRuntime", dependencies: [
             "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge"

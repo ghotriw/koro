@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import SwiftData
 import UniformTypeIdentifiers
 import SpeechAlignmentCore
@@ -130,8 +134,11 @@ struct BookCreationView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .disabled(busy)
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 480)
+        #endif
         .navigationTitle(aligningExisting ? "Align Audio" : "New Entry")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .interactiveDismissDisabled(busy)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -175,28 +182,20 @@ struct BookCreationView: View {
                             titleVisibility: .visible) {
             Button("Choose replacement…", role: .destructive) { picking = .text }
         }
-        .sheet(item: $picking) { input in
-            BookFilePicker(input: input) { url in
-                picking = nil
-                guard let url else { return }
-                isStagingInput = true
-                Task {
-                    defer { isStagingInput = false }
-                    do {
-                        guard input.accepts(url) else {
-                            throw AlignmentError.invalidInput(input == .audio
-                                ? "Choose an audio file." : "Choose a plain text or Markdown file.")
-                        }
-                        switch input {
-                        case .audio: try await selectAudio(url)
-                        case .text: try await selectText(url)
-                        }
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                }
+        #if os(macOS)
+        .onChange(of: picking) { _, input in
+            guard let input else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = input.contentTypes
+            panel.begin { response in
+                select(input, url: response == .OK ? panel.url : nil)
             }
         }
+        #else
+        .sheet(item: $picking) { input in
+            BookFilePicker(input: input) { select(input, url: $0) }
+        }
+        #endif
         .alert(aligningExisting ? "Couldn’t align audio" : "Couldn’t create book", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -206,6 +205,31 @@ struct BookCreationView: View {
             Text(errorMessage ?? "")
         }
         .onDisappear(perform: cleanStagingDirectory)
+    }
+
+    private func select(_ input: BookInput, url: URL?) {
+        picking = nil
+        guard let url else { return }
+        isStagingInput = true
+        Task {
+            #if os(macOS)
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            #endif
+            defer { isStagingInput = false }
+            do {
+                guard input.accepts(url) else {
+                    throw AlignmentError.invalidInput(input == .audio
+                        ? "Choose an audio file." : "Choose a plain text or Markdown file.")
+                }
+                switch input {
+                case .audio: try await selectAudio(url)
+                case .text: try await selectText(url)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func filePickerRow(title: String, filename: String?, icon: String) -> some View {
@@ -235,7 +259,11 @@ struct BookCreationView: View {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let copy = directory.appendingPathComponent(url.lastPathComponent)
         do {
+            #if os(macOS)
+            try FileManager.default.copyItem(at: url, to: copy)
+            #else
             try FileManager.default.moveItem(at: url, to: copy)
+            #endif
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -248,6 +276,7 @@ struct BookCreationView: View {
             try AlignmentTranscript.decode(Data(contentsOf: url))
         }.value
         textFilename = url.lastPathComponent
+        if manualTitle?.isEmpty == true { manualTitle = nil }
     }
 
     private func startCreation(replaceText: Bool = false) {
@@ -325,6 +354,7 @@ private enum BookInput: Identifiable {
     }
 }
 
+#if os(iOS)
 private struct BookFilePicker: UIViewControllerRepresentable {
     let input: BookInput
     let onSelection: (URL?) -> Void
@@ -357,3 +387,4 @@ private struct BookFilePicker: UIViewControllerRepresentable {
         }
     }
 }
+#endif

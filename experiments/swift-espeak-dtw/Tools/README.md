@@ -1,7 +1,7 @@
 # SpeechAlignment
 
 Experimental macOS CLI using the local package in `Packages/SpeechAlignment`.
-It requires Swift tools 6.2 and builds in Swift 6 language mode.
+It requires macOS 15 or later and Swift tools 6.2 and builds in Swift 6 language mode.
 `SpeechAlignmentCore` depends on Foundation and Apple's AVFoundation; it does
 not launch processes or depend on eSpeak. The CLI owns the macOS `Process`
 adapter and invokes the local eSpeak C bridge.

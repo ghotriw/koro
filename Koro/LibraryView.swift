@@ -91,30 +91,30 @@ struct LibraryView: View {
                 Text("Are you sure you want to delete '\(folder.name)' and all its \(folder.entries.count) entries? This action cannot be undone.")
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack {
-                        NavigationLink {
-                            NotesView()
-                        } label: {
-                            Label("Notes", systemImage: "note.text")
-                        }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NavigationLink {
+                        NotesView()
+                    } label: {
+                        Label("Notes", systemImage: "note.text")
+                    }
 
-                        Button(action: { showingSync = true }) {
-                            Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                        }
+                    Button(action: { showingSync = true }) {
+                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                    }
 
-                        Button(action: { showingSettings = true }) {
-                            Label("Settings", systemImage: "gear")
-                        }
+                    Button(action: { showingSettings = true }) {
+                        Label("Settings", systemImage: "gear")
+                    }
 
-                        Button(action: { showingAddFolder = true }) {
-                            Label("Add Folder", systemImage: "plus")
-                        }
+                    Button(action: { showingAddFolder = true }) {
+                        Label("Add Folder", systemImage: "plus")
                     }
                 }
+                #if os(iOS)
                 ToolbarItem(placement: .navigationBarLeading) {
                     EditButton()
                 }
+                #endif
             }
             .overlay {
                 if folders.isEmpty {
@@ -175,8 +175,8 @@ struct LibraryView: View {
             ForEach(folders) { folder in
                 NavigationLink(destination: FolderView(folder: folder)) {
                     HStack(spacing: 12) {
-                        if let imageName = folder.coverImageName, let url = CoverImageManager.shared.getURL(for: imageName), let uiImage = UIImage(contentsOfFile: url.path) {
-                            Image(uiImage: uiImage)
+                        if let imageName = folder.coverImageName, let url = CoverImageManager.shared.getURL(for: imageName), let uiImage = PlatformImage(contentsOfFile: url.path) {
+                            Image(platformImage: uiImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 32, height: 32)
@@ -263,6 +263,8 @@ struct FolderEditView: View {
     @State private var selectedIcon: String
     @State private var selectedItem: PhotosPickerItem?
     @State private var showingFileImporter = false
+    @State private var pendingCover: String?
+    @State private var coverError = false
     @State private var coverImageName: String?
 
     let onSave: (String, String, String?) -> Void
@@ -316,9 +318,7 @@ struct FolderEditView: View {
 
                     if coverImageName != nil {
                         Button(role: .destructive) {
-                            if let name = coverImageName {
-                                CoverImageManager.shared.deleteImage(named: name)
-                            }
+                            discardPendingCover()
                             coverImageName = nil
                         } label: {
                             Text("Remove Cover Image")
@@ -347,29 +347,39 @@ struct FolderEditView: View {
                     .padding(.vertical, 8)
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle(name.isEmpty ? "New Folder" : "Edit Folder")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     Button("Save") {
                         onSave(name, selectedIcon, coverImageName)
+                        pendingCover = nil
                         dismiss()
                     }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            .onDisappear { discardPendingCover() }
+            .alert("Couldn’t load cover image", isPresented: $coverError) {
+                Button("OK", role: .cancel) {}
+            }
             .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.image]) { result in
                 switch result {
                 case .success(let url):
-                    guard url.startAccessingSecurityScopedResource() else { return }
-                    defer { url.stopAccessingSecurityScopedResource() }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
                     if let data = try? Data(contentsOf: url),
-                       let image = UIImage(data: data) {
+                       let image = PlatformImage(data: data) {
                         updateCoverImage(image)
+                    } else {
+                        coverError = true
                     }
                 case .failure(let error):
                     print("File import failed: \(error.localizedDescription)")
@@ -378,7 +388,7 @@ struct FolderEditView: View {
             .onChange(of: selectedItem) { _, newItem in
                 Task {
                     if let data = try? await newItem?.loadTransferable(type: Data.self),
-                       let image = UIImage(data: data) {
+                       let image = PlatformImage(data: data) {
                         updateCoverImage(image)
                     }
                 }
@@ -386,11 +396,19 @@ struct FolderEditView: View {
         }
     }
 
-    private func updateCoverImage(_ image: UIImage) {
-        if let old = coverImageName {
-            CoverImageManager.shared.deleteImage(named: old)
+    private func updateCoverImage(_ image: PlatformImage) {
+        guard let name = CoverImageManager.shared.saveImage(image) else {
+            coverError = true
+            return
         }
-        coverImageName = CoverImageManager.shared.saveImage(image)
+        discardPendingCover()
+        pendingCover = name
+        coverImageName = name
+    }
+
+    private func discardPendingCover() {
+        CoverImageManager.shared.deleteImage(named: pendingCover)
+        pendingCover = nil
     }
 }
 
@@ -451,10 +469,13 @@ struct LibrarySettingsView: View {
                     .disabled(isExporting || isImporting)
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     Button("Done") {
                         dismiss()
                     }

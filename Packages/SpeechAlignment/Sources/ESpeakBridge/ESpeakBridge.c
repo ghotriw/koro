@@ -2,7 +2,7 @@
 
 #include <TargetConditionals.h>
 #include <stdio.h>
-#if TARGET_OS_IOS
+#if (TARGET_OS_IOS || TARGET_OS_OSX) && !TARGET_OS_MACCATALYST
 #include <ESpeakNG/speak_lib.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -174,7 +174,7 @@ int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
                            size_t error_buffer_size) {
     (void)utf8_text; (void)voice_name; (void)data_path; (void)wav_path; (void)events_path;
     if (error_buffer && error_buffer_size > 0) {
-        snprintf(error_buffer, error_buffer_size, "eSpeak-NG synthesis is only available on iOS");
+        snprintf(error_buffer, error_buffer_size, "eSpeak-NG synthesis is only available on iOS and native macOS");
     }
     return 1;
 }

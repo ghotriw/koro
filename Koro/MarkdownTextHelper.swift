@@ -1,5 +1,7 @@
 import Foundation
+#if os(iOS)
 import UIKit
+#endif
 import SwiftUI
 
 struct MarkdownTextHelper {
@@ -15,6 +17,7 @@ struct MarkdownTextHelper {
         return markdown
     }
 
+    #if os(iOS)
     /// Converts Markdown text into an NSAttributedString with base font, design, line spacing, and opacity,
     /// while preserving bold and italic symbolic traits.
     static func attributedString(
@@ -81,4 +84,5 @@ struct MarkdownTextHelper {
 
         return result
     }
+    #endif
 }

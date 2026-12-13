@@ -1,8 +1,12 @@
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import SwiftData
 import ZIPFoundation
 import UniformTypeIdentifiers
-import UIKit
 
 extension UTType {
     static var korobackup: UTType {
@@ -163,10 +167,8 @@ class BackupManager {
     }
     
     func restoreBackup(from archiveURL: URL, modelContext: ModelContext) async throws {
-        guard archiveURL.startAccessingSecurityScopedResource() else {
-            throw NSError(domain: "Backup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Permission denied"])
-        }
-        defer { archiveURL.stopAccessingSecurityScopedResource() }
+        let scoped = archiveURL.startAccessingSecurityScopedResource()
+        defer { if scoped { archiveURL.stopAccessingSecurityScopedResource() } }
         
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -222,7 +224,7 @@ class BackupManager {
                 }
                 if let cName {
                     let coverURL = contentDir.appendingPathComponent("covers").appendingPathComponent(cName)
-                    if fm.fileExists(atPath: coverURL.path), let uiImage = UIImage(contentsOfFile: coverURL.path) {
+                    if fm.fileExists(atPath: coverURL.path), let uiImage = PlatformImage(contentsOfFile: coverURL.path) {
                         folder.coverImageName = CoverImageManager.shared.saveImage(uiImage)
                         if let newName = folder.coverImageName, let savedURL = CoverImageManager.shared.getURL(for: newName) {
                             folder.coverHash = try? FileHashing.sha256(url: savedURL)

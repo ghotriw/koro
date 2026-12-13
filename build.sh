@@ -21,19 +21,29 @@ build_ios() {
     echo "✅ Built: dist/Koro.ipa"
 }
 
-build_mac() {
+build_mac() (
     echo "🍏 Building Koro.app for macOS..."
-    rm -rf build/Build/Products/Release-maccatalyst dist/Koro.app
     xcodebuild -project Koro.xcodeproj \
                -scheme Koro \
-               -destination 'platform=macOS,variant=Mac Catalyst' \
+               -destination 'platform=macOS' \
                -configuration Release \
                -derivedDataPath ./build \
                build -quiet
 
-    cp -R ./build/Build/Products/Release-maccatalyst/Koro.app dist/
+    # Stage on the destination volume so a failed build or copy leaves the last app intact.
+    stage=$(mktemp -d dist/.koro.XXXXXX)
+    trap 'if [[ -e "$stage/previous.app" && ! -e dist/Koro.app ]]; then
+              mv "$stage/previous.app" dist/Koro.app || exit 1
+          fi
+          rm -rf "$stage"' EXIT
+    ditto build/Build/Products/Release/Koro.app "$stage/Koro.app"
+    test -x "$stage/Koro.app/Contents/MacOS/Koro"
+    if [[ -e dist/Koro.app ]]; then
+        mv dist/Koro.app "$stage/previous.app"
+    fi
+    mv "$stage/Koro.app" dist/Koro.app
     echo "✅ Built: dist/Koro.app"
-}
+)
 
 case "$PLATFORM" in
     ios)

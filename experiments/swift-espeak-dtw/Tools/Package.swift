@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AlignmentTools",
-    platforms: [.macOS(.v12)],
+    platforms: [.macOS(.v15)],
     dependencies: [.package(path: "../../../Packages/SpeechAlignment")],
     targets: [
         .executableTarget(name: "AlignmentCLI", dependencies: [

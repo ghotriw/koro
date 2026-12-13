@@ -2,7 +2,8 @@
 
 Run `git submodule update --init` from the repository root before opening Xcode.
 The submodule pins mlalma/eSpeakNGSwift 1.0.1. Only its ESpeakNG.xcframework is
-linked on iOS. The Swift wrapper stays out of the dependency graph so upstream
+linked on iOS and native macOS. The macOS binary requires macOS 15 or later.
+Mac Catalyst has no matching slice. The Swift wrapper stays out of the dependency graph so upstream
 KokoroSwift uses Misaki without a local fork. See [third-party notices](THIRD_PARTY_NOTICES.md)
 before distribution.
 

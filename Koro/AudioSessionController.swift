@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 
 /// Owns activation of the shared `AVAudioSession`, keeping the blocking IPC off the main thread.
@@ -96,3 +97,4 @@ final class AudioSessionController {
         }
     }
 }
+#endif

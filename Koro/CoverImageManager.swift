@@ -1,4 +1,8 @@
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 struct CoverImageManager {
     static let shared = CoverImageManager()
@@ -14,13 +18,29 @@ struct CoverImageManager {
         return url
     }
     
-    func saveImage(_ image: UIImage) -> String? {
+    func saveImage(_ image: PlatformImage) -> String? {
+        #if os(macOS)
+        guard image.size.width > 0, image.size.height > 0,
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 600, pixelsHigh: 600,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        let scale = 600 / min(image.size.width, image.size.height)
+        let width = image.size.width * scale
+        let height = image.size.height * scale
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: CGRect(x: (600 - width) / 2, y: (600 - height) / 2, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else { return nil }
+        #else
         // 1. Square crop and resize to 600x600
         guard let squareImage = prepareImage(image, size: CGSize(width: 600, height: 600)) else { return nil }
         
         // 2. Convert to JPEG data
         guard let data = squareImage.jpegData(compressionQuality: 0.7) else { return nil }
         
+        #endif
         // 3. Save to disk with unique name
         let fileName = "\(UUID().uuidString).jpg"
         let fileURL = coversDirectoryURL.appendingPathComponent(fileName)
@@ -46,7 +66,8 @@ struct CoverImageManager {
         return FileManager.default.fileExists(atPath: fileURL.path) ? fileURL : nil
     }
     
-    private func prepareImage(_ image: UIImage, size: CGSize) -> UIImage? {
+    #if os(iOS)
+    private func prepareImage(_ image: PlatformImage, size: CGSize) -> PlatformImage? {
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { context in
             let aspectWidth = size.width / image.size.width
@@ -61,4 +82,5 @@ struct CoverImageManager {
             image.draw(in: CGRect(x: drawX, y: drawY, width: drawWidth, height: drawHeight))
         }
     }
+    #endif
 }

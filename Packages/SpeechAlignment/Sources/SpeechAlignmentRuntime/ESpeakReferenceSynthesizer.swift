@@ -11,13 +11,13 @@ public struct ESpeakReference {
 public enum ESpeakReferenceSynthesizer {
     public static func synthesize(text: String, voice: String = "en-us", directory: URL,
                                   cancellation: AlignmentCancellationToken) throws -> ESpeakReference {
-        #if os(iOS)
+        #if (os(iOS) || os(macOS)) && !targetEnvironment(macCatalyst)
         guard !text.utf8.contains(0) else { throw AlignmentError.invalidInput("Speech text contains a NUL character") }
         try Task.checkCancellation()
         guard !cancellation.isCancelled else { throw CancellationError() }
         guard let frameworkBundle = Bundle(identifier: "com.kokoro.espeakng"),
               let dataBundle = frameworkBundle.url(forResource: "espeak-ng-data", withExtension: "bundle") else {
-            throw AlignmentError.invalidInput("eSpeak-NG data bundle was not found in Koro")
+            throw AlignmentError.invalidInput("eSpeak-NG data bundle was not found in ESpeakNG.framework")
         }
 
         let wavURL = directory.appendingPathComponent("reference.wav")
@@ -49,7 +49,7 @@ public enum ESpeakReferenceSynthesizer {
         try? FileManager.default.removeItem(at: eventsURL)
         return ESpeakReference(wavURL: wavURL, wordMarks: words, phonemeMarks: phonemes)
         #else
-        throw AlignmentError.invalidInput("eSpeak-NG synthesis is only available on iOS")
+        throw AlignmentError.invalidInput("eSpeak-NG synthesis is only available on iOS and native macOS")
         #endif
     }
 
@@ -91,7 +91,7 @@ public enum ESpeakReferenceSynthesizer {
     }
 
     public static func cancel() {
-        #if os(iOS)
+        #if (os(iOS) || os(macOS)) && !targetEnvironment(macCatalyst)
         koro_espeak_cancel()
         #endif
     }

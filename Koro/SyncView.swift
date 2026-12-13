@@ -99,7 +99,7 @@ struct SyncView: View {
                             Text("Diagnostics Log")
                             Spacer()
                             Button("Copy") {
-                                UIPasteboard.general.string = logger.logs.joined(separator: "\n")
+                                Clipboard.copy(logger.logs.joined(separator: "\n"))
                             }
                             .font(.caption)
                             .textCase(nil)
@@ -107,13 +107,16 @@ struct SyncView: View {
                     }
                 }
             }
+            #if os(macOS)
+            .frame(minWidth: 480, minHeight: 480)
+            #endif
             .navigationTitle("Sync")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .primaryAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItem(placement: .navigationBarLeading) {
+                ToolbarItem(placement: .cancellationAction) {
                     if !logger.logs.isEmpty {
                         Button("Clear") { logger.clear() }
                     }
