@@ -35,7 +35,11 @@ struct MarkdownTextHelper {
         let baseFont = ReaderFont.systemFont(ofSize: CGFloat(fontSize))
         let designDescriptor = baseFont.fontDescriptor.withDesign(fontDesign.uiFontDesign) ?? baseFont.fontDescriptor
         #if os(macOS)
-        let baseColor = NSColor.labelColor.withAlphaComponent(textOpacity)
+        // Resolve opacity at draw time so cached text follows the reader's appearance.
+        let baseColor = NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return (dark ? NSColor.white : NSColor.black).withAlphaComponent(textOpacity)
+        }
         let defaultFont = NSFont(descriptor: designDescriptor, size: fontSize) ?? baseFont
         #else
         let baseColor = UIColor.label.withAlphaComponent(textOpacity)

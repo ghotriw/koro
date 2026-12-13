@@ -154,3 +154,26 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         #expect(abs(position - view.visibleRect.height / 3) < 1)
     }
 }
+
+@Test func cachedMarkdownFollowsReaderAppearanceAndPreservesOpacity() throws {
+    let text = MarkdownTextHelper.attributedString(
+        from: "**Hello**", fontSize: 20, fontDesign: .standard, lineSpacing: 1.2, textOpacity: 0.75
+    )
+    let color = try #require(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+    let cases: [(ColorScheme, ColorSchemeContrast, NSAppearance.Name)] = [
+        (.dark, .standard, .darkAqua),
+        (.light, .standard, .aqua),
+        (.light, .increased, .accessibilityHighContrastAqua),
+        (.dark, .increased, .accessibilityHighContrastDarkAqua)
+    ]
+    for (scheme, contrast, expected) in cases {
+        let name = TranscriptTextView.appearanceName(for: scheme, contrast: contrast)
+        #expect(name == expected)
+        let appearance = try #require(NSAppearance(named: name))
+        appearance.performAsCurrentDrawingAppearance {
+            let resolved = color.usingColorSpace(.genericGray)
+            #expect(resolved?.whiteComponent == (scheme == .light ? 0 : 1))
+            #expect(resolved?.alphaComponent == 0.75)
+        }
+    }
+}

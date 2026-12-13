@@ -13,6 +13,7 @@ extension TranscriptTextView: NSViewRepresentable {
         // Use the same layout manager for glyph hit testing and scrolling.
         let view = TranscriptView(usingTextLayoutManager: false)
         view.renderer = context.coordinator
+        view.usesAdaptiveColorMappingForDarkAppearance = false
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
@@ -30,9 +31,23 @@ extension TranscriptTextView: NSViewRepresentable {
         return scroll
     }
 
+    static func appearanceName(for scheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance.Name {
+        if contrast == .increased {
+            return scheme == .dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua
+        }
+        return scheme == .dark ? .darkAqua : .aqua
+    }
+
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let scroll = scroll as? TranscriptScrollView,
               let view = scroll.documentView as? TranscriptView, let storage = view.textStorage else { return }
+        let name = Self.appearanceName(
+            for: context.environment.colorScheme,
+            contrast: context.environment.colorSchemeContrast
+        )
+        if scroll.appearance?.name != name {
+            scroll.appearance = NSAppearance(named: name)
+        }
         let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
         if initialLayout || context.coordinator.parent.activeRange != activeRange {
             scroll.pendingReveal = nil

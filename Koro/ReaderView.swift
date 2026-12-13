@@ -1,25 +1,35 @@
 import SwiftUI
 import SwiftData
 
-enum ReaderTheme: String, CaseIterable, Identifiable {
+enum ReaderAppearance: String, CaseIterable {
     case system = "System"
-    case soft = "Soft"
-    case dim = "Dim"
+    case light = "Light"
+    case dark = "Dark"
 
-    var id: String { self.rawValue }
-
-    var color: Color {
+    func resolve(_ system: ColorScheme) -> ColorScheme {
         switch self {
-        #if os(macOS)
-        case .system: return Color(nsColor: .textBackgroundColor)
-        case .soft: return Color(nsColor: .windowBackgroundColor)
-        case .dim: return Color(nsColor: .underPageBackgroundColor)
-        #else
-        case .system: return Color(UIColor.systemBackground)
-        case .soft: return Color(UIColor.secondarySystemBackground)
-        case .dim: return Color(UIColor.tertiarySystemBackground)
-        #endif
+        case .system: system
+        case .light: .light
+        case .dark: .dark
         }
+    }
+}
+
+private enum ReaderBackground {
+    // Use the old preset until the user first adjusts the slider.
+    static let initialSoftness: Double = {
+        switch UserDefaults.standard.string(forKey: "readerTheme") {
+        case "Soft": 0.5
+        case "Dim": 1
+        case "System": 0
+        default: 0.3
+        }
+    }()
+
+    static func color(for scheme: ColorScheme, softness: Double) -> Color {
+        // Move white and black toward gray by up to 18% in sRGB.
+        let offset = 0.18 * min(max(softness, 0), 1)
+        return Color(.sRGB, white: scheme == .dark ? offset : 1 - offset)
     }
 }
 
@@ -56,11 +66,19 @@ struct ReaderView: View {
     }
 
     // Reader appearance
+    @Environment(\.colorScheme) private var systemScheme
+    @AppStorage("readerAppearance") private var appearance: ReaderAppearance = .system
+    private var readerScheme: ColorScheme { appearance.resolve(systemScheme) }
+
     @AppStorage("readerFontSize") private var fontSize: Double = 20
     @AppStorage("readerLineSpacing") private var lineSpacing: Double = 1.2
     @AppStorage("readerFontDesign") private var fontDesign: ReaderFontDesign = .standard
-    @AppStorage("readerTheme") private var theme: ReaderTheme = .system
-    @AppStorage("readerTextOpacity") private var textOpacity: Double = 1.0
+    @AppStorage("readerBackgroundSoftness") private var backgroundSoftness = ReaderBackground.initialSoftness
+    @AppStorage("readerTextOpacity") private var textOpacity: Double = 0.95
+
+    private var readerBackground: Color {
+        ReaderBackground.color(for: readerScheme, softness: backgroundSoftness)
+    }
     @AppStorage("readerHighlightColor") private var highlightColor: HighlightColor = .yellow
     private enum ReaderSheet: Identifiable {
         case settings, generation
@@ -98,12 +116,23 @@ struct ReaderView: View {
                 emptyContent
             }
         }
-        .background(theme.color)
+        #if os(macOS)
+        // Keep the page color below the native title bar, which follows the window.
+        .background(readerBackground, ignoresSafeAreaEdges: [])
+        .clipped()
+        #else
+        .background(readerBackground)
+        #endif
+        .environment(\.colorScheme, readerScheme)
         #if os(iOS)
         .ignoresSafeArea(edges: hasAudio ? .all : [])
         #endif
         .navigationTitle(entry.title)
         .inlineTitle()
+        #if os(macOS)
+        .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
+        #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: { showingNotes = true }) {
@@ -146,7 +175,7 @@ struct ReaderView: View {
             Group {
                 switch sheet {
                 case .settings:
-                    SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, theme: $theme, textOpacity: $textOpacity, highlightColor: $highlightColor)
+                    SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity, highlightColor: $highlightColor)
                 case .generation:
                     generationSheet
                 }
@@ -208,6 +237,9 @@ struct ReaderView: View {
                 }
                 if hasAudio {
                     playerBar
+                        #if os(iOS)
+                        .environment(\.colorScheme, readerScheme)
+                        #endif
                 }
             }
             .padding(.bottom, hasAudio ? 0 : 8)
@@ -289,7 +321,7 @@ struct ReaderView: View {
                     Button(action: { showingPlayerSettings = true }) {
                         Image(systemName: "ellipsis")
                             .font(.title2)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }
@@ -302,14 +334,14 @@ struct ReaderView: View {
                         Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
                             Image(systemName: "gobackward.\(skipSeconds)")
                                 .font(.title2)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                         }
                         Spacer(minLength: 56)
                             .frame(maxWidth: 140)
                         Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
                             Image(systemName: "goforward.\(skipSeconds)")
                                 .font(.title2)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.primary)
                         }
                     }
                     .padding(.vertical, 9)
@@ -323,14 +355,13 @@ struct ReaderView: View {
                     } label: {
                         Text(timerText)
                             .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .padding(.horizontal, 6)
                             .frame(width: 76, height: 44)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .glassEffect(in: Capsule())
                     .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Elapsed time")
                     .accessibilityValue(Text(timerText))
@@ -341,15 +372,13 @@ struct ReaderView: View {
             Button(action: viewModel.togglePlayback) {
                 Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 56))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }
             #if os(macOS)
             .keyboardShortcut(.space, modifiers: [])
             #endif
         }
-        #if os(macOS)
         .buttonStyle(.plain)
-        #endif
         .padding(.bottom, 8)
     }
 
@@ -562,17 +591,76 @@ struct SettingsView: View {
     @Binding var fontSize: Double
     @Binding var lineSpacing: Double
     @Binding var fontDesign: ReaderFontDesign
-    @Binding var theme: ReaderTheme
+    @Binding var appearance: ReaderAppearance
+    @Binding var backgroundSoftness: Double
     @Binding var textOpacity: Double
     @Binding var highlightColor: HighlightColor
+
+    private var fontSizeSlider: some View {
+        HStack {
+            #if os(iOS)
+            Image(systemName: "textformat.size.larger")
+                .accessibilityHidden(true)
+            #endif
+            Slider(value: $fontSize, in: 14...32, step: 1) {
+                Text("Font Size")
+            }
+            .labelsHidden()
+            .accessibilityLabel("Font Size")
+            .accessibilityValue(Text("\(Int(fontSize)) points"))
+            Text("\(Int(fontSize)) pt")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 36, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func percentageSlider(
+        _ title: LocalizedStringKey, value: Binding<Double>, minimum: Double = 0
+    ) -> some View {
+        let percentage = Text(value.wrappedValue, format: .percent.precision(.fractionLength(0)))
+        let slider = Slider(value: value, in: minimum...1, step: 0.05) {
+            Text(title)
+        }
+        .labelsHidden()
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(percentage)
+
+        let readout = percentage
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 36, alignment: .trailing)
+            .accessibilityHidden(true)
+
+        #if os(macOS)
+        return LabeledContent(title) {
+            HStack {
+                slider
+                readout
+            }
+            .accessibilityElement(children: .contain)
+        }
+        #else
+        return VStack {
+            HStack {
+                Text(title)
+                Spacer()
+                readout
+            }
+            slider
+        }
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Theme") {
-                    Picker("Background", selection: $theme) {
-                        ForEach(ReaderTheme.allCases) { t in
-                            Text(t.rawValue).tag(t)
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(ReaderAppearance.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -582,6 +670,11 @@ struct SettingsView: View {
                             Text(color.rawValue).tag(color)
                         }
                     }
+                }
+
+                Section("Contrast") {
+                    percentageSlider("Background Softness", value: $backgroundSoftness)
+                    percentageSlider("Text Opacity", value: $textOpacity, minimum: 0.3)
                 }
 
                 Section("Typography") {
@@ -594,24 +687,8 @@ struct SettingsView: View {
 
                 Section("Text Settings") {
                     #if os(macOS)
-                    Slider(value: $fontSize, in: 14...32, step: 1) {
-                        Text("Font Size")
-                    }
-                    LabeledContent("Text Opacity") {
-                        HStack {
-                            Slider(value: $textOpacity, in: 0.3...1.0, step: 0.05) {
-                                Text("Text Opacity")
-                            }
-                            .labelsHidden()
-                            .accessibilityLabel("Text Opacity")
-                            .accessibilityValue(Text(textOpacity, format: .percent.precision(.fractionLength(0))))
-                            Text(textOpacity, format: .percent.precision(.fractionLength(0)))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 36, alignment: .trailing)
-                                .accessibilityHidden(true)
-                        }
-                        .accessibilityElement(children: .contain)
+                    LabeledContent("Font Size") {
+                        fontSizeSlider
                     }
                     LabeledContent("Line Spacing") {
                         HStack {
@@ -630,19 +707,7 @@ struct SettingsView: View {
                         .accessibilityElement(children: .contain)
                     }
                     #else
-                    HStack {
-                        Image(systemName: "textformat.size.smaller")
-                        Slider(value: $fontSize, in: 14...32, step: 1)
-                        Image(systemName: "textformat.size.larger")
-                    }
-
-                    HStack {
-                        Image(systemName: "circle.lefthalf.filled")
-                        Slider(value: $textOpacity, in: 0.3...1.0, step: 0.05)
-                        Text("\(Int(textOpacity * 100))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
+                    fontSizeSlider
 
                     HStack {
                         Image(systemName: "line.3.horizontal")
