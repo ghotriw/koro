@@ -26,7 +26,16 @@ public enum AlignmentError: Error, LocalizedError {
     public var errorDescription: String? { switch self { case .invalidInput(let message): return message } }
 }
 
-public typealias AlignmentProgressHandler = @Sendable (String) -> Void
+public enum AlignmentProgress: Sendable {
+    case diagnostic(String)
+    case referenceFeatures
+    case sourceFeatures
+    case coarsePass
+    case finePass
+    case forward(row: Int, total: Int)
+}
+
+public typealias AlignmentProgressHandler = @Sendable (AlignmentProgress) -> Void
 
 func words(_ text: String) -> [Word] {
     let ns = text as NSString
@@ -40,7 +49,7 @@ func decodeMono16k(_ url: URL, startSeconds: Double = 0, progress: AlignmentProg
                    onChunk: (UnsafeBufferPointer<Float>) throws -> Void) throws {
     let file = try AVAudioFile(forReading: url)
     let inputFormat = file.processingFormat
-    progress("[audio] decoding \(url.lastPathComponent): \(inputFormat), \(file.length) frames")
+    progress(.diagnostic("[audio] decoding \(url.lastPathComponent): \(inputFormat), \(file.length) frames"))
     guard startSeconds.isFinite, startSeconds >= 0 else {
         throw AlignmentError.invalidInput("Audio skip must be finite and nonnegative")
     }
@@ -102,11 +111,11 @@ func decodeMono16k(_ url: URL, startSeconds: Double = 0, progress: AlignmentProg
             }
         }
         if let readError {
-            progress("[audio] decoder read failed after \(framesRead) source frames: \(readError.localizedDescription)")
+            progress(.diagnostic("[audio] decoder read failed after \(framesRead) source frames: \(readError.localizedDescription)"))
             throw readError
         }
         if let conversionError {
-            progress("[audio] converter failed after \(framesRead) source frames: \(conversionError.localizedDescription)")
+            progress(.diagnostic("[audio] converter failed after \(framesRead) source frames: \(conversionError.localizedDescription)"))
             throw conversionError
         }
         if outputBuffer.frameLength > 0 {
@@ -242,7 +251,7 @@ final class StreamingFeatureExtractor {
         result.append(contentsOf:coefficients)
         let index=result.count/13
         if index>0 && index%5000==0 {
-            progress("[mfcc] \(index)/\(frameCountEstimate) frames (\(index*100/frameCountEstimate)%)")
+            progress(.diagnostic("[mfcc] \(index)/\(frameCountEstimate) frames (\(index*100/frameCountEstimate)%)"))
         }
     }
 }
@@ -375,7 +384,7 @@ func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [
             }
         }
         swap(&prev,&cur)
-        if i % 500 == 0 { progress("[dtw] \(i)/\(n) reference frames") }
+        if i % 500 == 0 { progress(.forward(row: i, total: n)) }
     }
     if prev[m-1] >= inf { throw AlignmentError.invalidInput("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
     var i=n-1, j=m-1, path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n), edgeSteps=0, audioBoundarySteps=0
@@ -403,7 +412,7 @@ func dtwFull(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [
         }
     }
     if i>0 { for k in 0..<i { path[k]=path[i] } }
-    progress("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
+    progress(.diagnostic("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)"))
     return path
 }
 
@@ -443,13 +452,13 @@ func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, ce
         if row%block==0 { checkpoints.append(DTWCheckpoint(row:row,lower:b.lower,costs:Array(cur[b.lower...b.upper]))) }
         swap(&prev,&cur)
         curBand=prevBand; prevBand=(b.lower,b.upper)
-        if row%500==0 { progress("[dtw] forward \(row)/\(n) reference frames") }
+        if row%500==0 { progress(.forward(row: row, total: n)) }
     }
     guard prev[m-1]<inf else { throw AlignmentError.invalidInput("DTW path cannot reach the final audio frame; increase window or inspect coarse path") }
     let checkpointBytes=checkpoints.reduce(0){$0+$1.costs.count*MemoryLayout<Float>.stride}
     let checkpointMiB=Double(checkpointBytes)/Double(1024*1024)
     let pointerMiB=Double((min(block,n)*width+3)/4)/1024/1024
-    progress(String(format:"[dtw] checkpoints: %d, cost rows ~%.2f MiB; block backpointers ≤%.2f MiB",checkpoints.count,checkpointMiB,pointerMiB))
+    progress(.diagnostic(String(format:"[dtw] checkpoints: %d, cost rows ~%.2f MiB; block backpointers ≤%.2f MiB",checkpoints.count,checkpointMiB,pointerMiB)))
 
     var path=[Int](repeating:0,count:n), pathMin=[Int](repeating:m,count:n), pathMax=[Int](repeating:-1,count:n)
     var edgeSteps=0, audioBoundarySteps=0, maxLinearDeviation=0.0
@@ -509,7 +518,7 @@ func dtwCheckpointed(_ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, ce
         j-=1
     }
     for row in 0..<n where pathMax[row]>=0 { path[row]=midpointPath ? (pathMin[row]+pathMax[row])/2 : pathMin[row] }
-    progress("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)")
+    progress(.diagnostic("[dtw] max linear deviation: \(Int(maxLinearDeviation)) frames; artificial-window edge steps: \(edgeSteps); audio-boundary steps: \(audioBoundarySteps)"))
     return path
 }
 
@@ -590,10 +599,12 @@ public enum SpeechAlignment {
             throw AlignmentError.invalidInput("Only \(wordMarks.count)/\(wordList.count) word markers were generated; refusing to align truncated speech")
         }
         let profile=options.mfccProfile.rawValue, memoryMode=options.memoryMode.rawValue
-        progress("[mfcc] profile: \(profile)")
-        progress("[audio] streaming reference through MFCC")
+        progress(.diagnostic("[mfcc] profile: \(profile)"))
+        progress(.referenceFeatures)
+        progress(.diagnostic("[audio] streaming reference through MFCC"))
         let refFeatures=try extractAudioFeatures(referenceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:false,profile:profile,progress:progress)
-        progress("[audio] streaming source through MFCC")
+        progress(.sourceFeatures)
+        progress(.diagnostic("[audio] streaming source through MFCC"))
         let sourceFeatures=try extractAudioFeatures(sourceAudioURL,includeCoarse:options.mode == .multipass,includeRMS:true,profile:profile,
                                                    skipSeconds:options.skipSeconds,ignoreRanges:options.ignoreRanges,progress:progress)
         let rf=refFeatures.fine, sf=sourceFeatures.fine, sourceRMS=sourceFeatures.rms ?? []
@@ -603,15 +614,18 @@ public enum SpeechAlignment {
             let coarseHop=1280, coarseHopSeconds=Double(coarseHop)/16000
             guard let coarseRef=refFeatures.coarse, let coarseSrc=sourceFeatures.coarse else { throw AlignmentError.invalidInput("Coarse features are missing") }
             let coarseRadiusFrames=max(2,Int(options.coarseRadiusSeconds/coarseHopSeconds))
-            progress("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(options.coarseRadiusSeconds)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB")
+            progress(.coarsePass)
+            progress(.diagnostic("[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(options.coarseRadiusSeconds)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB"))
             let coarsePath=try alignDTW(coarseRef,coarseSrc,radius:coarseRadiusFrames,blockRows:750,midpointPath:true,memoryMode:memoryMode,progress:progress)
             let centers=interpolatedFineCenters(coarsePath:coarsePath,coarseHopSeconds:coarseHopSeconds,fineFrameCount:rf.frameCount,fineSourceFrameCount:sf.frameCount,fineHopSeconds:fineHopSeconds)
             let fineRadiusFrames=max(2,Int(options.fineRadiusSeconds/fineHopSeconds))
-            progress("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.fineRadiusSeconds)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB")
+            progress(.finePass)
+            progress(.diagnostic("[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.fineRadiusSeconds)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB"))
             path=try alignDTW(rf,sf,radius:fineRadiusFrames,centers:centers,blockRows:6000,memoryMode:memoryMode,progress:progress)
         } else {
             let radiusFrames=max(100,Int(options.singleRadiusSeconds/fineHopSeconds))
-            progress("[dtw] single pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.singleRadiusSeconds)s; packed backpointers ~\((rf.frameCount*(2*radiusFrames+1)+3)/4/1024/1024) MiB")
+            progress(.finePass)
+            progress(.diagnostic("[dtw] single pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.singleRadiusSeconds)s; packed backpointers ~\((rf.frameCount*(2*radiusFrames+1)+3)/4/1024/1024) MiB"))
             path=try alignDTW(rf,sf,radius:radiusFrames,blockRows:6000,memoryMode:memoryMode,progress:progress)
         }
         var wordStarts=[Int?](repeating:nil,count:wordList.count)

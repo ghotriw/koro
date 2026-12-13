@@ -76,7 +76,7 @@ private func run() throws {
     let wordExpression=try NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*"#)
     let wordCount=wordExpression.numberOfMatches(in: speechText, range: NSRange(speechText.startIndex...,in:speechText))
     let voice=arguments.count > 4 && !arguments[4].hasPrefix("--") ? arguments[4] : "en-us"
-    let progress: AlignmentProgressHandler = { message in print(message); fflush(stdout) }
+    let progress: AlignmentProgressHandler = { message in if case .diagnostic(let text) = message { print(text); fflush(stdout) } }
     print("[tts] synthesizing \(wordCount) words with eSpeak voice \(voice)")
 
     let bridgePath=ProcessInfo.processInfo.environment["ESPEAK_BRIDGE_PATH"]

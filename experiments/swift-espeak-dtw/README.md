@@ -15,8 +15,8 @@ library also builds for iOS Simulator.
 sh experiments/swift-espeak-dtw/run.sh input.mp3 transcript.txt tokens.json en-us
 ```
 
-The script builds `SpeechAlignment` and runs its `AlignmentCLI` product. For
-direct library use, see [SpeechAlignment/README.md](SpeechAlignment/README.md).
+The script builds `Tools` and runs its `AlignmentCLI` product. For
+direct library use, see [the package documentation](../../Packages/SpeechAlignment/README.md).
 
 The voice defaults to `en-us`.
 The output is a JSON array with `word`, UTF-16 `nsRange`, `startTime`, and

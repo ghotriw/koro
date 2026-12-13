@@ -1,5 +1,16 @@
 # 📚 Koro: iOS Transcript Player
 
+## Local packages
+
+Before opening Xcode, initialize the pinned eSpeak-NG binary dependency.
+
+```sh
+git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
+```
+
+See [SpeechAlignment](Packages/SpeechAlignment/README.md) for the module layout,
+test commands and the outstanding licensing review before distribution.
+
 ## Assets Setup
 
 The core TTS model is too large to be stored in the repository. You can set it up automatically using the provided script:

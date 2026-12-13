@@ -1,6 +1,6 @@
 # SpeechAlignment
 
-Swift Package that contains the alignment engine and a separate macOS CLI.
+Experimental macOS CLI using the local package in `Packages/SpeechAlignment`.
 It requires Swift tools 6.2 and builds in Swift 6 language mode.
 `SpeechAlignmentCore` depends on Foundation and Apple's AVFoundation; it does
 not launch processes or depend on eSpeak. The CLI owns the macOS `Process`
@@ -8,7 +8,7 @@ adapter and invokes the local eSpeak C bridge.
 
 ## Use the library
 
-Add this package by local path and import `SpeechAlignmentCore`. Prepare a
+Add `Packages/SpeechAlignment` by local path and import `SpeechAlignmentCore`. Prepare a
 Markdown document once, pass its `speechText` to the synthesizer, and pass the
 same `AlignmentTranscript` to the engine. Returned `nsRange` values refer to
 `displayText` (UTF-16), which should also be the text shown by the reader.
@@ -62,12 +62,7 @@ outside the core so platform-specific synthesizers can provide those inputs.
 ## Build
 
 ```sh
+git submodule update --init
 swift build --package-path experiments/swift-espeak-dtw/Tools -c release
-swift build --package-path experiments/swift-espeak-dtw/Tools \
-  --target SpeechAlignmentCore --triple arm64-apple-ios-simulator -c release
+swift test --package-path Packages/SpeechAlignment
 ```
-
-The first command builds the macOS library and CLI. The second compiles only
-the library for iOS Simulator. The package has not yet been integrated into the
-Koro app's production import flow. The eSpeak CLI bridge is GPL licensed; the
-app still needs a distribution-license decision before it can ship.

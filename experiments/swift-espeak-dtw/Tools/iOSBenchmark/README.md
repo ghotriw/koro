@@ -11,12 +11,9 @@ an experiment and is not part of Koro's application target.
 The full-cycle action needs only a source audio file and transcript. Select the
 two files, then choose **Synthesize eSpeak-NG + align**. The app normalizes
 Markdown, keeps `{unspoken}…{endunspoken}` content visible while excluding it
-from speech, applies `{skip}` and `{ignore}` during source analysis through
-`AlignmentTranscript`, synthesizes a temporary 22.05 kHz WAV plus word and
-phoneme event TSV, creates a trimmed AAC/M4A analysis copy when `{skip}` or
-`{ignore}` is present, and runs the checkpointed multipass alignment. Ignore
-ranges are muted only in the analysis copy; the generated final M4A remains
-unmuted. The app writes the SAF book files (`manifest.json`, `audio.m4a`,
+from speech, and calls the same BookAlignment.run as Koro. It prepares the final
+M4A, synthesizes a temporary reference, and masks ignored intervals only during
+feature extraction. The app writes the SAF book files (`manifest.json`, `audio.m4a`,
 `body.txt`, and `tokens.json`) and creates a ZIP archive ready for Koro's
 existing importer. It also records audio-preparation, synthesis, and alignment
 times, event counts, token count, and process peak RSS.
@@ -29,7 +26,7 @@ device process launch` command. Tempo defaults to `1.0`; supported values are
 default to a 20-second fine radius unless a caller overrides it.
 
 The project depends on `mlalma/eSpeakNGSwift` 1.0.1 for its XCFramework. The
-benchmark calls the low-level C API through `Sources/ESpeakBridge`; it does not
+benchmark calls the low-level C API through `Packages/SpeechAlignment/Sources/ESpeakBridge`; it does not
 use the package's phonemization wrapper. The XCFramework's minimum iOS version
 is 18.2, so the benchmark target uses that deployment target. The dependency is
 GPL-3.0; resolve licensing before including it in a distributed app.

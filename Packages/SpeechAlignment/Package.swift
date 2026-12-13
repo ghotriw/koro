@@ -21,5 +21,6 @@ let package = Package(
             "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge"
         ]),
         .testTarget(name: "SpeechAlignmentCoreTests", dependencies: ["SpeechAlignmentCore"]),
+        .testTarget(name: "SpeechAlignmentRuntimeTests", dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore"]),
     ]
 )

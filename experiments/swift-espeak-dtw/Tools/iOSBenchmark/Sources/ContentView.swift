@@ -163,7 +163,8 @@ struct ContentView: View {
         isRunning = true
         status = String(format: "Preparing M4A, synthesizing eSpeak-NG, then aligning at %.2f× with a ±%.1f s fine window…", tempo, fineRadiusSeconds)
         log = ""
-        let progress: AlignmentProgressHandler = { message in
+        let progress: AlignmentProgressHandler = { event in
+            guard case .diagnostic(let message) = event else { return }
             print(message)
             DispatchQueue.main.async { log += message + "\n" }
         }
@@ -177,48 +178,14 @@ struct ContentView: View {
                 let outputFolder = FileManager.default.temporaryDirectory
                     .appendingPathComponent("KoroBook-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
-                let referenceAudio = outputFolder.appendingPathComponent("reference.wav")
-                let finalAudio = outputFolder.appendingPathComponent("audio.m4a")
-                let audioPreparationBegan = Date()
-                try AlignmentAudioPreparation.prepare(
-                    sourceURL: sourceAudio,
-                    finalAudioURL: finalAudio,
-                    skipSeconds: preparedTranscript.skipSeconds,
-                    tempo: tempo,
-                    ignoreRanges: preparedTranscript.ignoreRanges
-                )
-                let audioPreparationSeconds = Date().timeIntervalSince(audioPreparationBegan)
-                progress(String(format: "[audio] prepared AAC/M4A in %.2f s", audioPreparationSeconds))
-                let synthesisBegan = Date()
-                let reference = try ESpeakReferenceSynthesizer.synthesize(
-                    text: preparedTranscript.speechText,
-                    voice: "en-us",
-                    directory: outputFolder,
-                    cancellation: AlignmentCancellationToken()
-                )
-                let synthesisSeconds = Date().timeIntervalSince(synthesisBegan)
-                await MainActor.run {
-                    log += String(format: "[tts] eSpeak-NG synthesis: %.2f s\n", synthesisSeconds)
-                    status = "Reference synthesized. Running alignment…"
+                let run = try BookAlignment.run(source: sourceAudio, transcript: preparedTranscript,
+                    directory: outputFolder, tempo: tempo, fineRadius: fineRadiusSeconds) { event in
+                    if case .alignment(let update) = event { progress(update) }
                 }
-                await MainActor.run {
-                    log += "[tts] events: \(reference.wordMarks.count) words, \(reference.phonemeMarks.count) phonemes\n"
-                    log += String(format: "[dtw] fine radius: ±%.1f s\n", fineRadiusSeconds)
-                }
-                let alignmentBegan = Date()
-                var alignmentOptions = AlignmentOptions(fineRadiusSeconds: fineRadiusSeconds)
-                alignmentOptions.ignoreRanges = try preparedTranscript.alignmentIgnoreRanges(tempo: tempo)
-                let result = try SpeechAlignment.align(
-                    sourceAudioURL: finalAudio,
-                    referenceAudioURL: referenceAudio,
-                    transcript: preparedTranscript,
-                    wordMarks: reference.wordMarks,
-                    phonemeMarks: reference.phonemeMarks,
-                    options: alignmentOptions,
-                    applyTranscriptAudioDirectives: false,
-                    progress: progress
-                )
-                let alignmentSeconds = Date().timeIntervalSince(alignmentBegan)
+                let result = run.result
+                let audioPreparationSeconds = run.preparationSeconds
+                let synthesisSeconds = run.synthesisSeconds
+                let alignmentSeconds = run.alignmentSeconds
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(result.tokens).write(to: outputFolder.appendingPathComponent("tokens.json"))
@@ -233,9 +200,6 @@ struct ContentView: View {
                 ]
                 let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
                 try manifestData.write(to: outputFolder.appendingPathComponent("manifest.json"))
-                for intermediate in [referenceAudio] {
-                    try? FileManager.default.removeItem(at: intermediate)
-                }
                 let archiveName = title.components(separatedBy: CharacterSet.alphanumerics.inverted)
                     .filter { !$0.isEmpty }.joined(separator: "_")
                 let archiveURL = outputFolder.deletingLastPathComponent()
@@ -249,8 +213,8 @@ struct ContentView: View {
                 print("[output] \(archiveURL.path)")
                 let summary = String(format: "words: %d\ninterpolated: %d\nphoneme ends: %d\neSpeak word events: %d\neSpeak phoneme events: %d\nfine radius seconds: %.1f\ntempo: %.3f\naudio preparation seconds: %.2f\nsynthesis seconds: %.2f\nalignment seconds: %.2f\ntotal seconds: %.2f\nprocess peak RSS MiB: %.1f\nbook archive: %@\n",
                                      result.tokens.count, result.interpolatedWordIndices.count,
-                                     result.phonemeEndWordCount, reference.wordMarks.count,
-                                     reference.phonemeMarks.count, fineRadiusSeconds, tempo,
+                                     result.phonemeEndWordCount, run.wordEventCount,
+                                     run.phonemeEventCount, fineRadiusSeconds, tempo,
                                      audioPreparationSeconds, synthesisSeconds, alignmentSeconds,
                                      elapsed, peakMiB, archiveURL.lastPathComponent)
                 try summary.write(to: reportURL, atomically: true, encoding: .utf8)
@@ -278,7 +242,8 @@ struct ContentView: View {
         isRunning = true
         status = "Running checkpointed multipass alignment…"
         log = ""
-        let progress: AlignmentProgressHandler = { message in
+        let progress: AlignmentProgressHandler = { event in
+            guard case .diagnostic(let message) = event else { return }
             print(message)
             DispatchQueue.main.async { log += message + "\n" }
         }
