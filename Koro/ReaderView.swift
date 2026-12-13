@@ -291,6 +291,7 @@ struct ReaderView: View {
                             .font(.title2)
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
                     .glassEffect(in: Circle())
                     .frame(width: 76, alignment: .leading)
@@ -346,6 +347,9 @@ struct ReaderView: View {
             .keyboardShortcut(.space, modifiers: [])
             #endif
         }
+        #if os(macOS)
+        .buttonStyle(.plain)
+        #endif
         .padding(.bottom, 8)
     }
 
