@@ -41,9 +41,6 @@ final class AlignmentBookCreationService: ObservableObject {
     func create(audioURL: URL, markdown: String, title: String, tempo: Double = 1,
                 folder: Folder, modelContext: ModelContext) async throws -> Entry {
         guard !isRunning else { throw CancellationError() }
-        let expectedDisplayText = MarkdownTextHelper.cleanText(
-            from: try AlignmentTranscript.prepare(markdown: markdown).displayMarkdown
-        )
         isRunning = true
         progress = 0.02
         stage = .transcript
@@ -59,7 +56,6 @@ final class AlignmentBookCreationService: ObservableObject {
         let worker = Task.detached(priority: .userInitiated) {
             try Self.buildArtifact(audioURL: audioURL, markdown: markdown, title: title,
                                    tempo: tempo, cancellation: cancellation,
-                                   expectedDisplayText: expectedDisplayText,
                                    progress: progressHandler)
         }
         self.worker = worker
@@ -136,7 +132,6 @@ final class AlignmentBookCreationService: ObservableObject {
 
     private nonisolated static func buildArtifact(audioURL: URL, markdown: String, title: String,
                                                   tempo: Double, cancellation: AlignmentCancellationToken,
-                                                  expectedDisplayText: String,
                                                   progress: @escaping @Sendable (BookProgress) -> Void) throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
@@ -146,7 +141,7 @@ final class AlignmentBookCreationService: ObservableObject {
         guard !transcript.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AlignmentError.invalidInput("The selected text contains no spoken words")
         }
-        guard expectedDisplayText == transcript.displayText else {
+        guard MarkdownTextHelper.cleanText(from: transcript.displayMarkdown) == transcript.displayText else {
             throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
         }
 

@@ -25,17 +25,8 @@ private func synthesize(_ text: String, voice: String, bridgeURL: URL) throws ->
                       userInfo: [NSLocalizedDescriptionKey: "eSpeak bridge failed"])
     }
 
-    let lines=try String(contentsOf: marksURL, encoding: .utf8).split(whereSeparator: \.isNewline)
-    var words=[WordMark](), phonemes=[PhonemeMark]()
-    for line in lines {
-        let fields=line.split(separator: "\t", omittingEmptySubsequences: false)
-        guard fields.count == 5, let type=Int(fields[0]), let location=Int(fields[1]),
-              let length=Int(fields[2]), let milliseconds=Double(fields[3]) else { continue }
-        let range=NSRange(location: max(0,location-1), length: max(1,length))
-        let time=milliseconds/1000
-        if type == 1 { words.append(WordMark(range: range, time: time)) }
-        else if type == 7 { phonemes.append(PhonemeMark(range: range, time: time, symbol: String(fields[4]))) }
-    }
+    let (words, phonemes) = try ESpeakReferenceSynthesizer.parseEvents(
+        String(contentsOf: marksURL, encoding: .utf8), speechText: text)
     return (audioURL,words,phonemes)
 }
 
@@ -48,7 +39,7 @@ private func option(_ name: String, in arguments: [String], default value: Doubl
 private func run() throws {
     let arguments=CommandLine.arguments
     if arguments.count == 3 && arguments[1] == "prepare-transcript" {
-        let input=try String(contentsOf: URL(fileURLWithPath: arguments[2]), encoding: .utf8)
+        let input = try AlignmentTranscript.decode(Data(contentsOf: URL(fileURLWithPath: arguments[2])))
         let prepared=try AlignmentTranscript.prepare(markdown: input)
         let json:[String:Any]=[
             "title":prepared.title as Any? ?? NSNull(),
@@ -69,7 +60,7 @@ private func run() throws {
     let audioURL=URL(fileURLWithPath: arguments[1])
     let transcriptURL=URL(fileURLWithPath: arguments[2])
     let outputURL=URL(fileURLWithPath: arguments[3])
-    let inputText=try String(contentsOf: transcriptURL, encoding: .utf8)
+    let inputText=try AlignmentTranscript.decode(Data(contentsOf: transcriptURL))
     let useMarkdown=arguments.contains("--markdown")
     let preparedTranscript=useMarkdown ? try AlignmentTranscript.prepare(markdown: inputText) : nil
     let speechText=preparedTranscript?.speechText ?? inputText

@@ -173,7 +173,7 @@ struct ContentView: View {
         Task.detached(priority: .userInitiated) {
             let began = Date()
             do {
-                let rawText = try String(contentsOf: transcript, encoding: .utf8)
+                let rawText = try AlignmentTranscript.decode(Data(contentsOf: transcript))
                 let preparedTranscript = try AlignmentTranscript.prepare(markdown: rawText)
                 let outputFolder = FileManager.default.temporaryDirectory
                     .appendingPathComponent("KoroBook-\(UUID().uuidString)", isDirectory: true)
@@ -252,8 +252,9 @@ struct ContentView: View {
         Task.detached(priority: .userInitiated) {
             let began = Date()
             do {
-                let text = try String(contentsOf: transcript, encoding: .utf8)
-                let parsedMarks = try Self.parseMarks(at: marks)
+                let text = try AlignmentTranscript.decode(Data(contentsOf: transcript))
+                let parsedMarks = try ESpeakReferenceSynthesizer.parseEvents(
+                    String(contentsOf: marks, encoding: .utf8), speechText: text)
                 let result = try SpeechAlignment.align(
                     sourceAudioURL: sourceAudio,
                     referenceAudioURL: referenceAudio,
@@ -299,26 +300,6 @@ struct ContentView: View {
               arguments.indices.contains(index + 1),
               let value = Double(arguments[index + 1]) else { return defaultValue }
         return value
-    }
-
-    private static func parseMarks(at url: URL) throws -> (words: [WordMark], phonemes: [PhonemeMark]) {
-        let content = try String(contentsOf: url, encoding: .utf8)
-        var words = [WordMark]()
-        var phonemes = [PhonemeMark]()
-        for line in content.split(whereSeparator: \.isNewline) {
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count == 5,
-                  let type = Int(fields[0]), let location = Int(fields[1]),
-                  let length = Int(fields[2]), let milliseconds = Double(fields[3]) else { continue }
-            let range = NSRange(location: max(0, location - 1), length: max(1, length))
-            if type == 1 {
-                words.append(WordMark(range: range, time: milliseconds / 1000))
-            } else if type == 7 {
-                phonemes.append(PhonemeMark(range: range, time: milliseconds / 1000, symbol: String(fields[4])))
-            }
-        }
-        guard !words.isEmpty else { throw AlignmentError.invalidInput("No word marks found in TSV") }
-        return (words, phonemes)
     }
 
     private static func peakResidentMiB() -> Double {

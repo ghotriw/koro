@@ -35,6 +35,59 @@ public struct AlignmentTranscript {
         return ignoreRanges.map { AlignmentTimeRange(start: $0.start / tempo, end: $0.end / tempo) }
     }
 
+    public static func headerTitle(in markdown: String) throws -> String? {
+        try parseHeader(markdown).title
+    }
+
+    public static func decode(_ data: Data) throws -> String {
+        let encoding: String.Encoding
+        let payload: Data
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            encoding = data.first == 0xFF ? .utf16LittleEndian : .utf16BigEndian
+            payload = data.dropFirst(2)
+        } else if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            encoding = .utf8
+            payload = data.dropFirst(3)
+        } else if !data.contains(0) {
+            encoding = .utf8
+            payload = data
+        } else {
+            // Without a BOM, require a run of ordinary text in one byte order.
+            // A single zero can be part of a CJK scalar or damaged UTF-8.
+            let ambiguous = AlignmentError.invalidInput(
+                "Cannot determine text encoding. Save the file as UTF-8 or UTF-16 with a BOM."
+            )
+            guard data.count.isMultiple(of: 2) else { throw ambiguous }
+            func hasTextPattern(highByte: Int) -> Bool {
+                var count = 0, run = 0, longest = 0
+                for index in stride(from: data.startIndex, to: data.endIndex, by: 2) {
+                    let low = data[index + 1 - highByte]
+                    if data[index + highByte] == 0,
+                       (32...126).contains(low) || low == 9 || low == 10 || low == 13 {
+                        count += 1
+                        run += 1
+                        longest = max(longest, run)
+                    } else {
+                        run = 0
+                    }
+                }
+                return longest >= 3 && count > data.count / 4
+            }
+            let little = hasTextPattern(highByte: 1)
+            let big = hasTextPattern(highByte: 0)
+            guard little != big else { throw ambiguous }
+            encoding = little ? .utf16LittleEndian : .utf16BigEndian
+            payload = data
+        }
+        guard encoding == .utf8 || payload.count.isMultiple(of: 2),
+              let text = String(data: payload, encoding: encoding), !text.utf8.contains(where: {
+                  $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13
+              }) else {
+            throw AlignmentError.invalidInput("Save the text as UTF-8 or UTF-16 with a BOM and remove embedded control characters.")
+        }
+        return text
+    }
+
     public static func prepare(markdown: String) throws -> AlignmentTranscript {
         let header = try parseHeader(markdown)
         let segments = try speechSegments(in: header.body)
@@ -44,6 +97,7 @@ public struct AlignmentTranscript {
         var speechWordMap = [Int]()
 
         for segment in segments {
+            try Task.checkCancellation()
             let rendered = renderMarkdown(segment.text)
             let displayBase = (display as NSString).length
             display += rendered
@@ -54,6 +108,7 @@ public struct AlignmentTranscript {
 
             let mappedStart = speechWordMap.count
             for word in words(rendered) {
+                if displayRanges.count.isMultiple(of: 256) { try Task.checkCancellation() }
                 let displayWordIndex = displayRanges.count
                 displayRanges.append(NSRange(location: displayBase + word.range.location,
                                              length: word.range.length))

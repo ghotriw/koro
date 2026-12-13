@@ -15,17 +15,16 @@ struct AlignmentBookCreationView: View {
     @State private var stagingDirectory: URL?
     @State private var markdown = ""
     @State private var textFilename = ""
-    @State private var title = ""
-    @State private var titleWasEdited = false
-    @State private var tempoText = "1.0"
+    @State private var manualTitle: String?
+    @State private var transcriptTitle: String?
+    @State private var tempo = 1.0
     @State private var pickingAudio = false
     @State private var pickingText = false
     @State private var isStagingInput = false
     @State private var errorMessage: String?
 
-    private var tempo: Double? {
-        guard let value = Double(tempoText), value.isFinite, (0.5...2).contains(value) else { return nil }
-        return value
+    private var title: String {
+        manualTitle ?? transcriptTitle ?? audioURL?.deletingPathExtension().lastPathComponent ?? ""
     }
 
     private var markdownType: UTType {
@@ -51,17 +50,22 @@ struct AlignmentBookCreationView: View {
                 }
                 .disabled(service.isRunning || isStagingInput)
 
-                TextField("Book title", text: $title)
-                    .onChange(of: title) { _, _ in titleWasEdited = true }
+                TextField("Book title", text: Binding(
+                    get: { title },
+                    set: { manualTitle = $0 }
+                ))
+                .disabled(service.isRunning)
+            }
 
-                HStack {
-                    Text("Playback tempo")
-                    Spacer()
-                    TextField("1.0", text: $tempoText)
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 80)
+            Section {
+                Slider(value: $tempo, in: 0.5...2, step: 0.05) {
+                    Text("Audio speed")
                 }
+                .disabled(service.isRunning)
+            } header: {
+                Text("Audio speed: \(tempo, format: .number.precision(.fractionLength(1...2)))×")
+            } footer: {
+                Text("This speed is applied to the saved audio.")
             }
 
             if service.isRunning || service.stage != .idle {
@@ -80,7 +84,7 @@ struct AlignmentBookCreationView: View {
                     startCreation()
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
-                .disabled(isStagingInput || audioURL == nil || markdown.isEmpty || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tempo == nil || service.isRunning)
+                .disabled(isStagingInput || audioURL == nil || markdown.isEmpty || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || service.isRunning)
             } footer: {
                 Text("The finished AAC/M4A and synchronized text will be saved directly in this folder.")
             }
@@ -152,7 +156,6 @@ struct AlignmentBookCreationView: View {
         cleanStagingDirectory()
         stagingDirectory = directory
         audioURL = copy
-        if !titleWasEdited { title = url.deletingPathExtension().lastPathComponent }
     }
 
     private nonisolated static func stageAudio(from url: URL) throws -> (URL, URL) {
@@ -182,22 +185,16 @@ struct AlignmentBookCreationView: View {
                 throw AlignmentError.invalidInput("Koro could not access the selected text file")
             }
             let data = try Data(contentsOf: url)
-            guard let text = String(data: data, encoding: .utf8)
-                    ?? String(data: data, encoding: .utf16)
-                    ?? String(data: data, encoding: .utf16LittleEndian) else {
-                throw AlignmentError.invalidInput("The text file must be UTF-8 or UTF-16")
-            }
-            return text
+            let text = try AlignmentTranscript.decode(data)
+            return (text, try AlignmentTranscript.headerTitle(in: text))
         }.value
-        markdown = value
+        markdown = value.0
+        transcriptTitle = value.1
         textFilename = url.lastPathComponent
-        if !titleWasEdited, let directiveTitle = try AlignmentTranscript.prepare(markdown: value).title {
-            title = directiveTitle
-        }
     }
 
     private func startCreation() {
-        guard let audioURL, let tempo else { return }
+        guard let audioURL else { return }
         Task {
             do {
                 let entry = try await service.create(audioURL: audioURL, markdown: markdown,

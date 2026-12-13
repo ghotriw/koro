@@ -28,3 +28,19 @@ import SpeechAlignmentRuntime
     }
     #expect(try Data(contentsOf: source) == original)
 }
+
+@Test func scalarPositionsBecomeUTF16RangesForWordsAndPhonemes() throws {
+    let text = "🎧 Chapter One. Hello 🎧 world."
+    let events = """
+    1\t1\t1\t0\t
+    7\t1\t0\t11\th
+    1\t3\t7\t505\t
+    1\t24\t5\t2367\t
+    7\t24\t0\t2368\tw
+    """
+    let marks = try ESpeakReferenceSynthesizer.parseEvents(events, speechText: text)
+    let display = text as NSString
+    #expect(marks.words.map { display.substring(with: $0.range) } == ["🎧", "Chapter", "world"])
+    #expect(marks.phonemes.map { display.substring(with: $0.range) } == ["🎧", "w"])
+    #expect(marks.words[2].time == 2.367)
+}

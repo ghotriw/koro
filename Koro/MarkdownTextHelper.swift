@@ -4,7 +4,7 @@ import SwiftUI
 
 struct MarkdownTextHelper {
     /// Strips inline Markdown characters and returns clean text for G2P/TTS and layout length matching.
-    static func cleanText(from markdown: String) -> String {
+    nonisolated static func cleanText(from markdown: String) -> String {
         guard !markdown.isEmpty else { return "" }
         if let attrString = try? AttributedString(
             markdown: markdown,
