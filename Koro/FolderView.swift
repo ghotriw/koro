@@ -10,6 +10,7 @@ struct FolderView: View {
     @AppStorage("entryDisplayMode") private var displayMode: DisplayMode = .grid
     
     @State private var showingAddEntrySheet = false
+    @State private var showingAlignmentBookSheet = false
     @State private var entryToEdit: Entry?
     @State private var entryToOpen: Entry?
     @State private var entryToDelete: Entry?
@@ -65,8 +66,15 @@ struct FolderView: View {
                     }
                     .disabled(isImporting)
 
-                    Button(action: { showingAddEntrySheet = true }) {
-                        Label("Add Entry", systemImage: "plus")
+                    Menu {
+                        Button("Text entry", systemImage: "doc.text") {
+                            showingAddEntrySheet = true
+                        }
+                        Button("Align audio + text", systemImage: "waveform") {
+                            showingAlignmentBookSheet = true
+                        }
+                    } label: {
+                        Label("Add", systemImage: "plus")
                     }
                 }
             }
@@ -91,6 +99,13 @@ struct FolderView: View {
             NavigationStack {
                 EntryEditView(folder: folder) { newEntry in
                     entryToOpen = newEntry
+                }
+            }
+        }
+        .sheet(isPresented: $showingAlignmentBookSheet) {
+            NavigationStack {
+                AlignmentBookCreationView(folder: folder) { entry in
+                    entryToOpen = entry
                 }
             }
         }

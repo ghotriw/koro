@@ -7,6 +7,7 @@ import MLX
 import SwiftData
 import Combine
 import MLXUtilsLibrary
+import AudioProcessing
 
 @MainActor
 final class TTSService: ObservableObject {
@@ -118,7 +119,7 @@ final class TTSService: ObservableObject {
 
         let result = await Task.detached(priority: .userInitiated) { () -> InitializationResult in
             Self.log.info("📦 Loading model weights...")
-            let kokoro = KokoroTTS(modelPath: modelURL)
+            let kokoro = KokoroTTS(modelPath: modelURL, g2p: .misaki)
             Self.log.info("🗣️ Loading voices...")
             let voices = NpyzReader.read(fileFromPath: voicesURL) ?? [:]
             return InitializationResult(kokoro: kokoro, voices: voices)
@@ -380,75 +381,9 @@ final class TTSService: ObservableObject {
     }
 
     private func convertToM4A(inputURL: URL, outputURL: URL) async throws {
-        let asset = AVURLAsset(url: inputURL)
-
-        guard let audioTrack = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw NSError(domain: "TTSService", code: 3, userInfo: [NSLocalizedDescriptionKey: "No audio track found"])
-        }
-
-        // 64kbps is excellent for 24kHz mono speech
-        let outputSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: 24000,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 64_000,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-        ]
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
-        let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: outputSettings)
-        writerInput.expectsMediaDataInRealTime = false
-        writer.add(writerInput)
-
-        // Explicitly request 16-bit Integer PCM (more compatible with AAC encoder than Float32)
-        let readerOutputSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
-        ]
-
-        let reader = try AVAssetReader(asset: asset)
-        let readerOutput = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: readerOutputSettings)
-        reader.add(readerOutput)
-
-        reader.startReading()
-        writer.startWriting()
-        writer.startSession(atSourceTime: .zero)
-
-        // Use nonisolated(unsafe) to silence warnings for capture in the @Sendable closure.
-        nonisolated(unsafe) let unsafeWriter = writer
-        nonisolated(unsafe) let unsafeWriterInput = writerInput
-        nonisolated(unsafe) let unsafeReaderOutput = readerOutput
-
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            unsafeWriterInput.requestMediaDataWhenReady(on: DispatchQueue(label: "audio.convert")) {
-                while unsafeWriterInput.isReadyForMoreMediaData {
-                    if let buffer = unsafeReaderOutput.copyNextSampleBuffer() {
-                        unsafeWriterInput.append(buffer)
-                    } else {
-                        unsafeWriterInput.markAsFinished()
-                        unsafeWriter.finishWriting {
-                            if unsafeWriter.status == .failed {
-                                let error = unsafeWriter.error ?? NSError(domain: "TTSService", code: 2, userInfo: [NSLocalizedDescriptionKey: "Write failed"])
-                                Self.log.error("❌ AVAssetWriter failed: \(error.localizedDescription, privacy: .public)")
-                                continuation.resume(throwing: error)
-                            } else {
-                                continuation.resume()
-                            }
-                        }
-                        return
-                    }
-                }
-            }
-        }
-
-        if reader.status == .failed {
-            let error = reader.error ?? NSError(domain: "TTSService", code: 4, userInfo: [NSLocalizedDescriptionKey: "Read failed"])
-            Self.log.error("❌ AVAssetReader failed: \(error.localizedDescription, privacy: .public)")
-            throw error
-        }
+        try await Task.detached(priority: .userInitiated) {
+            try AudioConverter.convert(inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech)
+        }.value
     }
 
     private func scheduleUnload() {

@@ -12,6 +12,9 @@
 		D3C8E0CF2FB3345700A84A55 /* MLXUtilsLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = D3C8E0CE2FB3345700A84A55 /* MLXUtilsLibrary */; };
 		D3C8E0F52FB334B500A84A55 /* KokoroSwift in Embed Frameworks */ = {isa = PBXBuildFile; productRef = D3CE92032FB32535005BF71F /* KokoroSwift */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		D3CE92042FB32535005BF71F /* KokoroSwift in Frameworks */ = {isa = PBXBuildFile; productRef = D3CE92032FB32535005BF71F /* KokoroSwift */; };
+		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
+		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
+		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -67,6 +70,9 @@
 				D3C8E0CF2FB3345700A84A55 /* MLXUtilsLibrary in Frameworks */,
 				D3BB315C2FB331DF007982C1 /* KokoroSwift in Frameworks */,
 				D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */,
+				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
+				E10100000000000000000011 /* AudioProcessing in Frameworks */,
+				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -116,6 +122,9 @@
 				D3BB315B2FB331DF007982C1 /* KokoroSwift */,
 				D3C8E0CE2FB3345700A84A55 /* MLXUtilsLibrary */,
 				D307AE1C2FB3D71F00851C23 /* ZIPFoundation */,
+				E10100000000000000000005 /* SpeechAlignmentCore */,
+				E10100000000000000000015 /* AudioProcessing */,
+				E10100000000000000000006 /* SpeechAlignmentRuntime */,
 			);
 			productName = Koro;
 			productReference = D33C21262FB30E77005B18F8 /* Koro.app */;
@@ -150,6 +159,7 @@
 				D3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MLXUtilsLibrary" */,
 				D3C8E1052FB3365600A84A55 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+				E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D33C21272FB30E77005B18F8 /* Products */;
@@ -461,6 +471,13 @@
 		};
 /* End XCRemoteSwiftPackageReference section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SpeechAlignment;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		D307AE1C2FB3D71F00851C23 /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -480,6 +497,21 @@
 		D3CE92032FB32535005BF71F /* KokoroSwift */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KokoroSwift;
+		};
+		E10100000000000000000005 /* SpeechAlignmentCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
+			productName = SpeechAlignmentCore;
+		};
+		E10100000000000000000015 /* AudioProcessing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
+			productName = AudioProcessing;
+		};
+		E10100000000000000000006 /* SpeechAlignmentRuntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
+			productName = SpeechAlignmentRuntime;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
