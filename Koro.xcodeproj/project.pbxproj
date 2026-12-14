@@ -15,6 +15,8 @@
 		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
+		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
+		F2010000000000000000000B /* phonon-40m-en in Resources */ = {isa = PBXBuildFile; fileRef = F2010000000000000000000D /* phonon-40m-en */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -32,6 +34,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F2010000000000000000000D /* phonon-40m-en */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "PhononAssets/phonon-40m-en"; sourceTree = "<group>"; };
 		D33C21262FB30E77005B18F8 /* Koro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Koro.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -73,6 +76,7 @@
 				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
 				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
+				F2010000000000000000000A /* ptts in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,6 +89,7 @@
 				D33C21282FB30E77005B18F8 /* Koro */,
 				D33C21272FB30E77005B18F8 /* Products */,
 				D307ACA92FB37E0C00851C23 /* KokoroAssets */,
+				F2010000000000000000000D /* phonon-40m-en */,
 			);
 			sourceTree = "<group>";
 		};
@@ -125,6 +130,7 @@
 				E10100000000000000000005 /* SpeechAlignmentCore */,
 				E10100000000000000000015 /* AudioProcessing */,
 				E10100000000000000000006 /* SpeechAlignmentRuntime */,
+				F2010000000000000000000C /* ptts */,
 			);
 			productName = Koro;
 			productReference = D33C21262FB30E77005B18F8 /* Koro.app */;
@@ -159,6 +165,7 @@
 				D3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MLXUtilsLibrary" */,
 				D3C8E1052FB3365600A84A55 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
 				E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -176,6 +183,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F2010000000000000000000B /* phonon-40m-en in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -318,6 +326,7 @@
 		D33C21322FB30E78005B18F8 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				EXCLUDED_ARCHS = x86_64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -375,6 +384,7 @@
 		D33C21332FB30E78005B18F8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				EXCLUDED_ARCHS = x86_64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
@@ -484,6 +494,14 @@
 				version = 0.29.1;
 			};
 		};
+		F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ghotriw/xn-ptts";
+			requirement = {
+				kind = exactVersion;
+				version = "0.8.5-koro.1";
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -527,6 +545,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
 			productName = SpeechAlignmentRuntime;
+		};
+		F2010000000000000000000C /* ptts */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */;
+			productName = ptts;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

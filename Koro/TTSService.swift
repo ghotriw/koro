@@ -11,11 +11,32 @@ import Combine
 import MLXUtilsLibrary
 import AudioProcessing
 
+/// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
+nonisolated enum SpeechEngineKind: String, CaseIterable, Identifiable, Sendable {
+    case kokoro, phonon
+
+    var id: Self { self }
+    var title: String { self == .phonon ? "Phonon" : "Kokoro" }
+
+    init(voiceID: String) {
+        self = PhononVoices.name(fromVoiceID: voiceID) == nil ? .kokoro : .phonon
+    }
+}
+
 @MainActor
 final class TTSService: ObservableObject {
     nonisolated static let log = Logger(subsystem: "com.koro.tts", category: "generation")
 
     private var engine: Engine?
+    private var phononEngine: PhononEngine?
+    private var phononLoadTask: Task<PhononEngine, Error>?
+    /// The engine the speech settings last asked for; the other one is unloaded.
+    private var selectedEngine: SpeechEngineKind?
+
+    /// Set while `prepare(engine:)` loads Phonon, which compiles its models on first use.
+    @Published private(set) var isPreparingPhonon = false
+    /// Phonon's voices come from the bundled models without loading them.
+    let phononVoices = PhononVoices.bundledVoices()
     private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
@@ -128,7 +149,11 @@ final class TTSService: ObservableObject {
         let engine = await Task.detached(priority: .userInitiated) {
             Engine(modelURL: modelURL, voicesURL: voicesURL)
         }.value
-        self.engine = engine
+        // Switched to Phonon while Kokoro was loading: list its voices but don't hold its memory.
+        let keepEngine = selectedEngine != .phonon || isGenerating
+        if keepEngine {
+            self.engine = engine
+        }
 
         // Only generate availableVoices if they haven't been loaded yet
         if self.availableVoices.isEmpty {
@@ -158,13 +183,76 @@ final class TTSService: ObservableObject {
             }.sorted { $0.name < $1.name }
         }
 
-        self.isReady = true
+        self.isReady = keepEngine
         self.initializationTask = nil
         Self.log.info("✅ TTS Engine Ready with \(engine.voiceKeys.count, privacy: .public) voices.")
     }
 
+    /// Loads `kind` for the speech settings and unloads the other engine, so only one holds memory.
+    func prepare(engine kind: SpeechEngineKind) async {
+        unloadTask?.cancel()
+        selectedEngine = kind
+        switch kind {
+        case .kokoro:
+            unloadPhonon()
+            await prepareEngine()
+        case .phonon:
+            unloadKokoro()
+            isPreparingPhonon = true
+            defer { isPreparingPhonon = phononLoadTask != nil }
+            do {
+                _ = try await loadedPhonon()
+            } catch {
+                Self.log.error("❌ Phonon failed to load: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// The voices the settings offer for `kind`. Kokoro's are known once it has loaded once.
+    func voices(for kind: SpeechEngineKind) -> [VoiceInfo] {
+        kind == .phonon ? phononVoices : availableVoices
+    }
+
+    /// Whether `voiceID`'s engine is still getting ready, so generation should wait.
+    func isLoading(voice voiceID: String) -> Bool {
+        let kind = SpeechEngineKind(voiceID: voiceID)
+        return kind == .phonon ? isPreparingPhonon : availableVoices.isEmpty
+    }
+
     // Voice choices survive idle unloading. Generation reloads the engine on demand.
-    var canGenerate: Bool { !isGenerating && !availableVoices.isEmpty }
+    func canGenerate(voice voiceID: String) -> Bool {
+        !isGenerating && !isLoading(voice: voiceID)
+            && !voices(for: SpeechEngineKind(voiceID: voiceID)).isEmpty
+    }
+
+    /// The loaded Phonon engine, loading it once even when asked for concurrently.
+    private func loadedPhonon() async throws -> PhononEngine {
+        if let phononEngine { return phononEngine }
+        let task = phononLoadTask ?? Task { try await PhononEngine.load() }
+        phononLoadTask = task
+        defer { phononLoadTask = nil }
+        let loaded = try await task.value
+        // Switched back to Kokoro while loading: keep memory for the engine in use.
+        if selectedEngine == .kokoro && !isGenerating { return loaded }
+        phononEngine = loaded
+        return loaded
+    }
+
+    /// A load still in progress is left to finish: it sees the selected engine and drops its
+    /// result, and choosing Kokoro again meanwhile joins it instead of starting a second load.
+    private func unloadKokoro() {
+        guard !isGenerating, isReady else { return }
+        Self.log.info("🔁 Switching to Phonon: unloading Kokoro")
+        engine = nil
+        isReady = false
+        GPU.clearCache()
+    }
+
+    private func unloadPhonon() {
+        guard !isGenerating, phononEngine != nil else { return }
+        Self.log.info("🔁 Switching to Kokoro: unloading Phonon")
+        phononEngine = nil
+    }
 
     func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
         isGenerating = true
@@ -201,30 +289,8 @@ final class TTSService: ObservableObject {
             #endif
         }
 
-        // Ensure engine is ready before starting
-        if !isReady {
-            await prepareEngine()
-        }
-
-        try Task.checkCancellation()
-        guard let engine else {
-            Self.log.error("❌ Cannot generate audio: Engine not initialized")
-            throw CocoaError(.fileReadUnknown)
-        }
-
-        let fullVoiceName = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
-        guard engine.voiceKeys.contains(fullVoiceName) else {
-            Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
-            throw CocoaError(.fileNoSuchFile)
-        }
-
         let rawText = entry.body
         let cleanText = MarkdownTextHelper.cleanText(from: rawText)
-        let text = normalizeText(cleanText)
-
-        let chunks = splitIntoChunks(text, speed: speed)
-        Self.log.info("📝 Split text into \(chunks.count, privacy: .public) chunks (speed: \(speed, privacy: .public))")
-
         // Prepare file for streaming
         let fileManager = FileManager.default
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -240,10 +306,38 @@ final class TTSService: ObservableObject {
         let tempAudioURL = scratch.appendingPathComponent("speech.caf")
         let stagedAudioURL = scratch.appendingPathComponent("speech.m4a")
 
-        let allWordTokens = try await Self.render(
-            engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
-            chunks: chunks, cleanText: cleanText, totalCharacters: text.count, tempAudioURL: tempAudioURL
-        )
+        let allWordTokens: [WordToken]
+        if let phononVoice = PhononVoices.name(fromVoiceID: voiceName) {
+            allWordTokens = try await renderPhonon(
+                voice: phononVoice, speed: Double(speed), cleanText: cleanText, tempAudioURL: tempAudioURL)
+        } else {
+            // Ensure engine is ready before starting
+            if !isReady {
+                await prepareEngine()
+            }
+
+            try Task.checkCancellation()
+            guard let engine else {
+                Self.log.error("❌ Cannot generate audio: Engine not initialized")
+                throw CocoaError(.fileReadUnknown)
+            }
+
+            let fullVoiceName = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
+            guard engine.voiceKeys.contains(fullVoiceName) else {
+                Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
+                throw CocoaError(.fileNoSuchFile)
+            }
+
+            let text = normalizeText(cleanText)
+
+            let chunks = splitIntoChunks(text, speed: speed)
+            Self.log.info("📝 Split text into \(chunks.count, privacy: .public) chunks (speed: \(speed, privacy: .public))")
+
+            allWordTokens = try await Self.render(
+                engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
+                chunks: chunks, cleanText: cleanText, totalCharacters: text.count, tempAudioURL: tempAudioURL
+            )
+        }
 
         // Check if temp file exists and has content
         if let attrs = try? fileManager.attributesOfItem(atPath: tempAudioURL.path),
@@ -289,6 +383,34 @@ final class TTSService: ObservableObject {
         }
 
         progress = 1.0
+    }
+
+    /// Phonon takes the Markdown-cleaned text as it is; `speed` picks the nearest `PhononSpeed` step.
+    private func renderPhonon(
+        voice: String, speed: Double, cleanText: String, tempAudioURL: URL
+    ) async throws -> [WordToken] {
+        let phononEngine = try await loadedPhonon()
+        try Task.checkCancellation()
+
+        let totalChars = cleanText.count
+        let startTime = Date()
+        return try await phononEngine.render(
+            voice: voice, durationDelta: PhononSpeed.durationDelta(for: speed), text: cleanText, to: tempAudioURL
+        ) { charsDone in
+            Task { @MainActor in
+                self.reportProgress(charsDone: charsDone, totalChars: totalChars, since: startTime)
+            }
+        }
+    }
+
+    private func reportProgress(charsDone: Int, totalChars: Int, since startTime: Date) {
+        guard isGenerating, totalChars > 0 else { return }
+        progress = min(Float(charsDone) / Float(totalChars), 0.99)
+        let timeElapsed = Date().timeIntervalSince(startTime)
+        if charsDone > 0, timeElapsed > 0, charsDone < totalChars {
+            let charsPerSecond = Double(charsDone) / timeElapsed
+            estimatedTimeRemaining = Double(totalChars - charsDone) / charsPerSecond
+        }
     }
 
     private static func render(
@@ -405,6 +527,12 @@ final class TTSService: ObservableObject {
         try await AudioConverter.convert(inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech)
     }
 
+    /// Frees the loaded engine after a minute of no generation, as after one.
+    func scheduleIdleUnload() {
+        guard !isGenerating else { return }
+        scheduleUnload()
+    }
+
     private func scheduleUnload() {
         unloadTask?.cancel()
         unloadTask = Task {
@@ -416,12 +544,16 @@ final class TTSService: ObservableObject {
     }
 
     func unloadEngine() async {
-        guard isReady && !isGenerating else { return }
+        guard (isReady || phononEngine != nil) && !isGenerating else { return }
 
         Self.log.info("🧹 Inactivity timeout: Unloading TTS Engine to free memory...")
-        engine = nil
-        isReady = false
-        initializationTask = nil
+        phononEngine = nil
+        // Only a finished Kokoro load is dropped; one in progress keeps its task to be joined.
+        if isReady {
+            engine = nil
+            isReady = false
+            initializationTask = nil
+        }
         GPU.clearCache()
     }
 

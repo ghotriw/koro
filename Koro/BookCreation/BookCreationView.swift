@@ -75,7 +75,7 @@ struct BookCreationView: View {
         guard !busy, aligningExisting || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               markdown.contains(where: { !$0.isWhitespace }) else { return false }
         switch mode {
-        case .speech: return speech.canGenerate
+        case .speech: return speech.canGenerate(voice: voice)
         case .alignment: return audioURL != nil
         case .text: return true
         }

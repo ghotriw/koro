@@ -457,11 +457,11 @@ struct ReaderView: View {
                     Button("Cancel") { readerSheet = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(ttsService.availableVoices.isEmpty ? "Loading…" : "Start") {
+                    Button(ttsService.isLoading(voice: selectedVoice) ? "Loading…" : "Start") {
                         readerSheet = nil
                         generateAudio()
                     }
-                    .disabled(!ttsService.canGenerate)
+                    .disabled(!ttsService.canGenerate(voice: selectedVoice))
                 }
             }
         }

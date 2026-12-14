@@ -20,7 +20,12 @@ or macOS 26 or later. A physical iPhone is recommended because MLX can crash at 
 Simulator.
 
 1. From the repository root, initialize the pinned eSpeak-NG dependency and
-   download the speech model before opening Xcode.
+   prepare the speech models before opening Xcode. The script downloads Kokoro
+   and exports the Phonon bundle, which needs [Rust](https://rustup.rs) and a
+   Hugging Face token: accept the terms of
+   [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en), then
+   run `hf auth login` or set `HF_TOKEN`. Without them the script skips Phonon,
+   and Koro builds with Kokoro only.
 
    ```sh
    git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
@@ -36,6 +41,13 @@ Simulator.
 The repository includes the voice data and configuration. If the model download
 fails, save [kokoro-v1_0.safetensors](https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/main/kokoro-v1_0.safetensors)
 in `KokoroAssets/`. The setup script skips existing files, including partial downloads.
+
+The Phonon bundle lands in `PhononAssets/phonon-40m-en`. The script exports it with
+the `export_coreml` tool of the xn-ptts version the app's Swift package pins, from
+the original model and the English voices of
+[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices). The first
+run builds that tool and takes a few minutes. Later runs skip the export unless
+the pinned version changes.
 
 ### Using Koro on Mac
 
@@ -78,5 +90,7 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 ## License and distribution
 
 Koro is licensed under MIT. The alignment runtime includes GPL-3.0-licensed
-eSpeak-NG. Distribution review is pending. Read the
+eSpeak-NG. Phonon 40m is licensed under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which forbids
+commercial use. Its voices are Apache-2.0. Distribution review is pending. Read the
 [third-party notices](Packages/SpeechAlignment/THIRD_PARTY_NOTICES.md) before shipping a build.

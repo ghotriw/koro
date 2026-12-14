@@ -49,11 +49,13 @@ AuthKey_*.p8
 
 # Project Specific
 KokoroAssets/kokoro-v1_0.safetensors
+PhononAssets/
 
 # other
 .ref
 .tmp
 experiments/swift-espeak-dtw/files
+docs/superpowers
 
 # Local Swift package sources
 !/Packages/
