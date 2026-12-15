@@ -42,7 +42,7 @@ download_if_missing "$MODEL_FILE" "$BASE_URL/kokoro-v1_0.safetensors" "Kokoro mo
 # Hugging Face token that has accepted the model's terms (HF_TOKEN or `hf auth login`).
 # Optional: without it the app builds with Kokoro alone, from an empty bundle folder.
 PHONON_DIR="PhononAssets/phonon-40m-en"
-PHONON_TAG="v0.8.5-koro.1"                                 # = the ptts package version in Koro.xcodeproj
+PHONON_TAG="v0.9.0-koro.1"                                 # = the ptts package version in Koro.xcodeproj
 PHONON_SOURCE="https://github.com/ghotriw/xn-ptts.git"
 PHONON_MODEL="hf://gradium/phonon-40m-en@7f272ab628805f627d4551034d9b7be3555723e9"
 PHONON_VOICES="https://huggingface.co/gradium/phonon-voices/resolve/a0637bef1714e5a42545a52932fedd71ed9ed522"
