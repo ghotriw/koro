@@ -153,7 +153,7 @@ class PlaybackViewModel: ObservableObject {
             }
         }
 
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.isPlaying = false
                 self?.player?.seek(to: .zero)
