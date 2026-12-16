@@ -1,5 +1,7 @@
 import Foundation
 import OSLog
+import os
+import NaturalLanguage
 #if os(iOS)
 import UIKit
 #endif
@@ -357,12 +359,13 @@ final class TTSService: ObservableObject {
 
             let text = normalizeText(cleanText)
 
-            let chunks = splitIntoChunks(text, speed: speed)
-            Self.log.info("📝 Split text into \(chunks.count, privacy: .public) chunks (speed: \(speed, privacy: .public))")
+            // NLTokenizer and the sentence cuts walk the whole text: keep them off the main actor.
+            let chunks = await Task.detached(priority: .userInitiated) { Self.splitIntoParagraphs(text) }.value
+            Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
 
             allWordTokens = try await Self.render(
                 engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
-                chunks: chunks, cleanText: cleanText, totalCharacters: text.count, tempAudioURL: tempAudioURL
+                chunks: chunks, cleanText: cleanText, tempAudioURL: tempAudioURL
             )
         }
 
@@ -440,15 +443,42 @@ final class TTSService: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    /// Whether the app is active, readable off the main thread. The hybrid generator uses Metal,
+    /// which iOS denies in the background, and one failure turns it off until relaunch.
+    nonisolated private static let appIsActive = OSAllocatedUnfairLock(initialState: true)
+    private static var activityObservers: [NSObjectProtocol] = []
+
+    private static func trackAppActivity() {
+        let active = UIApplication.shared.applicationState == .active
+        appIsActive.withLock { $0 = active }
+        guard activityObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        activityObservers = [
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                appIsActive.withLock { $0 = true }
+            },
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+                appIsActive.withLock { $0 = false }
+            },
+        ]
+    }
+    #endif
+
     private static func render(
         engine: isolated Engine, service: TTSService, fullVoiceName: String, speed: Float,
-        chunks: [String], cleanText: String, totalCharacters: Int, tempAudioURL: URL
+        chunks: [String], cleanText: String, tempAudioURL: URL
     ) async throws -> [WordToken] {
         let startTime = Date()
         let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: fullVoiceName)
         Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
-        let totalChars = totalCharacters
-        var charsDone = 0
+        let totalUTF16 = cleanText.utf16.count
+        #if os(iOS)
+        await MainActor.run { trackAppActivity() }
+        let hybridAllowed: (() -> Bool)? = { appIsActive.withLock { $0 } }
+        #else
+        let hybridAllowed: (() -> Bool)? = nil
+        #endif
 
         var allWordTokens: [WordToken] = []
         var currentAudioTime: Double = 0
@@ -477,37 +507,38 @@ final class TTSService: ObservableObject {
                 searchStartIndex = range.upperBound
             }
             currentAudioTime += Double(audio.count) / sampleRate
+            reportProgress()
+        }
+
+        // After every model pass: a paragraph can hold hundreds of them (text without line breaks).
+        func reportProgress() {
+            guard totalUTF16 > 0 else { return }
+            let done = Double(searchStartIndex.utf16Offset(in: cleanText)) / Double(totalUTF16)
+            let elapsed = Date().timeIntervalSince(startTime)
+            let remaining: TimeInterval? = done > 0 && done < 1 ? elapsed * (1 - done) / done : nil
+            Task { @MainActor in
+                // Updates may arrive out of order; progress only moves forward.
+                guard Float(done) > service.progress else { return }
+                service.progress = Float(done)
+                if let remaining { service.estimatedTimeRemaining = remaining }
+            }
         }
 
         for chunk in chunks {
             try Task.checkCancellation()
-            #if os(iOS)
-            coreML.permitsHybrid = await MainActor.run { UIApplication.shared.applicationState == .active }
-            #endif
             try autoreleasepool {
                 let (_, tokens) = g2p.phonemize(text: chunk)
                 let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
-                try coreML.render(words, speed: speed, emit: write)
-                charsDone += chunk.count
-            }
-
-            let timeElapsed = Date().timeIntervalSince(startTime)
-            let progressValue = totalChars > 0 ? Float(charsDone) / Float(totalChars) : 0
-            let remainingTime: TimeInterval?
-            if charsDone > 0, timeElapsed > 0, charsDone < totalChars {
-                let charsPerSecond = Double(charsDone) / timeElapsed
-                remainingTime = Double(totalChars - charsDone) / charsPerSecond
-            } else {
-                remainingTime = nil
-            }
-
-            await MainActor.run {
-                service.progress = progressValue
-                if let remainingTime {
-                    service.estimatedTimeRemaining = remainingTime
+                do {
+                    try coreML.render(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
+                } catch TextChunk.Failure.noPhonemes {
+                    // A line of symbols only, such as a "* * *" scene break: nothing to say.
+                    Self.log.info("Skipped a paragraph without speakable words")
                 }
             }
         }
+        // Only text with nothing speakable at all is an error.
+        guard currentAudioTime > 0 else { throw TextChunk.Failure.noPhonemes }
         Self.log.info("Kokoro rendered \(currentAudioTime) s of audio in \(Date().timeIntervalSince(startTime)) s")
         return allWordTokens
     }
@@ -568,112 +599,64 @@ final class TTSService: ObservableObject {
         }
     }
 
-    private func splitIntoChunks(_ text: String, speed: Float) -> [String] {
-        // Dynamic chunk size based on speed. Slower speed = longer audio = more memory.
-        let baseSize = UserDefaults.standard.object(forKey: "ttsBaseChunkSize") as? Int ?? 300
-        let calculatedLimit = Int(Float(baseSize) * speed)
-
-        // We cap the effective limit to a reasonable maximum to avoid exceeding the model's 510-token limit.
-        // 500 characters is a safe upper bound for most sentences.
-        let effectiveLimit = min(500, max(50, calculatedLimit))
-
-        // Initial split by sentences OR newlines
-        let pattern = "(?<=[.!?])\\s+|\\n+"
-        let rawSentences = splitByRegex(pattern, in: text)
-
-        // Subdivide any sentence that exceeds effectiveLimit
-        var atomicUnits: [String] = []
-        for sentence in rawSentences {
-            atomicUnits.append(contentsOf: splitOversizedSentence(sentence, limit: effectiveLimit))
-        }
-
-        // Group atomic units into chunks without exceeding effectiveLimit
-        var chunks: [String] = []
-        var currentChunk = ""
-
-        for unit in atomicUnits {
-            let separatorLength = currentChunk.isEmpty ? 0 : 1
-            if currentChunk.count + separatorLength + unit.count <= effectiveLimit {
-                currentChunk += (currentChunk.isEmpty ? "" : " ") + unit
-            } else {
-                if !currentChunk.isEmpty {
-                    chunks.append(currentChunk)
+    /// G2P runs on one piece at a time, with cancellation checked between pieces. Pieces are
+    /// paragraphs; a paragraph over `maxPiece` characters (text without line breaks) becomes
+    /// groups of whole sentences. TextChunk splits each piece into model passes by phoneme count.
+    nonisolated static func splitIntoParagraphs(_ text: String, maxPiece: Int = 2000) -> [String] {
+        let paragraphs = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !paragraphs.isEmpty else { return [text] }
+        return paragraphs.flatMap { paragraph -> [String] in
+            guard paragraph.count > maxPiece else { return [paragraph] }
+            let tokenizer = NLTokenizer(unit: .sentence)
+            tokenizer.string = paragraph
+            var pieces: [String] = []
+            var current = ""
+            tokenizer.enumerateTokens(in: paragraph.startIndex..<paragraph.endIndex) { range, _ in
+                for sentence in boundedSentence(String(paragraph[range]), maxPiece: maxPiece) {
+                    if !current.isEmpty, current.count + sentence.count > maxPiece {
+                        pieces.append(current.trimmingCharacters(in: .whitespaces))
+                        current = ""
+                    }
+                    current += sentence  // A sentence token keeps its trailing space.
                 }
-                currentChunk = unit
+                return true
             }
+            if !current.isEmpty { pieces.append(current.trimmingCharacters(in: .whitespaces)) }
+            return pieces.filter { !$0.isEmpty }
         }
-
-        if !currentChunk.isEmpty {
-            chunks.append(currentChunk)
-        }
-
-        return chunks.isEmpty ? [text] : chunks
     }
 
-    private func splitByRegex(_ pattern: String, in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [text] }
-        let range = NSRange(text.startIndex..., in: text)
-
-        var parts: [String] = []
-        var lastEnd = text.startIndex
-
-        for match in regex.matches(in: text, range: range) {
-            if let matchRange = Range(match.range, in: text) {
-                let part = String(text[lastEnd..<matchRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-                if !part.isEmpty {
-                    parts.append(part)
+    /// A sentence over `maxPiece` characters (an unpunctuated transcript) in pieces of at most
+    /// `maxPiece`: after the last clause mark followed by a space in the window's second half
+    /// (so "1,000" and "12:30" stay whole), else at the last space, else (one word longer than
+    /// the window) at the window's end. Linear in the sentence length.
+    nonisolated static func boundedSentence(_ sentence: String, maxPiece: Int) -> [String] {
+        var pieces: [String] = []
+        var rest = Substring(sentence)
+        while true {
+            let window = rest.prefix(maxPiece)
+            guard window.endIndex < rest.endIndex else { break }
+            let half = window.index(window.startIndex, offsetBy: maxPiece / 2)
+            var clause: Substring.Index?
+            var index = window.endIndex
+            while index > half {
+                let mark = rest.index(before: index)
+                if ",;:—–".contains(rest[mark]), rest[index].isWhitespace {
+                    clause = index
+                    break
                 }
-                lastEnd = matchRange.upperBound
+                index = mark
             }
+            let cut = clause
+                ?? window.lastIndex(where: \.isWhitespace).map { window.index(after: $0) }
+                ?? window.endIndex
+            pieces.append(String(rest[..<cut]))
+            rest = rest[cut...]
         }
-
-        let remaining = String(text[lastEnd...]).trimmingCharacters(in: .whitespaces)
-        if !remaining.isEmpty {
-            parts.append(remaining)
-        }
-
-        return parts.isEmpty ? [text] : parts
-    }
-
-    private func splitOversizedSentence(_ sentence: String, limit: Int) -> [String] {
-        if sentence.count <= limit {
-            return [sentence]
-        }
-
-        // Try splitting by major secondary punctuation (; : — –)
-        let majorPunctuation = "(?<=[;:—–])\\s+"
-        let subSentences = splitByRegex(majorPunctuation, in: sentence)
-        if subSentences.count > 1 {
-            return subSentences.flatMap { splitOversizedSentence($0, limit: limit) }
-        }
-
-        // Try splitting by comma
-        let commaPunctuation = "(?<=[,])\\s+"
-        let commaParts = splitByRegex(commaPunctuation, in: sentence)
-        if commaParts.count > 1 {
-            return commaParts.flatMap { splitOversizedSentence($0, limit: limit) }
-        }
-
-        // Fallback: split by words
-        let words = sentence.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        var result: [String] = []
-        var current = ""
-
-        for word in words {
-            if current.isEmpty {
-                current = word
-            } else if current.count + 1 + word.count <= limit {
-                current += " " + word
-            } else {
-                result.append(current)
-                current = word
-            }
-        }
-        if !current.isEmpty {
-            result.append(current)
-        }
-
-        return result.isEmpty ? [sentence] : result
+        if !rest.isEmpty { pieces.append(String(rest)) }
+        return pieces
     }
 
     func saveAudio(samples: [Float], to url: URL) throws {

@@ -44,7 +44,6 @@ struct SpeechSettings: View {
     @ObservedObject private var ttsService = TTSService.shared
     @Binding var selectedVoice: String
     @Binding var selectedSpeed: Double
-    @AppStorage("ttsBaseChunkSize") private var ttsBaseChunkSize: Int = 300
     @AppStorage("lastKokoroVoice") private var lastKokoroVoice = "af_heart"
     @AppStorage("lastPhononVoice") private var lastPhononVoice = ""
     @AppStorage("lastKokoroSpeed") private var lastKokoroSpeed = 1.0
@@ -72,13 +71,6 @@ struct SpeechSettings: View {
             selectedSpeed = kind == .phonon ? lastPhononSpeed : lastKokoroSpeed
             selectedVoice = voice
         })
-    }
-
-    private var chunkEffectiveLabel: String {
-        let raw = Int(Double(ttsBaseChunkSize) * selectedSpeed)
-        let effectiveChars = min(500, max(50, raw))
-        let estTokens = Int(Double(effectiveChars) / 1.2)
-        return "Effective: ~\(effectiveChars) chars / ~\(estTokens) phoneme tokens\n(goldilocks 100-200, max 510)"
     }
 
     var body: some View {
@@ -113,32 +105,11 @@ struct SpeechSettings: View {
                 }
             }
 
-            // Phonon's rate has its own measured steps, and the advanced settings tune Kokoro only.
+            // Phonon's rate has its own measured steps.
             if engine == .phonon {
                 PhononSpeedSection(speed: $selectedSpeed)
             } else {
                 AudioSpeedSection(speed: $selectedSpeed)
-                Section {
-                    DisclosureGroup("Advanced") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Base Chunk Size")
-                                Spacer()
-                                Text("\(ttsBaseChunkSize) chars").foregroundColor(.secondary)
-                            }
-                            Slider(value: Binding(get: { Double(ttsBaseChunkSize) },
-                                                  set: { ttsBaseChunkSize = Int($0) }),
-                                   in: 100...500, step: 10)
-                            Text(chunkEffectiveLabel)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                        Button("Reset to Defaults") {
-                            ttsBaseChunkSize = 300
-                        }
-                        .foregroundColor(.red)
-                    }
-                }
             }
         }
         .task(id: engine) { await ttsService.prepare(engine: engine) }

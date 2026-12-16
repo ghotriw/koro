@@ -84,10 +84,25 @@ public final class CoreMLVoice {
         chunkLimit = min(254, capacity - 2)
     }
 
-    public func render(_ words: [TextChunk.Word], speed: Float,
+    /// Throws `TextChunk.Failure.noPhonemes` only when `words` has nothing to say, before any `emit`.
+    /// - Parameter permitsHybrid: read before every model pass (nil keeps `permitsHybrid`), so a
+    ///   long paragraph stops using Metal as soon as the app leaves the foreground.
+    public func render(_ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)? = nil,
                        emit: ([Float], [TimedWord]) throws -> Void) throws {
-        for part in try TextChunk.split(words, vocab: vocab, limit: chunkLimit) {
+        try render(words, speed: speed, permitsHybrid: permitsHybrid, half: false, emit: emit)
+    }
+
+    private func render(_ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)?, half: Bool,
+                        emit: ([Float], [TimedWord]) throws -> Void) throws {
+        let parts: [TextChunk]
+        do {
+            parts = try TextChunk.split(words, vocab: vocab, limit: chunkLimit)
+        } catch TextChunk.Failure.noPhonemes where half {
+            return  // This half of an oversized pass is punctuation or symbols only; the other half speaks.
+        }
+        for part in parts {
             try Task.checkCancellation()
+            if let permitsHybrid { pipeline.permitsHybrid = permitsHybrid() }
             let start = Date()
             let result: SynthesisResult
             do {
@@ -96,8 +111,8 @@ public final class CoreMLVoice {
                     refS: part.style(from: voice), speed: speed)
             } catch PipelineError.noBucketAvailable where part.words.count > 1 {
                 let mid = part.words.count / 2
-                try render(Array(part.words[..<mid]), speed: speed, emit: emit)
-                try render(Array(part.words[mid...]), speed: speed, emit: emit)
+                try render(Array(part.words[..<mid]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
+                try render(Array(part.words[mid...]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
                 continue
             }
             let elapsed = Date().timeIntervalSince(start)
