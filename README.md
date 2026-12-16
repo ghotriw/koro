@@ -94,3 +94,25 @@ eSpeak-NG. Phonon 40m is licensed under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which forbids
 commercial use. Its voices are Apache-2.0. Distribution review is pending. Read the
 [third-party notices](Packages/SpeechAlignment/THIRD_PARTY_NOTICES.md) before shipping a build.
+
+## Experimental Kokoro Core ML backend
+
+MLX remains the default. Complete the normal setup first. To include the
+optional models, install the Python dependency and run the download before
+building in Xcode.
+
+```sh
+python3 -m pip install huggingface_hub
+python3 setup_coreml.py
+swift test --package-path Packages/KoroKokoro
+```
+
+Add `-KoroCoreML YES` to the Koro scheme's Run arguments to try the new
+backend. Remove the argument and relaunch to use MLX. The optional models
+are copied into the app at build time even if MLX is selected. The first use
+of each size may take longer while Core ML compiles it.
+
+The [pipeline](Packages/KoroKokoro/README.md) uses the 3, 7, 10, 15 and
+30 second models. The hybrid generator is enabled for eligible sizes.
+Set the scheme environment variable `KOKORO_HYBRID_GENERATOR=0` to test
+the folded generator. Leave it unset for automatic fallback.

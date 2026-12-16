@@ -5,6 +5,8 @@ import UIKit
 #endif
 @preconcurrency import AVFoundation
 import KokoroSwift
+import KoroKokoro
+import MisakiSwift
 import MLX
 import SwiftData
 import Combine
@@ -61,12 +63,13 @@ final class TTSService: ObservableObject {
     }
 
     private actor Engine {
-        let kokoro: KokoroTTS
+        let kokoro: KokoroTTS?
         let voices: [String: MLXArray]
         nonisolated let voiceKeys: Set<String>
 
         init(modelURL: URL, voicesURL: URL) {
-            kokoro = KokoroTTS(modelPath: modelURL, g2p: .misaki)
+            let useCoreML = UserDefaults.standard.bool(forKey: "KoroCoreML")
+            kokoro = useCoreML ? nil : KokoroTTS(modelPath: modelURL, g2p: .misaki)
             let loaded = NpyzReader.read(fileFromPath: voicesURL) ?? [:]
             voices = loaded
             voiceKeys = Set(loaded.keys)
@@ -438,46 +441,58 @@ final class TTSService: ObservableObject {
 
         let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
 
-        for (index, chunk) in chunks.enumerated() {
+        let coreML: CoreMLVoice?
+        let g2p: EnglishG2P?
+        if engine.kokoro == nil {
+            guard let config = Bundle.main.url(forResource: "config", withExtension: "json") else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            coreML = try CoreMLVoice(voice: voiceArray.asArray(Float.self), config: config)
+            g2p = EnglishG2P(british: lang == .enGB)
+        } else {
+            coreML = nil
+            g2p = nil
+        }
+
+        func write(_ audio: [Float], _ words: [(String, Double, Double)]) throws {
+            // Write audio buffer immediately to disk
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
+            buffer.frameLength = buffer.frameCapacity
+            for i in 0..<audio.count {
+                buffer.floatChannelData![0][i] = audio[i]
+            }
+            try audioFile.write(from: buffer)
+            for (word, start, end) in words where !word.isEmpty {
+                guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex) else {
+                    continue
+                }
+                allWordTokens.append(WordToken(word: word, nsRange: NSRange(range, in: cleanText),
+                    startTime: start + currentAudioTime, endTime: end + currentAudioTime))
+                searchStartIndex = range.upperBound
+            }
+            currentAudioTime += Double(audio.count) / sampleRate
+        }
+
+        for chunk in chunks {
             try Task.checkCancellation()
+            #if os(iOS)
+            if let coreML {
+                coreML.permitsHybrid = await MainActor.run { UIApplication.shared.applicationState == .active }
+            }
+            #endif
             try autoreleasepool {
-                Self.log.info("🔄 Starting chunk \(index + 1, privacy: .public)/\(chunks.count, privacy: .public) (length: \(chunk.count, privacy: .public) chars)")
-                let (audio, mTokens) = try engine.kokoro.generateAudio(voice: voiceArray, language: lang, text: chunk, speed: speed)
-                if let mTokens {
-                    let phonemeTokenCount = mTokens.reduce(0) { $0 + ($1.phonemes?.count ?? 0) }
-                    let modelTokenCount = phonemeTokenCount + 2 // + BOS/EOS
-                    let charsPerToken = modelTokenCount > 0 ? Double(chunk.count) / Double(modelTokenCount) : 0
-                    Self.log.info("   🔢 Chunk \(index + 1, privacy: .public): \(modelTokenCount, privacy: .public) phoneme tokens, \(mTokens.count, privacy: .public) words, \(String(format: "%.2f", charsPerToken), privacy: .public) chars/token")
-                }
-
-                // Write audio buffer immediately to disk
-                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
-                buffer.frameLength = buffer.frameCapacity
-                for i in 0..<audio.count {
-                    buffer.floatChannelData![0][i] = audio[i]
-                }
-                try audioFile.write(from: buffer)
-
-                // Update tokens
-                if let mTokens = mTokens {
-                    for mToken in mTokens {
-                        let word = mToken.text
-                        guard !word.isEmpty else { continue }
-
-                        if let range = TTSService.findRange(for: word, in: cleanText, startingAt: searchStartIndex) {
-                            let nsRange = NSRange(range, in: cleanText)
-                            allWordTokens.append(WordToken(
-                                word: word,
-                                nsRange: nsRange,
-                                startTime: (mToken.start_ts ?? 0) + currentAudioTime,
-                                endTime: (mToken.end_ts ?? 0) + currentAudioTime
-                            ))
-                            searchStartIndex = range.upperBound
-                        }
+                if let coreML, let g2p {
+                    let (_, tokens) = g2p.phonemize(text: chunk)
+                    let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
+                    try coreML.render(words, speed: speed) { audio, marks in
+                        try write(audio, marks.map { ($0.text, $0.start, $0.end) })
                     }
+                } else if let kokoro = engine.kokoro {
+                    let (audio, tokens) = try kokoro.generateAudio(
+                        voice: voiceArray, language: lang, text: chunk, speed: speed)
+                    try write(audio, (tokens ?? []).map { ($0.text, $0.start_ts ?? 0, $0.end_ts ?? 0) })
                 }
                 charsDone += chunk.count
-                currentAudioTime += Double(audio.count) / sampleRate
             }
 
             let timeElapsed = Date().timeIntervalSince(startTime)

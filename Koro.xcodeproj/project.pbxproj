@@ -10,9 +10,11 @@
 		D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = D307AE1C2FB3D71F00851C23 /* ZIPFoundation */; };
 		D3BB315C2FB331DF007982C1 /* KokoroSwift in Frameworks */ = {isa = PBXBuildFile; productRef = D3BB315B2FB331DF007982C1 /* KokoroSwift */; };
 		D3C8E0CF2FB3345700A84A55 /* MLXUtilsLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = D3C8E0CE2FB3345700A84A55 /* MLXUtilsLibrary */; };
+		E3C8E0CF2FB3345700A84A55 /* MisakiSwift in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiSwift */; };
 		D3C8E0F52FB334B500A84A55 /* KokoroSwift in Embed Frameworks */ = {isa = PBXBuildFile; productRef = D3CE92032FB32535005BF71F /* KokoroSwift */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		D3CE92042FB32535005BF71F /* KokoroSwift in Frameworks */ = {isa = PBXBuildFile; productRef = D3CE92032FB32535005BF71F /* KokoroSwift */; };
 		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
+		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
 		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
@@ -71,9 +73,11 @@
 			files = (
 				D3CE92042FB32535005BF71F /* KokoroSwift in Frameworks */,
 				D3C8E0CF2FB3345700A84A55 /* MLXUtilsLibrary in Frameworks */,
+				E3C8E0CF2FB3345700A84A55 /* MisakiSwift in Frameworks */,
 				D3BB315C2FB331DF007982C1 /* KokoroSwift in Frameworks */,
 				D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */,
 				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
+				E20200000000000000000001 /* KoroKokoro in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
 				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
 				F2010000000000000000000A /* ptts in Frameworks */,
@@ -126,8 +130,10 @@
 				D3CE92032FB32535005BF71F /* KokoroSwift */,
 				D3BB315B2FB331DF007982C1 /* KokoroSwift */,
 				D3C8E0CE2FB3345700A84A55 /* MLXUtilsLibrary */,
+				E3C8E0CE2FB3345700A84A55 /* MisakiSwift */,
 				D307AE1C2FB3D71F00851C23 /* ZIPFoundation */,
 				E10100000000000000000005 /* SpeechAlignmentCore */,
+				E20200000000000000000005 /* KoroKokoro */,
 				E10100000000000000000015 /* AudioProcessing */,
 				E10100000000000000000006 /* SpeechAlignmentRuntime */,
 				F2010000000000000000000C /* ptts */,
@@ -163,10 +169,12 @@
 			packageReferences = (
 				D3BB315A2FB331DF007982C1 /* XCRemoteSwiftPackageReference "kokoro-ios" */,
 				D3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MLXUtilsLibrary" */,
+				E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiSwift" */,
 				D3C8E1052FB3365600A84A55 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
 				E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */,
+				E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D33C21272FB30E77005B18F8 /* Products */;
@@ -486,6 +494,14 @@
 				version = 0.0.6;
 			};
 		};
+		E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiSwift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mlalma/MisakiSwift";
+			requirement = {
+				kind = exactVersion;
+				version = 1.0.5;
+			};
+		};
 		D3C8E1052FB3365600A84A55 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ml-explore/mlx-swift";
@@ -509,6 +525,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/SpeechAlignment;
 		};
+		E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoroKokoro;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -527,6 +547,11 @@
 			package = D3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MLXUtilsLibrary" */;
 			productName = MLXUtilsLibrary;
 		};
+		E3C8E0CE2FB3345700A84A55 /* MisakiSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiSwift" */;
+			productName = MisakiSwift;
+		};
 		D3CE92032FB32535005BF71F /* KokoroSwift */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KokoroSwift;
@@ -535,6 +560,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
 			productName = SpeechAlignmentCore;
+		};
+		E20200000000000000000005 /* KoroKokoro */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */;
+			productName = KoroKokoro;
 		};
 		E10100000000000000000015 /* AudioProcessing */ = {
 			isa = XCSwiftPackageProductDependency;
