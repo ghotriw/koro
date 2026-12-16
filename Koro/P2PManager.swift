@@ -85,6 +85,8 @@ nonisolated struct HelloPayload: Codable {
     let peerUUID: UUID
     let displayName: String
     let manifest: SyncManifest
+    /// Whether the peer understands `unavailable:` resources. Absent from older peers, which ignore the key.
+    var supportsUnavailable: Bool? = nil
 }
 
 // MARK: - P2PManager
@@ -454,6 +456,10 @@ final class P2PManager: NSObject, ObservableObject {
         connection.sendResource(data: data, name: resourceName, completion: completion)
     }
 
+    func peerSupportsUnavailable(_ peerUUID: UUID) -> Bool {
+        activeConnections[peerUUID]?.supportsUnavailable == true
+    }
+
     // MARK: - Internal state updaters
 
     func setPeerState(_ uuid: UUID, _ state: PeerSyncState) {
@@ -723,6 +729,41 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
     private var isFinished: Bool { finishLock.withLock { finished } }
 
+    /// Set from the peer's Hello, which arrives before any resource is sent. Internal for tests.
+    let peerSupportsUnavailable = Mutex(false)
+
+    var supportsUnavailable: Bool { peerSupportsUnavailable.withLock { $0 } }
+
+    /// A resource the peer was promised cannot be sent. Tell a peer that understands it, so it stops waiting.
+    /// An older peer keeps waiting for that one resource, as it always did; closing the connection would cut
+    /// off everything queued after it, on every sync. Only a frame an older peer would itself have rejected
+    /// by dropping the connection (`closesOlderPeer`) still closes it.
+    private func cannotSend(_ name: String, reason: String, closesOlderPeer: Bool = false) {
+        if supportsUnavailable {
+            syncLog("❌ \(name): \(reason) — telling the peer it is unavailable")
+            enqueue(.message(Self.unavailableFrame(for: name), completion: { _ in }))
+        } else if closesOlderPeer {
+            syncLog("❌ \(name): \(reason) — closing the connection, as the peer would")
+            cancel()
+        } else {
+            syncLog("❌ \(name): \(reason) — the peer will keep waiting for it")
+        }
+    }
+
+    static func resourceFrame(name: String, data: Data) -> Data {
+        let nameData = Data(name.utf8)
+        var frame = makeFrameHeader(type: 0x02, headerLen: UInt32(nameData.count), dataLen: UInt64(data.count))
+        frame.append(nameData)
+        frame.append(data)
+        return frame
+    }
+
+    /// Tells the peer that a resource it may be waiting for will not come, so it stops waiting.
+    /// Peers without this ignore it: an unknown resource type is discarded, not a protocol error.
+    private static func unavailableFrame(for name: String) -> Data {
+        resourceFrame(name: "unavailable:\(name)", data: Data())
+    }
+
     private static func sendError(_ message: String) -> NSError {
         NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
     }
@@ -732,7 +773,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         let payload = HelloPayload(
             peerUUID: P2PManager.ownPeerUUID,
             displayName: P2PManager.deviceName,
-            manifest: manifest
+            manifest: manifest,
+            supportsUnavailable: true
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }
         var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: 0, dataLen: UInt64(data.count))
@@ -751,11 +793,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     /// Small payloads (a body, tokens) are framed at once, so the caller needs no temp file.
     @MainActor
     func sendResource(data: Data, name: String, completion: @escaping @MainActor (Error?) -> Void) {
-        let nameData = Data(name.utf8)
-        var frame = PeerConnection.makeFrameHeader(
-            type: 0x02, headerLen: UInt32(nameData.count), dataLen: UInt64(data.count))
-        frame.append(nameData)
-        frame.append(data)
+        let frame = Self.resourceFrame(name: name, data: data)
         let start = Date()
         enqueue(
             .message(
@@ -782,9 +820,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         do {
             try FileSnapshot.make(of: fileURL, at: snapshot)
         } catch {
-            // The peer was promised this resource and would wait for it on an open connection.
-            syncLog("❌ Cannot read \(name) — closing the connection: \(error)")
-            cancel()
+            cannotSend(name, reason: "cannot read it: \(error)")
             completion(error)
             return
         }
@@ -837,17 +873,14 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             size = try handle.seekToEnd()
             try handle.seek(toOffset: 0)
         } catch {
-            syncLog("❌ Cannot open \(name) — closing the connection: \(error)")
-            cancel()
+            cannotSend(name, reason: "cannot open it: \(error)")
             completion(error)
             return
         }
-        // The receiver would drop the connection on this frame. Drop it here without sending the bytes:
-        // failing only this resource would leave the peer waiting for it on an open connection.
+        // The receiver would drop the connection on a frame this large.
         guard size <= PeerConnection.maxResourceSize else {
             try? handle.close()
-            syncLog("❌ \(name) is \(size) bytes, over the resource limit — closing the connection")
-            cancel()
+            cannotSend(name, reason: "\(size) bytes, over the resource limit", closesOlderPeer: true)
             completion(Self.sendError("Resource too large: \(size) bytes"))
             return
         }
@@ -1013,6 +1046,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     return
                 }
                 self.receivedHello = true
+                self.peerSupportsUnavailable.withLock { $0 = hello.supportsUnavailable == true }
                 Task { @MainActor in
                     self.peerUUID = hello.peerUUID
                     self.displayName = hello.displayName
