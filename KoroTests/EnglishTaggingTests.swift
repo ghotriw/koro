@@ -78,6 +78,15 @@ struct EnglishTaggingTests {
         #expect(tokens.contains { $0.text == "a.m." && $0.phonemes?.isEmpty == false })
     }
 
+    @Test func kokoroSpeaksHyphenatedNamesWithoutAPause() throws {
+        let g2p = try TTSService.kokoroPhonemizer(british: false, fallback: nil)
+        let line = "the orbital laundromat of Neptune-7 to vote, grey-pink, pages 10-20"
+        let tokens = TTSService.kokoroTokens(TTSService.normalizeText(line), g2p: g2p)
+        #expect(tokens.map { $0.text + $0.whitespace }.joined() == line)
+        let dashes = tokens.filter { $0.text == "-" }.map(\.phonemes)
+        #expect(dashes.prefix(2) == [" ", " "])
+    }
+
     @Test func kokoroRepairsMissingSpacesWithoutSplittingInitialsOrDecimals() {
         #expect(TTSService.normalizeText("We left.J.R.R. Tolkien arrived.") == "We left. J.R.R. Tolkien arrived.")
         #expect(TTSService.normalizeText("We arrived.10 minutes later") == "We arrived. 10 minutes later")
