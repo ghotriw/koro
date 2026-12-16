@@ -23,8 +23,31 @@ stage = Path(".tmp/kokoro") / revision
 curl = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20"]
 
 
-decoder = "coreml/kokoro_decoder_pre_multifunction.mlpackage"
-separate = {name for name in paths if name.startswith("coreml/kokoro_decoder_pre_")}
+# Bucketed stages merged into one multifunction package each (weights stored once).
+# The native-sin folded generators go too: only A17 Pro and newer prefer them,
+# and those fall back to the polynomial ones.
+merged = {
+    "coreml/kokoro_decoder_pre_multifunction.mlpackage":
+        {n for n in paths if n.startswith("coreml/kokoro_decoder_pre_")},
+    "coreml/kokoro_generator_fold_poly_multifunction.mlpackage":
+        {n for n in paths if n.startswith("coreml/kokoro_generator_fold_poly_")},
+    "coreml/hybrid/hybrid_generator_multifunction.mlpackage":
+        {n for n in paths if n.startswith("coreml/hybrid/hybrid_generator_r")},
+}
+native_fold = {n for n in paths if n.startswith("coreml/kokoro_generator_fold_")
+               and not n.startswith("coreml/kokoro_generator_fold_poly_")}
+fold_poly = "coreml/kokoro_generator_fold_poly_multifunction.mlpackage"
+
+
+def replaced(sizes):
+    """Separate packages a merged package in `sizes` stands in for."""
+    gone = set()
+    for name, separate in merged.items():
+        if name + "/Manifest.json" in sizes:
+            gone |= separate
+            if name == fold_poly:
+                gone |= native_fold
+    return gone
 
 
 def complete(root):
@@ -35,11 +58,10 @@ def complete(root):
     if not index.is_file():
         return False
     sizes = json.loads(index.read_text())
-    required = set(paths)
-    if decoder + "/Manifest.json" in sizes:
-        required = (required - separate) | {decoder}
-        if any((root.parent / name).exists() for name in separate):
-            return False
+    gone = replaced(sizes)
+    if any((root.parent / name).exists() for name in gone):
+        return False
+    required = (set(paths) - gone) | {p for p in merged if p + "/Manifest.json" in sizes}
     for name, size in sizes.items():
         item = root.parent / name
         if not item.is_file() or item.stat().st_size != size:
@@ -68,49 +90,91 @@ def valid(path, info):
     return digest.hexdigest() == expected
 
 
+def merge_python():
+    """A Python with coremltools 8 and its native modules, or None."""
+    venv = Path(".tmp/coremltools")
+    python = venv / "bin/python"
+    if not python.is_file():
+        base = next((shutil.which(v) for v in ("python3.12", "python3.11", "python3.10") if shutil.which(v)), None)
+        if not base:
+            return None
+        print("Creating .tmp/coremltools for merging the Kokoro models...", flush=True)
+        subprocess.run([base, "-m", "venv", str(venv)], check=True)
+        subprocess.run([str(python), "-m", "pip", "install", "-q", "coremltools==8.3.0"], check=True)
+    check = "import coremltools; from coremltools import libmilstoragepython, libcoremlpython"
+    if subprocess.run([str(python), "-I", "-c", check], capture_output=True).returncode:
+        return None
+    return python
+
+
+def compiled_functions(package, work):
+    with TemporaryDirectory(dir=work) as output:
+        subprocess.run(["xcrun", "coremlcompiler", "compile", str(package), output],
+                       check=True, stdout=subprocess.DEVNULL)
+        metadata = Path(output) / package.with_suffix(".mlmodelc").name / "metadata.json"
+        return {f["name"] for f in json.loads(metadata.read_text())[0]["functions"]}
+
+
 def compact():
-    source = os.environ.get("KORO_DECODER_PRE")
-    if not source:
+    """Replace the separate bucketed packages with merged ones (KORO_KOKORO_MERGE=0 skips)."""
+    if os.environ.get("KORO_KOKORO_MERGE") == "0":
         return
-    source = Path(source).resolve()
-    if (dest.parent / decoder).exists():
+    index = dest / "sizes.json"
+    sizes = json.loads(index.read_text())
+    todo = [p for p in merged if p + "/Manifest.json" not in sizes]
+    if not todo:
+        return
+    python = merge_python()
+    if not python:
+        print("No Python 3.10-3.12 with coremltools: keeping the separate Kokoro models (884 MiB).")
         return
     stage.mkdir(parents=True, exist_ok=True)
     work = Path(mkdtemp(dir=stage))
-    merged = work / decoder
-    shutil.copytree(source, merged)
-    for file in ("Manifest.json", "Data/com.apple.CoreML/model.mlmodel",
-                 "Data/com.apple.CoreML/weights/weight.bin"):
-        if not (merged / file).is_file() or not (merged / file).stat().st_size:
-            raise SystemExit(f"Incomplete multifunction package: {file}")
-    with TemporaryDirectory(dir=work) as output:
-        subprocess.run(["xcrun", "coremlcompiler", "compile", str(merged), output], check=True)
-        metadata = Path(output) / merged.with_suffix(".mlmodelc").name / "metadata.json"
-        functions = json.loads(metadata.read_text())[0]["functions"]
-        expected = {Path(name).stem.replace("kokoro_decoder_pre_", "bucket_") for name in separate}
-        if not expected.issubset({f["name"] for f in functions}):
-            raise SystemExit("Decoder does not cover all Kokoro buckets")
-    index = dest / "sizes.json"
-    sizes = {k: v for k, v in json.loads(index.read_text()).items()
-             if not any(k.startswith(name + "/") for name in separate)}
-    sizes.update({str(p.relative_to(work)): p.stat().st_size
-                  for p in merged.rglob("*") if p.is_file()})
+    out = work / "coreml"
+    print("Merging the Kokoro models...", flush=True)
+    result = subprocess.run([str(python), "-I", "scripts/merge_kokoro_models.py",
+                             "--models-dir", str(dest), "--out", str(out)], capture_output=True, text=True)
+    if result.returncode:
+        print(result.stderr[-2000:])
+        raise SystemExit("Merging the Kokoro models failed; the separate models are untouched.")
+    plan = json.loads((dest / "hybrid/plan.json").read_text())
+    for name in todo:
+        built = work / name
+        separate = merged[name]
+        if name.endswith("hybrid_generator_multifunction.mlpackage"):
+            expected = {f"r{Path(n).stem.removeprefix('hybrid_generator_r')}_{f}"
+                        for n in separate for f in plan["functions"]}
+        else:
+            expected = {"bucket_" + Path(n).stem.rsplit("_", 1)[1] for n in separate}
+        if not built.is_dir() or not expected <= compiled_functions(built, work):
+            raise SystemExit(f"Merged {Path(name).name} does not cover every bucket")
     backup = work / "original"
     backup.mkdir()
     shutil.copy2(index, backup)
-    merged.rename(dest.parent / decoder)
+    moved = []
     try:
-        for name in separate:
-            (dest.parent / name).rename(backup / Path(name).name)
+        for name in todo:
+            removed = merged[name] | (native_fold if name == fold_poly else set())
+            for old in sorted(removed):
+                if (dest.parent / old).exists():
+                    target = backup / old
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    (dest.parent / old).rename(target)
+                    moved.append((target, dest.parent / old))
+            (work / name).rename(dest.parent / name)
+            moved.append((dest.parent / name, work / name))
+            sizes = {k: v for k, v in sizes.items() if not any(k.startswith(n + "/") for n in removed)}
+            sizes.update({str(p.relative_to(dest.parent)): p.stat().st_size
+                          for p in (dest.parent / name).rglob("*") if p.is_file()})
         index.write_text(json.dumps(sizes))
         if not complete(dest):
-            raise SystemExit("Incomplete compact Kokoro profile")
+            raise SystemExit("Incomplete merged Kokoro profile")
     except BaseException:
-        for old in backup.iterdir():
-            old.replace(dest / old.name)
-        (dest.parent / decoder).rename(merged)
+        for now, restore in reversed(moved):
+            now.rename(restore)
+        shutil.copy2(backup / "sizes.json", index)
         raise
-    print(f"Installed multifunction decoder. Originals saved in {backup}")
+    print(f"Merged the Kokoro models. Originals saved in {backup}")
 
 
 def install():

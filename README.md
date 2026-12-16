@@ -43,9 +43,11 @@ models for 3, 7, 10, 15 and 30 seconds. Rerun the same command after an
 interrupted download. Verified files are reused. Core ML compiles each model
 on first use. The Koro scheme needs no launch arguments.
 
-For a smaller local build, follow the [multifunction setup](Packages/KoroKokoro/README.md#local-t256-and-multifunction-setup).
-The optional `KORO_DECODER_PRE` package replaces all five decoder-pre models
-and saves about 256 MiB. Setup preserves an installed compact profile.
+After the download, setup merges the bucketed decoder-pre and generator models
+into multifunction packages with `scripts/merge_kokoro_models.py` (884 -> 313 MiB).
+It creates `.tmp/coremltools` with coremltools 8.3, which needs Python 3.10-3.12
+(Homebrew `python@3.12`); without one it keeps the separate models.
+`KORO_KOKORO_MERGE=0` skips the merge. The originals are kept under `.tmp/kokoro/`.
 
 The Phonon bundle lands in `PhononAssets/phonon-40m-en`. The script exports it with
 the `export_coreml` tool of the xn-ptts version the app's Swift package pins, from

@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Merge Kokoro's bucketed generators into multifunction Core ML packages.
+"""Merge Kokoro's bucketed models into multifunction Core ML packages.
 
-Writes, into --out:
+Writes, into --out, for each stage whose separate packages are present:
+- kokoro_decoder_pre_multifunction.mlpackage: one function per bucket
+  (bucket_{N}s), from kokoro_decoder_pre_{N}s.mlpackage.
 - kokoro_generator_fold_poly_multifunction.mlpackage: one function per bucket
   (bucket_{N}s), from kokoro_generator_fold_poly_{N}s.mlpackage. The fold halo
   metadata that FoldGeometry reads is copied, because the merge drops it.
 - hybrid/hybrid_generator_multifunction.mlpackage: every row count's conv
   functions, prefixed r{rows}_, from hybrid/hybrid_generator_r{rows}.mlpackage.
 
-The weights are stored once (about 214 -> 45 MiB and 227 -> 38 MiB). The loaders
-in KokoroPipeline prefer separate packages when both are present.
+The weights are stored once (decoder-pre 321 -> 65, folded 214 -> 45, hybrid
+227 -> 38 MiB). The loaders in KokoroPipeline prefer separate packages when both
+are present. setup_assets.sh runs this script.
 
 Needs coremltools 8 with its native modules (e.g. Python 3.12):
-    python3.12 -m venv .tmp/mf-venv && .tmp/mf-venv/bin/pip install coremltools==8.3.0
-    .tmp/mf-venv/bin/python -I Packages/KoroKokoro/scripts/merge_generators.py \
-        --models-dir Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml --out .tmp/mf
+    python3.12 -m venv .tmp/coremltools && .tmp/coremltools/bin/pip install coremltools==8.3.0
+    .tmp/coremltools/bin/python -I scripts/merge_kokoro_models.py \
+        --models-dir Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml --out .tmp/merged
 """
 from __future__ import annotations
 
@@ -27,11 +30,28 @@ import coremltools as ct
 HALO_KEY = "kokoro.fold.halo"
 
 
-def merge_folded(models: Path, out: Path) -> None:
-    pattern = re.compile(r"^kokoro_generator_fold_poly_(\d+)s\.mlpackage$")
-    members = sorted((int(m.group(1)), p) for p in models.iterdir() if (m := pattern.match(p.name)))
+def buckets(models: Path, pattern: str) -> list[tuple[int, Path]]:
+    regex = re.compile(pattern)
+    return sorted((int(m.group(1)), p) for p in models.iterdir() if (m := regex.match(p.name)))
+
+
+def merge_decoder_pre(models: Path, out: Path) -> None:
+    members = buckets(models, r"^kokoro_decoder_pre_(\d+)s\.mlpackage$")
     if not members:
-        raise SystemExit(f"No kokoro_generator_fold_poly_*s packages in {models}")
+        return
+    desc = ct.utils.MultiFunctionDescriptor()
+    for seconds, path in members:
+        desc.add_function(str(path.resolve()), src_function_name="main", target_function_name=f"bucket_{seconds}s")
+    desc.default_function_name = f"bucket_{members[0][0]}s"
+    target = out / "kokoro_decoder_pre_multifunction.mlpackage"
+    ct.utils.save_multifunction(desc, str(target))
+    print(f"{target.name}: {[f'bucket_{s}s' for s, _ in members]}")
+
+
+def merge_folded(models: Path, out: Path) -> None:
+    members = buckets(models, r"^kokoro_generator_fold_poly_(\d+)s\.mlpackage$")
+    if not members:
+        return
     halos = {ct.utils.load_spec(str(p)).description.metadata.userDefined[HALO_KEY] for _, p in members}
     if len(halos) != 1:
         raise SystemExit(f"Buckets disagree on {HALO_KEY}: {halos}")
@@ -48,11 +68,10 @@ def merge_folded(models: Path, out: Path) -> None:
 
 
 def merge_hybrid(models: Path, out: Path) -> None:
-    pattern = re.compile(r"^hybrid_generator_r(\d+)\.mlpackage$")
     source = models / "hybrid"
-    members = sorted((int(m.group(1)), p) for p in source.iterdir() if (m := pattern.match(p.name)))
+    members = buckets(source, r"^hybrid_generator_r(\d+)\.mlpackage$") if source.is_dir() else []
     if not members:
-        raise SystemExit(f"No hybrid_generator_r*.mlpackage in {source}")
+        return
     desc = ct.utils.MultiFunctionDescriptor()
     first = None
     for rows, path in members:
@@ -73,6 +92,7 @@ def main() -> None:
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    merge_decoder_pre(args.models_dir, args.out)
     merge_folded(args.models_dir, args.out)
     merge_hybrid(args.models_dir, args.out)
 
