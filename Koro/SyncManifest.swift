@@ -137,7 +137,8 @@ nonisolated struct SyncManifest: Codable {
         let entryTombs = tombstoneRecords.filter { $0.entityType == "entry" }.count
         let noteTombs = tombstoneRecords.filter { $0.entityType == "note" }.count
         syncLog(
-            "📦 SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) notes=\(noteRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs), note=\(noteTombs))"
+            .manifest,
+            "SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) notes=\(noteRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs), note=\(noteTombs))"
         )
         return manifest
     }

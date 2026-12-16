@@ -80,8 +80,14 @@ struct SyncView: View {
                         .foregroundStyle(.secondary)
                     }
                     LabeledContent("Sync Mode") {
-                        Text(manager.estimatedTransport.displayName)
-                            .foregroundStyle(manager.estimatedTransport.isBluetooth ? .orange : .secondary)
+                        HStack(spacing: 4) {
+                            if let symbol = manager.estimatedTransport.symbolName {
+                                Image(systemName: symbol)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(manager.estimatedTransport.displayName)
+                        }
+                        .foregroundStyle(manager.estimatedTransport.isBluetooth ? .orange : .secondary)
                     }
                     if let speed = manager.lastTransferSpeed {
                         LabeledContent("Transfer Speed") {
@@ -103,8 +109,9 @@ struct SyncView: View {
                 } footer: {
                     #if os(iOS)
                         if manager.estimatedTransport.isBluetooth {
-                            Text(
-                                "⚠️ Low transfer speed detected. Sync appears to be running over Bluetooth instead of Wi-Fi. Ensure both devices are connected to the same Wi-Fi network and Local Network access is allowed in iOS Settings."
+                            Label(
+                                "Low transfer speed detected. Sync appears to be running over Bluetooth instead of Wi-Fi. Ensure both devices are connected to the same Wi-Fi network and Local Network access is allowed in iOS Settings.",
+                                systemImage: "exclamationmark.triangle.fill"
                             )
                             .foregroundStyle(.orange)
                         }
@@ -114,11 +121,11 @@ struct SyncView: View {
                 if !logger.logs.isEmpty {
                     Section {
                         ScrollView {
-                            Text(logger.logs.joined(separator: "\n"))
-                                .font(.caption2.monospaced())
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 4)
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(logger.logs) { SyncLogRow(entry: $0) }
+                            }
+                            .font(.caption2.monospaced())
+                            .padding(.vertical, 4)
                         }
                         .frame(height: 200)
                     } header: {
@@ -126,7 +133,7 @@ struct SyncView: View {
                             Text("Diagnostics Log")
                             Spacer()
                             Button("Copy") {
-                                Clipboard.copy(logger.logs.joined(separator: "\n"))
+                                Clipboard.copy(logger.text)
                             }
                             .font(.caption)
                             .textCase(nil)
@@ -156,6 +163,31 @@ struct SyncView: View {
                 manager.stop()
                 isActive = false
             }
+        }
+    }
+}
+
+private struct SyncLogRow: View {
+    let entry: SyncLogEntry
+
+    private var tint: Color {
+        switch entry.kind {
+        case .error, .rejected: .red
+        case .warning, .timeout: .orange
+        case .connected, .completed, .finished: .green
+        default: .secondary
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: entry.kind.symbolName)
+                .foregroundStyle(tint)
+                .frame(width: 16)
+                .accessibilityLabel(entry.kind.rawValue)
+            Text("[\(entry.timestamp)] \(entry.message)")
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

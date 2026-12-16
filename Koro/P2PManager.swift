@@ -10,18 +10,71 @@ import Synchronization
 
 // MARK: - Sync Logging
 
+/// What a sync log line reports. The log view shows each kind as an SF Symbol.
+nonisolated enum SyncLogKind: String, CaseIterable {
+    case started, stopped, connected, listening, browsing, discovered, waiting, timeout, warning, error
+    case rejected, replaced, duplicate, paired, metric, manifest, merge, summary, finished, completed
+    case folder, entry, note, deleted, tombstone, skipped, position, sent, received, audioDropped
+
+    var symbolName: String {
+        switch self {
+        case .started: "play.circle.fill"
+        case .stopped: "stop.circle.fill"
+        case .connected: "link.circle.fill"
+        case .listening: "antenna.radiowaves.left.and.right"
+        case .browsing: "magnifyingglass"
+        case .discovered: "scope"
+        case .waiting: "hourglass"
+        case .timeout: "clock.badge.exclamationmark"
+        case .warning: "exclamationmark.triangle.fill"
+        case .error: "xmark.octagon.fill"
+        case .rejected: "nosign"
+        case .replaced: "arrow.triangle.2.circlepath"
+        case .duplicate: "arrow.triangle.branch"
+        case .paired: "person.2.fill"
+        case .metric: "chart.bar.fill"
+        case .manifest: "shippingbox.fill"
+        case .merge: "arrow.triangle.merge"
+        case .summary: "list.bullet.clipboard"
+        case .finished: "flag.checkered"
+        case .completed: "checkmark.circle.fill"
+        case .folder: "folder.fill"
+        case .entry: "doc.fill"
+        case .note: "note.text"
+        case .deleted: "trash.fill"
+        case .tombstone: "archivebox.fill"
+        case .skipped: "forward.end.fill"
+        case .position: "bookmark.fill"
+        case .sent: "arrow.up.circle.fill"
+        case .received: "arrow.down.circle.fill"
+        case .audioDropped: "speaker.slash.fill"
+        }
+    }
+}
+
+struct SyncLogEntry: Identifiable {
+    let id = UUID()
+    let timestamp: String
+    let kind: SyncLogKind
+    let message: String
+
+    /// Plain-text form for the console and the clipboard.
+    var line: String { "[\(timestamp)] [\(kind.rawValue)] \(message)" }
+}
+
 @MainActor
 final class SyncLogger: ObservableObject {
     static let shared = SyncLogger()
-    @Published var logs: [String] = []
+    @Published var logs: [SyncLogEntry] = []
 
-    func log(_ message: String) {
+    var text: String { logs.map(\.line).joined(separator: "\n") }
+
+    func log(_ kind: SyncLogKind, _ message: String) {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
-        let timestamp = formatter.string(from: Date())
-        let formatted = "[\(timestamp)] \(message)"
-        print(formatted)
-        logs.append(formatted)
+        let entry = SyncLogEntry(timestamp: formatter.string(from: Date()), kind: kind, message: message)
+        print(entry.line)
+        logs.append(entry)
     }
 
     func clear() {
@@ -29,9 +82,9 @@ final class SyncLogger: ObservableObject {
     }
 }
 
-nonisolated func syncLog(_ message: String) {
+nonisolated func syncLog(_ kind: SyncLogKind, _ message: String) {
     Task { @MainActor in
-        SyncLogger.shared.log(message)
+        SyncLogger.shared.log(kind, message)
     }
 }
 
@@ -66,10 +119,19 @@ enum EstimatedTransport: Equatable {
             return "Measuring…"
         case .wifi(let speed):
             let s = ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
-            return "⚡ Wi-Fi (\(s))"
+            return "Wi-Fi (\(s))"
         case .bluetooth(let speed):
             let s = ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
-            return "🐢 Bluetooth (\(s))"
+            return "Bluetooth (\(s))"
+        }
+    }
+
+    /// SF Symbol shown next to `displayName`; none until a transfer has been measured.
+    var symbolName: String? {
+        switch self {
+        case .idle, .measuring: nil
+        case .wifi: "bolt.fill"
+        case .bluetooth: "tortoise.fill"
         }
     }
 
@@ -184,7 +246,7 @@ final class P2PManager: NSObject, ObservableObject {
         failedEndpoints.removeAll()
         peers.removeAll()
 
-        syncLog("🔵 P2P started — own ID: \(P2PManager.ownPeerUUID) [Network.framework]")
+        syncLog(.started, "P2P started — own ID: \(P2PManager.ownPeerUUID) [Network.framework]")
         for type in serviceTypes {
             startListener(type: type)
             startBrowser(type: type)
@@ -211,7 +273,7 @@ final class P2PManager: NSObject, ObservableObject {
         peers.removeAll()
         resourceStartTimes.removeAll()
         activeTransfersCount = 0
-        syncLog("🔴 P2P stopped")
+        syncLog(.stopped, "P2P stopped")
     }
 
     // MARK: - Listener & Browser
@@ -249,11 +311,12 @@ final class P2PManager: NSObject, ObservableObject {
                 Task { @MainActor in
                     switch state {
                     case .ready:
-                        syncLog("🎧 NWListener ready and advertising \(P2PManager.deviceName) [\(serviceType)]")
+                        syncLog(
+                            .listening, "NWListener ready and advertising \(P2PManager.deviceName) [\(serviceType)]")
                     case .waiting(let error):
-                        syncLog("⏳ NWListener waiting [\(serviceType)]: \(error)")
+                        syncLog(.waiting, "NWListener waiting [\(serviceType)]: \(error)")
                     case .failed(let error):
-                        syncLog("⚠️ NWListener failed [\(serviceType)]: \(error)")
+                        syncLog(.warning, "NWListener failed [\(serviceType)]: \(error)")
                     default:
                         break
                     }
@@ -269,7 +332,7 @@ final class P2PManager: NSObject, ObservableObject {
             l.start(queue: networkQueue)
             self.listeners.append(l)
         } catch {
-            syncLog("❌ Failed to create NWListener: \(error)")
+            syncLog(.error, "Failed to create NWListener: \(error)")
         }
     }
 
@@ -281,11 +344,11 @@ final class P2PManager: NSObject, ObservableObject {
             Task { @MainActor in
                 switch state {
                 case .ready:
-                    syncLog("🔍 NWBrowser searching for peers on Wi-Fi… [\(serviceType)]")
+                    syncLog(.browsing, "NWBrowser searching for peers on Wi-Fi… [\(serviceType)]")
                 case .waiting(let error):
-                    syncLog("⏳ NWBrowser waiting [\(serviceType)]: \(error)")
+                    syncLog(.waiting, "NWBrowser waiting [\(serviceType)]: \(error)")
                 case .failed(let error):
-                    syncLog("⚠️ NWBrowser failed [\(serviceType)]: \(error)")
+                    syncLog(.warning, "NWBrowser failed [\(serviceType)]: \(error)")
                 default:
                     break
                 }
@@ -294,7 +357,7 @@ final class P2PManager: NSObject, ObservableObject {
 
         b.browseResultsChangedHandler = { [weak self] results, changes in
             Task { @MainActor [weak self] in
-                syncLog("🔍 NWBrowser update [\(serviceType)]: \(results.count) result(s)")
+                syncLog(.browsing, "NWBrowser update [\(serviceType)]: \(results.count) result(s)")
                 self?.handleDiscoveredEndpoints(results, type: serviceType)
             }
         }
@@ -321,7 +384,7 @@ final class P2PManager: NSObject, ObservableObject {
 
             // Deterministic initiator: device with the greater peer UUID initiates connection
             if ownID.uuidString < remoteID.uuidString {
-                syncLog("⏳ Discovered \(name) [\(type)] — waiting for remote to connect (their ID is greater)")
+                syncLog(.waiting, "Discovered \(name) [\(type)] — waiting for remote to connect (their ID is greater)")
                 continue
             }
             found[remoteID] = (name, result.endpoint)
@@ -342,7 +405,7 @@ final class P2PManager: NSObject, ObservableObject {
         let failed = failedEndpoints[peerID] ?? []
         for type in serviceTypes {
             guard let candidate = discovered[type]?[peerID], !failed.contains(candidate.endpoint) else { continue }
-            syncLog("🎯 Discovered peer: \(candidate.name) [\(type)] — connecting…")
+            syncLog(.discovered, "Discovered peer: \(candidate.name) [\(type)] — connecting…")
             pendingOutboundPeerIDs.insert(peerID)
             connect(to: candidate.endpoint, displayName: candidate.name, expectedPeerID: peerID)
             return
@@ -372,7 +435,7 @@ final class P2PManager: NSObject, ObservableObject {
             // Only the device with the greater UUID initiates, so a fresh inbound connection means the peer
             // already dropped the old one (e.g. app restart) — replace it. Outbound duplicates are dropped.
             guard !connection.isOutbound else { return false }
-            syncLog("♻️ Replacing stale connection with \(hello.displayName)")
+            syncLog(.replaced, "Replacing stale connection with \(hello.displayName)")
             activeConnections.removeValue(forKey: hello.peerUUID)
             existing.cancel()
         }
@@ -398,7 +461,8 @@ final class P2PManager: NSObject, ObservableObject {
         connection.displayName = remoteName
 
         if let existing = activeConnections[remoteUUID], existing !== connection {
-            syncLog("🔀 Active connection with \(remoteName) already established — dropping duplicate connection")
+            syncLog(
+                .duplicate, "Active connection with \(remoteName) already established — dropping duplicate connection")
             connection.cancel()
             return
         }
@@ -414,7 +478,7 @@ final class P2PManager: NSObject, ObservableObject {
 
         if !P2PManager.hasEverPaired {
             P2PManager.hasEverPaired = true
-            syncLog("🤝 First pairing — tombstones enabled")
+            syncLog(.paired, "First pairing — tombstones enabled")
         }
 
         guard let context = modelContext else { return }
@@ -503,7 +567,8 @@ final class P2PManager: NSObject, ObservableObject {
         let speedStr = ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
         let sizeStr = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         syncLog(
-            "📊 Transfer metric: \(name) (\(sizeStr) in \(String(format: "%.1f", duration))s @ \(speedStr)) → \(estimatedTransport.displayName)"
+            .metric,
+            "Transfer metric: \(name) (\(sizeStr) in \(String(format: "%.1f", duration))s @ \(speedStr)) → \(estimatedTransport.displayName)"
         )
     }
 }
@@ -578,29 +643,29 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     }
 
     func start() {
-        syncLog("⏳ Connecting to \(displayName)…")
+        syncLog(.waiting, "Connecting to \(displayName)…")
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
-                syncLog("🟢 Connected: \(self.displayName)")
+                syncLog(.connected, "Connected: \(self.displayName)")
                 self.connectTimer?.cancel()
                 self.connectTimer = nil
                 // Start the Hello timer only now: while a Local Network prompt is open the connection
                 // legitimately sits in .waiting for longer than the timeout.
                 self.queue.asyncAfter(deadline: .now() + PeerConnection.helloTimeout) { [weak self] in
                     guard let self, !self.receivedHello else { return }
-                    syncLog("⏱ No valid Hello from \(self.displayName) — dropping")
+                    syncLog(.timeout, "No valid Hello from \(self.displayName) — dropping")
                     self.cancel(retryOtherEndpoint: true)
                 }
                 Task { @MainActor in
                     self.handleConnected()
                 }
             case .waiting(let error):
-                syncLog("⏳ Connection waiting with \(self.displayName): \(error)")
+                syncLog(.waiting, "Connection waiting with \(self.displayName): \(error)")
                 self.armConnectTimerIfNeeded(for: error)
             case .failed(let error):
-                syncLog("⚠️ Connection error with \(self.displayName): \(error)")
+                syncLog(.warning, "Connection error with \(self.displayName): \(error)")
                 self.handleDisconnect()
             case .cancelled:
                 self.handleDisconnect()
@@ -621,7 +686,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             guard let self, self.connectTimer == nil else { return }
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.connection.state != .ready else { return }
-                syncLog("⏱ Connection to \(self.displayName) still not ready — trying next endpoint")
+                syncLog(.timeout, "Connection to \(self.displayName) still not ready — trying next endpoint")
                 self.cancel(retryOtherEndpoint: true)
             }
             self.connectTimer = item
@@ -663,7 +728,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             if let uuid = self.peerUUID, manager.activeConnections[uuid] === self {
                 manager.activeConnections.removeValue(forKey: uuid)
                 manager.peers.removeAll { $0.id == uuid }
-                syncLog("🔴 Disconnected: \(self.displayName)")
+                syncLog(.stopped, "Disconnected: \(self.displayName)")
             }
             if retry, self.isOutbound, !helloDone, let id = self.expectedPeerID, let ep = self.endpoint {
                 manager.outboundAttemptFailed(peerID: id, endpoint: ep)
@@ -740,13 +805,13 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     /// by dropping the connection (`closesOlderPeer`) still closes it.
     private func cannotSend(_ name: String, reason: String, closesOlderPeer: Bool = false) {
         if supportsUnavailable {
-            syncLog("❌ \(name): \(reason) — telling the peer it is unavailable")
+            syncLog(.error, "\(name): \(reason) — telling the peer it is unavailable")
             enqueue(.message(Self.unavailableFrame(for: name), completion: { _ in }))
         } else if closesOlderPeer {
-            syncLog("❌ \(name): \(reason) — closing the connection, as the peer would")
+            syncLog(.error, "\(name): \(reason) — closing the connection, as the peer would")
             cancel()
         } else {
-            syncLog("❌ \(name): \(reason) — the peer will keep waiting for it")
+            syncLog(.error, "\(name): \(reason) — the peer will keep waiting for it")
         }
     }
 
@@ -785,7 +850,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 frame,
                 completion: { error in
                     if let error {
-                        syncLog("❌ Failed to send hello: \(error)")
+                        syncLog(.error, "Failed to send hello: \(error)")
                     }
                 }))
     }
@@ -976,13 +1041,14 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
             let bytes = [UInt8](content)
             guard Array(bytes[0..<4]) == PeerConnection.frameMagic else {
-                syncLog("🚫 Not a Koro peer (bad magic) from \(self.displayName) — dropping")
+                syncLog(.rejected, "Not a Koro peer (bad magic) from \(self.displayName) — dropping")
                 self.cancel()
                 return
             }
             guard bytes[4] == PeerConnection.protocolVersion else {
                 syncLog(
-                    "🚫 Incompatible protocol version \(bytes[4]) (ours \(PeerConnection.protocolVersion)) from \(self.displayName) — dropping"
+                    .rejected,
+                    "Incompatible protocol version \(bytes[4]) (ours \(PeerConnection.protocolVersion)) from \(self.displayName) — dropping"
                 )
                 self.cancel()
                 return
@@ -1005,7 +1071,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 }
             }
             guard valid else {
-                syncLog("🚫 Invalid frame from \(self.displayName) (type \(type), \(dataLen) bytes) — dropping")
+                syncLog(.rejected, "Invalid frame from \(self.displayName) (type \(type), \(dataLen) bytes) — dropping")
                 self.cancel()
                 return
             }
@@ -1036,12 +1102,12 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     return
                 }
                 guard let hello = try? JSONDecoder().decode(HelloPayload.self, from: bodyData) else {
-                    syncLog("🚫 Malformed Hello from \(self.displayName) — dropping")
+                    syncLog(.rejected, "Malformed Hello from \(self.displayName) — dropping")
                     self.cancel()
                     return
                 }
                 if let expected = self.expectedPeerID, expected != hello.peerUUID {
-                    syncLog("🚫 Hello id mismatch from \(self.displayName) — dropping")
+                    syncLog(.rejected, "Hello id mismatch from \(self.displayName) — dropping")
                     self.cancel()
                     return
                 }
@@ -1053,7 +1119,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     // Listener side: reply with our Hello first so it precedes any sync traffic.
                     if !self.isOutbound {
                         guard self.manager?.shouldAccept(hello: hello, connection: self) == true else {
-                            syncLog("🔀 Rejecting \(hello.displayName) before replying (self)")
+                            syncLog(.duplicate, "Rejecting \(hello.displayName) before replying (self)")
                             self.cancel()
                             return
                         }
