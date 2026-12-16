@@ -778,10 +778,13 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     /// (`replaceItemAt`). So it sends a snapshot taken now, matching the hashes and tokens the peer was told about.
     @MainActor
     func sendResource(at fileURL: URL, name: String, completion: @escaping @MainActor (Error?) -> Void) {
-        let snapshot: URL
+        let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(UUID().uuidString)")
         do {
-            snapshot = try Self.snapshot(of: fileURL)
+            try FileSnapshot.make(of: fileURL, at: snapshot)
         } catch {
+            // The peer was promised this resource and would wait for it on an open connection.
+            syncLog("❌ Cannot read \(name) — closing the connection: \(error)")
+            cancel()
             completion(error)
             return
         }
@@ -792,16 +795,6 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     try? FileManager.default.removeItem(at: snapshot)
                     Task { @MainActor in completion(error) }
                 }))
-    }
-
-    /// A copy-on-write clone (APFS), else a hard link: both are instant and take no space. A link still
-    /// keeps the old bytes, because writers replace these files rather than rewriting them in place.
-    private static func snapshot(of url: URL) throws -> URL {
-        let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(UUID().uuidString)")
-        if clonefile(url.path, snapshot.path, 0) != 0 {
-            try FileManager.default.linkItem(at: url, to: snapshot)
-        }
-        return snapshot
     }
 
     private func enqueue(_ frame: OutgoingFrame) {
@@ -844,6 +837,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             size = try handle.seekToEnd()
             try handle.seek(toOffset: 0)
         } catch {
+            syncLog("❌ Cannot open \(name) — closing the connection: \(error)")
+            cancel()
             completion(error)
             return
         }
