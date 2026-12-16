@@ -15,7 +15,6 @@
 		E20300000000000000000001 /* KoroModels in Frameworks */ = {isa = PBXBuildFile; productRef = E20300000000000000000005 /* KoroModels */; };
 		E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */; };
 		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
-		F2010000000000000000000B /* PhononAssets/phonon-40m-en in Resources */ = {isa = PBXBuildFile; fileRef = F2010000000000000000000D /* PhononAssets/phonon-40m-en */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -43,7 +42,6 @@
 
 /* Begin PBXFileReference section */
 		D33C21262FB30E77005B18F8 /* Koro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Koro.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F2010000000000000000000D /* PhononAssets/phonon-40m-en */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "PhononAssets/phonon-40m-en"; sourceTree = "<group>"; };
 		F30000000000000000000002 /* KoroTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoroTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -105,7 +103,6 @@
 				D33C21282FB30E77005B18F8 /* Koro */,
 				D33C21272FB30E77005B18F8 /* Products */,
 				F30000000000000000000001 /* KoroTests */,
-				F2010000000000000000000D /* PhononAssets/phonon-40m-en */,
 			);
 			sourceTree = "<group>";
 		};
@@ -225,7 +222,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F2010000000000000000000B /* PhononAssets/phonon-40m-en in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

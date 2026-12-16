@@ -18,24 +18,20 @@ between nearby devices over the local network.
 Use Xcode 27 or later. Koro requires iOS 27 or macOS 27 for the Core AI
 pronunciation fallback. Kokoro synthesizes audio with Core ML.
 
-The Kokoro models and voices are not in the app. It downloads them from
+The speech models and voices are not in the app. It downloads Kokoro from
 [ghotriw/koro-kokoro-coreml](https://huggingface.co/ghotriw/koro-kokoro-coreml)
-when you choose Kokoro: tap **Download** under the voice list or in
+and Phonon from
+[ghotriw/koro-phonon-40m-en-coreml](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml)
+when you choose that engine: tap **Download** under the voice list or in
 **Settings → Speech Models**, where you can also delete them. Downloads can be
 resumed, continue in the background on iOS, and every file is checked by sha256.
-The IPA is about 136 MB.
+The IPA is about 27 MB.
 
-1. From the repository root, initialize the pinned eSpeak-NG dependency and
-   prepare the optional Phonon bundle before opening Xcode. The script exports the Phonon
-   bundle, which the app includes and which needs [Rust](https://rustup.rs) and a
-   Hugging Face token: accept the terms of
-   [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en), then
-   run `hf auth login` or set `HF_TOKEN`. Without them the script skips Phonon,
-   and Koro builds with Kokoro only.
+1. From the repository root, initialize the pinned eSpeak-NG dependency before
+   opening Xcode.
 
    ```sh
    git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
-   bash setup_assets.sh
    ```
 
 2. Open `Koro.xcodeproj` and select the `Koro` scheme. In **Signing & Capabilities**,
@@ -47,12 +43,8 @@ The IPA is about 136 MB.
 The repository includes the US and GB pronunciation models. The Koro scheme
 needs no launch arguments.
 
-The Phonon bundle lands in `PhononAssets/phonon-40m-en`. The script exports it with
-the `export_coreml` tool of the xn-ptts version the app's Swift package pins, from
-the original model and the English voices of
-[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices). The first
-run builds that tool and takes a few minutes. Later runs skip the export unless
-the pinned version changes.
+Model maintainers build and publish both packs with `./models.sh`. See
+[the model publishing guide](Tools/ModelPublishing/README.md).
 
 ### Using Koro on Mac
 
@@ -65,9 +57,9 @@ The Mac Debug build uses a separate sandbox (`ghotriw.Koro.NativeDebug`).
 It does not import your Mac Catalyst library. To run the Release build,
 run `./build.sh mac` and open `dist/Koro.app`.
 
-## Publishing the Kokoro models
+## Publishing the speech models
 
-The app downloads Kokoro at runtime. To prepare a local pack or release
+The app downloads Kokoro and Phonon at runtime. To prepare a local pack or release
 a new revision, follow the [model publishing guide](Tools/ModelPublishing/README.md).
 It covers clean builds, speech tests, Hugging Face uploads and rollback.
 
@@ -105,7 +97,9 @@ Koro is licensed under MIT. The alignment runtime includes GPL-3.0-licensed
 eSpeak-NG. The downloaded Kokoro models and voices are Apache-2.0, from
 [hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and
 [mattmireles/kokoro-coreml](https://huggingface.co/mattmireles/kokoro-coreml).
-Phonon 40m is licensed under
+The downloaded Phonon models are a Core ML export of
+[gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en), licensed under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which forbids
-commercial use. Its voices are Apache-2.0. Distribution review is pending. Read the
+commercial use. Its voices, from
+[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices), are Apache-2.0. Distribution review is pending. Read the
 [third-party notices](Packages/SpeechAlignment/THIRD_PARTY_NOTICES.md) before shipping a build.

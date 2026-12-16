@@ -1,8 +1,9 @@
-# Publish a Kokoro model pack
+# Publish a model pack
 
 Run commands from the Koro repository root. For a normal app build, follow
 [Run on an iPhone or Mac](../../README.md#run-on-an-iphone-or-mac).
-The app downloads Kokoro at runtime. `setup_assets.sh` handles Phonon separately.
+The app downloads Kokoro and Phonon at runtime. Most of this guide covers Kokoro.
+For Phonon, see [Phonon](#phonon).
 
 ## What goes where
 
@@ -60,7 +61,7 @@ the Swift package.
 )
 ```
 
-This leaves Phonon, compiled Core ML caches and the committed manifest intact.
+This leaves compiled Core ML caches and the committed manifest intact.
 Reclaim the backup space once you have verified the new release.
 
 ## Prepare, build and verify
@@ -193,3 +194,45 @@ alone cannot change a revision already bundled in an app.
   a successful upload. If an HF commit exists, verify its full hash against
   the unchanged local pack before retrying. Check public access and any
   reported file differences. Verification alone never writes a manifest.
+
+## Phonon
+
+The Phonon pack is a Core ML export of
+[gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en) with the
+English voices of [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices).
+[prepare.sh](Phonon/prepare.sh) pins the checkpoint, the voice catalog and the
+xn-ptts tag that matches the `ptts` package version in `Koro.xcodeproj`. It exports
+into `ModelPacks/phonon/` with the alignment head and shift `ptts` publishes for the
+checkpoint. Preparation needs [Rust](https://rustup.rs) and a Hugging Face token
+that has accepted the checkpoint's terms (`hf auth login` or `HF_TOKEN`). The first
+run builds the exporter and takes a few minutes. Later runs reuse the export until
+a pin changes. An export left in `PhononAssets/phonon-40m-en` by older checkouts
+is moved over when its pins match.
+
+```sh
+./models.sh prepare phonon
+./models.sh build phonon
+./models.sh verify phonon
+```
+
+Assembly and verification check every file against the sizes and SHA-256 hashes in
+`bundle.json`, and that the export carries word timestamps (`alignment`) and the
+speaking rate (`duration_delta`). They do not run the model. Check speech in the
+app before publishing: copy `.tmp/packs/phonon` inside the Mac app's sandbox
+container and set `KORO_MODEL_PHONON_DIR` to that copy in the scheme. Generate a
+short paragraph and a longer passage, then check playback, seeking and word
+highlighting.
+
+Publish and pin it like Kokoro, with `phonon` as the id. The pack goes to
+[ghotriw/koro-phonon-40m-en-coreml](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml)
+with [the model card](Phonon/model-card.md), and the manifest to
+`Koro/ModelManifests/phonon.modelpack.json`. The pack is shared under the
+checkpoint's CC BY-NC 4.0 license. Keep the card's attribution and list of changes
+current when a pin changes.
+
+```sh
+./models.sh publish phonon
+```
+
+On first use the app compiles the Core ML models next to the installed pack. Deleting
+the pack removes them too. Then test the download on a physical iPhone as for Kokoro.

@@ -1,23 +1,28 @@
 import Foundation
 
-/// Voices of the Phonon engine, read from the bundled models without loading them.
+/// Voices of the Phonon engine, named by its model pack without loading the models.
 nonisolated enum PhononVoices {
     static let idPrefix = "phonon:"
-    static let bundleFolder = "phonon-40m-en"
+    static let packID = "phonon"
 
     static func name(fromVoiceID id: String) -> String? {
         id.hasPrefix(idPrefix) ? String(id.dropFirst(idPrefix.count)) : nil
     }
 
-    static func bundledVoices() -> [TTSService.VoiceInfo] {
-        struct Manifest: Decodable { let voices: [String] }
+    /// The manifest names the voices, so they can be chosen before the download. Without one,
+    /// only a local development pack has a folder, and its `bundle.json` lists them instead.
+    static func voices(manifestFiles: [String]?, directory: URL?) -> [TTSService.VoiceInfo] {
+        struct Bundle: Decodable { let voices: [String] }
 
-        guard let url = Bundle.main.url(forResource: "bundle", withExtension: "json", subdirectory: bundleFolder),
-              let data = try? Data(contentsOf: url),
-              let manifest = try? JSONDecoder().decode(Manifest.self, from: data)
-        else { return [] }
+        let names = manifestFiles.map { files in
+            files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".safetensors") }
+                .map { String($0.dropFirst("voices/".count).dropLast(".safetensors".count)) }
+        } ?? directory.flatMap { directory in
+            (try? Data(contentsOf: directory.appending(path: "bundle.json")))
+                .flatMap { try? JSONDecoder().decode(Bundle.self, from: $0) }?.voices
+        } ?? []
 
-        return manifest.voices.sorted().map { name in
+        return names.sorted().map { name in
             let (flag, gender) = display[name] ?? ("👤", "👤")
             return TTSService.VoiceInfo(id: idPrefix + name, name: name, flag: flag, genderEmoji: gender)
         }

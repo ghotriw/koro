@@ -4,7 +4,7 @@
 
 Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `Models.swift` for SwiftData models, and `ReaderView.swift` for playback and transcript interaction. Book creation lives in `Koro/BookCreation/`.
 
-`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Kokoro pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
+`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 
 ## Setup, Build, and Run
 
@@ -12,10 +12,9 @@ Run these commands from the repository root before opening Xcode.
 
 ```sh
 git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
-bash setup_assets.sh
 ```
 
-The first command initializes the pinned eSpeak-NG dependency. The second exports Phonon. Only model maintainers need `./models.sh prepare kokoro` and `./models.sh build kokoro`. See [the model publishing guide](Tools/ModelPublishing/README.md) for verification and publishing. Keep models out of Git.
+The command initializes the pinned eSpeak-NG dependency. The app downloads Kokoro and Phonon at runtime. Only model maintainers need `./models.sh prepare <kokoro|phonon>` and `./models.sh build <kokoro|phonon>`. See [the model publishing guide](Tools/ModelPublishing/README.md) for verification and publishing. Keep models out of Git.
 
 - `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
 - `./run-simulator.sh` prompts for a simulator and build configuration.

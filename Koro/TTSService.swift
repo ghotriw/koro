@@ -39,8 +39,8 @@ final class TTSService: ObservableObject {
 
     /// Set while `prepare(engine:)` loads Phonon, which compiles its models on first use.
     @Published private(set) var isPreparingPhonon = false
-    /// Phonon's voices come from the bundled models without loading them.
-    let phononVoices = PhononVoices.bundledVoices()
+    /// Phonon's voices come from its manifest, so they can be chosen before the download.
+    let phononVoices: [VoiceInfo]
     @Published private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
@@ -183,6 +183,10 @@ final class TTSService: ObservableObject {
         availableVoices = Self.kokoroVoices(
             manifestFiles: ModelStore.shared.pack("kokoro")?.files.map(\.path),
             directory: ModelStore.shared.modelDirectory("kokoro"))
+        phononVoices = PhononVoices.voices(
+            manifestFiles: ModelStore.shared.pack(PhononVoices.packID)?.files.map(\.path),
+            directory: ModelStore.shared.modelDirectory(PhononVoices.packID))
+        Task.detached(priority: .utility) { PhononEngine.removeBundledCopy() }
     }
 
     /// The manifest names the voices, so they can be chosen before the download. Without one,
@@ -196,6 +200,7 @@ final class TTSService: ObservableObject {
     }
 
     var isKokoroInstalled: Bool { ModelStore.shared.modelDirectory("kokoro") != nil }
+    var isPhononInstalled: Bool { ModelStore.shared.modelDirectory(PhononVoices.packID) != nil }
 
     func prepareEngine() async {
         unloadTask?.cancel()
@@ -263,6 +268,9 @@ final class TTSService: ObservableObject {
             await prepareEngine()
         case .phonon:
             unloadKokoro()
+            // The models may have been removed since they were loaded.
+            if !isPhononInstalled && !isGenerating { phononEngine = nil }
+            guard isPhononInstalled else { return }
             isPreparingPhonon = true
             defer { isPreparingPhonon = phononLoadTask != nil }
             do {
@@ -288,13 +296,16 @@ final class TTSService: ObservableObject {
     func canGenerate(voice voiceID: String) -> Bool {
         let kind = SpeechEngineKind(voiceID: voiceID)
         return !isGenerating && !isLoading(voice: voiceID) && !voices(for: kind).isEmpty
-            && (kind == .phonon || isKokoroInstalled)
+            && (kind == .phonon ? isPhononInstalled : isKokoroInstalled)
     }
 
     /// The loaded Phonon engine, loading it once even when asked for concurrently.
     private func loadedPhonon() async throws -> PhononEngine {
         if let phononEngine { return phononEngine }
-        let task = phononLoadTask ?? Task { try await PhononEngine.load() }
+        guard let directory = ModelStore.shared.modelDirectory(PhononVoices.packID) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let task = phononLoadTask ?? Task { try await PhononEngine.load(directory: directory) }
         phononLoadTask = task
         defer { phononLoadTask = nil }
         let loaded = try await task.value

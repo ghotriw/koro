@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    echo "Usage: ./models.sh {prepare|build|verify|publish} kokoro"
-    echo "       ./models.sh verify kokoro <HF commit>"
+    echo "Usage: ./models.sh {prepare|build|verify|publish} {kokoro|phonon}"
+    echo "       ./models.sh verify {kokoro|phonon} <HF commit>"
 }
 
 case ${1:-} in
@@ -21,13 +21,20 @@ case "$id" in
         scripts="$tools/Kokoro"
         repo=ghotriw/koro-kokoro-coreml
         ;;
+    phonon)
+        scripts="$tools/Phonon"
+        repo=ghotriw/koro-phonon-40m-en-coreml
+        ;;
     *) usage >&2; exit 2 ;;
 esac
 pack=".tmp/packs/$id"
 
 verify_pack() {
     [[ -d "$pack" ]] || { echo "Run ./models.sh build $id first." >&2; exit 1; }
-    KORO_KOKORO_PACK="$PWD/$pack" swift test --package-path Packages/KoroKokoro
+    case "$id" in
+        kokoro) KORO_KOKORO_PACK="$PWD/$pack" swift test --package-path Packages/KoroKokoro ;;
+        phonon) python3 -I "$scripts/check_bundle.py" "$pack" --exact ;;
+    esac
 }
 
 case "$1" in

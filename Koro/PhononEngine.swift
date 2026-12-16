@@ -10,15 +10,18 @@ actor PhononEngine {
         self.phonon = phonon
     }
 
-    /// Installs the bundled models on first use, then loads them.
-    static func load() async throws -> PhononEngine {
-        guard let bundled = Bundle.main.url(forResource: PhononVoices.bundleFolder, withExtension: nil) else {
-            throw CocoaError(.fileNoSuchFile)
+    /// Loads the models of the installed pack in `directory`, compiling them on first use.
+    /// Core ML keeps the compiled models beside the packages, so they go when the pack does.
+    static func load(directory: URL) async throws -> PhononEngine {
+        PhononEngine(phonon: try await Phonon.load(models: directory, language: .english))
+    }
+
+    /// Earlier builds shipped the models and copied them here; the downloaded pack replaces them.
+    static func removeBundledCopy() {
+        let copy = PhononModels.defaultDirectory.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: copy.path) {
+            try? FileManager.default.removeItem(at: copy)
         }
-        let models = try await Task.detached(priority: .userInitiated) {
-            try PhononModels.install(bundled: bundled)
-        }.value
-        return PhononEngine(phonon: try await Phonon.load(models: models, language: .english))
     }
 
     /// Speaks `text` into a CAF file at `url` and returns a token for each of its words.

@@ -51,7 +51,7 @@ struct SpeechSettings: View {
 
     private var engine: SpeechEngineKind { SpeechEngineKind(voiceID: selectedVoice) }
 
-    /// Without an exported Phonon bundle there are no Phonon voices, and Kokoro is the only engine.
+    /// A build without a Phonon manifest has no Phonon voices, and Kokoro is the only engine.
     private var hasPhonon: Bool { !ttsService.phononVoices.isEmpty }
 
     /// Switching engines picks that engine's last voice, or its first one, and its last speed.
@@ -99,6 +99,10 @@ struct SpeechSettings: View {
                     ModelDownloadRow(modelID: "kokoro", title: "Kokoro")
                 }
 
+                if engine == .phonon && !ttsService.isPhononInstalled {
+                    ModelDownloadRow(modelID: PhononVoices.packID, title: "Phonon")
+                }
+
                 if engine == .phonon && ttsService.isPreparingPhonon {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -116,8 +120,8 @@ struct SpeechSettings: View {
                 AudioSpeedSection(speed: $selectedSpeed)
             }
         }
-        // Runs again when a download finishes, which loads Kokoro.
-        .task(id: "\(engine.rawValue) \(ttsService.isKokoroInstalled)") {
+        // Runs again when a download finishes, which loads that engine.
+        .task(id: "\(engine.rawValue) \(ttsService.isKokoroInstalled) \(ttsService.isPhononInstalled)") {
             await ttsService.prepare(engine: engine)
         }
         // Whatever the settings loaded is freed a minute later unless a generation starts.
@@ -133,7 +137,7 @@ struct SpeechSettings: View {
     }
 
     /// A saved voice the engine no longer has falls back to the engine's first voice, and a saved
-    /// Phonon voice to the last Kokoro one when this build has no Phonon bundle.
+    /// Phonon voice to the last Kokoro one when this build has no Phonon manifest.
     private func keepSelectedVoiceAvailable() {
         if engine == .phonon && !hasPhonon {
             selectedSpeed = lastKokoroSpeed
