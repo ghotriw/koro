@@ -327,7 +327,7 @@ final class TTSService: ObservableObject {
                 throw CocoaError(.fileNoSuchFile)
             }
 
-            let text = normalizeText(cleanText)
+            let text = Self.normalizeText(cleanText)
 
             // NLTokenizer and the sentence cuts walk the whole text: keep them off the main actor.
             let chunks = await Task.detached(priority: .userInitiated) { Self.splitIntoParagraphs(text) }.value
@@ -644,7 +644,7 @@ final class TTSService: ObservableObject {
         try audioFile.write(from: buffer)
     }
 
-    private func normalizeText(_ text: String) -> String {
+    nonisolated static func normalizeText(_ text: String) -> String {
         var normalized = text
 
         // 1. Replace smart quotes with straight ones
@@ -658,14 +658,20 @@ final class TTSService: ObservableObject {
             normalized = normalized.replacingOccurrences(of: target, with: replacement)
         }
 
-        // 2. Ensure spacing after punctuation if it's followed by a letter
-        let punctuationRegex = try? NSRegularExpression(pattern: "([.!?])(\\w)", options: [])
-        normalized = punctuationRegex?.stringByReplacingMatches(
-            in: normalized,
-            options: [],
-            range: NSRange(normalized.startIndex..., in: normalized),
-            withTemplate: "$1 $2"
-        ) ?? normalized
+        // Leave dotted initials (a.m., U.S.A.) and decimal points intact for Misaki.
+        normalized = normalized.replacingOccurrences(
+            of: #"""
+            (?x)
+            (
+                [!?]
+              | (?<!\d)\.(?=\d)       # Sentence before a number
+              | \.(?!\d|\p{L}\.)      # Ordinary sentence boundary
+              | (?<!\b\p{L})\.(?=\p{L}\.)  # Before initials, unless preceded by an initial
+            )(?=\w)
+            """#,
+            with: "$1 ",
+            options: .regularExpression
+        )
 
         // Preserve compound boundaries until TextChunk can group the phonemes.
         return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
