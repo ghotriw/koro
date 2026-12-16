@@ -4,7 +4,7 @@
 
 Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `Models.swift` for SwiftData models, and `ReaderView.swift` for playback and transcript interaction. Book creation lives in `Koro/BookCreation/`.
 
-`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/` and downloaded speech models in `KokoroAssets/`.
+`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Kokoro pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 
 ## Setup, Build, and Run
 
@@ -15,7 +15,7 @@ git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
 bash setup_assets.sh
 ```
 
-The first command initializes the pinned eSpeak-NG dependency. The second downloads the Kokoro model. Keep the model out of Git.
+The first command initializes the pinned eSpeak-NG dependency. The second exports Phonon and fetches the Kokoro pack sources. Keep models out of Git.
 
 - `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
 - `./run-simulator.sh` prompts for a simulator and build configuration.

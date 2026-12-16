@@ -1,10 +1,22 @@
 # KoroKokoro
 
-The app passes its Misaki tokens, Kokoro vocabulary and voice table to CoreMLVoice.
-It streams PCM and word times into the chapter writer. The pinned profile accepts 128 tokens including BOS and EOS. With the optional
+The app passes its Misaki tokens, a voice table and an installed model pack to
+CoreMLVoice. It streams PCM and word times into the chapter writer. The pinned profile accepts 128 tokens including BOS and EOS. With the optional
 t256 pair, TextChunk allows 254 phoneme scalars plus BOS and EOS. Short inputs
 still use t128. TextChunk prefers sentence boundaries and splits again at word
 boundaries when needed.
+
+## Model pack
+
+A pack is a folder that the app downloads (see `scripts/assemble_kokoro_pack.sh`):
+
+- `coreml/`: the Core ML models, the hybrid plan and `revision.txt`;
+- `voices/<name>.bin`: raw little-endian float32 510×256, 522,240 bytes each;
+- `kokoro-vocab.json` and `hnsf_weights.json`.
+
+Its sources live in `ModelPacks/kokoro/`. The voices and both JSON files come
+from the same pinned revision as the models; `pack-extra-files.txt` lists them.
+Compiled models are cached in `Caches/Koro/Models/kokoro/<pack revision>`.
 
 ## Model set
 
@@ -17,10 +29,10 @@ prefixed `r{rows}_`). The native-`sin` `kokoro_generator_fold_{N}s` set is
 removed: only A17 Pro and newer prefer it, and they fall back to the polynomial
 one. The loaders use a merged package when the separate ones are absent. Setup
 compiles each merged package, checks its functions and keeps the originals under
-`.tmp/kokoro/`. Result: 313 MiB instead of 884.
+`.tmp/kokoro/`. Result: 313 MiB instead of 884, before the t256 pair.
 
 Checked on a Mac (M-series, release), each model set in its own process with
-`ModelSetRenderTests` (`KORO_RENDER_MODELS`, see the test): folded audio is
+`ModelSetRenderTests` (now `KORO_RENDER_PACK`, see the test): folded audio is
 bit-identical on the 7, 10, 15 and 30 s buckets; hybrid audio differs from the
 separate packages by 46.5-48.4 dB SNR, the same as the separate packages differ
 from themselves between runs. Warm times match. The first call after a cold
@@ -28,34 +40,24 @@ cache takes about 4 s longer (15.5 against 11 s on 7 s). Not checked: the 3 s
 bucket, an iPhone, and one process that loads both a merged and a separate
 hybrid set (that fails to load the separate one; the app loads one set).
 
-### Local t256 duration
+### t256 duration
 
-Setup does not install the t256 duration pair. To add it, use the upstream
-checkout at 6b3bbac with its export dependencies. Set KOKORO_REPO to that
-checkout and WEIGHTS to the hexgrad/Kokoro-82M directory containing the PyTorch
-checkpoint and matching config. Run from the Koro root.
-
-```sh
-models=Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml
-python3 "$KOKORO_REPO/scripts/export_duration_ane.py" \
-    --weights "$WEIGHTS/kokoro-v1_0.pth" --config "$WEIGHTS/config.json" \
-    --tokens 256 --out .tmp/k256/duration
-cp -R .tmp/k256/duration/kokoro_duration_*_t256.mlpackage "$models/"
-```
-
-The t256 pair adds 37.47 MiB. Setup keeps it, but a new model revision replaces
-the whole folder, so export it again after one.
+The pinned profile has no t256 duration pair. `scripts/export_kokoro_t256.sh`
+exports it from kokoro-coreml at 6b3bbac and `hexgrad/Kokoro-82M` into
+`ModelPacks/kokoro/coreml/`. Only publishing a pack needs it. The export is not
+byte-for-byte repeatable: the published pair is the reference. The pair adds
+37.47 MiB, and setup keeps it when it installs a new model revision.
 
 ## Pipeline
 
-Sources/KokoroPipeline, hnsf_weights.json and the full profile file list come
+Sources/KokoroPipeline, hn-NSF weights and the full profile file list come
 from [kokoro-coreml at 6b3bbac](https://github.com/mattmireles/kokoro-coreml/tree/6b3bbac077831ff7d4dd68a472c05dd2653237f7)
 under [Apache 2.0](LICENSE-KokoroPipeline). Only the low-level target is
 vendored because the upstream package pulls a different MisakiSwift fork
 and a separate binary tokenizer. Koro adds an oversized-duration guard to
 KokoroSynthesisExecutor and a per-instance hybrid switch to KokoroPipeline.
 The model profile omits upstream voices and G2P assets. The pinned model
-revision in setup_assets.sh identifies the compiled cache.
+revision is set in setup_assets.sh.
 
 The speech engine retains one voice and its pipeline until the voice or
 engine changes or the idle timer unloads it. Models load on demand. The
