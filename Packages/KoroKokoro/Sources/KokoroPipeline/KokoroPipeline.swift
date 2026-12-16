@@ -321,6 +321,7 @@ public class KokoroPipeline: KokoroModelProvider {
     private let f0ntrainMultifunction: MultifunctionPackage?
     private let decoderPreMultifunction: MultifunctionPackage?
     private let durationMultifunction: MultifunctionPackage?
+    private let foldedPolyMultifunction: MultifunctionPackage?
     private let usesFlexibleGenerator: Bool
     /// Opened models keyed by stage and shape, e.g. `f0ntrain.t600`. Guarded by `lock`.
     private var openModels: [String: MLModel] = [:]
@@ -378,6 +379,10 @@ public class KokoroPipeline: KokoroModelProvider {
             ? try MultifunctionPackage.open(
                 at: directory.appendingPathComponent(PipelineConstants.durationMultifunctionPackage), cache: compiledModelCache)
             : nil
+        let foldedMulti = PipelineConstants.foldedGeneratorAllowed
+            ? try MultifunctionPackage.open(
+                at: directory.appendingPathComponent(PipelineConstants.foldedPolyMultifunctionPackage), cache: compiledModelCache)
+            : nil
 
         // Flexible generator (optional, macOS 15 / iOS 18). On an older OS it
         // is skipped and the bucketed generator packages serve every length.
@@ -400,7 +405,8 @@ public class KokoroPipeline: KokoroModelProvider {
             let hasPre = preMulti?.functionNames.contains(PipelineConstants.decoderPreFunctionName(bucketSec: sec)) == true
                 || exists("kokoro_decoder_pre_\(sec)s.mlpackage")
             let hasFolded = PipelineConstants.foldedGeneratorAllowed
-                && PipelineConstants.foldedGeneratorCandidates(bucketSec: sec).contains(where: exists)
+                && (PipelineConstants.foldedGeneratorCandidates(bucketSec: sec).contains(where: exists)
+                    || foldedMulti?.functionNames.contains(PipelineConstants.foldedFunctionName(bucketSec: sec)) == true)
             let hasGenerator = hasFolded || usesFlexibleGenerator || exists("kokoro_decoder_har_post_\(sec)s.mlpackage")
             return hasF0 && hasPre && hasGenerator
         }.sorted()
@@ -416,6 +422,7 @@ public class KokoroPipeline: KokoroModelProvider {
         self.f0ntrainMultifunction = f0Multi
         self.decoderPreMultifunction = preMulti
         self.durationMultifunction = durationMulti
+        self.foldedPolyMultifunction = foldedMulti
         self.usesFlexibleGenerator = usesFlexibleGenerator
         self.availableBuckets = availableBuckets
         self.linearWeights = linearWeights
@@ -661,6 +668,15 @@ public class KokoroPipeline: KokoroModelProvider {
             Self.log.info("Hybrid r\(rows) load took \(Date().timeIntervalSince(start)) s")
         }
         let package = dir.appendingPathComponent("hybrid_generator_r\(rows).mlpackage")
+        // One package for every row count, its functions prefixed `r{rows}_`.
+        if !FileManager.default.fileExists(atPath: package.path),
+           let multi = try MultifunctionPackage.open(
+               at: dir.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage), cache: compiledModelCache) {
+            let g = try HybridGenerator(directory: dir, rows: rows, compiledModel: multi.compiledURL,
+                                        functionPrefix: PipelineConstants.hybridFunctionPrefix(rows: rows))
+            residentHybrid = g
+            return g
+        }
         guard FileManager.default.fileExists(atPath: package.path), compiledModelCache != nil else {
             let g = try HybridGenerator(directory: dir, rows: rows)
             residentHybrid = g
@@ -714,12 +730,23 @@ public class KokoroPipeline: KokoroModelProvider {
     }
 
     public func foldedGeneratorModel(bucketSec: Int) throws -> MLModel? {
-        guard PipelineConstants.foldedGeneratorAllowed,
-              let name = PipelineConstants.foldedGeneratorCandidates(bucketSec: bucketSec)
-                .first(where: { FileManager.default.fileExists(atPath: package($0).path) }) else { return nil }
-        return try open("generator.fold.\(bucketSec)s") {
-            try load(package(name), units: .cpuAndNeuralEngine)
+        guard PipelineConstants.foldedGeneratorAllowed else { return nil }
+        let poly = PipelineConstants.foldedGeneratorPackage(bucketSec: bucketSec, poly: true)
+        let function = PipelineConstants.foldedFunctionName(bucketSec: bucketSec)
+        // The merged polynomial package stands in for the separate polynomial one.
+        for name in PipelineConstants.foldedGeneratorCandidates(bucketSec: bucketSec) {
+            if FileManager.default.fileExists(atPath: package(name).path) {
+                return try open("generator.fold.\(bucketSec)s") {
+                    try load(package(name), units: .cpuAndNeuralEngine)
+                }
+            }
+            if name == poly, let multi = foldedPolyMultifunction, multi.functionNames.contains(function) {
+                return try open("generator.fold.\(bucketSec)s") {
+                    try multi.load(function: function, computeUnits: .cpuAndNeuralEngine)
+                }
+            }
         }
+        return nil
     }
 
     public func flexibleGeneratorModel() throws -> MLModel? {

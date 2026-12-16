@@ -31,6 +31,26 @@ this profile. After a model revision change, rebuild the optional packages.
 The merged decoder saves 256.32 MiB and the t256 pair adds 37.47 MiB.
 Together they reduce model files from 1102.64 to 883.79 MiB before compilation.
 
+### Merged generators (not yet installed by setup)
+
+`scripts/merge_generators.py` merges the polynomial folded generators into
+`kokoro_generator_fold_poly_multifunction.mlpackage` (214 -> 45 MiB) and the
+hybrid row counts into `hybrid/hybrid_generator_multifunction.mlpackage`
+(227 -> 38 MiB). The loaders use them when the separate packages are absent.
+With the native-`sin` `kokoro_generator_fold_{N}s` set removed too (only A17 Pro
+and newer prefer it, and they fall back to the polynomial one), the model set
+is 313 MiB instead of 884. Run the script with coremltools 8 on Python 3.12
+(see its header); Python 3.13 lacks the native modules.
+
+Checked on a Mac (M-series, release), each model set in its own process with
+`ModelSetRenderTests` (`KORO_RENDER_MODELS`, see the test): folded audio is
+bit-identical on the 7, 10, 15 and 30 s buckets; hybrid audio differs from the
+separate packages by 46.5-48.4 dB SNR, the same as the separate packages differ
+from themselves between runs. Warm times match. The first call after a cold
+cache takes about 4 s longer (15.5 against 11 s on 7 s). Not checked: the 3 s
+bucket, an iPhone, and one process that loads both a merged and a separate
+hybrid set (that fails to load the separate one; the app loads one set).
+
 ## Pipeline
 
 Sources/KokoroPipeline, hnsf_weights.json and the full profile file list come

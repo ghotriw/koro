@@ -85,8 +85,11 @@ extension HybridGenerator {
               let plan = try? JSONDecoder().decode(HybridPlan.self, from: data) else { return nil }
         let needed = (xPreFrames + plan.core - 1) / plan.core
         let fm = FileManager.default
+        // The merged package is checked at setup to hold every planned row count.
+        let merged = fm.fileExists(atPath: directory.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage).path)
         func hasPackage(_ r: Int) -> Bool {
-            fm.fileExists(atPath: directory.appendingPathComponent("hybrid_generator_r\(r).mlpackage").path)
+            merged
+                || fm.fileExists(atPath: directory.appendingPathComponent("hybrid_generator_r\(r).mlpackage").path)
                 || fm.fileExists(atPath: directory.appendingPathComponent("hybrid_generator_r\(r).mlmodelc").path)
         }
         // KOKORO_HYBRID_ROWS=4,11: only these packaged row counts (benchmarks that

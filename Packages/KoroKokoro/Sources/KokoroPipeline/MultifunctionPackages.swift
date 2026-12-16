@@ -17,11 +17,17 @@ public extension PipelineConstants {
     static let durationMultifunctionPackage = "kokoro_duration_multifunction.mlpackage"
     static let f0ntrainMultifunctionPackage = "kokoro_f0ntrain_multifunction.mlpackage"
     static let decoderPreMultifunctionPackage = "kokoro_decoder_pre_multifunction.mlpackage"
+    /// The polynomial folded generators, one function per bucket.
+    static let foldedPolyMultifunctionPackage = "kokoro_generator_fold_poly_multifunction.mlpackage"
+    /// Inside `hybrid/`: every row count's conv functions, each prefixed with `r{rows}_`.
+    static let hybridMultifunctionPackage = "hybrid_generator_multifunction.mlpackage"
 
     /// Function names inside the multifunction packages; the build script uses the same forms.
     static func durationFunctionName(tokenLength: Int) -> String { "t\(tokenLength)" }
     static func f0ntrainFunctionName(tFrames: Int) -> String { "t\(tFrames)" }
     static func decoderPreFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
+    static func foldedFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
+    static func hybridFunctionPrefix(rows: Int) -> String { "r\(rows)_" }
 }
 
 /// A compiled multifunction package and the functions it exposes.

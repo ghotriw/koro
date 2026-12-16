@@ -306,7 +306,9 @@ public final class HybridGenerator {
     ///   - compiledModel: the compiled hybrid_generator_r{rows}.mlmodelc from the
     ///     caller's compiled-model cache. Nil: a .mlmodelc next to the package,
     ///     else a compile once per process (~7 s, the benchmark's path).
-    public init(directory: URL, rows: Int, compiledModel: URL? = nil) throws {
+    ///   - functionPrefix: prepended to each plan function name, for a package that
+    ///     holds several row counts (`hybrid_generator_multifunction.mlpackage`).
+    public init(directory: URL, rows: Int, compiledModel: URL? = nil, functionPrefix: String = "") throws {
         plan = try JSONDecoder().decode(HybridPlan.self, from: Data(contentsOf: directory.appendingPathComponent("plan.json")))
         guard plan.rows.contains(rows) else { throw HybridGeneratorError.badPlan("rows \(rows) not in \(plan.rows)") }
         // The Metal kernels read phase-major rows four samples at a time.
@@ -370,7 +372,7 @@ public final class HybridGenerator {
         DispatchQueue.concurrentPerform(iterations: names.count) { i in
             let cfg = MLModelConfiguration()
             cfg.computeUnits = .cpuAndNeuralEngine
-            cfg.functionName = names[i]
+            cfg.functionName = functionPrefix + names[i]
             let r = Result { try MLModel(contentsOf: modelURL, configuration: cfg) }
             lock.lock(); slots[i] = r; lock.unlock()
         }
