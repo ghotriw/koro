@@ -207,3 +207,48 @@ extension ModelStore {
     _ = try await store.settle("kokoro")
     #expect(store.directory(for: "kokoro") != nil)
 }
+
+/// An event a task reported just before it was cancelled, still waiting on the main queue.
+@MainActor @Test(arguments: [DownloadEvent.Kind.progress(written: 2), .finished])
+func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) async throws {
+    let fixture = Fixture()
+    let store = try fixture.store()
+    store.remove("kokoro")
+    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999, kind: kind))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(store.state(for: "kokoro") == .notInstalled(bytes: 10))
+}
+
+@MainActor @Test func progressQueuedBeforeCancelDoesNotReviveTheDownload() async throws {
+    let fixture = Fixture(delay: 0.2)
+    let store = try fixture.store()
+    store.install("kokoro")
+    try await Task.sleep(for: .milliseconds(50))
+    store.cancel("kokoro")
+    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
+                               kind: .progress(written: 2)))
+    #expect(store.state(for: "kokoro") == .paused(completed: 0, total: 10))
+}
+
+@MainActor @Test func resumingWhileAFileIsStillBeingCheckedInstalls() async throws {
+    let box = Sandbox()
+    // Large enough that hashing is still running when the download is cancelled and resumed.
+    let pack = makePack(["big.bin": Data(count: 256 << 20)])
+    let files = try box.files()
+    try write(Data(count: 256 << 20), to: files.stagingDirectory(pack).appending(path: "big.bin"))
+    let store = ModelStore(packs: [pack], files: files, configuration: .ephemeral)
+    store.install("kokoro")
+    try await Task.sleep(for: .milliseconds(20))
+    store.cancel("kokoro")
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+}
+
+@MainActor @Test func completionHandlerSetAfterTheEventsArrivedIsStillCalled() async throws {
+    let store = try Fixture().store()
+    store.sessionDidFinishEvents()
+    var called = false
+    store.backgroundEventsCompletion = { called = true }
+    #expect(called)
+}

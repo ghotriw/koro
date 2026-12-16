@@ -17,7 +17,10 @@ public final class ModelStore {
     private var states: [String: ModelInstallState] = [:]
 
     /// Set by the iOS app delegate; called once the background session has delivered its events.
-    @ObservationIgnored public var backgroundEventsCompletion: (() -> Void)?
+    @ObservationIgnored public var backgroundEventsCompletion: (() -> Void)? {
+        // The system may hand over its handler after the events have already arrived.
+        didSet { completeBackgroundEvents() }
+    }
 
     @ObservationIgnored private let files: ModelFiles
     @ObservationIgnored private var downloader: ModelDownloader!
@@ -51,10 +54,7 @@ public final class ModelStore {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
         }, finishedEvents: { [weak self] in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.sessionFinishedEvents = true
-                    self?.completeBackgroundEvents()
-                }
+                MainActor.assumeIsolated { self?.sessionDidFinishEvents() }
             }
         })
         adoption = Task { [weak self] in await self?.adoptTasks() }
@@ -161,18 +161,18 @@ public final class ModelStore {
         }
     }
 
-    private func handle(_ event: DownloadEvent) {
+    func handle(_ event: DownloadEvent) {
         guard !downloader.isDiscarded(event.identifier),
               let (pack, file) = Self.resolve(event.task, in: packs) else { return }
+        // Events may have been queued before a removal or failure; a staged file is picked up later.
         switch state(for: pack.id) {
-        case .installed: return
-        case .failed:
-            // The file stays staged; the next install picks it up.
-            return
-        case .notInstalled, .paused, .downloading, .verifying: break
+        case .installed, .failed, .notInstalled: return
+        case .paused, .downloading, .verifying: break
         }
         switch event.kind {
         case let .progress(bytes):
+            // Not live: cancelled meanwhile, or not yet adopted, which sets the state itself.
+            guard downloader.isActive(event.task) else { return }
             written[pack.id, default: [:]][file.path] = bytes
             publishProgress(of: pack)
         case .finished:
@@ -215,13 +215,30 @@ public final class ModelStore {
             let result = await Task.detached { Result { try files.verify(file, of: pack) } }.value
             verifying.remove(name)
             defer { completeBackgroundEvents() }
-            guard generations[pack.id] == generation else { return }
+            guard generations[pack.id] == generation else {
+                resumeCheck(of: file, in: pack)
+                return
+            }
             switch result {
             case .success:
                 finishIfComplete(pack)
             case let .failure(error):
                 fail(pack, error as? ModelStoreError ?? .network(error.localizedDescription))
             }
+        }
+    }
+
+    /// The download was cancelled or restarted while `file` was being hashed. An install that
+    /// is running again skipped the file because of that check, so it is settled here.
+    private func resumeCheck(of file: ModelPack.File, in pack: ModelPack) {
+        guard case .downloading = state(for: pack.id) else { return }
+        if files.isVerified(file, of: pack) {
+            finishIfComplete(pack)
+        } else if FileManager.default.fileExists(
+            atPath: files.stagingDirectory(pack).appending(path: file.path).path) {
+            verify(file, of: pack)
+        } else {
+            downloader.start(Self.name(file, of: pack))
         }
     }
 
@@ -249,12 +266,17 @@ public final class ModelStore {
         states[pack.id] = .failed(error)
     }
 
+    func sessionDidFinishEvents() {
+        sessionFinishedEvents = true
+        completeBackgroundEvents()
+    }
+
     private func completeBackgroundEvents() {
         // The system may suspend the app after this, so files are checked first.
-        guard sessionFinishedEvents, verifying.isEmpty else { return }
+        guard sessionFinishedEvents, verifying.isEmpty, let completion = backgroundEventsCompletion else { return }
         sessionFinishedEvents = false
-        backgroundEventsCompletion?()
         backgroundEventsCompletion = nil
+        completion()
     }
 
     private func advance(_ id: String) -> Int {
