@@ -705,16 +705,7 @@ final class TTSService: ObservableObject {
             withTemplate: "$1 $2"
         ) ?? normalized
 
-        // 3. Remove hyphens from compound words (e.g., "living-room" -> "living room") to improve TTS
-        let hyphenPattern = "(?<=\\p{L})-(?=\\p{L})"
-        let hyphenRegex = try? NSRegularExpression(pattern: hyphenPattern, options: [])
-        normalized = hyphenRegex?.stringByReplacingMatches(
-            in: normalized,
-            options: [],
-            range: NSRange(normalized.startIndex..., in: normalized),
-            withTemplate: " "
-        ) ?? normalized
-
+        // Preserve compound boundaries until TextChunk can group the phonemes.
         return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

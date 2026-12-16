@@ -59,3 +59,27 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
         }
     }
 }
+
+@Test func greyPinkStaysTogetherWhenOnlyGreyFits() throws {
+    let words: [TextChunk.Word] = [
+        .init("hour", String(repeating: "a", count: 65), ""), .init(",", ",", " "),
+        .init("aloft", String(repeating: "a", count: 50), " "), .init("a", "a", " "),
+        .init("grey", "aaaa", ""), .init("-", "—", ""), .init("pink", "bbbbb", " "),
+        .init("sack", "aaa", "")
+    ]
+    let parts = try TextChunk.split(words, vocab: vocab.merging([",": 5, "—": 6]) { a, _ in a })
+    #expect(parts.map { $0.spans.map(\.text) } == [["hour", ","], ["aloft", "a", "grey-pink", "sack"]])
+    let last = try #require(parts.last)
+    #expect(!last.ids.contains(6))
+    let span = try #require(last.spans.first { $0.text == "grey-pink" })
+    #expect(Array(last.ids[span.tokenStart..<span.tokenEnd]) == [1, 1, 1, 1, 16, 2, 2, 2, 2, 2])
+}
+
+@Test func nonbreakingHyphensJoinButSpacedDashesStaySeparate() throws {
+    let words: [TextChunk.Word] = [
+        .init("well", "a", ""), .init("‑", "—", ""), .init("read", "b", " "),
+        .init("-", "—", " "), .init("indeed", "a", "")
+    ]
+    let parts = try TextChunk.split(words, vocab: ["a": 1, "b": 2, " ": 16, "—": 6], limit: 4)
+    #expect(parts.flatMap { $0.spans.map(\.text) } == ["well‑read", "-", "indeed"])
+}

@@ -26,13 +26,38 @@ public struct TextChunk: Sendable {
         return Array(voice[(end - 256)..<end])
     }
 
+    // Misaki may emit "grey", "-", "pink" with a long dash for the middle
+    // phoneme. Keep the spelling for UTF-16 lookup and speak a normal word space.
+    private static func joiningCompounds(_ tokens: [Word]) -> [Word] {
+        var words: [Word] = []
+        for next in tokens {
+            if words.count >= 2 {
+                let joiner = words[words.count - 1]
+                let left = words[words.count - 2]
+                if ["-", "‐", "‑"].contains(joiner.text),
+                   left.whitespace.isEmpty, joiner.whitespace.isEmpty,
+                   left.text.last?.isLetter == true, next.text.first?.isLetter == true,
+                   !left.phonemes.isEmpty, !next.phonemes.isEmpty {
+                    words.removeLast(2)
+                    words.append(Word(left.text + joiner.text + next.text,
+                                      left.phonemes + " " + next.phonemes, next.whitespace))
+                    continue
+                }
+            }
+            words.append(next)
+        }
+        return words
+    }
+
     /// Prefer sentence boundaries, retaining whitespace only between words within a chunk.
     public static func split(_ words: [Word], vocab: [String: Int32], limit: Int = 126) throws -> [Self] {
+        let words = joiningCompounds(words)
         var result: [Self] = []
         var start = 0
         while start < words.count {
             var count = 0, end = start
             var sentenceEnd: Int?
+            var clauseEnd: Int?
             while end < words.count {
                 let word = words[end]
                 let next = count + word.phonemes.unicodeScalars.count
@@ -40,8 +65,12 @@ public struct TextChunk: Sendable {
                 count = next + word.whitespace.unicodeScalars.count
                 end += 1
                 if let last = word.phonemes.last, ".!?…".contains(last) { sentenceEnd = end }
+                // Avoid a long synthesis pause mid-phrase when a nearby clause fits.
+                if next >= limit / 2, [",", ";", ":", "—", "–"].contains(word.text) {
+                    clauseEnd = end
+                }
             }
-            if end < words.count, let sentenceEnd { end = sentenceEnd }
+            if end < words.count, let boundary = sentenceEnd ?? clauseEnd { end = boundary }
             guard end > start else { throw Failure.oversizedWord(words[start].text) }
             var ids: [Int32] = [0]
             var spans: [WordSpan] = []
