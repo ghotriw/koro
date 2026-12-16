@@ -1,42 +1,30 @@
 import SwiftUI
 
+/// The speed of the saved audio, chosen from `speeds`. A saved speed between them shows and
+/// applies as the nearest one.
 struct AudioSpeedSection: View {
+    /// 0.5× to 2× in steps of 0.05.
+    static let continuousSpeeds = (10...40).map { Double($0) / 20 }
+
     @Binding var speed: Double
+    var speeds = Self.continuousSpeeds
+
+    private var index: Int {
+        speeds.indices.min { abs(speeds[$0] - speed) < abs(speeds[$1] - speed) } ?? 0
+    }
 
     var body: some View {
         Section {
-            Slider(value: $speed, in: 0.5...2, step: 0.05) {
+            Slider(
+                value: Binding(get: { Double(index) }, set: { speed = speeds[Int($0.rounded())] }),
+                in: 0...Double(speeds.count - 1), step: 1
+            ) {
                 Text("Audio speed")
             }
         } header: {
-            Text("Audio speed: \(speed, format: .number.precision(.fractionLength(1...2)))×")
+            Text("Audio speed: \(speeds[index], format: .number.precision(.fractionLength(1...2)))×")
         } footer: {
             Text("This speed is applied to the saved audio.")
-        }
-    }
-}
-
-/// Phonon's speaking rate, in the steps `PhononSpeed` measured. A saved speed between steps
-/// shows and speaks as the nearest one.
-struct PhononSpeedSection: View {
-    @Binding var speed: Double
-
-    private var step: Binding<Double> {
-        Binding(
-            get: { Double(PhononSpeed.step(nearest: speed)) },
-            set: { speed = PhononSpeed.steps[Int($0.rounded())].speed })
-    }
-
-    var body: some View {
-        let current = PhononSpeed.steps[PhononSpeed.step(nearest: speed)].speed
-        Section {
-            Slider(value: step, in: 0...Double(PhononSpeed.steps.count - 1), step: 1) {
-                Text("Audio speed")
-            }
-        } header: {
-            Text("Audio speed: \(current, format: .number.precision(.fractionLength(0...2)))×")
-        } footer: {
-            Text("Phonon changes its pace within a narrow range. For more, use the player's playback speed.")
         }
     }
 }
@@ -117,11 +105,9 @@ struct SpeechSettings: View {
             }
 
             // Phonon's rate has its own measured steps.
-            if engine == .phonon {
-                PhononSpeedSection(speed: $selectedSpeed)
-            } else {
-                AudioSpeedSection(speed: $selectedSpeed)
-            }
+            AudioSpeedSection(
+                speed: $selectedSpeed,
+                speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds)
         }
         // Runs again when a download finishes, which loads that engine.
         .task(id: "\(engine.rawValue) \(ttsService.isKokoroInstalled) \(ttsService.isPhononInstalled)") {
