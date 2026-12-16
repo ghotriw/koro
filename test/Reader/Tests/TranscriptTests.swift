@@ -129,6 +129,14 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
     }
 
     let view = try #require(findTextView(in: host))
+    let layout = try #require(view.layoutManager)
+    let container = try #require(view.textContainer)
+    let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
+    let origin = view.textContainerOrigin
+    func linePosition() -> CGFloat {
+        let line = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        return line.minY + origin.y - view.visibleRect.minY
+    }
     if scenario == .playbackGap {
         host.rootView.activeRange = target
         host.layoutSubtreeIfNeeded()
@@ -140,18 +148,16 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         host.rootView.activeRange = nil
         host.layoutSubtreeIfNeeded()
         #expect(view.textStorage?.attribute(.backgroundColor, at: target.location, effectiveRange: nil) == nil)
-        try await Task.sleep(for: .milliseconds(650))
+        // The scroll animation lasts 0.6 s; a busy machine can take longer to draw its last frame.
+        for _ in 0..<300 {
+            if abs(linePosition() - view.visibleRect.height / 3) < 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
-    let layout = try #require(view.layoutManager)
-    let container = try #require(view.textContainer)
-    let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
-    let origin = view.textContainerOrigin
     let word = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
     #expect(view.visibleRect.contains(word))
     if !atEnd {
-        let line = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
-        let position = line.minY + origin.y - view.visibleRect.minY
-        #expect(abs(position - view.visibleRect.height / 3) < 1)
+        #expect(abs(linePosition() - view.visibleRect.height / 3) < 1)
     }
 }
 
