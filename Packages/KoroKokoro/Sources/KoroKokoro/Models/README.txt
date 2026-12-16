@@ -1,1 +1,1 @@
-Optional pinned Core ML packages go here via setup_coreml.py.
+BART contains US and GB pronunciation models. Run bash setup_assets.sh to install Kokoro under coreml/.

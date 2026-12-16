@@ -43,6 +43,13 @@ public final class CoreMLVoice {
     private let voice: [Float]
     private let vocab: [String: Int32]
 
+    public static var pronunciationModels: URL {
+        get throws {
+            guard let root = Bundle.module.resourceURL else { throw CocoaError(.fileNoSuchFile) }
+            return root.appendingPathComponent("Models/BART")
+        }
+    }
+
     public var permitsHybrid: Bool {
         get { pipeline.permitsHybrid }
         set { pipeline.permitsHybrid = newValue }

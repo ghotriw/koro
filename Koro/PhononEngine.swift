@@ -3,8 +3,6 @@ import Foundation
 import PhononTTS
 import SpeechAlignmentCore
 
-/// The Phonon speech engine. It lives apart from `TTSService` because PhononTTS and
-/// KokoroSwift both declare a `Language` type.
 actor PhononEngine {
     private let phonon: Phonon
 

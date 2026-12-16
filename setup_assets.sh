@@ -1,39 +1,104 @@
 #!/bin/bash
 
-# Assets directory path
-ASSETS_DIR="KokoroAssets"
-MODEL_FILE="$ASSETS_DIR/kokoro-v1_0.safetensors"
-# VOICES_FILE="$ASSETS_DIR/voices.npz"
-# CONFIG_FILE="$ASSETS_DIR/config.json"
+cd "$(dirname "$0")" || exit 1
 
-BASE_URL="https://huggingface.co/mlx-community/Kokoro-82M-bf16/resolve/main"
+# Fetch the pinned full profile without installing a Python package. Keep partial
+# downloads outside the SwiftPM resource directory until every file is verified.
+python3 -I - <<'PYTHON' || exit 1
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+from urllib.parse import quote
 
-echo "📦 Checking assets..."
+repo = "mattmireles/kokoro-coreml"
+revision = "034f7741bf938fd6b4b9c75c22bc72cd795f908a"
+package = Path("Packages/KoroKokoro")
+dest = package / "Sources/KoroKokoro/Models/coreml"
+paths = (package / "coreml-files.txt").read_text().splitlines()
+stage = Path(".tmp/kokoro") / revision
+curl = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20"]
 
-mkdir -p "$ASSETS_DIR"
 
-download_if_missing() {
-    local file_path=$1
-    local url=$2
-    local name=$3
+def complete(root):
+    stamp = root / "revision.txt"
+    if not stamp.is_file() or stamp.read_text().strip() != revision:
+        return False
+    index = root / "sizes.json"
+    if not index.is_file():
+        return False
+    for name, size in json.loads(index.read_text()).items():
+        item = root.parent / name
+        if not item.is_file() or item.stat().st_size != size:
+            return False
+    for name in paths:
+        item = root.parent / name
+        if name.endswith(".mlpackage"):
+            item = item / "Manifest.json"
+        if not item.is_file() or not item.stat().st_size:
+            return False
+    return True
 
-    if [ ! -f "$file_path" ]; then
-        echo "⬇️ Downloading $name..."
-        curl -L -o "$file_path" "$url"
-        if [ $? -eq 0 ]; then
-            echo "✅ $name downloaded successfully."
-        else
-            echo "❌ Failed to download $name."
-            return 1
-        fi
-    else
-        echo "✅ $name already exists."
-    fi
-}
 
-download_if_missing "$MODEL_FILE" "$BASE_URL/kokoro-v1_0.safetensors" "Kokoro model (327MB)"
-# download_if_missing "$VOICES_FILE" "$BASE_URL/voices.npz" "Voices (25MB)"
-# download_if_missing "$CONFIG_FILE" "$BASE_URL/config.json" "Config"
+def valid(path, info):
+    if not path.is_file() or path.stat().st_size != info["size"]:
+        return False
+    if info.get("lfs"):
+        digest = hashlib.sha256()
+        expected = info["lfs"]["sha256"]
+    else:
+        digest = hashlib.sha1(f"blob {info['size']}\0".encode())
+        expected = info["blobId"]
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest() == expected
+
+
+def install():
+    if complete(dest):
+        print("Kokoro Core ML already installed.")
+        return
+    print("Downloading Kokoro Core ML models...", flush=True)
+    url = f"https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true"
+    files = json.loads(subprocess.check_output(curl + [url]))["siblings"]
+    sizes = {}
+    for name in paths:
+        matches = [f for f in files if f["rfilename"] == name or f["rfilename"].startswith(name + "/")]
+        if not matches:
+            raise SystemExit(f"Missing resource in pinned Kokoro revision: {name}")
+        for info in matches:
+            key = info["rfilename"]
+            if ".." in Path(key).parts:
+                raise SystemExit(f"Invalid model path: {key}")
+            sizes[key] = info["size"]
+            target = stage / key
+            if valid(target, info):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            url = f"https://huggingface.co/{repo}/resolve/{revision}/{quote(key)}"
+            subprocess.run(curl + [url, "-o", str(target)], check=True)
+            if not valid(target, info):
+                raise SystemExit(f"Checksum mismatch for {key}")
+    ready = stage / "coreml"
+    (ready / "sizes.json").write_text(json.dumps(sizes))
+    (ready / "revision.txt").write_text(revision + "\n")
+    if not complete(ready):
+        raise SystemExit("Incomplete Kokoro Core ML profile")
+    if dest.exists():
+        from tempfile import mkdtemp
+        backup = Path(mkdtemp(dir=stage)) / "previous"
+        dest.rename(backup)
+        print(f"Previous models preserved in {backup}")
+    ready.rename(dest)
+    print("Kokoro Core ML installed.")
+
+
+try:
+    install()
+except subprocess.CalledProcessError:
+    raise SystemExit("Kokoro download failed. Run bash setup_assets.sh again to retry.")
+PYTHON
 
 # Phonon: the app reads a Core ML bundle, which nobody publishes for this model with word
 # timestamps and speaking rate. Export it here from the original sources: the gated

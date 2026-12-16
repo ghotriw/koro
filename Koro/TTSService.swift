@@ -4,13 +4,13 @@ import OSLog
 import UIKit
 #endif
 @preconcurrency import AVFoundation
-import KokoroSwift
+import CoreAI
 import KoroKokoro
-import MisakiSwift
-import MLX
+import MisakiKit
+import MisakiCoreAIFallback
 import SwiftData
 import Combine
-import MLXUtilsLibrary
+import ZIPFoundation
 import AudioProcessing
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
@@ -63,16 +63,21 @@ final class TTSService: ObservableObject {
     }
 
     private actor Engine {
-        let kokoro: KokoroTTS?
-        let voices: [String: MLXArray]
+        private let voices: Archive
         nonisolated let voiceKeys: Set<String>
 
-        init(modelURL: URL, voicesURL: URL) {
-            let useCoreML = UserDefaults.standard.bool(forKey: "KoroCoreML")
-            kokoro = useCoreML ? nil : KokoroTTS(modelPath: modelURL, g2p: .misaki)
-            let loaded = NpyzReader.read(fileFromPath: voicesURL) ?? [:]
-            voices = loaded
-            voiceKeys = Set(loaded.keys)
+        init(voicesURL: URL) throws {
+            let archive = try Archive(url: voicesURL, accessMode: .read)
+            voices = archive
+            voiceKeys = Set(archive.map(\.path).filter { $0.hasSuffix(".npy") })
+        }
+
+        func loadVoice(_ name: String) throws -> [Float] {
+            guard let entry = voices[name] else { throw CocoaError(.fileNoSuchFile) }
+            var data = Data()
+            let checksum = try voices.extract(entry) { data.append($0) }
+            guard checksum == entry.checksum else { throw CocoaError(.fileReadCorruptFile) }
+            return try VoiceTable.decode(data)
         }
     }
 
@@ -139,19 +144,21 @@ final class TTSService: ObservableObject {
 
         Self.log.info("🚀 Starting TTS Engine initialization...")
 
-        guard let modelURL = Bundle.main.url(forResource: "kokoro-v1_0", withExtension: "safetensors") else {
-            Self.log.error("❌ Critical: kokoro-v1_0.safetensors not found in bundle.")
-            return
-        }
-
         guard let voicesURL = Bundle.main.url(forResource: "voices", withExtension: "npz") else {
             Self.log.error("❌ Critical: voices.npz not found in bundle.")
             return
         }
 
-        let engine = await Task.detached(priority: .userInitiated) {
-            Engine(modelURL: modelURL, voicesURL: voicesURL)
-        }.value
+        let engine: Engine
+        do {
+            engine = try await Task.detached(priority: .userInitiated) {
+                try Engine(voicesURL: voicesURL)
+            }.value
+        } catch {
+            Self.log.error("Cannot read Kokoro voices: \(error.localizedDescription)")
+            initializationTask = nil
+            return
+        }
         // Switched to Phonon while Kokoro was loading: list its voices but don't hold its memory.
         let keepEngine = selectedEngine != .phonon || isGenerating
         if keepEngine {
@@ -248,7 +255,6 @@ final class TTSService: ObservableObject {
         Self.log.info("🔁 Switching to Phonon: unloading Kokoro")
         engine = nil
         isReady = false
-        GPU.clearCache()
     }
 
     private func unloadPhonon() {
@@ -281,7 +287,6 @@ final class TTSService: ObservableObject {
         defer {
             isGenerating = false
             estimatedTimeRemaining = nil
-            GPU.clearCache()
             scheduleUnload()
             #if os(iOS)
             UIApplication.shared.isIdleTimerDisabled = false
@@ -420,17 +425,22 @@ final class TTSService: ObservableObject {
         engine: isolated Engine, service: TTSService, fullVoiceName: String, speed: Float,
         chunks: [String], cleanText: String, totalCharacters: Int, tempAudioURL: URL
     ) async throws -> [WordToken] {
-        guard let voiceArray = engine.voices[fullVoiceName] else {
-            throw CocoaError(.fileNoSuchFile)
-        }
+        let voice = try engine.loadVoice(fullVoiceName)
         let totalChars = totalCharacters
         var charsDone = 0
         let startTime = Date()
 
-        // Detect language based on voice ID prefix
-        // a = American (enUS), b = British (enGB)
-        let lang: Language = fullVoiceName.hasPrefix("b") ? .enGB : .enUS
-        Self.log.info("🌐 Using language: \(lang == .enGB ? "British" : "American", privacy: .public)")
+        let british = fullVoiceName.hasPrefix("b")
+        let fallback = try await CoreAIBartFallback(
+            british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
+        ) { error in
+            Self.log.error("BART pronunciation failed: \(error.localizedDescription)")
+        }
+        let g2p = EnglishG2P(british: british, fallback: fallback)
+        guard let config = Bundle.main.url(forResource: "config", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let coreML = try CoreMLVoice(voice: voice, config: config)
 
         var allWordTokens: [WordToken] = []
         var currentAudioTime: Double = 0
@@ -441,20 +451,7 @@ final class TTSService: ObservableObject {
 
         let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
 
-        let coreML: CoreMLVoice?
-        let g2p: EnglishG2P?
-        if engine.kokoro == nil {
-            guard let config = Bundle.main.url(forResource: "config", withExtension: "json") else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            coreML = try CoreMLVoice(voice: voiceArray.asArray(Float.self), config: config)
-            g2p = EnglishG2P(british: lang == .enGB)
-        } else {
-            coreML = nil
-            g2p = nil
-        }
-
-        func write(_ audio: [Float], _ words: [(String, Double, Double)]) throws {
+        func write(_ audio: [Float], _ words: [TimedWord]) throws {
             // Write audio buffer immediately to disk
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
             buffer.frameLength = buffer.frameCapacity
@@ -462,12 +459,13 @@ final class TTSService: ObservableObject {
                 buffer.floatChannelData![0][i] = audio[i]
             }
             try audioFile.write(from: buffer)
-            for (word, start, end) in words where !word.isEmpty {
+            for mark in words where !mark.text.isEmpty {
+                let word = mark.text
                 guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex) else {
                     continue
                 }
                 allWordTokens.append(WordToken(word: word, nsRange: NSRange(range, in: cleanText),
-                    startTime: start + currentAudioTime, endTime: end + currentAudioTime))
+                    startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
                 searchStartIndex = range.upperBound
             }
             currentAudioTime += Double(audio.count) / sampleRate
@@ -476,22 +474,12 @@ final class TTSService: ObservableObject {
         for chunk in chunks {
             try Task.checkCancellation()
             #if os(iOS)
-            if let coreML {
-                coreML.permitsHybrid = await MainActor.run { UIApplication.shared.applicationState == .active }
-            }
+            coreML.permitsHybrid = await MainActor.run { UIApplication.shared.applicationState == .active }
             #endif
             try autoreleasepool {
-                if let coreML, let g2p {
-                    let (_, tokens) = g2p.phonemize(text: chunk)
-                    let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
-                    try coreML.render(words, speed: speed) { audio, marks in
-                        try write(audio, marks.map { ($0.text, $0.start, $0.end) })
-                    }
-                } else if let kokoro = engine.kokoro {
-                    let (audio, tokens) = try kokoro.generateAudio(
-                        voice: voiceArray, language: lang, text: chunk, speed: speed)
-                    try write(audio, (tokens ?? []).map { ($0.text, $0.start_ts ?? 0, $0.end_ts ?? 0) })
-                }
+                let (_, tokens) = g2p.phonemize(text: chunk)
+                let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
+                try coreML.render(words, speed: speed, emit: write)
                 charsDone += chunk.count
             }
 
@@ -569,7 +557,6 @@ final class TTSService: ObservableObject {
             isReady = false
             initializationTask = nil
         }
-        GPU.clearCache()
     }
 
     private func splitIntoChunks(_ text: String, speed: Float) -> [String] {

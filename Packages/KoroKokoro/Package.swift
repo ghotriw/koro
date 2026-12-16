@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "KoroKokoro",
-    platforms: [.macOS("15.0"), .iOS("18.0")],
+    platforms: [.macOS("27.0"), .iOS("27.0")],
     products: [.library(name: "KoroKokoro", targets: ["KoroKokoro"])],
     targets: [
         .target(name: "KokoroPipeline"),

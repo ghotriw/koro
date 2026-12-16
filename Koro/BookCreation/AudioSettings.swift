@@ -1,5 +1,4 @@
 import SwiftUI
-import MLX
 
 struct AudioSpeedSection: View {
     @Binding var speed: Double
@@ -46,8 +45,6 @@ struct SpeechSettings: View {
     @Binding var selectedVoice: String
     @Binding var selectedSpeed: Double
     @AppStorage("ttsBaseChunkSize") private var ttsBaseChunkSize: Int = 300
-    @AppStorage("mlxMemoryLimit") private var mlxMemoryLimit: Int = 900
-    @AppStorage("mlxCacheLimit") private var mlxCacheLimit: Int = 50
     @AppStorage("lastKokoroVoice") private var lastKokoroVoice = "af_heart"
     @AppStorage("lastPhononVoice") private var lastPhononVoice = ""
     @AppStorage("lastKokoroSpeed") private var lastKokoroSpeed = 1.0
@@ -136,38 +133,8 @@ struct SpeechSettings: View {
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("GPU Memory")
-                                Spacer()
-                                Text("\(mlxMemoryLimit) MB").foregroundColor(.secondary)
-                            }
-                            Slider(value: Binding(get: { Double(mlxMemoryLimit) },
-                                                  set: {
-                                                      mlxMemoryLimit = Int($0)
-                                                      GPU.set(memoryLimit: mlxMemoryLimit * 1024 * 1024)
-                                                  }),
-                                   in: 200...4000, step: 100)
-                        }
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text("GPU Cache")
-                                Spacer()
-                                Text("\(mlxCacheLimit) MB").foregroundColor(.secondary)
-                            }
-                            Slider(value: Binding(get: { Double(mlxCacheLimit) },
-                                                  set: {
-                                                      mlxCacheLimit = Int($0)
-                                                      GPU.set(cacheLimit: mlxCacheLimit * 1024 * 1024)
-                                                  }),
-                                   in: 10...500, step: 10)
-                        }
                         Button("Reset to Defaults") {
                             ttsBaseChunkSize = 300
-                            mlxMemoryLimit = 900
-                            mlxCacheLimit = 50
-                            GPU.set(memoryLimit: 900 * 1024 * 1024)
-                            GPU.set(cacheLimit: 50 * 1024 * 1024)
                         }
                         .foregroundColor(.red)
                     }
