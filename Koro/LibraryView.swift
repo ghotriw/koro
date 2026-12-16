@@ -1,3 +1,4 @@
+import KoroModels
 import SwiftUI
 import SwiftData
 import PhotosUI
@@ -496,10 +497,18 @@ struct LibrarySettingsView: View {
                     }
                     .disabled(isExporting || isImporting)
                 }
+
+                if !ModelStore.shared.packs.isEmpty {
+                    Section(header: Text("Speech Models")) {
+                        ForEach(ModelStore.shared.packs, id: \.id) { pack in
+                            ModelDownloadRow(modelID: pack.id, title: pack.id.capitalized, allowsRemoval: true)
+                        }
+                    }
+                }
             }
             #if os(macOS)
             .formStyle(.grouped)
-            .frame(width: 410, height: 310)
+            .frame(width: 410, height: 400)
             #endif
             .navigationTitle("Settings")
             .inlineTitle()

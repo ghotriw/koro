@@ -1,0 +1,104 @@
+import KoroModels
+import SwiftUI
+
+/// Download state and actions for one model pack, as a form row.
+struct ModelDownloadRow: View {
+    let modelID: String
+    let title: String
+    var allowsRemoval = false
+
+    @ObservedObject private var ttsService = TTSService.shared
+    @State private var confirmsRemoval = false
+    private var store: ModelStore { .shared }
+
+    var body: some View {
+        content
+            // Several buttons in one form row would otherwise fire together on iOS.
+            .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch store.state(for: modelID) {
+        case let .notInstalled(bytes):
+            row("\(title) needs its voice models (\(size(bytes)))") {
+                Button("Download") { store.install(modelID) }
+            }
+        case let .downloading(completed, total, bytesPerSecond):
+            VStack(alignment: .leading, spacing: 4) {
+                row("Downloading \(title)") {
+                    Button("Cancel") { store.cancel(modelID) }
+                }
+                progress(completed, total, detail: bytesPerSecond > 0 ? "\(size(bytesPerSecond))/s" : nil)
+            }
+        case let .paused(completed, total):
+            VStack(alignment: .leading, spacing: 4) {
+                row("\(title) download paused") {
+                    Button("Resume") { store.install(modelID) }
+                }
+                progress(completed, total, detail: size(total))
+            }
+        case .verifying:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Checking \(title)…")
+            }
+        case let .failed(error):
+            VStack(alignment: .leading, spacing: 4) {
+                row(title) {
+                    Button("Retry") { store.install(modelID) }
+                }
+                Text(message(for: error))
+                    .font(.footnote)
+                    .foregroundColor(.red)
+            }
+        case .installed:
+            if allowsRemoval {
+                row("\(title) (\(size(store.pack(modelID)?.totalBytes ?? 0)))") {
+                    Button("Delete", role: .destructive) { confirmsRemoval = true }
+                        .disabled(ttsService.isGenerating)
+                }
+                .confirmationDialog("Delete the \(title) models?", isPresented: $confirmsRemoval) {
+                    Button("Delete", role: .destructive) {
+                        store.remove(modelID)
+                        Task { await ttsService.unloadEngine() }
+                    }
+                } message: {
+                    Text("Saved audio stays. Download the models again to generate speech.")
+                }
+            }
+        }
+    }
+
+    private func row(_ text: String, @ViewBuilder action: () -> some View) -> some View {
+        HStack {
+            Text(text)
+            Spacer()
+            action()
+        }
+    }
+
+    private func progress(_ completed: Int64, _ total: Int64, detail: String?) -> some View {
+        let fraction = total > 0 ? Double(completed) / Double(total) : 0
+        return VStack(alignment: .leading, spacing: 2) {
+            ProgressView(value: fraction)
+            Text([fraction.formatted(.percent.precision(.fractionLength(0))), detail]
+                .compactMap { $0 }.joined(separator: " • "))
+                .font(.footnote.monospacedDigit())
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func message(for error: ModelStoreError) -> String {
+        switch error {
+        case let .insufficientSpace(required): "Not enough space. Free at least \(size(required))."
+        case .checksumMismatch: "A downloaded file is damaged. Try again."
+        case let .http(status, path): "The server answered \(status) for \((path as NSString).lastPathComponent)."
+        case let .network(description): description
+        case .invalidManifest, .unknownModel: "This version of Koro cannot download these models."
+        }
+    }
+}

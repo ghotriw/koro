@@ -95,6 +95,10 @@ struct SpeechSettings: View {
                 }
                 .pickerStyle(.menu)
 
+                if engine == .kokoro && !ttsService.isKokoroInstalled {
+                    ModelDownloadRow(modelID: "kokoro", title: "Kokoro")
+                }
+
                 if engine == .phonon && ttsService.isPreparingPhonon {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -112,7 +116,10 @@ struct SpeechSettings: View {
                 AudioSpeedSection(speed: $selectedSpeed)
             }
         }
-        .task(id: engine) { await ttsService.prepare(engine: engine) }
+        // Runs again when a download finishes, which loads Kokoro.
+        .task(id: "\(engine.rawValue) \(ttsService.isKokoroInstalled)") {
+            await ttsService.prepare(engine: engine)
+        }
         // Whatever the settings loaded is freed a minute later unless a generation starts.
         .onDisappear { ttsService.scheduleIdleUnload() }
         .onChange(of: ttsService.availableVoices, initial: true) { _, _ in keepSelectedVoiceAvailable() }
