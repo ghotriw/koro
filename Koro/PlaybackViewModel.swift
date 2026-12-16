@@ -23,7 +23,7 @@ class PlaybackViewModel: ObservableObject {
     #if os(iOS)
         /// Identifies this player to `AudioSessionController` (unique, unlike `ObjectIdentifier`).
         private let audioSessionToken = UUID()
-        private var interruptionObserver: NSObjectProtocol?
+        private var interruptionObservers: [NotificationCenter.ObservationToken] = []
         private var resumeAfterInterruption = false
     #endif
     /// Targets this view model added to the shared `MPRemoteCommandCenter`.
@@ -43,15 +43,18 @@ class PlaybackViewModel: ObservableObject {
         loadTokens()
         Self.liveModels.add(self)
         #if os(iOS)
-            interruptionObserver = NotificationCenter.default.addObserver(
-                forName: AVAudioSession.interruptionNotification,
-                object: AVAudioSession.sharedInstance(),
-                queue: .main
-            ) { [weak self] note in
-                guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
-                let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                MainActor.assumeIsolated { self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
-            }
+            let session = AVAudioSession.sharedInstance()
+            interruptionObservers = [
+                NotificationCenter.default.addObserver(of: session, for: .didBecomeInactive) { [weak self] message in
+                    // Our own deactivations (pause, release) aren't interruptions.
+                    guard case .systemInterruption = message.deactivationResult else { return }
+                    self?.handleInterruptionBegan()
+                },
+                NotificationCenter.default.addObserver(of: session, for: .resumptionRecommendation) {
+                    [weak self] message in
+                    self?.handleResumptionRecommendation(message.recommendation)
+                },
+            ]
         #endif
     }
 
@@ -66,8 +69,8 @@ class PlaybackViewModel: ObservableObject {
         }
         #if os(iOS)
             let token = audioSessionToken
-            if let interruptionObserver {
-                NotificationCenter.default.removeObserver(interruptionObserver)
+            for observer in interruptionObservers {
+                NotificationCenter.default.removeObserver(observer)
             }
         #endif
         if let endObserver {
@@ -261,24 +264,19 @@ class PlaybackViewModel: ObservableObject {
 
         /// Calls and Siri pause the player and deactivate the session; keep `isPlaying` truthful so the
         /// next Play tap re-acquires the session, and resume when the system says it's appropriate.
-        private func handleInterruption(rawType: UInt, rawOptions: UInt) {
-            guard let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
-            switch type {
-            case .began:
-                resumeAfterInterruption = isPlaying
-                if isPlaying {
-                    isPlaying = false
-                    updateNowPlayingInfo()
-                }
-            case .ended:
-                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
-                if resumeAfterInterruption && shouldResume && !isPlaying {
-                    togglePlayback()
-                }
-                resumeAfterInterruption = false
-            @unknown default:
-                break
+        private func handleInterruptionBegan() {
+            resumeAfterInterruption = isPlaying
+            if isPlaying {
+                isPlaying = false
+                updateNowPlayingInfo()
             }
+        }
+
+        private func handleResumptionRecommendation(_ recommendation: AVAudioSession.ResumptionRecommendation) {
+            if resumeAfterInterruption && recommendation == .shouldResume && !isPlaying {
+                togglePlayback()
+            }
+            resumeAfterInterruption = false
         }
 
     #endif
