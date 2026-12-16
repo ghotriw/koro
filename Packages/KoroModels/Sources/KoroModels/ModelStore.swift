@@ -96,6 +96,7 @@ public final class ModelStore {
             return
         }
         let generation = advance(id)
+        sessionFinishedEvents = false
         meters[id] = DownloadSpeedMeter()
         states[id] = .downloading(completed: startCounting(pack), total: pack.totalBytes, bytesPerSecond: 0)
         Task {
@@ -163,6 +164,8 @@ public final class ModelStore {
     }
 
     func handle(_ event: DownloadEvent) {
+        // A delivery ends after its events, so one that arrives now belongs to a later delivery.
+        sessionFinishedEvents = false
         guard !downloader.isDiscarded(event.identifier),
               let (pack, file) = Self.resolve(event.task, in: packs) else { return }
         // Events may have been queued before a removal or failure; a staged file is picked up later.

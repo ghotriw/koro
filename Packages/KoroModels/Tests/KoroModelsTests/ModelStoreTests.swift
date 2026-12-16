@@ -276,3 +276,17 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     #expect(completed == 6)
     store.cancel("kokoro")
 }
+
+/// The session also reports "events delivered" on a launch where no handler is waiting.
+@MainActor @Test func anEarlierDeliveryDoesNotReleaseALaterHandlerEarly() throws {
+    let fixture = Fixture()
+    let store = try fixture.store()
+    store.sessionDidFinishEvents()
+    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
+                               kind: .progress(written: 1)))
+    var called = false
+    store.backgroundEventsCompletion = { called = true }
+    #expect(!called)
+    store.sessionDidFinishEvents()
+    #expect(called)
+}

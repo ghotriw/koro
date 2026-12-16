@@ -115,12 +115,19 @@ final class TTSService: ObservableObject {
     private init() {
         // Engine is loaded on demand via prepareEngine() — call sites
         // (generation sheet onAppear, generateAudio()) trigger it explicitly.
-        // The manifest names the voices, so they can be chosen before the download.
-        let files = ModelStore.shared.pack("kokoro")?.files ?? []
-        availableVoices = files.map(\.path)
-            .filter { $0.hasPrefix("voices/") && $0.hasSuffix(".bin") }
-            .map { VoiceInfo.kokoro(id: String($0.dropFirst("voices/".count).dropLast(".bin".count))) }
-            .sorted { $0.name < $1.name }
+        availableVoices = Self.kokoroVoices(
+            manifestFiles: ModelStore.shared.pack("kokoro")?.files.map(\.path),
+            directory: ModelStore.shared.modelDirectory("kokoro"))
+    }
+
+    /// The manifest names the voices, so they can be chosen before the download. Without one,
+    /// only a local development pack has a folder, and its files are listed instead.
+    nonisolated static func kokoroVoices(manifestFiles: [String]?, directory: URL?) -> [VoiceInfo] {
+        let ids = manifestFiles.map { files in
+            files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".bin") }
+                .map { String($0.dropFirst("voices/".count).dropLast(".bin".count)) }
+        } ?? directory.map(CoreMLVoice.voiceIDs) ?? []
+        return ids.map(VoiceInfo.kokoro).sorted { $0.name < $1.name }
     }
 
     var isKokoroInstalled: Bool { ModelStore.shared.modelDirectory("kokoro") != nil }

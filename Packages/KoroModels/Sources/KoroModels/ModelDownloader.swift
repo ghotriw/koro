@@ -51,11 +51,21 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     /// Picks up tasks the system is still running and returns their descriptions.
     func adopt() async -> [String] {
-        let tasks = await session.allTasks
-        return lock.withLock {
+        adopt(await session.allTasks)
+    }
+
+    /// A task for a file no pack lists any more, such as one started before an update pinned
+    /// another revision, is cancelled: it could never be stored, so it would stay live for good.
+    func adopt(_ tasks: [URLSessionTask]) -> [String] {
+        lock.withLock {
             for task in tasks where task.state == .running || task.state == .suspended {
                 guard let name = task.taskDescription, live[name] == nil,
                       !discarded.contains(task.taskIdentifier) else { continue }
+                guard target(name) != nil else {
+                    discarded.insert(task.taskIdentifier)
+                    task.cancel()
+                    continue
+                }
                 live[name] = task
             }
             return Array(live.keys)
