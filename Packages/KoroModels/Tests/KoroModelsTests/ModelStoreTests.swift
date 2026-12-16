@@ -252,3 +252,27 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     store.backgroundEventsCompletion = { called = true }
     #expect(called)
 }
+
+@MainActor @Test func progressDoesNotReReadCheckedFilesFromDisk() async throws {
+    let fixture = Fixture(delay: 10)
+    let files = try fixture.box.files()
+    let a = files.stagingDirectory(fixture.pack).appending(path: "a.bin")
+    try write(fixture.contents["a.bin"]!, to: a)
+    try files.verify(fixture.pack.files[0], of: fixture.pack)
+    let store = try fixture.store()
+    store.install("kokoro")
+    // The request for b.bin shows the install has already looked at what is staged.
+    while fixture.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    // With the stamp gone, only what the store remembers can still count a.bin.
+    try FileManager.default.removeItem(atPath: a.path + ".verified")
+    // Past the one-second window, so this event is published.
+    try await Task.sleep(for: .milliseconds(1100))
+    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/b.bin", identifier: 999,
+                               kind: .progress(written: 2)))
+    guard case let .downloading(completed, _, _) = store.state(for: "kokoro") else {
+        Issue.record("Not downloading: \(store.state(for: "kokoro"))")
+        return
+    }
+    #expect(completed == 6)
+    store.cancel("kokoro")
+}

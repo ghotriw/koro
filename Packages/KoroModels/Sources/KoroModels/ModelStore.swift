@@ -27,7 +27,10 @@ public final class ModelStore {
     @ObservationIgnored private var adoption: Task<Void, Never>!
     /// Bumped by every install, cancel, failure and removal, so that late work is dropped.
     @ObservationIgnored private var generations: [String: Int] = [:]
-    @ObservationIgnored private var written: [String: [String: Int64]] = [:]
+    /// Bytes counted per file, checked files in full and running downloads as far as they got,
+    /// and their sum per pack. Kept in memory so that progress events never touch the disk.
+    @ObservationIgnored private var received: [String: [String: Int64]] = [:]
+    @ObservationIgnored private var receivedTotals: [String: Int64] = [:]
     @ObservationIgnored private var meters: [String: DownloadSpeedMeter] = [:]
     @ObservationIgnored private var verifying: Set<String> = []
     @ObservationIgnored private var sessionFinishedEvents = false
@@ -93,9 +96,8 @@ public final class ModelStore {
             return
         }
         let generation = advance(id)
-        written[id] = [:]
         meters[id] = DownloadSpeedMeter()
-        states[id] = .downloading(completed: files.verifiedBytes(pack), total: pack.totalBytes, bytesPerSecond: 0)
+        states[id] = .downloading(completed: startCounting(pack), total: pack.totalBytes, bytesPerSecond: 0)
         Task {
             await adoption.value
             guard generations[id] == generation else { return }
@@ -132,7 +134,6 @@ public final class ModelStore {
         guard let pack = pack(id) else { return }
         _ = advance(id)
         downloader.cancel(packID: id, keepingResumeData: false)
-        written[id] = [:]
         do {
             try files.remove(pack)
             states[id] = .notInstalled(bytes: pack.totalBytes)
@@ -150,7 +151,7 @@ public final class ModelStore {
             if generations[pack.id] == nil {
                 if case .installed = state(for: pack.id) { continue }
                 meters[pack.id] = DownloadSpeedMeter()
-                states[pack.id] = .downloading(completed: files.verifiedBytes(pack), total: pack.totalBytes,
+                states[pack.id] = .downloading(completed: startCounting(pack), total: pack.totalBytes,
                                                bytesPerSecond: 0)
             } else if case .downloading = state(for: pack.id) {
                 continue
@@ -173,10 +174,10 @@ public final class ModelStore {
         case let .progress(bytes):
             // Not live: cancelled meanwhile, or not yet adopted, which sets the state itself.
             guard downloader.isActive(event.task) else { return }
-            written[pack.id, default: [:]][file.path] = bytes
+            count(bytes, of: file, in: pack)
             publishProgress(of: pack)
         case .finished:
-            written[pack.id, default: [:]][file.path] = file.size
+            count(file.size, of: file, in: pack)
             verify(file, of: pack)
             if !downloader.hasTasks(packID: pack.id) {
                 states[pack.id] = .verifying
@@ -192,11 +193,23 @@ public final class ModelStore {
         }
     }
 
+    /// Reads the disk once, when a download starts or is picked up.
+    private func startCounting(_ pack: ModelPack) -> Int64 {
+        received[pack.id] = [:]
+        receivedTotals[pack.id] = 0
+        for file in pack.files where files.isVerified(file, of: pack) {
+            count(file.size, of: file, in: pack)
+        }
+        return receivedTotals[pack.id] ?? 0
+    }
+
+    private func count(_ bytes: Int64, of file: ModelPack.File, in pack: ModelPack) {
+        receivedTotals[pack.id, default: 0] += bytes - (received[pack.id]?[file.path] ?? 0)
+        received[pack.id, default: [:]][file.path] = bytes
+    }
+
     private func publishProgress(of pack: ModelPack) {
-        let written = written[pack.id] ?? [:]
-        let completed = min(pack.totalBytes, pack.files.reduce(0) { sum, file in
-            sum + (files.isVerified(file, of: pack) ? file.size : written[file.path] ?? 0)
-        })
+        let completed = min(pack.totalBytes, receivedTotals[pack.id] ?? 0)
         var meter = meters[pack.id] ?? DownloadSpeedMeter()
         let due = meter.record(totalBytes: completed)
         meters[pack.id] = meter
@@ -215,6 +228,8 @@ public final class ModelStore {
             let result = await Task.detached { Result { try files.verify(file, of: pack) } }.value
             verifying.remove(name)
             defer { completeBackgroundEvents() }
+            // Also after a resume: the new install counted before this check finished.
+            if case .success = result { count(file.size, of: file, in: pack) }
             guard generations[pack.id] == generation else {
                 resumeCheck(of: file, in: pack)
                 return
@@ -244,11 +259,12 @@ public final class ModelStore {
 
     private func finishIfComplete(_ pack: ModelPack) {
         if case .installed = state(for: pack.id) { return }
+        // Not complete while anything runs or is being checked, so the disk is not asked yet.
+        guard !downloader.hasTasks(packID: pack.id),
+              !verifying.contains(where: { $0.hasPrefix(pack.id + "/") }) else { return }
         guard files.missingFiles(pack).isEmpty else {
             // Nothing left running, for example after a background launch delivered only some files.
-            if !downloader.hasTasks(packID: pack.id), !verifying.contains(where: { $0.hasPrefix(pack.id + "/") }) {
-                states[pack.id] = .paused(completed: files.verifiedBytes(pack), total: pack.totalBytes)
-            }
+            states[pack.id] = .paused(completed: files.verifiedBytes(pack), total: pack.totalBytes)
             return
         }
         states[pack.id] = .verifying

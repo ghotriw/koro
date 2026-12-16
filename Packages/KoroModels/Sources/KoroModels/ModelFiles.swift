@@ -109,33 +109,33 @@ public struct ModelFiles: Sendable {
 
     // MARK: Cleaning up
 
-    /// Deletes everything that is not the current revision of a known pack.
+    /// Deletes other revisions of the known packs. Models without a manifest are left alone:
+    /// one broken build must not cost a downloaded model.
     public func removeStale(current packs: [ModelPack]) {
-        let revisions = Dictionary(packs.map { ($0.id, $0.revision) }, uniquingKeysWith: { first, _ in first })
-        for base in [root, cachesRoot] {
-            for id in children(base) where id != stagingRoot.lastPathComponent {
-                let folder = base.appending(path: id)
-                guard let revision = revisions[id] else {
-                    try? FileManager.default.removeItem(at: folder)
-                    continue
-                }
-                for other in children(folder) where other != revision {
+        for pack in packs {
+            for folder in [root.appending(path: pack.id), cachesRoot.appending(path: pack.id)] {
+                for other in children(folder) where other != pack.revision {
                     try? FileManager.default.removeItem(at: folder.appending(path: other))
                 }
             }
+            for staging in stagingFolders(of: pack.id)
+            where staging.lastPathComponent != stagingDirectory(pack).lastPathComponent {
+                try? FileManager.default.removeItem(at: staging)
+            }
         }
-        let current = Set(packs.map { stagingDirectory($0).lastPathComponent })
-        for name in children(stagingRoot) where !current.contains(name) {
-            try? FileManager.default.removeItem(at: stagingRoot.appending(path: name))
-        }
+    }
+
+    private func stagingFolders(of id: String) -> [URL] {
+        // `<id>-<40 hex>`; the length keeps `id` from matching `id-suffix`.
+        children(stagingRoot)
+            .filter { $0.hasPrefix(id + "-") && $0.count == id.count + 41 }
+            .map { stagingRoot.appending(path: $0) }
     }
 
     /// Frees everything this pack owns, whatever its revision.
     public func remove(_ pack: ModelPack) throws {
-        var folders = [root.appending(path: pack.id), cachesRoot.appending(path: pack.id)]
-        folders += children(stagingRoot)
-            .filter { $0.hasPrefix(pack.id + "-") && $0.count == pack.id.count + 41 }
-            .map { stagingRoot.appending(path: $0) }
+        let folders = [root.appending(path: pack.id), cachesRoot.appending(path: pack.id)]
+            + stagingFolders(of: pack.id)
         for folder in folders where exists(folder) {
             try FileManager.default.removeItem(at: folder)
         }

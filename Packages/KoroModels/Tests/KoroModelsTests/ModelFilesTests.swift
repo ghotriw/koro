@@ -86,13 +86,12 @@ private func install(_ pack: ModelPack, _ files: ModelFiles) throws {
     #expect(!exists(staging))
 }
 
-@Test func staleRevisionsAndUnknownModelsAreRemoved() throws {
+@Test func staleRevisionsOfKnownModelsAreRemoved() throws {
     let box = Sandbox()
     let files = try box.files()
     let pack = makePack(contents)
     let old = makePack(contents, revision: String(repeating: "b", count: 40))
-    let gone = makePack(contents, id: "gone")
-    for each in [pack, old, gone] {
+    for each in [pack, old] {
         try install(each, files)
         try write(Data("x".utf8), to: files.stagingDirectory(each).appending(path: "a.bin"))
         try write(Data("x".utf8), to: files.cacheDirectory(each).appending(path: "compiled"))
@@ -101,12 +100,23 @@ private func install(_ pack: ModelPack, _ files: ModelFiles) throws {
     #expect(files.isInstalled(pack))
     #expect(exists(files.stagingDirectory(pack)))
     #expect(exists(files.cacheDirectory(pack)))
-    for each in [old, gone] {
-        #expect(!exists(files.installDirectory(each)))
-        #expect(!exists(files.stagingDirectory(each)))
-        #expect(!exists(files.cacheDirectory(each)))
-    }
-    #expect(!exists(box.root.appending(path: "gone")))
+    #expect(!exists(files.installDirectory(old)))
+    #expect(!exists(files.stagingDirectory(old)))
+    #expect(!exists(files.cacheDirectory(old)))
+}
+
+/// A manifest that is missing from one build or fails to parse must not cost the download.
+@Test(arguments: [[], [makePack(contents)]])
+func modelsWithoutAManifestAreKept(current: [ModelPack]) throws {
+    let files = try Sandbox().files()
+    let other = makePack(contents, id: "other")
+    try install(other, files)
+    try write(Data("x".utf8), to: files.stagingDirectory(other).appending(path: "a.bin"))
+    try write(Data("x".utf8), to: files.cacheDirectory(other).appending(path: "compiled"))
+    files.removeStale(current: current)
+    #expect(files.isInstalled(other))
+    #expect(exists(files.stagingDirectory(other)))
+    #expect(exists(files.cacheDirectory(other)))
 }
 
 @Test func removeDeletesInstallStagingAndCache() throws {

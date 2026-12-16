@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(name: "KokoroPipeline"),
         .target(name: "KoroKokoro", dependencies: ["KokoroPipeline"],
-                resources: [.copy("Models/BART")]),
+                resources: [.copy("BART")]),
         .testTarget(name: "KoroKokoroTests", dependencies: ["KoroKokoro", "KokoroPipeline"])
     ]
 )

@@ -74,7 +74,7 @@ Koro links the MisakiCoreAIFallback product of MisakiKit 1.1.0 or a later
 1.1.x release. This includes the core dictionary target. Both iOS and macOS
 use the bundled English tagger for Kokoro, so pronunciation does not require
 system language assets. The four BART bundles
-in Models/BART were exported from MisakiSwift 1.0.5 with the encoder and
+in `BART/` were exported from MisakiSwift 1.0.5 with the encoder and
 decoder exporter in `coreai-tts-spike` at 8fab119
 (`experiments/coreai-tts/python/export_bart.py`). They run on CPU for
 out-of-dictionary words. The app calls Misaki off the main thread.

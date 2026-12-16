@@ -42,10 +42,11 @@ local = {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*")) if p
 local.pop("README.md", None)
 
 
-def digest(path, start):
-    for block in iter(lambda: stream.read(1024 * 1024), b""):
-        start.update(block)
-    return start.hexdigest()
+def digest(path, hasher):
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
 
 
 url = f"https://huggingface.co/api/models/{repo}/revision/{commit}?blobs=true"
@@ -59,8 +60,7 @@ problems += [f"published but not in {root.name}: {name}" for name in sorted(remo
 files = []
 for name, path in local.items():
     size = path.stat().st_size
-    with path.open("rb") as stream:
-        sha256 = digest(path, hashlib.sha256())
+    sha256 = digest(path, hashlib.sha256())
     files.append({"path": name, "size": size, "sha256": sha256})
     info = remote.get(name)
     if not info:
@@ -68,8 +68,7 @@ for name, path in local.items():
     if info.get("lfs"):
         same = info["lfs"]["sha256"] == sha256 and info["lfs"]["size"] == size
     else:
-        with path.open("rb") as stream:
-            same = info["blobId"] == digest(path, hashlib.sha1(f"blob {size}\0".encode()))
+        same = info["blobId"] == digest(path, hashlib.sha1(f"blob {size}\0".encode()))
     if not same:
         problems.append(f"differs: {name}")
 

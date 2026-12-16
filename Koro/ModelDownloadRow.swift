@@ -8,6 +8,7 @@ struct ModelDownloadRow: View {
     var allowsRemoval = false
 
     @ObservedObject private var ttsService = TTSService.shared
+    @ObservedObject private var network = NetworkMonitor.shared
     @State private var confirmsRemoval = false
     private var store: ModelStore { .shared }
 
@@ -28,7 +29,9 @@ struct ModelDownloadRow: View {
                 row("Downloading \(title)") {
                     Button("Cancel") { store.cancel(modelID) }
                 }
-                progress(completed, total, detail: bytesPerSecond > 0 ? "\(size(bytesPerSecond))/s" : nil)
+                // A background session waits for the network without saying so.
+                progress(completed, total, detail: network.interfaceName == "Offline" ? "Waiting for network"
+                    : bytesPerSecond > 0 ? "\(size(bytesPerSecond))/s" : nil)
             }
         case let .paused(completed, total):
             VStack(alignment: .leading, spacing: 4) {
