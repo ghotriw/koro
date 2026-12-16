@@ -195,6 +195,7 @@ extension ModelStore {
     let store = try fixture.store(capacity: 0)
     store.install("kokoro")
     #expect(store.state(for: "kokoro") == .failed(.insufficientSpace(required: 12)))
+    #expect(!store.hasPartialDownload("kokoro"))
     #expect(fixture.requests.isEmpty)
 }
 
@@ -336,4 +337,35 @@ func aPendingCompletionSurvivesLaterActivity(activity: LaterActivity) async thro
     _ = try await store.settle("kokoro")
     while !store.verifying.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
     #expect(called)
+}
+
+@MainActor @Test(arguments: [false, true])
+func removingPartialDownloadReclaimsStagingAfterPauseOrFailure(fail: Bool) throws {
+    let fixture = Fixture()
+    let staging = try fixture.box.files().stagingDirectory(fixture.pack)
+    try write(fixture.contents["a.bin"]!, to: staging.appending(path: "a.bin"))
+    let store = try fixture.store(capacity: 0)
+    if fail { store.install("kokoro") }
+    #expect(store.hasPartialDownload("kokoro"))
+    store.remove("kokoro")
+    #expect(!store.hasPartialDownload("kokoro"))
+    #expect(store.state(for: "kokoro") == .notInstalled(bytes: fixture.pack.totalBytes))
+}
+
+@MainActor @Test func resumedCheckFinishesAfterLastDownloadEntersVerification() async throws {
+    let fixture = Fixture()
+    let pack = makePack(["a.bin": Data("aaaa".utf8)])
+    let staging = try fixture.box.files().stagingDirectory(pack)
+    try write(Data("aaaa".utf8), to: staging.appending(path: "a.bin"))
+    let store = try fixture.store(packs: [pack])
+    let event = DownloadEvent(task: "kokoro/\(pack.revision)/a.bin", identifier: 999, kind: .finished)
+    // Keep the original check in flight on the main actor. Replaying the delivery
+    // enters Checking without starting a second hash that could finalize the pack.
+    store.handle(event)
+    store.cancel("kokoro")
+    store.install("kokoro")
+    store.handle(event)
+    #expect(store.state(for: "kokoro") == .verifying)
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
 }

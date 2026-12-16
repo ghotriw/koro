@@ -37,6 +37,7 @@ struct ModelDownloadRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 row("\(title) download paused") {
                     Button("Resume") { store.install(modelID) }
+                    discardDownloadButton
                 }
                 progress(completed, total, detail: size(total))
             }
@@ -49,6 +50,7 @@ struct ModelDownloadRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 row(title) {
                     Button("Retry") { store.install(modelID) }
+                    discardDownloadButton
                 }
                 Text(message(for: error))
                     .font(.footnote)
@@ -69,6 +71,17 @@ struct ModelDownloadRow: View {
                     Text("Saved audio stays. Download the models again to generate speech.")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var discardDownloadButton: some View {
+        if allowsRemoval && store.hasPartialDownload(modelID) {
+            Button("Delete", role: .destructive) { confirmsRemoval = true }
+                .confirmationDialog("Delete the incomplete \(title) download?", isPresented: $confirmsRemoval) {
+                    Button("Delete", role: .destructive) { store.remove(modelID) }
+                } message: {
+                    Text("The next download will start from the beginning.")
+                }
         }
     }
 

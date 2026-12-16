@@ -74,6 +74,11 @@ public final class ModelStore {
         states[id] ?? .failed(.unknownModel(id))
     }
 
+    public func hasPartialDownload(_ id: String) -> Bool {
+        guard let pack = pack(id) else { return false }
+        return FileManager.default.fileExists(atPath: files.stagingDirectory(pack).path)
+    }
+
     /// The folder of a completely installed current revision.
     public func directory(for id: String) -> URL? {
         if case let .installed(url) = states[id] { url } else { nil }
@@ -254,7 +259,10 @@ public final class ModelStore {
     /// The download was cancelled or restarted while `file` was being hashed. An install that
     /// is running again skipped the file because of that check, so it is settled here.
     private func resumeCheck(of file: ModelPack.File, in pack: ModelPack) {
-        guard case .downloading = state(for: pack.id) else { return }
+        switch state(for: pack.id) {
+        case .downloading, .verifying: break
+        case .paused, .failed, .installed, .notInstalled: return
+        }
         if files.isVerified(file, of: pack) {
             finishIfComplete(pack)
         } else if FileManager.default.fileExists(
@@ -262,6 +270,7 @@ public final class ModelStore {
             verify(file, of: pack)
         } else {
             downloader.start(Self.name(file, of: pack))
+            publishProgress(of: pack)
         }
     }
 
