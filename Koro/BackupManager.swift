@@ -21,20 +21,51 @@ class BackupManager {
 
     private init() {}
 
-    func createBackup(modelContext: ModelContext) throws -> URL {
+    /// A file of the archive, by its path inside it. Collected on the main actor, written off it.
+    fileprivate nonisolated struct ArchiveFile: Sendable {
+        let data: Data
+        let path: String
+    }
+
+    /// A staged archive: audio and covers already snapshotted into `stagingDir`, the rest still in memory.
+    nonisolated struct PreparedBackup: Sendable {
+        fileprivate let stagingDir: URL
+        fileprivate let manifest: Data
+        fileprivate let files: [ArchiveFile]
+        fileprivate let name: String
+    }
+
+    /// Reads the library and snapshots its files on the main actor; writing and zipping run off it.
+    func createBackup(modelContext: ModelContext) async throws -> URL {
+        try await Self.writeArchive(prepareBackup(modelContext: modelContext))
+    }
+
+    /// Runs without suspending, so the snapshots match the library it reads: a sync may replace audio or a
+    /// cover as soon as the main actor is free.
+    func prepareBackup(modelContext: ModelContext) throws -> PreparedBackup {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        do {
+            return try prepareBackup(modelContext: modelContext, in: tempDir)
+        } catch {
+            try? fm.removeItem(at: tempDir)
+            throw error
+        }
+    }
 
-        let audioDir = tempDir.appendingPathComponent("audio")
-        let coversDir = tempDir.appendingPathComponent("covers")
-        let textsDir = tempDir.appendingPathComponent("texts")
-        let tokensDir = tempDir.appendingPathComponent("tokens")
+    private func prepareBackup(modelContext: ModelContext, in tempDir: URL) throws -> PreparedBackup {
+        let fm = FileManager.default
+        for dir in ["audio", "covers", "texts", "tokens"] {
+            try fm.createDirectory(at: tempDir.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        var files: [ArchiveFile] = []
 
-        try fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: coversDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: textsDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: tokensDir, withIntermediateDirectories: true)
+        /// The archive must hold the bytes that match its manifest. Instant unless neither a clone nor a link works.
+        func addSnapshot(of source: URL, at path: String) -> Bool {
+            let destination = tempDir.appendingPathComponent(path)
+            if (try? FileSnapshot.make(of: source, at: destination)) != nil { return true }
+            return (try? fm.copyItem(at: source, to: destination)) != nil
+        }
 
         let folderDescriptor = FetchDescriptor<Folder>()
         let folders = try modelContext.fetch(folderDescriptor)
@@ -62,9 +93,9 @@ class BackupManager {
                 {
                     let ext = coverURL.pathExtension
                     let newName = "\(folder.id.uuidString).\(ext)"
-                    let dest = coversDir.appendingPathComponent(newName)
-                    try? fm.copyItem(at: coverURL, to: dest)
-                    item["coverImageName"] = newName
+                    if addSnapshot(of: coverURL, at: "covers/\(newName)") {
+                        item["coverImageName"] = newName
+                    }
                 }
             }
 
@@ -86,14 +117,12 @@ class BackupManager {
             }
 
             let textName = "\(entry.id.uuidString).txt"
-            let textURL = textsDir.appendingPathComponent(textName)
-            try? entry.body.write(to: textURL, atomically: true, encoding: .utf8)
+            files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
             item["text_filename"] = textName
 
             if let tokens = entry.tokens {
                 let tokenName = "\(entry.id.uuidString)_tokens.json"
-                let tokenURL = tokensDir.appendingPathComponent(tokenName)
-                try? tokens.write(to: tokenURL)
+                files.append(ArchiveFile(data: tokens, path: "tokens/\(tokenName)"))
                 item["tokens_filename"] = tokenName
             }
 
@@ -102,10 +131,10 @@ class BackupManager {
                 if fm.fileExists(atPath: currentAudioURL.path) {
                     let ext = currentAudioURL.pathExtension
                     let newName = "\(entry.id.uuidString).\(ext)"
-                    let dest = audioDir.appendingPathComponent(newName)
-                    try? fm.copyItem(at: currentAudioURL, to: dest)
-                    item["audio_filename"] = newName
-                    item["imported_audio"] = entry.preservesAudioOnEdit
+                    if addSnapshot(of: currentAudioURL, at: "audio/\(newName)") {
+                        item["audio_filename"] = newName
+                        item["imported_audio"] = entry.preservesAudioOnEdit
+                    }
                 }
             }
 
@@ -135,17 +164,30 @@ class BackupManager {
         ]
 
         let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted)
-        let manifestURL = tempDir.appendingPathComponent("manifest.json")
-        try manifestData.write(to: manifestURL)
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm"
         let dateString = formatter.string(from: Date())
-        let finalZipURL = fm.temporaryDirectory.appendingPathComponent("KoroBackup_\(dateString).korobackup")
+        return PreparedBackup(
+            stagingDir: tempDir, manifest: manifestData, files: files, name: "KoroBackup_\(dateString).korobackup")
+    }
 
-        if fm.fileExists(atPath: finalZipURL.path) {
-            try fm.removeItem(at: finalZipURL)
+    /// Writes and zips a prepared backup, then removes its staging directory.
+    @concurrent
+    nonisolated static func writeArchive(_ backup: PreparedBackup) async throws -> URL {
+        let fm = FileManager.default
+        let tempDir = backup.stagingDir
+        defer { try? fm.removeItem(at: tempDir) }
+        try backup.manifest.write(to: tempDir.appendingPathComponent("manifest.json"))
+        // A text that fails to write leaves a hole in the archive, as before.
+        for file in backup.files {
+            try? file.data.write(to: tempDir.appendingPathComponent(file.path))
         }
+
+        // Exports from two windows can run at once and share the minute-precision name.
+        let outputDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        let finalZipURL = outputDir.appendingPathComponent(backup.name)
 
         let coordinator = NSFileCoordinator()
         var coordinatorError: NSError?
@@ -168,34 +210,159 @@ class BackupManager {
         return finalResult
     }
 
+    /// An unzipped archive and its manifest.
+    private nonisolated struct UnpackedBackup: Sendable {
+        let tempDir: URL
+        let contentDir: URL
+        let manifest: Data
+    }
+
+    /// Where an entry's files sit in the unzipped archive.
+    private nonisolated struct ArchivedAssets: Sendable {
+        let text: URL
+        let tokens: URL?
+        let audio: URL?
+    }
+
+    /// An entry's files, read from the archive; its audio copied into Documents, hashed and measured.
+    private nonisolated struct LoadedAssets: Sendable {
+        let body: String
+        let tokens: Data?
+        let audio: ImportedAudio?
+    }
+
+    private nonisolated struct ImportedAudio: Sendable {
+        let url: URL
+        let hash: String?
+        let size: Int64?
+    }
+
+    @concurrent
+    private nonisolated static func unpack(_ archiveURL: URL) async throws -> UnpackedBackup {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            try fm.unzipItem(at: archiveURL, to: tempDir)
+
+            var contentDir = tempDir
+            let items = try fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+            if items.count == 1, items[0].hasDirectoryPath {
+                contentDir = items[0]
+            }
+
+            let manifestURL = contentDir.appendingPathComponent("manifest.json")
+            guard fm.fileExists(atPath: manifestURL.path) else {
+                throw NSError(
+                    domain: "Backup", code: 2, userInfo: [NSLocalizedDescriptionKey: "Manifest not found in archive"])
+            }
+            return UnpackedBackup(tempDir: tempDir, contentDir: contentDir, manifest: try Data(contentsOf: manifestURL))
+        } catch {
+            try? fm.removeItem(at: tempDir)
+            throw error
+        }
+    }
+
+    /// Reads the files of the entries the backup will update, and copies their audio into Documents.
+    /// An entry whose text cannot be read is left out, as before. Audio that cannot be copied (a full disk)
+    /// fails the restore before the library is touched: the entry would otherwise keep audio that does not
+    /// match its new text and tokens, and as the newer copy it would never be restored again.
+    @concurrent
+    private nonisolated static func loadAssets(_ archived: [UUID: ArchivedAssets]) async throws -> [UUID: LoadedAssets]
+    {
+        let fm = FileManager.default
+        let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        var loaded: [UUID: LoadedAssets] = [:]
+        do {
+            for (id, assets) in archived {
+                guard let body = try? String(contentsOf: assets.text, encoding: .utf8) else { continue }
+                var audio: ImportedAudio?
+                if let source = assets.audio {
+                    let destURL = documentsURL.appendingPathComponent("\(UUID().uuidString).\(source.pathExtension)")
+                    try fm.copyItem(at: source, to: destURL)
+                    audio = ImportedAudio(
+                        url: destURL,
+                        hash: try? FileHashing.sha256(url: destURL),
+                        size: (try? fm.attributesOfItem(atPath: destURL.path))?[.size] as? Int64)
+                }
+                loaded[id] = LoadedAssets(
+                    body: body, tokens: assets.tokens.flatMap { try? Data(contentsOf: $0) }, audio: audio)
+            }
+        } catch {
+            for url in loaded.values.compactMap(\.audio?.url) {
+                try? fm.removeItem(at: url)
+            }
+            throw error
+        }
+        return loaded
+    }
+
+    @concurrent
+    private nonisolated static func removeItems(_ urls: [URL]) async {
+        for url in urls {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Unzipping, reading and copying run off the main actor, for the entries the backup will update; the
+    /// merge into SwiftData runs on it without suspending, on objects fetched after the last suspension.
     func restoreBackup(from archiveURL: URL, modelContext: ModelContext) async throws {
         let scoped = archiveURL.startAccessingSecurityScopedResource()
         defer { if scoped { archiveURL.stopAccessingSecurityScopedResource() } }
 
-        let fm = FileManager.default
-        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: tempDir) }
-
-        try fm.unzipItem(at: archiveURL, to: tempDir)
-
-        var contentDir = tempDir
-        let items = try fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
-        if items.count == 1, items[0].hasDirectoryPath {
-            contentDir = items[0]
+        let backup = try await Self.unpack(archiveURL)
+        var unusedAudio: [URL] = []
+        var loadedAssets: [UUID: LoadedAssets] = [:]
+        defer {
+            // Audio still in `loadedAssets` was copied for an entry the backup did not apply to after all
+            // (a sync made it newer meanwhile), or the restore failed before using it.
+            let leftovers = unusedAudio + loadedAssets.values.compactMap(\.audio?.url) + [backup.tempDir]
+            Task { await Self.removeItems(leftovers) }
         }
+        /// Audio the backup replaced; removed only once the save succeeds.
+        var replacedAudio: [URL] = []
+        let contentDir = backup.contentDir
 
-        let manifestURL = contentDir.appendingPathComponent("manifest.json")
-        guard fm.fileExists(atPath: manifestURL.path) else {
-            throw NSError(
-                domain: "Backup", code: 2, userInfo: [NSLocalizedDescriptionKey: "Manifest not found in archive"])
-        }
-
-        let manifestData = try Data(contentsOf: manifestURL)
-        let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any]
+        let manifest = try JSONSerialization.jsonObject(with: backup.manifest) as? [String: Any]
         guard let manifestItems = manifest?["items"] as? [[String: Any]] else {
             throw NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
         }
+        let fm = FileManager.default
+
+        // Load only what the backup will update: entries missing here, or older here than in the backup.
+        // A hand-edited archive may list an entry twice: only its newest record is restored, with its own files.
+        var newestRecord: [UUID: (index: Int, updatedAt: TimeInterval)] = [:]
+        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
+            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
+                item["title"] is String, item["text_filename"] is String,
+                let updatedAtTime = item["updatedAt"] as? TimeInterval
+            else { continue }
+            if let newest = newestRecord[id], newest.updatedAt >= updatedAtTime { continue }
+            newestRecord[id] = (index, updatedAtTime)
+        }
+        func isNewestRecord(_ index: Int, of id: UUID) -> Bool { newestRecord[id]?.index == index }
+
+        var archived: [UUID: ArchivedAssets] = [:]
+        let localUpdatedAt = Dictionary(
+            uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Entry>()).map { ($0.id, $0.updatedAt) })
+        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
+            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
+                isNewestRecord(index, of: id),
+                let updatedAtTime = item["updatedAt"] as? TimeInterval,
+                let textFileName = item["text_filename"] as? String
+            else { continue }
+            if let local = localUpdatedAt[id], Date(timeIntervalSince1970: updatedAtTime) <= local { continue }
+            let audio = (item["audio_filename"] as? String).map {
+                contentDir.appendingPathComponent("audio").appendingPathComponent($0)
+            }
+            archived[id] = ArchivedAssets(
+                text: contentDir.appendingPathComponent("texts").appendingPathComponent(textFileName),
+                tokens: (item["tokens_filename"] as? String).map {
+                    contentDir.appendingPathComponent("tokens").appendingPathComponent($0)
+                },
+                audio: audio.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil })
+        }
+        loadedAssets = try await Self.loadAssets(archived)
 
         let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
@@ -267,15 +434,17 @@ class BackupManager {
         }
 
         // 2. Process Entries
-        for item in manifestItems where item["type"] as? String == "entry" {
+        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
             guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
+                isNewestRecord(index, of: id),
                 let title = item["title"] as? String,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval,
-                let textFileName = item["text_filename"] as? String
+                let updatedAtTime = item["updatedAt"] as? TimeInterval
             else { continue }
 
-            let textURL = contentDir.appendingPathComponent("texts").appendingPathComponent(textFileName)
-            guard let body = try? String(contentsOf: textURL, encoding: .utf8) else { continue }
+            // Loaded only for entries the backup updates. One that was newer here when they were loaded
+            // stays as it is, even if a sync deleted it meanwhile; its text was not read.
+            guard let assets = loadedAssets.removeValue(forKey: id) else { continue }
+            let body = assets.body
 
             let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
             let createdAt = Date(timeIntervalSince1970: item["createdAt"] as? TimeInterval ?? updatedAtTime)
@@ -287,31 +456,19 @@ class BackupManager {
             let targetFolder = folderId.flatMap { folderMap[$0] }
 
             let applyAssets: (Entry) -> Void = { entry in
-                if let tokensName = item["tokens_filename"] as? String {
-                    let tokensURL = contentDir.appendingPathComponent("tokens").appendingPathComponent(tokensName)
-                    entry.tokens = try? Data(contentsOf: tokensURL)
+                if item["tokens_filename"] is String {
+                    entry.tokens = assets.tokens
                 }
 
-                if let audioName = item["audio_filename"] as? String {
-                    let audioURL = contentDir.appendingPathComponent("audio").appendingPathComponent(audioName)
-                    if fm.fileExists(atPath: audioURL.path) {
-                        let uniqueName = "\(UUID().uuidString).\(audioURL.pathExtension)"
-                        let destURL = documentsURL.appendingPathComponent(uniqueName)
-                        try? fm.copyItem(at: audioURL, to: destURL)
-
-                        // Clean old audio if needed
-                        if let oldAudio = entry.audioFileURL {
-                            let oldDest = documentsURL.appendingPathComponent(oldAudio.lastPathComponent)
-                            try? fm.removeItem(at: oldDest)
-                        }
-
-                        entry.audioFileURL = destURL
-                        entry.importedAudio = item["imported_audio"] as? Bool
-                        entry.audioHash = try? FileHashing.sha256(url: destURL)
-                        if let attrs = try? fm.attributesOfItem(atPath: destURL.path) {
-                            entry.fileSize = attrs[.size] as? Int64
-                        }
+                if let audio = assets.audio {
+                    // Clean old audio if needed
+                    if let oldAudio = entry.audioFileURL {
+                        replacedAudio.append(documentsURL.appendingPathComponent(oldAudio.lastPathComponent))
                     }
+                    entry.audioFileURL = audio.url
+                    entry.importedAudio = item["imported_audio"] as? Bool
+                    entry.audioHash = audio.hash
+                    entry.fileSize = audio.size
                 }
             }
 
@@ -326,6 +483,9 @@ class BackupManager {
                     existing.lastPosition = lastPosition
                     existing.sortOrder = sortOrder
                     applyAssets(existing)
+                } else if let audio = assets.audio {
+                    // A sync made it newer while the files were loading.
+                    unusedAudio.append(audio.url)
                 }
             } else {
                 let newEntry = Entry(
@@ -401,5 +561,6 @@ class BackupManager {
         NoteAnchoring.reanchorNotes(ofEntries: entriesToReanchor, in: modelContext)
 
         try modelContext.save()
+        unusedAudio += replacedAudio
     }
 }
