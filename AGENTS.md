@@ -35,7 +35,7 @@ Use four spaces for Swift indentation, UpperCamelCase for types, and lowerCamelC
 
 ## Testing
 
-Run `swift test --package-path Packages/SpeechAlignment`. Use Swift Testing with `@Test` and `#expect`. Name tests after observable behavior, such as `markdownRangesUseRenderedUTF16Coordinates`. Include Unicode and Markdown regression cases when changing transcript offsets. For playback changes, verify seeking and word highlighting on device.
+Run `swift test --package-path Packages/SpeechAlignment`. Tests of app code live in `KoroTests/` (the folder is synchronized into the target): run `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'`. The iOS Simulator cannot build the app while it imports Core AI. Use Swift Testing with `@Test` and `#expect`. Name tests after observable behavior, such as `markdownRangesUseRenderedUTF16Coordinates`. Include Unicode and Markdown regression cases when changing transcript offsets. For playback changes, verify seeking and word highlighting on device.
 
 Report build results separately from runtime checks. Verify speech generation on a physical iPhone.
 
