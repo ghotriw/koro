@@ -440,6 +440,20 @@ final class P2PManager: NSObject, ObservableObject {
         connection.sendResource(at: fileURL, name: resourceName, completion: completion)
     }
 
+    func sendResource(
+        data: Data, withName resourceName: String, to peerUUID: UUID,
+        completion: @escaping @MainActor (Error?) -> Void
+    ) {
+        guard let connection = activeConnections[peerUUID] else {
+            completion(
+                NSError(
+                    domain: "P2PManager", code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "No active connection to peer"]))
+            return
+        }
+        connection.sendResource(data: data, name: resourceName, completion: completion)
+    }
+
     // MARK: - Internal state updaters
 
     func setPeerState(_ uuid: UUID, _ state: PeerSyncState) {
@@ -629,9 +643,11 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         if alreadyFinished { return }
 
         // connectTimer is owned by `queue`; cancel it there to avoid racing the writer.
-        queue.async { [weak self] in
-            self?.connectTimer?.cancel()
-            self?.connectTimer = nil
+        // Held strongly: queued senders must hear back even if this is the last reference.
+        queue.async { [self] in
+            connectTimer?.cancel()
+            connectTimer = nil
+            failQueuedFrames()
         }
         let helloDone = receivedHello
         Task { @MainActor in
@@ -663,6 +679,54 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
     // MARK: - Framing & Sending
 
+    /// A frame waiting for its turn on the wire. Frames leave strictly one after another: a resource is
+    /// streamed in chunks, and the next frame's bytes must not land in the middle of its payload.
+    private nonisolated enum OutgoingFrame: Sendable {
+        case message(Data, completion: @Sendable (Error?) -> Void)
+        case file(URL, name: String, completion: @Sendable (Error?) -> Void)
+
+        var completion: @Sendable (Error?) -> Void {
+            switch self {
+            case .message(_, let completion), .file(_, _, let completion): completion
+            }
+        }
+    }
+
+    /// The resource being streamed. Confined to `queue`, like the rest of the send state.
+    private nonisolated final class OutgoingFile: @unchecked Sendable {
+        let handle: FileHandle
+        let name: String
+        let size: UInt64
+        let context: NWConnection.ContentContext
+        let start = Date()
+        let completion: @Sendable (Error?) -> Void
+        var unread: UInt64
+        var inFlight = 0
+        var isDone = false
+
+        init(handle: FileHandle, name: String, size: UInt64, completion: @escaping @Sendable (Error?) -> Void) {
+            self.handle = handle
+            self.name = name
+            self.size = size
+            self.unread = size
+            self.context = NWConnection.ContentContext(identifier: name)
+            self.completion = completion
+        }
+    }
+
+    /// Bounds memory per connection to `sendWindow × sendChunkSize` however large the file is.
+    private static let sendChunkSize = 256 * 1024
+    private static let sendWindow = 4
+
+    private var outgoing: [OutgoingFrame] = []  // queue-confined
+    private var isStreamingFile = false  // queue-confined
+
+    private var isFinished: Bool { finishLock.withLock { finished } }
+
+    private static func sendError(_ message: String) -> NSError {
+        NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
     @MainActor
     func sendHello(manifest: SyncManifest) {
         let payload = HelloPayload(
@@ -671,50 +735,195 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             manifest: manifest
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }
-        let headerLen: UInt32 = 0
-        let dataLen = UInt64(data.count)
-
-        var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: headerLen, dataLen: dataLen)
+        var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: 0, dataLen: UInt64(data.count))
         frame.append(data)
 
-        connection.send(
-            content: frame,
-            completion: .contentProcessed { error in
-                if let error {
-                    syncLog("❌ Failed to send hello: \(error)")
-                }
-            })
+        enqueue(
+            .message(
+                frame,
+                completion: { error in
+                    if let error {
+                        syncLog("❌ Failed to send hello: \(error)")
+                    }
+                }))
     }
 
+    /// Small payloads (a body, tokens) are framed at once, so the caller needs no temp file.
+    @MainActor
+    func sendResource(data: Data, name: String, completion: @escaping @MainActor (Error?) -> Void) {
+        let nameData = Data(name.utf8)
+        var frame = PeerConnection.makeFrameHeader(
+            type: 0x02, headerLen: UInt32(nameData.count), dataLen: UInt64(data.count))
+        frame.append(nameData)
+        frame.append(data)
+        let start = Date()
+        enqueue(
+            .message(
+                frame,
+                completion: { [weak self] error in
+                    let duration = Date().timeIntervalSince(start)
+                    Task { @MainActor in
+                        if error == nil {
+                            self?.manager?.recordTransferMetric(
+                                bytes: Int64(data.count), duration: duration, name: name)
+                        }
+                        completion(error)
+                    }
+                }))
+    }
+
+    /// Streams the file from disk on the connection queue; the main actor only enqueues it.
+    ///
+    /// The frame may wait behind other transfers, and meanwhile sync or regeneration can replace the file
+    /// (`replaceItemAt`). So it sends a snapshot taken now, matching the hashes and tokens the peer was told about.
     @MainActor
     func sendResource(at fileURL: URL, name: String, completion: @escaping @MainActor (Error?) -> Void) {
-        let sendStart = Date()
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
-        guard let fileData = try? Data(contentsOf: fileURL) else {
-            completion(
-                NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: "File missing"]))
+        let snapshot: URL
+        do {
+            snapshot = try Self.snapshot(of: fileURL)
+        } catch {
+            completion(error)
+            return
+        }
+        enqueue(
+            .file(
+                snapshot, name: name,
+                completion: { error in
+                    try? FileManager.default.removeItem(at: snapshot)
+                    Task { @MainActor in completion(error) }
+                }))
+    }
+
+    /// A copy-on-write clone (APFS), else a hard link: both are instant and take no space. A link still
+    /// keeps the old bytes, because writers replace these files rather than rewriting them in place.
+    private static func snapshot(of url: URL) throws -> URL {
+        let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("send-\(UUID().uuidString)")
+        if clonefile(url.path, snapshot.path, 0) != 0 {
+            try FileManager.default.linkItem(at: url, to: snapshot)
+        }
+        return snapshot
+    }
+
+    private func enqueue(_ frame: OutgoingFrame) {
+        queue.async { [self] in
+            outgoing.append(frame)
+            sendNextFrame()
+        }
+    }
+
+    private func sendNextFrame() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        while !isStreamingFile, !outgoing.isEmpty {
+            if isFinished {
+                failQueuedFrames()
+                return
+            }
+            switch outgoing.removeFirst() {
+            case .message(let data, let completion):
+                // Sent whole, so the next frame can be handed over right away.
+                connection.send(content: data, completion: .contentProcessed { completion($0) })
+            case .file(let url, let name, let completion):
+                startFile(at: url, name: name, completion: completion)
+            }
+        }
+    }
+
+    private func failQueuedFrames() {
+        let pending = outgoing
+        outgoing.removeAll()
+        for frame in pending {
+            frame.completion(Self.sendError("Connection closed"))
+        }
+    }
+
+    private func startFile(at url: URL, name: String, completion: @escaping @Sendable (Error?) -> Void) {
+        let handle: FileHandle
+        let size: UInt64
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+            size = try handle.seekToEnd()
+            try handle.seek(toOffset: 0)
+        } catch {
+            completion(error)
+            return
+        }
+        // The receiver would drop the connection on this frame. Drop it here without sending the bytes:
+        // failing only this resource would leave the peer waiting for it on an open connection.
+        guard size <= PeerConnection.maxResourceSize else {
+            try? handle.close()
+            syncLog("❌ \(name) is \(size) bytes, over the resource limit — closing the connection")
+            cancel()
+            completion(Self.sendError("Resource too large: \(size) bytes"))
             return
         }
 
-        let nameData = name.data(using: .utf8) ?? Data()
-        let headerLen = UInt32(nameData.count)
-        let dataLen = UInt64(fileData.count)
+        let file = OutgoingFile(handle: handle, name: name, size: size, completion: completion)
+        let nameData = Data(name.utf8)
+        var header = PeerConnection.makeFrameHeader(type: 0x02, headerLen: UInt32(nameData.count), dataLen: size)
+        header.append(nameData)
 
-        var frame = PeerConnection.makeFrameHeader(type: 0x02, headerLen: headerLen, dataLen: dataLen)
-        frame.append(nameData)
-        frame.append(fileData)
-
+        isStreamingFile = true
+        file.inFlight = 1
+        // One context per frame: TCP will not start another context until this one is marked complete.
         connection.send(
-            content: frame,
-            completion: .contentProcessed { [weak self] error in
-                let duration = Date().timeIntervalSince(sendStart)
-                if error == nil {
-                    Task { @MainActor [weak self] in
-                        self?.manager?.recordTransferMetric(bytes: fileSize, duration: duration, name: name)
-                    }
-                }
-                Task { @MainActor in completion(error) }
-            })
+            content: header, contentContext: file.context, isComplete: size == 0,
+            completion: .contentProcessed { error in self.chunkProcessed(file, error: error) })
+        sendChunks(of: file)
+    }
+
+    private func sendChunks(of file: OutgoingFile) {
+        while !file.isDone, file.inFlight < Self.sendWindow, file.unread > 0 {
+            let chunk: Data
+            do {
+                chunk = try file.handle.read(upToCount: Int(min(UInt64(Self.sendChunkSize), file.unread))) ?? Data()
+            } catch {
+                finish(file, error: error, breaksStream: true)
+                return
+            }
+            // The header promised `size` bytes; a file that shrank leaves the stream unrecoverable.
+            guard !chunk.isEmpty else {
+                finish(file, error: Self.sendError("File shrank while sending"), breaksStream: true)
+                return
+            }
+            file.unread -= UInt64(chunk.count)
+            file.inFlight += 1
+            connection.send(
+                content: chunk, contentContext: file.context, isComplete: file.unread == 0,
+                completion: .contentProcessed { error in self.chunkProcessed(file, error: error) })
+        }
+    }
+
+    private func chunkProcessed(_ file: OutgoingFile, error: NWError?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !file.isDone else { return }
+        file.inFlight -= 1
+        if let error {
+            // The header promised the whole file; whatever follows would land inside its payload.
+            finish(file, error: error, breaksStream: true)
+        } else if file.unread == 0, file.inFlight == 0 {
+            finish(file, error: nil, breaksStream: false)
+        } else {
+            sendChunks(of: file)
+        }
+    }
+
+    private func finish(_ file: OutgoingFile, error: Error?, breaksStream: Bool) {
+        file.isDone = true
+        try? file.handle.close()
+        if error == nil {
+            let duration = Date().timeIntervalSince(file.start)
+            let bytes = Int64(file.size)
+            let name = file.name
+            Task { @MainActor [weak self] in
+                self?.manager?.recordTransferMetric(bytes: bytes, duration: duration, name: name)
+            }
+        }
+        file.completion(error)
+        isStreamingFile = false
+        if breaksStream {
+            cancel()
+        }
+        sendNextFrame()
     }
 
     // MARK: - Receiving

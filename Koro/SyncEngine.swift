@@ -708,16 +708,13 @@ enum SyncEngine {
             syncLog("⏭️ pushEntry \(entry.id) [\(entry.title)]: body hash matches — skip body")
         }
         if bodyNeeded {
-            let bodyData = entry.body.data(using: .utf8) ?? Data()
-            let bodyTempURL = fm.temporaryDirectory.appendingPathComponent("\(entry.id.uuidString)_body.txt")
-            try? bodyData.write(to: bodyTempURL)
+            let bodyData = Data(entry.body.utf8)
             let bodyName = "body:\(entry.id.uuidString)"
 
             incrementSend(for: peerUUID)
             syncLog("📤 SyncEngine: Sending body resource \(bodyName)")
-            manager.sendResource(at: bodyTempURL, withName: bodyName, to: peerUUID) { err in
+            manager.sendResource(data: bodyData, withName: bodyName, to: peerUUID) { err in
                 Task { @MainActor in
-                    try? fm.removeItem(at: bodyTempURL)
                     if let err = err { syncLog("❌ SyncEngine: Send body error: \(err)") }
                     decrementSend(for: peerUUID, manager: manager)
                 }
@@ -760,14 +757,11 @@ enum SyncEngine {
             remote?.tokensHash.map { $0 != FileHashing.sha256(data: tokensData) }
             ?? (remote == nil ? !tokensData.isEmpty : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
         if tokensNeeded {
-            let tokensTempURL = fm.temporaryDirectory.appendingPathComponent("\(entry.id.uuidString)_tokens.json")
-            try? tokensData.write(to: tokensTempURL)
             let resName = "tokens:\(entry.id.uuidString)"
             incrementSend(for: peerUUID)
             syncLog("📤 SyncEngine: Sending tokens resource \(resName)")
-            manager.sendResource(at: tokensTempURL, withName: resName, to: peerUUID) { err in
+            manager.sendResource(data: tokensData, withName: resName, to: peerUUID) { err in
                 Task { @MainActor in
-                    try? fm.removeItem(at: tokensTempURL)
                     if let err = err { syncLog("❌ SyncEngine: Send tokens error: \(err)") }
                     decrementSend(for: peerUUID, manager: manager)
                 }
