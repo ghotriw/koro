@@ -48,7 +48,7 @@ AuthKey_*.p8
 *~
 
 # Project Specific
-KokoroAssets/kokoro-v1_0.safetensors
+ModelPacks/
 PhononAssets/
 
 # other

@@ -2,6 +2,13 @@
 
 cd "$(dirname "$0")" || exit 1
 
+# The pack sources live in ModelPacks/; carry over an installation from the old place.
+OLD_COREML="Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml"
+if [ -d "$OLD_COREML" ] && [ ! -e ModelPacks/kokoro/coreml ]; then
+    mkdir -p ModelPacks/kokoro && mv "$OLD_COREML" ModelPacks/kokoro/coreml || exit 1
+    echo "Moved the Kokoro models to ModelPacks/kokoro/coreml."
+fi
+
 # Fetch the pinned full profile without installing a Python package. Keep partial
 # downloads outside the SwiftPM resource directory until every file is verified.
 python3 -I - <<'PYTHON' || exit 1
@@ -17,7 +24,8 @@ from urllib.parse import quote
 repo = "mattmireles/kokoro-coreml"
 revision = "034f7741bf938fd6b4b9c75c22bc72cd795f908a"
 package = Path("Packages/KoroKokoro")
-dest = package / "Sources/KoroKokoro/Models/coreml"
+pack = Path("ModelPacks/kokoro")
+dest = pack / "coreml"
 paths = (package / "coreml-files.txt").read_text().splitlines()
 stage = Path(".tmp/kokoro") / revision
 curl = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20"]
@@ -207,16 +215,53 @@ def install():
     (ready / "revision.txt").write_text(revision + "\n")
     if not complete(ready):
         raise SystemExit("Incomplete Kokoro Core ML profile")
+    previous = None
     if dest.exists():
-        backup = Path(mkdtemp(dir=stage)) / "previous"
-        dest.rename(backup)
-        print(f"Previous models preserved in {backup}")
+        previous = Path(mkdtemp(dir=stage)) / "previous"
+        dest.rename(previous)
+        print(f"Previous models preserved in {previous}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     ready.rename(dest)
+    if previous:
+        # The t256 pair comes from scripts/export_kokoro_t256.sh, not from the download.
+        for pair in previous.glob("*_t256.mlpackage"):
+            pair.rename(dest / pair.name)
     print("Kokoro Core ML installed.")
+
+
+def install_extras():
+    """Voices and runtime files the app downloads with the models, from the same revision."""
+    extras = (package / "pack-extra-files.txt").read_text().split()
+    targets = {name: pack / (name if name.startswith("voices/") else Path(name).name) for name in extras}
+    stamp = pack / "extras.json"
+    if stamp.is_file():
+        done = json.loads(stamp.read_text())
+        if done["revision"] == revision and done["sizes"].keys() == targets.keys() and all(
+                targets[n].is_file() and targets[n].stat().st_size == size for n, size in done["sizes"].items()):
+            return
+    print("Downloading the Kokoro voices and runtime files...", flush=True)
+    url = f"https://huggingface.co/api/models/{repo}/revision/{revision}?blobs=true"
+    files = {f["rfilename"]: f for f in json.loads(subprocess.check_output(curl + [url]))["siblings"]}
+    for name, target in targets.items():
+        info = files.get(name)
+        if not info:
+            raise SystemExit(f"Missing resource in pinned Kokoro revision: {name}")
+        if valid(target, info):
+            continue
+        partial = stage / name
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://huggingface.co/{repo}/resolve/{revision}/{quote(name)}"
+        subprocess.run(curl + [url, "-o", str(partial)], check=True)
+        if not valid(partial, info):
+            raise SystemExit(f"Checksum mismatch for {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial.rename(target)
+    stamp.write_text(json.dumps({"revision": revision, "sizes": {n: files[n]["size"] for n in targets}}))
 
 
 try:
     install()
+    install_extras()
 except subprocess.CalledProcessError:
     raise SystemExit("Kokoro download failed. Run bash setup_assets.sh again to retry.")
 

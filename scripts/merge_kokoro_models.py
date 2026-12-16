@@ -17,7 +17,7 @@ are present. setup_assets.sh runs this script.
 Needs coremltools 8 with its native modules (e.g. Python 3.12):
     python3.12 -m venv .tmp/coremltools && .tmp/coremltools/bin/pip install coremltools==8.3.0
     .tmp/coremltools/bin/python -I scripts/merge_kokoro_models.py \
-        --models-dir Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml --out .tmp/merged
+        --models-dir ModelPacks/kokoro/coreml --out .tmp/merged
 """
 from __future__ import annotations
 
