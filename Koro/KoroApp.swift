@@ -7,10 +7,18 @@
 
 import SwiftUI
 import SwiftData
+import KoroModels
 
 @main
 struct KoroApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
+    #endif
+
     init() {
+        // Picks up model downloads the system kept running.
+        _ = ModelStore.shared
+
         #if os(iOS)
         // Category only; the session is activated lazily on first Play (see AudioSessionController).
         AudioSessionController.shared.configure()

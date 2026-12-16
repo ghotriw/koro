@@ -12,6 +12,7 @@
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
+		E20300000000000000000001 /* KoroModels in Frameworks */ = {isa = PBXBuildFile; productRef = E20300000000000000000005 /* KoroModels */; };
 		E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */; };
 		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
 		F2010000000000000000000B /* PhononAssets/phonon-40m-en in Resources */ = {isa = PBXBuildFile; fileRef = F2010000000000000000000D /* PhononAssets/phonon-40m-en */; };
@@ -57,11 +58,6 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		D307ACA92FB37E0C00851C23 /* KokoroAssets */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = KokoroAssets;
-			sourceTree = "<group>";
-		};
 		D33C21282FB30E77005B18F8 /* Koro */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -86,6 +82,7 @@
 				D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */,
 				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
 				E20200000000000000000001 /* KoroKokoro in Frameworks */,
+				E20300000000000000000001 /* KoroModels in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
 				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
 				F2010000000000000000000A /* ptts in Frameworks */,
@@ -108,7 +105,6 @@
 				D33C21282FB30E77005B18F8 /* Koro */,
 				D33C21272FB30E77005B18F8 /* Products */,
 				F30000000000000000000001 /* KoroTests */,
-				D307ACA92FB37E0C00851C23 /* KokoroAssets */,
 				F2010000000000000000000D /* PhononAssets/phonon-40m-en */,
 			);
 			sourceTree = "<group>";
@@ -139,7 +135,6 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				D307ACA92FB37E0C00851C23 /* KokoroAssets */,
 				D33C21282FB30E77005B18F8 /* Koro */,
 			);
 			name = Koro;
@@ -148,6 +143,7 @@
 				D307AE1C2FB3D71F00851C23 /* ZIPFoundation */,
 				E10100000000000000000005 /* SpeechAlignmentCore */,
 				E20200000000000000000005 /* KoroKokoro */,
+				E20300000000000000000005 /* KoroModels */,
 				E10100000000000000000015 /* AudioProcessing */,
 				E10100000000000000000006 /* SpeechAlignmentRuntime */,
 				F2010000000000000000000C /* ptts */,
@@ -211,6 +207,7 @@
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
 				E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */,
 				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
+				E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D33C21272FB30E77005B18F8 /* Products */;
@@ -602,6 +599,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/KoroKokoro;
 		};
+		E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoroModels;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -656,6 +657,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */;
 			productName = KoroKokoro;
+		};
+		E20300000000000000000005 /* KoroModels */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */;
+			productName = KoroModels;
 		};
 		E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */ = {
 			isa = XCSwiftPackageProductDependency;

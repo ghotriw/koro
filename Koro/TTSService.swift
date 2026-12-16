@@ -10,9 +10,9 @@ import CoreAI
 import KoroKokoro
 import MisakiKit
 import MisakiCoreAIFallback
+import KoroModels
 import SwiftData
 import Combine
-import ZIPFoundation
 import AudioProcessing
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
@@ -41,7 +41,7 @@ final class TTSService: ObservableObject {
     @Published private(set) var isPreparingPhonon = false
     /// Phonon's voices come from the bundled models without loading them.
     let phononVoices = PhononVoices.bundledVoices()
-    private var initializationTask: Task<Void, Never>?
+    @Published private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
     @Published var isReady = false
@@ -53,7 +53,7 @@ final class TTSService: ObservableObject {
 
     static let shared = TTSService()
 
-    struct VoiceInfo: Identifiable, Hashable, Codable {
+    nonisolated struct VoiceInfo: Identifiable, Hashable, Codable {
         let id: String
         let name: String
         let flag: String
@@ -61,6 +61,14 @@ final class TTSService: ObservableObject {
 
         var displayName: String {
             "\(flag) \(genderEmoji) \(name)"
+        }
+
+        /// Kokoro ids are `<accent><gender>_<name>`, such as `af_heart`.
+        static func kokoro(id: String) -> VoiceInfo {
+            let flag = id.hasPrefix("a") ? "🇺🇸" : (id.hasPrefix("b") ? "🇬🇧" : "👤")
+            let gender = id.dropFirst().first
+            return VoiceInfo(id: id, name: id.split(separator: "_").last?.capitalized ?? id, flag: flag,
+                             genderEmoji: gender == "f" ? "👩" : (gender == "m" ? "👨" : "👤"))
         }
     }
 
@@ -70,14 +78,15 @@ final class TTSService: ObservableObject {
     }
 
     private actor Engine {
-        private let voices: Archive
+        nonisolated let pack: URL
+        private let compiledModelCache: URL
         private var loadedVoice: (name: String, synth: CoreMLVoice, g2p: EnglishG2P)?
         nonisolated let voiceKeys: Set<String>
 
-        init(voicesURL: URL) throws {
-            let archive = try Archive(url: voicesURL, accessMode: .read)
-            voices = archive
-            voiceKeys = Set(archive.map(\.path).filter { $0.hasSuffix(".npy") })
+        init(pack: URL, compiledModelCache: URL) {
+            self.pack = pack
+            self.compiledModelCache = compiledModelCache
+            voiceKeys = Set(CoreMLVoice.voiceIDs(in: pack))
         }
 
         func synthesizerAndPhonemizer(for name: String) async throws -> (CoreMLVoice, EnglishG2P) {
@@ -87,11 +96,7 @@ final class TTSService: ObservableObject {
             // Match the existing idle timeout. Release the previous voice and
             // its model buffers before opening another one.
             loadedVoice = nil
-            guard let config = Bundle.main.url(forResource: "config", withExtension: "json"),
-                  let entry = voices[name] else { throw CocoaError(.fileNoSuchFile) }
-            var data = Data()
-            let checksum = try voices.extract(entry) { data.append($0) }
-            guard checksum == entry.checksum else { throw CocoaError(.fileReadCorruptFile) }
+            let data = try Data(contentsOf: pack.appendingPathComponent("voices/\(name).bin"))
 
             let british = name.hasPrefix("b")
             let fallback = try await CoreAIBartFallback(
@@ -100,50 +105,34 @@ final class TTSService: ObservableObject {
                 TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
             }
             let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: fallback)
-            let synth = try CoreMLVoice(voice: VoiceTable.decode(data), config: config)
+            let synth = try CoreMLVoice(voice: VoiceTable.decode(data), pack: pack,
+                                        compiledModelCache: compiledModelCache)
             loadedVoice = (name, synth, g2p)
             return (synth, g2p)
         }
     }
 
-    private let voiceMap: [String: (name: String, flag: String, gender: String)] = [
-        "af_heart": ("Heart", "🇺🇸", "👩"),
-        "af_alloy": ("Alloy", "🇺🇸", "👩"),
-        "af_aoede": ("Aoede", "🇺🇸", "👩"),
-        "af_bella": ("Bella", "🇺🇸", "👩"),
-        "af_jessica": ("Jessica", "🇺🇸", "👩"),
-        "af_kore": ("Kore", "🇺🇸", "👩"),
-        "af_nicole": ("Nicole", "🇺🇸", "👩"),
-        "af_nova": ("Nova", "🇺🇸", "👩"),
-        "af_river": ("River", "🇺🇸", "👩"),
-        "af_sky": ("Sky", "🇺🇸", "👩"),
-        "am_adam": ("Adam", "🇺🇸", "👨"),
-        "am_echo": ("Echo", "🇺🇸", "👨"),
-        "am_eric": ("Eric", "🇺🇸", "👨"),
-        "am_fenrir": ("Fenrir", "🇺🇸", "👨"),
-        "am_liam": ("Liam", "🇺🇸", "👨"),
-        "am_michael": ("Michael", "🇺🇸", "👨"),
-        "am_onyx": ("Onyx", "🇺🇸", "👨"),
-        "am_puck": ("Puck", "🇺🇸", "👨"),
-        "am_santa": ("Santa", "🇺🇸", "👨"),
-        "bf_alice": ("Alice", "🇬🇧", "👩"),
-        "bf_emma": ("Emma", "🇬🇧", "👩"),
-        "bf_isabella": ("Isabella", "🇬🇧", "👩"),
-        "bf_lily": ("Lily", "🇬🇧", "👩"),
-        "bm_daniel": ("Daniel", "🇬🇧", "👨"),
-        "bm_fable": ("Fable", "🇬🇧", "👨"),
-        "bm_george": ("George", "🇬🇧", "👨"),
-        "bm_lewis": ("Lewis", "🇬🇧", "👨")
-    ]
-
     private init() {
         // Engine is loaded on demand via prepareEngine() — call sites
         // (generation sheet onAppear, generateAudio()) trigger it explicitly.
+        // The manifest names the voices, so they can be chosen before the download.
+        let files = ModelStore.shared.pack("kokoro")?.files ?? []
+        availableVoices = files.map(\.path)
+            .filter { $0.hasPrefix("voices/") && $0.hasSuffix(".bin") }
+            .map { VoiceInfo.kokoro(id: String($0.dropFirst("voices/".count).dropLast(".bin".count))) }
+            .sorted { $0.name < $1.name }
     }
+
+    var isKokoroInstalled: Bool { ModelStore.shared.modelDirectory("kokoro") != nil }
 
     func prepareEngine() async {
         unloadTask?.cancel()
 
+        // The models may have been removed since they were loaded.
+        if isReady && !isKokoroInstalled && !isGenerating {
+            engine = nil
+            isReady = false
+        }
         if isReady { return }
 
         // If we are currently initializing, await that task
@@ -169,53 +158,22 @@ final class TTSService: ObservableObject {
 
         Self.log.info("🚀 Starting TTS Engine initialization...")
 
-        guard let voicesURL = Bundle.main.url(forResource: "voices", withExtension: "npz") else {
-            Self.log.error("❌ Critical: voices.npz not found in bundle.")
-            return
-        }
-
-        let engine: Engine
-        do {
-            engine = try await Task.detached(priority: .userInitiated) {
-                try Engine(voicesURL: voicesURL)
-            }.value
-        } catch {
-            Self.log.error("Cannot read Kokoro voices: \(error.localizedDescription)")
+        guard let pack = ModelStore.shared.modelDirectory("kokoro") else {
+            Self.log.info("Kokoro models are not downloaded yet")
             initializationTask = nil
             return
         }
+        // Without a manifest (a local development pack) there is no revision to name the cache by.
+        let cache = ModelStore.shared.cacheDirectory(for: "kokoro")
+            ?? URL.cachesDirectory.appending(path: "Koro/Models/kokoro/local")
+
+        let engine = await Task.detached(priority: .userInitiated) {
+            Engine(pack: pack, compiledModelCache: cache)
+        }.value
         // Switched to Phonon while Kokoro was loading: list its voices but don't hold its memory.
         let keepEngine = selectedEngine != .phonon || isGenerating
         if keepEngine {
             self.engine = engine
-        }
-
-        // Only generate availableVoices if they haven't been loaded yet
-        if self.availableVoices.isEmpty {
-            let rawVoiceKeys = engine.voiceKeys
-                .map { $0.replacingOccurrences(of: ".npy", with: "") }
-
-            self.availableVoices = rawVoiceKeys.map { id in
-                if let mapped = voiceMap[id] {
-                    return VoiceInfo(id: id, name: mapped.name, flag: mapped.flag, genderEmoji: mapped.gender)
-                } else {
-                    // Fallback for unknown voices
-                    let components = id.split(separator: "_")
-                    let name = components.last?.capitalized ?? id
-                    let flag = id.hasPrefix("a") ? "🇺🇸" : (id.hasPrefix("b") ? "🇬🇧" : "👤")
-
-                    // Detect gender from second character (f/m)
-                    let genderEmoji: String
-                    if id.count > 1 {
-                        let genderChar = id[id.index(id.startIndex, offsetBy: 1)]
-                        genderEmoji = genderChar == "f" ? "👩" : (genderChar == "m" ? "👨" : "👤")
-                    } else {
-                        genderEmoji = "👤"
-                    }
-
-                    return VoiceInfo(id: id, name: String(name), flag: flag, genderEmoji: genderEmoji)
-                }
-            }.sorted { $0.name < $1.name }
         }
 
         self.isReady = keepEngine
@@ -243,7 +201,7 @@ final class TTSService: ObservableObject {
         }
     }
 
-    /// The voices the settings offer for `kind`. Kokoro's are known once it has loaded once.
+    /// The voices the settings offer for `kind`.
     func voices(for kind: SpeechEngineKind) -> [VoiceInfo] {
         kind == .phonon ? phononVoices : availableVoices
     }
@@ -251,13 +209,14 @@ final class TTSService: ObservableObject {
     /// Whether `voiceID`'s engine is still getting ready, so generation should wait.
     func isLoading(voice voiceID: String) -> Bool {
         let kind = SpeechEngineKind(voiceID: voiceID)
-        return kind == .phonon ? isPreparingPhonon : availableVoices.isEmpty
+        return kind == .phonon ? isPreparingPhonon : initializationTask != nil
     }
 
     // Voice choices survive idle unloading. Generation reloads the engine on demand.
     func canGenerate(voice voiceID: String) -> Bool {
-        !isGenerating && !isLoading(voice: voiceID)
-            && !voices(for: SpeechEngineKind(voiceID: voiceID)).isEmpty
+        let kind = SpeechEngineKind(voiceID: voiceID)
+        return !isGenerating && !isLoading(voice: voiceID) && !voices(for: kind).isEmpty
+            && (kind == .phonon || isKokoroInstalled)
     }
 
     /// The loaded Phonon engine, loading it once even when asked for concurrently.
@@ -356,8 +315,7 @@ final class TTSService: ObservableObject {
                 throw CocoaError(.fileReadUnknown)
             }
 
-            let fullVoiceName = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
-            guard engine.voiceKeys.contains(fullVoiceName) else {
+            guard engine.voiceKeys.contains(voiceName) else {
                 Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
                 throw CocoaError(.fileNoSuchFile)
             }
@@ -369,7 +327,7 @@ final class TTSService: ObservableObject {
             Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
 
             allWordTokens = try await Self.render(
-                engine: engine, service: self, fullVoiceName: fullVoiceName, speed: speed,
+                engine: engine, service: self, voiceName: voiceName, speed: speed,
                 chunks: chunks, cleanText: cleanText, tempAudioURL: tempAudioURL
             )
         }
@@ -471,11 +429,11 @@ final class TTSService: ObservableObject {
     #endif
 
     private static func render(
-        engine: isolated Engine, service: TTSService, fullVoiceName: String, speed: Float,
+        engine: isolated Engine, service: TTSService, voiceName: String, speed: Float,
         chunks: [String], cleanText: String, tempAudioURL: URL
     ) async throws -> [WordToken] {
         let startTime = Date()
-        let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: fullVoiceName)
+        let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: voiceName)
         Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
         let totalUTF16 = cleanText.utf16.count
         #if os(iOS)
