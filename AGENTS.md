@@ -15,7 +15,7 @@ git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
 bash setup_assets.sh
 ```
 
-The first command initializes the pinned eSpeak-NG dependency. The second exports Phonon. Only model maintainers need `./models.sh prepare kokoro` and `./models.sh build kokoro`. See README.md for verification and publishing. Keep models out of Git.
+The first command initializes the pinned eSpeak-NG dependency. The second exports Phonon. Only model maintainers need `./models.sh prepare kokoro` and `./models.sh build kokoro`. See [the model publishing guide](Tools/ModelPublishing/README.md) for verification and publishing. Keep models out of Git.
 
 - `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
 - `./run-simulator.sh` prompts for a simulator and build configuration.

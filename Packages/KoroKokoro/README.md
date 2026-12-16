@@ -8,7 +8,10 @@ boundaries when needed.
 
 ## Model pack
 
-A pack is a folder that the app downloads (see `./models.sh build kokoro`):
+See the [model publishing guide](../../Tools/ModelPublishing/README.md) for
+preparation, testing and release commands.
+
+The app downloads a folder containing:
 
 - `coreml/`: the Core ML models, the hybrid plan and `revision.txt`;
 - `voices/<name>.bin`: raw little-endian float32 510×256, 522,240 bytes each;

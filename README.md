@@ -67,39 +67,9 @@ run `./build.sh mac` and open `dist/Koro.app`.
 
 ## Publishing the Kokoro models
 
-Only maintainers and developers testing local packs need these commands.
-Regular app builds download Kokoro at runtime.
-
-```sh
-./models.sh prepare kokoro   # fetch pinned sources and export t256 if missing
-./models.sh build kokoro     # assemble .tmp/packs/kokoro from ModelPacks/kokoro
-./models.sh verify kokoro    # run KoroKokoro tests against the assembled pack
-```
-
-Preparation needs Xcode, curl and Python 3.11 or 3.12. It reuses the existing
-t256 pair because exports can differ byte for byte. The tools in
-`Tools/ModelPublishing/Kokoro/` merge decoder-pre and generator models into
-multifunction packages with coremltools 8.3 in `.tmp/coremltools`. Set
-`KORO_KOKORO_MERGE=0` to skip merging separate models.
-
-To release a prepared pack, sign in with `hf auth login` using a token with
-write access to the public `ghotriw/koro-kokoro-coreml` repository. The command
-below rebuilds and tests the pack before uploading. **Remote files absent
-from the pack are deleted.** Fork maintainers should change the repository
-in `models.sh` before publishing.
-
-```sh
-./models.sh publish kokoro
-```
-
-After comparing the uploaded files with the local pack, the script writes
-`Koro/ModelManifests/kokoro.modelpack.json`. Commit this manifest to pin the
-app to the uploaded revision. To compare the local pack with a published
-revision without uploading or changing the manifest, run
-`./models.sh verify kokoro <40-character-commit>`.
-
-In a Mac Debug build, `KORO_MODEL_KOKORO_DIR` loads Kokoro from a local pack
-folder instead. The folder must be inside the app's sandbox container.
+The app downloads Kokoro at runtime. To prepare a local pack or release
+a new revision, follow the [model publishing guide](Tools/ModelPublishing/README.md).
+It covers clean builds, speech tests, Hugging Face uploads and rollback.
 
 ## Build and test
 
