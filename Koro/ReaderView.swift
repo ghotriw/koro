@@ -171,6 +171,19 @@ struct ReaderView: View {
             }
 
         }
+        // The empty state shows errors inline; with audio there is no room for them, so regeneration and
+        // export failures would otherwise go unnoticed while the old audio stays in place.
+        .alert(
+            "Error",
+            isPresented: Binding(
+                get: { hasAudio && errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
         .sheet(item: $readerSheet) { sheet in
             Group {
                 switch sheet {
