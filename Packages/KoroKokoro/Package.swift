@@ -9,6 +9,6 @@ let package = Package(
         .target(name: "KokoroPipeline"),
         .target(name: "KoroKokoro", dependencies: ["KokoroPipeline"],
                 resources: [.copy("Models"), .copy("hnsf_weights.json")]),
-        .testTarget(name: "KoroKokoroTests", dependencies: ["KoroKokoro"])
+        .testTarget(name: "KoroKokoroTests", dependencies: ["KoroKokoro", "KokoroPipeline"])
     ]
 )

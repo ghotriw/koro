@@ -1,5 +1,6 @@
 import Foundation
 import KokoroPipeline
+import OSLog
 
 public struct WordSpan: Sendable {
     let text: String
@@ -39,6 +40,7 @@ public final class CoreMLVoice {
     }
     private struct Config: Decodable { let vocab: [String: Int32] }
 
+    private static let log = Logger(subsystem: "com.koro.tts", category: "synthesis")
     private let pipeline: KokoroPipeline
     private let voice: [Float]
     private let vocab: [String: Int32]
@@ -80,6 +82,7 @@ public final class CoreMLVoice {
                        emit: ([Float], [TimedWord]) throws -> Void) throws {
         for part in try TextChunk.split(words, vocab: vocab) {
             try Task.checkCancellation()
+            let start = Date()
             let result: SynthesisResult
             do {
                 result = try pipeline.synthesize(inputIds: part.ids,
@@ -91,6 +94,8 @@ public final class CoreMLVoice {
                 try render(Array(part.words[mid...]), speed: speed, emit: emit)
                 continue
             }
+            let elapsed = Date().timeIntervalSince(start)
+            Self.log.info("Kokoro \(result.generatorPath, privacy: .public) bucket=\(result.bucketSeconds)s audio=\(result.audioDurationSeconds)s wall=\(elapsed)s generator=\(result.timings.generatorCoreML)s")
             guard !result.audio.isEmpty, result.audio.allSatisfy(\.isFinite) else {
                 throw PipelineError.modelContractMismatch("Invalid audio")
             }

@@ -14,10 +14,16 @@ KokoroSynthesisExecutor and a per-instance hybrid switch to KokoroPipeline.
 The model profile omits upstream voices and G2P assets. The pinned model
 revision in setup_assets.sh identifies the compiled cache.
 
-A chapter owns the pipeline. Models load on demand and the pipeline retains
-one hybrid generator at a time. A hybrid error disables it for the rest of
-the process. On iOS Koro also checks application state between text chunks.
+The speech engine retains one voice and its pipeline until the voice or
+engine changes or the idle timer unloads it. Models load on demand. The
+hybrid generator masks unused frames, so shorter clips reuse the current
+generator. A longer clip can replace it with a larger one. The 3-second
+bucket still uses the folded path. A hybrid error disables the hybrid for
+the rest of the process. On iOS Koro checks application state between chunks.
 This does not guarantee background execution or interrupt an in-flight call.
+
+Filter Console by subsystem `com.koro.tts` with info messages enabled to
+compare model compilation, hybrid loading and per-clip synthesis times.
 
 Koro links only the MisakiCoreAIFallback product of MisakiKit at revision
 45172b9. This includes the core dictionary target. The four BART bundles

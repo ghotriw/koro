@@ -22,6 +22,7 @@
 import CoreML
 import Foundation
 import Accelerate
+import OSLog
 
 // MARK: - Configuration
 
@@ -637,7 +638,8 @@ public class KokoroPipeline: KokoroModelProvider {
     // without recording a permanent hybrid failure when iOS is inactive.
     public var permitsHybrid = true
 
-    private var hybridGenerators: [Int: AnyObject] = [:]
+    private var residentHybrid: HybridGenerator?
+    private static let log = Logger(subsystem: "com.koro.tts", category: "models")
     /// The hybrid generator when `hybrid/` sits next to the other packages
     /// (on unless KOKORO_HYBRID_GENERATOR=0 or it failed earlier this process).
     public func hybridGenerator(bucketSec: Int, xPreFrames: Int) throws -> AnyObject? {
@@ -645,16 +647,23 @@ public class KokoroPipeline: KokoroModelProvider {
         lock.lock()
         defer { lock.unlock() }
         // After a failure the folded generator serves; free the hybrid instead of holding both.
-        guard permitsHybrid, HybridGenerator.allowed else { hybridGenerators.removeAll(); return nil }
+        guard permitsHybrid, HybridGenerator.allowed else { residentHybrid = nil; return nil }
+        if let residentHybrid,
+           HybridGenerator.canReuse(residentHybrid.geometry, bucketSec: bucketSec, xPreFrames: xPreFrames) {
+            return residentHybrid
+        }
         let dir = modelsDirectory.appendingPathComponent("hybrid")
         guard let rows = HybridGenerator.rows(bucketSec: bucketSec, xPreFrames: xPreFrames, directory: dir) else { return nil }
-        if let g = hybridGenerators[rows] { return g }
         // Keep one resident: several loaded at once failed on an M1 (README/Notes/ane-folded-generator.md).
-        hybridGenerators.removeAll()
+        residentHybrid = nil
+        let start = Date()
+        defer {
+            Self.log.info("Hybrid r\(rows) load took \(Date().timeIntervalSince(start)) s")
+        }
         let package = dir.appendingPathComponent("hybrid_generator_r\(rows).mlpackage")
         guard FileManager.default.fileExists(atPath: package.path), compiledModelCache != nil else {
             let g = try HybridGenerator(directory: dir, rows: rows)
-            hybridGenerators[rows] = g
+            residentHybrid = g
             return g
         }
         // A cached compile Core ML can no longer load (an interrupted move, an
@@ -673,7 +682,7 @@ public class KokoroPipeline: KokoroModelProvider {
             // SchemaTwoManifestTests.testCorruptHybridCompileCacheIsEvictedAndRebuilt.
             g = try make(reuseCache: false)
         }
-        hybridGenerators[rows] = g
+        residentHybrid = g
         return g
     }
 

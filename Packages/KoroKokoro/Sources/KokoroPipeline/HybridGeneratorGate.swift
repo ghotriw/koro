@@ -69,6 +69,12 @@ extension HybridGenerator {
     /// the hybrid is 1.5-2x faster than folded.
     public static let minBucketSec = 7
 
+    // The kernels mask unused frames. A shorter clip can use the loaded
+    // geometry without discarding 53 models and their Metal buffers.
+    static func canReuse(_ geometry: FoldGeometry, bucketSec: Int, xPreFrames: Int) -> Bool {
+        bucketSec >= minBucketSec && xPreFrames <= geometry.capacity
+    }
+
     /// Row count for `xPreFrames` (80 Hz) in a bucket: the smallest packaged row
     /// count that holds them. Ship few packages that match the chunker (e.g. r4
     /// for 10 s phone chunks, r6 for 15 s, r11 for 30 s): each row-count switch

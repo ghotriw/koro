@@ -64,6 +64,7 @@ final class TTSService: ObservableObject {
 
     private actor Engine {
         private let voices: Archive
+        private var loadedVoice: (name: String, synth: CoreMLVoice, g2p: EnglishG2P)?
         nonisolated let voiceKeys: Set<String>
 
         init(voicesURL: URL) throws {
@@ -72,12 +73,29 @@ final class TTSService: ObservableObject {
             voiceKeys = Set(archive.map(\.path).filter { $0.hasSuffix(".npy") })
         }
 
-        func loadVoice(_ name: String) throws -> [Float] {
-            guard let entry = voices[name] else { throw CocoaError(.fileNoSuchFile) }
+        func synthesizerAndPhonemizer(for name: String) async throws -> (CoreMLVoice, EnglishG2P) {
+            if let loadedVoice, loadedVoice.name == name {
+                return (loadedVoice.synth, loadedVoice.g2p)
+            }
+            // Match the existing idle timeout. Release the previous voice and
+            // its model buffers before opening another one.
+            loadedVoice = nil
+            guard let config = Bundle.main.url(forResource: "config", withExtension: "json"),
+                  let entry = voices[name] else { throw CocoaError(.fileNoSuchFile) }
             var data = Data()
             let checksum = try voices.extract(entry) { data.append($0) }
             guard checksum == entry.checksum else { throw CocoaError(.fileReadCorruptFile) }
-            return try VoiceTable.decode(data)
+
+            let british = name.hasPrefix("b")
+            let fallback = try await CoreAIBartFallback(
+                british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
+            ) { error in
+                TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
+            }
+            let g2p = EnglishG2P(british: british, fallback: fallback)
+            let synth = try CoreMLVoice(voice: VoiceTable.decode(data), config: config)
+            loadedVoice = (name, synth, g2p)
+            return (synth, g2p)
         }
     }
 
@@ -264,6 +282,7 @@ final class TTSService: ObservableObject {
     }
 
     func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
+        unloadTask?.cancel()
         isGenerating = true
         progress = 0.0
         estimatedTimeRemaining = nil
@@ -425,22 +444,11 @@ final class TTSService: ObservableObject {
         engine: isolated Engine, service: TTSService, fullVoiceName: String, speed: Float,
         chunks: [String], cleanText: String, totalCharacters: Int, tempAudioURL: URL
     ) async throws -> [WordToken] {
-        let voice = try engine.loadVoice(fullVoiceName)
+        let startTime = Date()
+        let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: fullVoiceName)
+        Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
         let totalChars = totalCharacters
         var charsDone = 0
-        let startTime = Date()
-
-        let british = fullVoiceName.hasPrefix("b")
-        let fallback = try await CoreAIBartFallback(
-            british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
-        ) { error in
-            Self.log.error("BART pronunciation failed: \(error.localizedDescription)")
-        }
-        let g2p = EnglishG2P(british: british, fallback: fallback)
-        guard let config = Bundle.main.url(forResource: "config", withExtension: "json") else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        let coreML = try CoreMLVoice(voice: voice, config: config)
 
         var allWordTokens: [WordToken] = []
         var currentAudioTime: Double = 0
@@ -500,6 +508,7 @@ final class TTSService: ObservableObject {
                 }
             }
         }
+        Self.log.info("Kokoro rendered \(currentAudioTime) s of audio in \(Date().timeIntervalSince(startTime)) s")
         return allWordTokens
     }
 

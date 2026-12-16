@@ -173,8 +173,10 @@ struct SpeechProgress: View {
     @ObservedObject private var ttsService = TTSService.shared
 
     var body: some View {
-        AudioProgress(stage: "Generating audio", progress: Double(ttsService.progress),
-                      remaining: ttsService.estimatedTimeRemaining)
+        AudioProgress(stage: ttsService.progress == 0 ? "Preparing audio…" : "Generating audio",
+                      progress: Double(ttsService.progress),
+                      remaining: ttsService.estimatedTimeRemaining,
+                      preparing: ttsService.progress == 0)
     }
 }
 
@@ -182,6 +184,7 @@ struct AudioProgress: View {
     let stage: String
     let progress: Double
     var remaining: TimeInterval? = nil
+    var preparing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -198,11 +201,13 @@ struct AudioProgress: View {
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
-                Text("\(Int(progress * 100))%")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundColor(.secondary)
+                if !preparing {
+                    Text("\(Int(progress * 100))%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundColor(.secondary)
+                }
             }
-            ProgressView(value: progress)
+            ProgressView(value: preparing ? nil : progress)
                 .progressViewStyle(.linear)
                 .tint(.accentColor)
         }

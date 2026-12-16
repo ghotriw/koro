@@ -14,8 +14,11 @@
 
 import CoreML
 import Foundation
+import OSLog
 
 enum CompiledModelCache {
+    private static let log = Logger(subsystem: "com.koro.tts", category: "models")
+
     /// Loads `package`, reusing a cached compile when `cache` is set.
     ///
     /// A cached bundle that fails to load is deleted and recompiled rather
@@ -59,7 +62,9 @@ enum CompiledModelCache {
     /// cannot be written is a slow pipeline, not a broken one: the temporary
     /// compile is returned and the next launch retries the move.
     private static func compile(_ package: URL, into cache: URL) throws -> URL {
+        let start = Date()
         let compiled = try MLModel.compileModel(at: package)
+        log.info("Compiled \(package.lastPathComponent, privacy: .public) in \(Date().timeIntervalSince(start)) s")
         let cached = cachedURL(for: package, in: cache)
         do {
             try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -67,6 +72,7 @@ enum CompiledModelCache {
             try FileManager.default.moveItem(at: compiled, to: cached)
             return cached
         } catch {
+            log.error("Cannot cache \(package.lastPathComponent, privacy: .public): \(error.localizedDescription)")
             return compiled
         }
     }
