@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import SpeechAlignmentCore
 
 @Test func markdownRangesUseRenderedUTF16Coordinates() throws {
@@ -12,10 +13,14 @@ import Testing
 }
 
 @Test func unspokenContentStaysVisibleButIsExcludedFromSpeech() throws {
-    let transcript = try AlignmentTranscript.prepare(markdown: "Before.\n{unspoken}\nread silently\n{endunspoken}\nAfter.")
+    let transcript = try AlignmentTranscript.prepare(
+        markdown: "Before.\n{unspoken}\nread silently\n{endunspoken}\nAfter.")
     #expect(transcript.displayText == "Before.\nread silently\nAfter.")
     #expect(!transcript.speechText.contains("read silently"))
-    #expect(transcript.displayWordRanges.map { (transcript.displayText as NSString).substring(with: $0) } == ["Before", "After"])
+    #expect(
+        transcript.displayWordRanges.map { (transcript.displayText as NSString).substring(with: $0) } == [
+            "Before", "After",
+        ])
 }
 
 @Test func removingDirectivesPreservesAuthorBlankLinesAndWordOffsets() throws {

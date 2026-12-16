@@ -52,7 +52,7 @@ enum SyncEngine {
 
     private struct PendingEntry {
         let record: SyncManifest.EntryRecord
-        let isInsert: Bool          // true → create new Entry; false → update existing
+        let isInsert: Bool  // true → create new Entry; false → update existing
         let needsBody: Bool
         let needsAudio: Bool
         let needsTokens: Bool
@@ -92,8 +92,12 @@ enum SyncEngine {
         let localEntryTombs = localTombstones.filter { $0.entityType == "entry" }.count
         let remoteNoteTombs = remote.tombstones.filter { $0.entityType == "note" }.count
         let localNoteTombs = localTombstones.filter { $0.entityType == "note" }.count
-        syncLog("📦 Remote manifest: folders=\(remote.folders.count) entries=\(remote.entries.count) notes=\(remote.notes?.count ?? 0) tombstones(folder=\(remoteFolderTombs), entry=\(remoteEntryTombs), note=\(remoteNoteTombs))")
-        syncLog("📦 Local state:     folders=\(localFolders.count) entries=\(localEntries.count) tombstones(folder=\(localFolderTombs), entry=\(localEntryTombs), note=\(localNoteTombs))")
+        syncLog(
+            "📦 Remote manifest: folders=\(remote.folders.count) entries=\(remote.entries.count) notes=\(remote.notes?.count ?? 0) tombstones(folder=\(remoteFolderTombs), entry=\(remoteEntryTombs), note=\(remoteNoteTombs))"
+        )
+        syncLog(
+            "📦 Local state:     folders=\(localFolders.count) entries=\(localEntries.count) tombstones(folder=\(localFolderTombs), entry=\(localEntryTombs), note=\(localNoteTombs))"
+        )
 
         var localFolderMap = Dictionary(uniqueKeysWithValues: localFolders.map { ($0.id, $0) })
         let localEntryMap = Dictionary(uniqueKeysWithValues: localEntries.map { ($0.id, $0) })
@@ -183,7 +187,8 @@ enum SyncEngine {
         for rt in remote.tombstones {
             if let lt = localTombstoneMap[rt.id] {
                 if rt.version > lt.version {
-                    syncLog("🪦 SyncEngine: Updating tombstone \(rt.entityType) \(rt.id) (v\(lt.version) → v\(rt.version))")
+                    syncLog(
+                        "🪦 SyncEngine: Updating tombstone \(rt.entityType) \(rt.id) (v\(lt.version) → v\(rt.version))")
                     lt.version = rt.version
                     lt.deletedAt = rt.deletedAt
                 }
@@ -217,7 +222,9 @@ enum SyncEngine {
             manager.setPeerState(remotePeerUUID, .transferring(completed: 0, total: total))
         }
 
-        syncLog("🧾 SyncEngine: Merge done. pendingEntries=\(pendingEntries) pendingCovers=\(pendingCovers) outgoingSends=\(outgoing) totalItems=\(total)")
+        syncLog(
+            "🧾 SyncEngine: Merge done. pendingEntries=\(pendingEntries) pendingCovers=\(pendingCovers) outgoingSends=\(outgoing) totalItems=\(total)"
+        )
         checkCompletion(for: remotePeerUUID, manager: manager)
     }
 
@@ -234,7 +241,7 @@ enum SyncEngine {
     ) {
         switch (local, remote, localTomb, remoteTomb) {
 
-        case let (l?, r?, _, _):
+        case (let l?, let r?, _, _):
             if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
                 syncLog("📁 Folder \(id) [\(l.name)]: remote newer (v\(r.version) vs local v\(l.version)) → update")
                 if applyFolderRecord(r, to: l, localCoverByHash: localCoverByHash) {
@@ -242,50 +249,61 @@ enum SyncEngine {
                 }
             } else if l.version > r.version || (l.version == r.version && l.updatedAt > r.updatedAt) {
                 syncLog("📁 Folder \(id) [\(l.name)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
-                pushFolder(l, remote: r, peerCoverHashes: peerCoverHashes,
-                           peerUUID: remotePeerUUID, manager: manager)
+                pushFolder(
+                    l, remote: r, peerCoverHashes: peerCoverHashes,
+                    peerUUID: remotePeerUUID, manager: manager)
             } else {
                 syncLog("📁 Folder \(id) [\(l.name)]: in sync (v\(l.version))")
             }
 
-        case let (l?, nil, _, rt?):
+        case (let l?, nil, _, let rt?):
             if rt.version > l.version {
                 syncLog("🗑️ Folder \(id) [\(l.name)]: remote tombstone v\(rt.version) > local v\(l.version) → delete")
                 DeletionService.delete(l, in: context)
             } else {
-                syncLog("📁 Folder \(id) [\(l.name)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)")
-                pushFolder(l, remote: nil, peerCoverHashes: peerCoverHashes,
-                           peerUUID: remotePeerUUID, manager: manager)
+                syncLog(
+                    "📁 Folder \(id) [\(l.name)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)"
+                )
+                pushFolder(
+                    l, remote: nil, peerCoverHashes: peerCoverHashes,
+                    peerUUID: remotePeerUUID, manager: manager)
             }
 
-        case let (nil, r?, lt?, _):
+        case (nil, let r?, let lt?, _):
             if r.version > lt.version {
                 context.delete(lt)
-                syncLog("📁 Folder \(id) [\(r.name)]: remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)")
-                if insertFolder(r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash) {
+                syncLog(
+                    "📁 Folder \(id) [\(r.name)]: remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)"
+                )
+                if insertFolder(
+                    r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash)
+                {
                     pendingFolderCovers.insert(id)
                 }
             } else {
                 syncLog("⏭️ Folder \(id) [\(r.name)]: SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
             }
 
-        case let (nil, r?, nil, _):
+        case (nil, let r?, nil, _):
             syncLog("📁 Folder \(id) [\(r.name)]: new remote → insert")
             if insertFolder(r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash) {
                 pendingFolderCovers.insert(id)
             }
 
-        case let (l?, nil, _, nil):
+        case (let l?, nil, _, nil):
             syncLog("📁 Folder \(id) [\(l.name)]: missing on remote, no tombstone → push")
-            pushFolder(l, remote: nil, peerCoverHashes: peerCoverHashes,
-                       peerUUID: remotePeerUUID, manager: manager)
+            pushFolder(
+                l, remote: nil, peerCoverHashes: peerCoverHashes,
+                peerUUID: remotePeerUUID, manager: manager)
 
         case (nil, nil, _, _):
             break
         }
     }
 
-    private static func applyFolderRecord(_ r: SyncManifest.FolderRecord, to l: Folder, localCoverByHash: [String: String]) -> Bool {
+    private static func applyFolderRecord(
+        _ r: SyncManifest.FolderRecord, to l: Folder, localCoverByHash: [String: String]
+    ) -> Bool {
         l.name = r.name
         l.iconName = r.iconName
         l.sortOrder = r.sortOrder
@@ -317,9 +335,11 @@ enum SyncEngine {
         return waitingForCover
     }
 
-    private static func insertFolder(_ r: SyncManifest.FolderRecord, context: ModelContext,
-                                     localFolderMap: inout [UUID: Folder],
-                                     localCoverByHash: [String: String]) -> Bool {
+    private static func insertFolder(
+        _ r: SyncManifest.FolderRecord, context: ModelContext,
+        localFolderMap: inout [UUID: Folder],
+        localCoverByHash: [String: String]
+    ) -> Bool {
         let f = Folder(
             id: r.id,
             name: r.name,
@@ -379,9 +399,10 @@ enum SyncEngine {
     ) {
         switch (local, remote, localTomb, remoteTomb) {
 
-        case let (l?, r?, _, _):
+        case (let l?, let r?, _, _):
             if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
-                syncLog("📄 Entry \(id) [\(l.title)]: remote newer (v\(r.version) vs local v\(l.version)) → stage update")
+                syncLog(
+                    "📄 Entry \(id) [\(l.title)]: remote newer (v\(r.version) vs local v\(l.version)) → stage update")
                 stageOrApplyUpdate(r, existing: l, localFolderMap: localFolderMap)
             } else if l.version > r.version || (l.version == r.version && l.updatedAt > r.updatedAt) {
                 syncLog("📄 Entry \(id) [\(l.title)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
@@ -391,28 +412,32 @@ enum SyncEngine {
             }
             mergeLastPosition(remote: r, local: l)
 
-        case let (l?, nil, _, rt?):
+        case (let l?, nil, _, let rt?):
             if rt.version > l.version {
                 syncLog("🗑️ Entry \(id) [\(l.title)]: remote tombstone v\(rt.version) > local v\(l.version) → delete")
                 DeletionService.delete(l, in: context)
             } else {
-                syncLog("📄 Entry \(id) [\(l.title)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)")
+                syncLog(
+                    "📄 Entry \(id) [\(l.title)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)"
+                )
                 pushEntry(l, remote: nil, peerUUID: remotePeerUUID, manager: manager)
             }
 
-        case let (nil, r?, lt?, _):
+        case (nil, let r?, let lt?, _):
             if r.version > lt.version {
-                syncLog("📄 Entry \(id) [\(r.title)]: remote v\(r.version) > local tombstone v\(lt.version) → stage insert (resurrect)")
+                syncLog(
+                    "📄 Entry \(id) [\(r.title)]: remote v\(r.version) > local tombstone v\(lt.version) → stage insert (resurrect)"
+                )
                 stageInsert(r)
             } else {
                 syncLog("⏭️ Entry \(id) [\(r.title)]: SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
             }
 
-        case let (nil, r?, nil, _):
+        case (nil, let r?, nil, _):
             syncLog("📄 Entry \(id) [\(r.title)]: new remote → stage insert")
             stageInsert(r)
 
-        case let (l?, nil, _, nil):
+        case (let l?, nil, _, nil):
             syncLog("📄 Entry \(id) [\(l.title)]: missing on remote, no tombstone → push")
             pushEntry(l, remote: nil, peerUUID: remotePeerUUID, manager: manager)
 
@@ -456,34 +481,39 @@ enum SyncEngine {
         }
     }
 
-    private static func stageOrApplyUpdate(_ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder]) {
+    private static func stageOrApplyUpdate(
+        _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder]
+    ) {
         let needsBody = (l.bodyHash != r.bodyHash)
         let needsAudio = hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
 
-        let needsTokens = r.tokensHash.map { $0 != FileHashing.sha256(data: l.tokens ?? Data()) }
+        let needsTokens =
+            r.tokensHash.map { $0 != FileHashing.sha256(data: l.tokens ?? Data()) }
             ?? (needsAudio || (needsBody && r.importedAudio == true))
 
         if !needsBody && !needsAudio && !needsTokens {
             applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
             return
         }
-        setPending(PendingEntry(
-            record: r,
-            isInsert: false,
-            needsBody: needsBody,
-            needsAudio: needsAudio,
-            needsTokens: needsTokens
-        ))
+        setPending(
+            PendingEntry(
+                record: r,
+                isInsert: false,
+                needsBody: needsBody,
+                needsAudio: needsAudio,
+                needsTokens: needsTokens
+            ))
     }
 
     private static func stageInsert(_ r: SyncManifest.EntryRecord) {
-        setPending(PendingEntry(
-            record: r,
-            isInsert: true,
-            needsBody: true,
-            needsAudio: r.audioHash != nil,
-            needsTokens: r.tokensHash.map { $0 != FileHashing.sha256(data: Data()) } ?? (r.audioHash != nil)
-        ))
+        setPending(
+            PendingEntry(
+                record: r,
+                isInsert: true,
+                needsBody: true,
+                needsAudio: r.audioHash != nil,
+                needsTokens: r.tokensHash.map { $0 != FileHashing.sha256(data: Data()) } ?? (r.audioHash != nil)
+            ))
     }
 
     private static func applyEntryMetadata(_ r: SyncManifest.EntryRecord, to l: Entry, localFolderMap: [UUID: Folder]) {
@@ -501,10 +531,13 @@ enum SyncEngine {
 
     private static func mergeLastPosition(remote: SyncManifest.EntryRecord, local: Entry) {
         guard let remoteLP = remote.lastPosition,
-              let remoteLPAt = remote.lastPositionUpdatedAt else { return }
+            let remoteLPAt = remote.lastPositionUpdatedAt
+        else { return }
         let localLPAt = local.lastPositionUpdatedAt ?? .distantPast
         if remoteLPAt > localLPAt {
-            syncLog("⏱️ lastPosition \(local.id) [\(local.title)]: remote \(remoteLP) @\(remoteLPAt) > local @\(localLPAt) → apply")
+            syncLog(
+                "⏱️ lastPosition \(local.id) [\(local.title)]: remote \(remoteLP) @\(remoteLPAt) > local @\(localLPAt) → apply"
+            )
             local.lastPosition = remoteLP
             local.lastPositionUpdatedAt = remoteLPAt
         } else {
@@ -524,20 +557,20 @@ enum SyncEngine {
     ) -> UUID? {
         switch (local, remote, localTomb, remoteTomb) {
 
-        case let (l?, r?, _, _):
+        case (let l?, let r?, _, _):
             if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
                 syncLog("📝 Note \(id): remote newer (v\(r.version) vs local v\(l.version)) → update")
                 applyNoteRecord(r, to: l)
                 return r.entryId
             }
 
-        case let (l?, nil, _, rt?):
+        case (let l?, nil, _, let rt?):
             if rt.version > l.version {
                 syncLog("🗑️ Note \(id): remote tombstone v\(rt.version) > local v\(l.version) → delete")
                 DeletionService.delete(l, in: context)
             }
 
-        case let (nil, r?, lt?, _):
+        case (nil, let r?, let lt?, _):
             if r.version > lt.version {
                 syncLog("📝 Note \(id): remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)")
                 // Drop the tombstone only if the note really comes back; otherwise the deletion is kept.
@@ -549,7 +582,7 @@ enum SyncEngine {
                 syncLog("⏭️ Note \(id): SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
             }
 
-        case let (nil, r?, nil, _):
+        case (nil, let r?, nil, _):
             if insertNote(r, context: context) {
                 return r.entryId
             }
@@ -573,9 +606,10 @@ enum SyncEngine {
             return false
         }
         syncLog("📝 Note \(r.id): new remote → insert")
-        let note = Note(id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
-                        range: NSRange(location: r.rangeLocation, length: r.rangeLength),
-                        createdAt: r.createdAt, updatedAt: r.updatedAt)
+        let note = Note(
+            id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
+            range: NSRange(location: r.rangeLocation, length: r.rangeLength),
+            createdAt: r.createdAt, updatedAt: r.updatedAt)
         note.version = r.version
         note.observedVersion = max(r.observedVersion, r.version)
         context.insert(note)
@@ -620,9 +654,11 @@ enum SyncEngine {
 
     // MARK: - Push helpers (what WE send TO peer)
 
-    private static func pushFolder(_ folder: Folder, remote: SyncManifest.FolderRecord?,
-                                   peerCoverHashes: Set<String>,
-                                   peerUUID: UUID, manager: P2PManager) {
+    private static func pushFolder(
+        _ folder: Folder, remote: SyncManifest.FolderRecord?,
+        peerCoverHashes: Set<String>,
+        peerUUID: UUID, manager: P2PManager
+    ) {
         guard hashesDisagree(localHash: folder.coverHash, remoteHash: remote?.coverHash) else {
             syncLog("⏭️ pushFolder \(folder.id) [\(folder.name)]: cover hashes match — skip")
             return
@@ -641,7 +677,9 @@ enum SyncEngine {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let coverURL = docs.appendingPathComponent("Covers/\(name)")
         guard fm.fileExists(atPath: coverURL.path) else {
-            syncLog("⚠️ pushFolder \(folder.id) [\(folder.name)]: cover file missing on disk at \(coverURL.lastPathComponent)")
+            syncLog(
+                "⚠️ pushFolder \(folder.id) [\(folder.name)]: cover file missing on disk at \(coverURL.lastPathComponent)"
+            )
             return
         }
         let resourceName = "cover:\(folder.id.uuidString)"
@@ -656,8 +694,10 @@ enum SyncEngine {
         }
     }
 
-    private static func pushEntry(_ entry: Entry, remote: SyncManifest.EntryRecord?,
-                                  peerUUID: UUID, manager: P2PManager) {
+    private static func pushEntry(
+        _ entry: Entry, remote: SyncManifest.EntryRecord?,
+        peerUUID: UUID, manager: P2PManager
+    ) {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
@@ -696,7 +736,9 @@ enum SyncEngine {
             if let audioURL = entry.audioFileURL {
                 let resolvedAudio = docs.appendingPathComponent(audioURL.lastPathComponent)
                 if !fm.fileExists(atPath: resolvedAudio.path) {
-                    syncLog("⚠️ pushEntry \(entry.id) [\(entry.title)]: audio file missing on disk at \(resolvedAudio.lastPathComponent)")
+                    syncLog(
+                        "⚠️ pushEntry \(entry.id) [\(entry.title)]: audio file missing on disk at \(resolvedAudio.lastPathComponent)"
+                    )
                 }
                 if fm.fileExists(atPath: resolvedAudio.path) {
                     let resName = "audio:\(entry.id.uuidString)"
@@ -714,7 +756,8 @@ enum SyncEngine {
         }
         // Text edits can move highlights without changing the recording.
         let tokensData = entry.tokens ?? Data()
-        let tokensNeeded = remote?.tokensHash.map { $0 != FileHashing.sha256(data: tokensData) }
+        let tokensNeeded =
+            remote?.tokensHash.map { $0 != FileHashing.sha256(data: tokensData) }
             ?? (remote == nil ? !tokensData.isEmpty : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
         if tokensNeeded {
             let tokensTempURL = fm.temporaryDirectory.appendingPathComponent("\(entry.id.uuidString)_tokens.json")
@@ -758,7 +801,10 @@ enum SyncEngine {
             flushIfComplete(entryId: entryId, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
 
         case "audio":
-            guard let entryId = UUID(uuidString: idStr) else { try? fm.removeItem(at: tempURL); return }
+            guard let entryId = UUID(uuidString: idStr) else {
+                try? fm.removeItem(at: tempURL)
+                return
+            }
             // Accept audio only for an entry we requested; otherwise a peer could overwrite any local file.
             guard pendingEntryResources[entryId]?.needsAudio == true else {
                 syncLog("🚫 Unrequested audio for \(entryId) from \(fromPeerUUID) — discarded")
@@ -778,7 +824,8 @@ enum SyncEngine {
             defer { try? fm.removeItem(at: tempURL) }
             guard let pending = pendingEntryResources[entryId], pending.needsTokens else { return }
             guard let tokensData = try? Data(contentsOf: tempURL),
-                  pending.record.tokensHash.map({ $0 == FileHashing.sha256(data: tokensData) }) ?? true else {
+                pending.record.tokensHash.map({ $0 == FileHashing.sha256(data: tokensData) }) ?? true
+            else {
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
                 return
@@ -789,7 +836,8 @@ enum SyncEngine {
 
         case "cover":
             guard let folderId = UUID(uuidString: idStr) else { return }
-            applyCover(folderId: folderId, tempURL: tempURL, context: context, fromPeerUUID: fromPeerUUID, manager: manager)
+            applyCover(
+                folderId: folderId, tempURL: tempURL, context: context, fromPeerUUID: fromPeerUUID, manager: manager)
 
         default:
             try? fm.removeItem(at: tempURL)
@@ -831,7 +879,8 @@ enum SyncEngine {
         var installedAudioURL: URL?
         if pending.needsAudio {
             guard let staged = pending.audioLocalURL,
-                  let url = installAudio(staged: staged, entryId: entryId) else {
+                let url = installAudio(staged: staged, entryId: entryId)
+            else {
                 syncLog("⚠️ SyncEngine: Entry \(entryId) skipped — audio install failed, will retry on next sync")
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
@@ -916,7 +965,9 @@ enum SyncEngine {
         checkCompletion(for: fromPeerUUID, manager: manager)
     }
 
-    private static func applyCover(folderId: UUID, tempURL: URL, context: ModelContext, fromPeerUUID: UUID, manager: P2PManager) {
+    private static func applyCover(
+        folderId: UUID, tempURL: URL, context: ModelContext, fromPeerUUID: UUID, manager: P2PManager
+    ) {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let coversDir = docs.appendingPathComponent("Covers")
@@ -937,7 +988,7 @@ enum SyncEngine {
         folder.coverImageName = fileName
         folder.coverHash = (try? FileHashing.sha256(url: destURL))
         try? context.save()
-        
+
         pendingFolderCovers.remove(folderId)
         checkCompletion(for: fromPeerUUID, manager: manager)
     }

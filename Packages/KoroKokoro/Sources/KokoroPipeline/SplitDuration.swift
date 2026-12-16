@@ -52,22 +52,26 @@ public final class SplitDuration: StagePredictor {
     public static let frontComputeUnits: MLComputeUnits = .cpuAndNeuralEngine
     public static let backComputeUnits: MLComputeUnits = .cpuOnly
 
-    public var takesMask: Bool { false }   // uses attention_mask, built with the duration inputs
+    public var takesMask: Bool { false }  // uses attention_mask, built with the duration inputs
 
     public func prediction(from input: MLFeatureProvider) throws -> MLFeatureProvider {
         let mask = try value(input, "attention_mask")
         let t0 = CFAbsoluteTimeGetCurrent()
-        let f = try front.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-            "input_ids": try value(input, "input_ids"), "attention_mask": mask,
-        ]))
+        let f = try front.prediction(
+            from: MLDictionaryFeatureProvider(dictionary: [
+                "input_ids": try value(input, "input_ids"), "attention_mask": mask,
+            ]))
         let t1 = CFAbsoluteTimeGetCurrent()
-        let out = try back.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-            "d_en": try value(f, "d_en"), "t_cnn": try value(f, "t_cnn"),
-            "ref_s": try value(input, "ref_s"), "speed": try value(input, "speed"), "attention_mask": mask,
-        ]))
+        let out = try back.prediction(
+            from: MLDictionaryFeatureProvider(dictionary: [
+                "d_en": try value(f, "d_en"), "t_cnn": try value(f, "t_cnn"),
+                "ref_s": try value(input, "ref_s"), "speed": try value(input, "speed"), "attention_mask": mask,
+            ]))
         if ProcessInfo.processInfo.environment["KOKORO_SPLIT_DURATION_LOG"] == "1" {
-            print(String(format: "split duration: front %.1f ms, back %.1f ms", (t1 - t0) * 1000,
-                         (CFAbsoluteTimeGetCurrent() - t1) * 1000))
+            print(
+                String(
+                    format: "split duration: front %.1f ms, back %.1f ms", (t1 - t0) * 1000,
+                    (CFAbsoluteTimeGetCurrent() - t1) * 1000))
         }
         return out
     }
@@ -102,9 +106,11 @@ public final class SplitF0N: StagePredictor {
 
     public func prediction(from input: MLFeatureProvider) throws -> MLFeatureProvider {
         let mask = try value(input, "mask")
-        let f = try front.prediction(from: MLDictionaryFeatureProvider(dictionary: ["en": try value(input, "en"), "mask": mask]))
-        return try back.prediction(from: MLDictionaryFeatureProvider(dictionary: [
-            "x": try value(f, "x"), "s": try value(input, "s"), "mask": mask,
-        ]))
+        let f = try front.prediction(
+            from: MLDictionaryFeatureProvider(dictionary: ["en": try value(input, "en"), "mask": mask]))
+        return try back.prediction(
+            from: MLDictionaryFeatureProvider(dictionary: [
+                "x": try value(f, "x"), "s": try value(input, "s"), "mask": mask,
+            ]))
     }
 }

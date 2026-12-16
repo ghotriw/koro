@@ -1,19 +1,20 @@
-import Foundation
-import OSLog
-import os
-import NaturalLanguage
-#if os(iOS)
-import UIKit
-#endif
 @preconcurrency import AVFoundation
-import CoreAI
-import KoroKokoro
-import MisakiKit
-import MisakiCoreAIFallback
-import KoroModels
-import SwiftData
-import Combine
 import AudioProcessing
+import Combine
+import CoreAI
+import Foundation
+import KoroKokoro
+import KoroModels
+import MisakiCoreAIFallback
+import MisakiKit
+import NaturalLanguage
+import OSLog
+import SwiftData
+import os
+
+#if os(iOS)
+    import UIKit
+#endif
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
 nonisolated enum SpeechEngineKind: String, CaseIterable, Identifiable, Sendable {
@@ -67,8 +68,9 @@ final class TTSService: ObservableObject {
         static func kokoro(id: String) -> VoiceInfo {
             let flag = id.hasPrefix("a") ? "🇺🇸" : (id.hasPrefix("b") ? "🇬🇧" : "👤")
             let gender = id.dropFirst().first
-            return VoiceInfo(id: id, name: id.split(separator: "_").last?.capitalized ?? id, flag: flag,
-                             genderEmoji: gender == "f" ? "👩" : (gender == "m" ? "👨" : "👤"))
+            return VoiceInfo(
+                id: id, name: id.split(separator: "_").last?.capitalized ?? id, flag: flag,
+                genderEmoji: gender == "f" ? "👩" : (gender == "m" ? "👨" : "👤"))
         }
     }
 
@@ -87,12 +89,14 @@ final class TTSService: ObservableObject {
         while index < tokens.count {
             let first = tokens[index]
             if first.text.first?.isNumber == true,
-               let time = clockTime(in: tokens, at: index) {
+                let time = clockTime(in: tokens, at: index)
+            {
                 let end = tokens[time.last]
-                result.append(MToken(
-                    text: time.spelling, tokenRange: first.tokenRange.lowerBound..<end.tokenRange.upperBound,
-                    whitespace: end.whitespace, phonemes: g2p.phonemize(text: time.reading).0
-                ))
+                result.append(
+                    MToken(
+                        text: time.spelling, tokenRange: first.tokenRange.lowerBound..<end.tokenRange.upperBound,
+                        whitespace: end.whitespace, phonemes: g2p.phonemize(text: time.reading).0
+                    ))
                 index = time.last + 1
             } else {
                 result.append(first)
@@ -108,9 +112,8 @@ final class TTSService: ObservableObject {
         in tokens: [MToken], at start: Int
     ) -> (last: Int, spelling: String, reading: String)? {
         func hasColon(after i: Int) -> Bool {
-            i >= 0 && i + 2 < tokens.count && tokens[i].whitespace.isEmpty &&
-                tokens[i + 1].text == ":" && tokens[i + 1].whitespace.isEmpty &&
-                tokens[i + 2].text.first?.isNumber == true
+            i >= 0 && i + 2 < tokens.count && tokens[i].whitespace.isEmpty && tokens[i + 1].text == ":"
+                && tokens[i + 1].whitespace.isEmpty && tokens[i + 2].text.first?.isNumber == true
         }
 
         var spelling = tokens[start].text
@@ -123,7 +126,8 @@ final class TTSService: ObservableObject {
             return nil
         }
         guard let match = spelling.wholeMatch(of: #/([0-9]{1,2})([:.])([0-5][0-9])(AM|PM|am|pm)?/#),
-              let hour = Int(match.1), hour < 24, let minute = Int(match.3) else { return nil }
+            let hour = Int(match.1), hour < 24, let minute = Int(match.3)
+        else { return nil }
         let separate = last + 1 < tokens.count && ["a.m.", "p.m."].contains(tokens[last + 1].text.lowercased())
         if match.4 != nil || separate {
             guard (1...12).contains(hour) else { return nil }
@@ -170,8 +174,9 @@ final class TTSService: ObservableObject {
                 TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
             }
             let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: fallback)
-            let synth = try CoreMLVoice(voice: VoiceTable.decode(data), pack: pack,
-                                        compiledModelCache: compiledModelCache)
+            let synth = try CoreMLVoice(
+                voice: VoiceTable.decode(data), pack: pack,
+                compiledModelCache: compiledModelCache)
             loadedVoice = (name, synth, g2p)
             return (synth, g2p)
         }
@@ -192,10 +197,11 @@ final class TTSService: ObservableObject {
     /// The manifest names the voices, so they can be chosen before the download. Without one,
     /// only a local development pack has a folder, and its files are listed instead.
     nonisolated static func kokoroVoices(manifestFiles: [String]?, directory: URL?) -> [VoiceInfo] {
-        let ids = manifestFiles.map { files in
-            files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".bin") }
-                .map { String($0.dropFirst("voices/".count).dropLast(".bin".count)) }
-        } ?? directory.map(CoreMLVoice.voiceIDs) ?? []
+        let ids =
+            manifestFiles.map { files in
+                files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".bin") }
+                    .map { String($0.dropFirst("voices/".count).dropLast(".bin".count)) }
+            } ?? directory.map(CoreMLVoice.voiceIDs) ?? []
         return ids.map(VoiceInfo.kokoro).sorted { $0.name < $1.name }
     }
 
@@ -241,7 +247,8 @@ final class TTSService: ObservableObject {
             return
         }
         // Without a manifest (a local development pack) there is no revision to name the cache by.
-        let cache = ModelStore.shared.cacheDirectory(for: "kokoro")
+        let cache =
+            ModelStore.shared.cacheDirectory(for: "kokoro")
             ?? URL.cachesDirectory.appending(path: "Koro/Models/kokoro/local")
 
         let engine = await Task.detached(priority: .userInitiated) {
@@ -337,19 +344,19 @@ final class TTSService: ObservableObject {
         estimatedTimeRemaining = nil
 
         #if os(macOS)
-        let activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Generating book audio")
-        defer { ProcessInfo.processInfo.endActivity(activity) }
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled], reason: "Generating book audio")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
         #else
-        var bgTask: UIBackgroundTaskIdentifier = .invalid
-        bgTask = UIApplication.shared.beginBackgroundTask(withName: "KokoroTTSGeneration") {
-            if bgTask != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTask)
-                bgTask = .invalid
+            var bgTask: UIBackgroundTaskIdentifier = .invalid
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "KokoroTTSGeneration") {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
             }
-        }
 
-        UIApplication.shared.isIdleTimerDisabled = true
+            UIApplication.shared.isIdleTimerDisabled = true
         #endif
 
         defer {
@@ -357,11 +364,11 @@ final class TTSService: ObservableObject {
             estimatedTimeRemaining = nil
             scheduleUnload()
             #if os(iOS)
-            UIApplication.shared.isIdleTimerDisabled = false
-            if bgTask != .invalid {
-                UIApplication.shared.endBackgroundTask(bgTask)
-                bgTask = .invalid
-            }
+                UIApplication.shared.isIdleTimerDisabled = false
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
             #endif
         }
 
@@ -417,10 +424,12 @@ final class TTSService: ObservableObject {
 
         // Check if temp file exists and has content
         if let attrs = try? fileManager.attributesOfItem(atPath: tempAudioURL.path),
-           let size = attrs[.size] as? UInt64 {
+            let size = attrs[.size] as? UInt64
+        {
             Self.log.info("📁 Temp CAF file size: \(size, privacy: .public) bytes")
             if size == 0 {
-                throw NSError(domain: "TTSService", code: 5, userInfo: [NSLocalizedDescriptionKey: "Temp audio file is empty"])
+                throw NSError(
+                    domain: "TTSService", code: 5, userInfo: [NSLocalizedDescriptionKey: "Temp audio file is empty"])
             }
         }
 
@@ -490,25 +499,26 @@ final class TTSService: ObservableObject {
     }
 
     #if os(iOS)
-    /// Whether the app is active, readable off the main thread. The hybrid generator uses Metal,
-    /// which iOS denies in the background, and one failure turns it off until relaunch.
-    nonisolated private static let appIsActive = OSAllocatedUnfairLock(initialState: true)
-    private static var activityObservers: [NSObjectProtocol] = []
+        /// Whether the app is active, readable off the main thread. The hybrid generator uses Metal,
+        /// which iOS denies in the background, and one failure turns it off until relaunch.
+        nonisolated private static let appIsActive = OSAllocatedUnfairLock(initialState: true)
+        private static var activityObservers: [NSObjectProtocol] = []
 
-    private static func trackAppActivity() {
-        let active = UIApplication.shared.applicationState == .active
-        appIsActive.withLock { $0 = active }
-        guard activityObservers.isEmpty else { return }
-        let center = NotificationCenter.default
-        activityObservers = [
-            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                appIsActive.withLock { $0 = true }
-            },
-            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-                appIsActive.withLock { $0 = false }
-            },
-        ]
-    }
+        private static func trackAppActivity() {
+            let active = UIApplication.shared.applicationState == .active
+            appIsActive.withLock { $0 = active }
+            guard activityObservers.isEmpty else { return }
+            let center = NotificationCenter.default
+            activityObservers = [
+                center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                    appIsActive.withLock { $0 = true }
+                },
+                center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) {
+                    _ in
+                    appIsActive.withLock { $0 = false }
+                },
+            ]
+        }
     #endif
 
     private static func render(
@@ -520,10 +530,10 @@ final class TTSService: ObservableObject {
         Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
         let totalUTF16 = cleanText.utf16.count
         #if os(iOS)
-        await MainActor.run { trackAppActivity() }
-        let hybridAllowed: (() -> Bool)? = { appIsActive.withLock { $0 } }
+            await MainActor.run { trackAppActivity() }
+            let hybridAllowed: (() -> Bool)? = { appIsActive.withLock { $0 } }
         #else
-        let hybridAllowed: (() -> Bool)? = nil
+            let hybridAllowed: (() -> Bool)? = nil
         #endif
 
         var allWordTokens: [WordToken] = []
@@ -548,8 +558,10 @@ final class TTSService: ObservableObject {
                 guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex) else {
                     continue
                 }
-                allWordTokens.append(WordToken(word: word, nsRange: NSRange(range, in: cleanText),
-                    startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
+                allWordTokens.append(
+                    WordToken(
+                        word: word, nsRange: NSRange(range, in: cleanText),
+                        startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
                 searchStartIndex = range.upperBound
             }
             currentAudioTime += Double(audio.count) / sampleRate
@@ -589,15 +601,20 @@ final class TTSService: ObservableObject {
         return allWordTokens
     }
 
-    nonisolated private static func findRange(for word: String, in text: String, startingAt index: String.Index) -> Range<String.Index>? {
+    nonisolated private static func findRange(for word: String, in text: String, startingAt index: String.Index)
+        -> Range<String.Index>?
+    {
         // 1. Try direct match first (fastest)
-        if let range = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<text.endIndex) {
+        if let range = text.range(
+            of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<text.endIndex)
+        {
             return range
         }
 
         // 2. Try regex-based matching to account for smart quotes and hyphens
         let escapedWord = NSRegularExpression.escapedPattern(for: word)
-        let pattern = escapedWord
+        let pattern =
+            escapedWord
             .replacingOccurrences(of: "'", with: "['’‘]")
             .replacingOccurrences(of: "\"", with: "[\"“”«»]")
             .replacingOccurrences(of: " ", with: "[\\s\\-]")
@@ -625,7 +642,7 @@ final class TTSService: ObservableObject {
     private func scheduleUnload() {
         unloadTask?.cancel()
         unloadTask = Task {
-            try? await Task.sleep(nanoseconds: 60 * 1_000_000_000) // 1 minute
+            try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)  // 1 minute
             if !Task.isCancelled {
                 await unloadEngine()
             }
@@ -695,7 +712,8 @@ final class TTSService: ObservableObject {
                 }
                 index = mark
             }
-            let cut = clause
+            let cut =
+                clause
                 ?? window.lastIndex(where: \.isWhitespace).map { window.index(after: $0) }
                 ?? window.endIndex
             pieces.append(String(rest[..<cut]))
@@ -727,7 +745,7 @@ final class TTSService: ObservableObject {
         let replacements = [
             "“": "\"", "”": "\"",
             "‘": "'", "’": "'",
-            "«": "\"", "»": "\""
+            "«": "\"", "»": "\"",
         ]
 
         for (target, replacement) in replacements {
@@ -745,14 +763,14 @@ final class TTSService: ObservableObject {
         // emails). Repair Done.Next and Done.123, but leave J.R.R., .5 and 3.14 intact.
         normalized = normalized.replacingOccurrences(
             of: #"""
-            (?x)
-            (
-                [!?](?=\w)
-              | (?<=\p{L})\.(?=\d)
-              | \.(?=\p{Lu})(?!\p{Lu}\.)
-              | (?<!\b\p{L})\.(?=\p{Lu}\.)
-            )
-            """#,
+                (?x)
+                (
+                    [!?](?=\w)
+                  | (?<=\p{L})\.(?=\d)
+                  | \.(?=\p{Lu})(?!\p{Lu}\.)
+                  | (?<!\b\p{L})\.(?=\p{Lu}\.)
+                )
+                """#,
             with: "$1 ",
             options: .regularExpression
         )

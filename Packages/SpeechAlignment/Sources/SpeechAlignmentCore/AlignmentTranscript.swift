@@ -68,11 +68,14 @@ public struct AlignmentTranscript: Sendable {
             )
             guard data.count.isMultiple(of: 2) else { throw ambiguous }
             func hasTextPattern(highByte: Int) -> Bool {
-                var count = 0, run = 0, longest = 0
+                var count = 0
+                var run = 0
+                var longest = 0
                 for index in stride(from: data.startIndex, to: data.endIndex, by: 2) {
                     let low = data[index + 1 - highByte]
                     if data[index + highByte] == 0,
-                       (32...126).contains(low) || low == 9 || low == 10 || low == 13 {
+                        (32...126).contains(low) || low == 9 || low == 10 || low == 13
+                    {
                         count += 1
                         run += 1
                         longest = max(longest, run)
@@ -89,10 +92,13 @@ public struct AlignmentTranscript: Sendable {
             payload = data
         }
         guard encoding == .utf8 || payload.count.isMultiple(of: 2),
-              let text = String(data: payload, encoding: encoding), !text.utf8.contains(where: {
-                  $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13
-              }) else {
-            throw AlignmentError.invalidInput("Save the text as UTF-8 or UTF-16 with a BOM and remove embedded control characters.")
+            let text = String(data: payload, encoding: encoding),
+            !text.utf8.contains(where: {
+                $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13
+            })
+        else {
+            throw AlignmentError.invalidInput(
+                "Save the text as UTF-8 or UTF-16 with a BOM and remove embedded control characters.")
         }
         return text
     }
@@ -119,8 +125,10 @@ public struct AlignmentTranscript: Sendable {
             for word in words(rendered) {
                 if displayRanges.count.isMultiple(of: 256) { try Task.checkCancellation() }
                 let displayWordIndex = displayRanges.count
-                displayRanges.append(NSRange(location: displayBase + word.range.location,
-                                             length: word.range.length))
+                displayRanges.append(
+                    NSRange(
+                        location: displayBase + word.range.location,
+                        length: word.range.length))
                 let spokenParts = words(normalizeForSpeech(word.text))
                 guard !spokenParts.isEmpty else {
                     throw AlignmentError.invalidInput("A displayed word normalized to no speech words")
@@ -129,7 +137,8 @@ public struct AlignmentTranscript: Sendable {
             }
 
             guard words(normalized).count == speechWordMap.count - mappedStart else {
-                throw AlignmentError.invalidInput("Speech normalization changed word boundaries in a way that cannot be mapped safely")
+                throw AlignmentError.invalidInput(
+                    "Speech normalization changed word boundaries in a way that cannot be mapped safely")
             }
         }
 
@@ -141,17 +150,20 @@ public struct AlignmentTranscript: Sendable {
         guard renderMarkdown(displayMarkdown) == display else {
             throw AlignmentError.invalidInput("Could not preserve Markdown while mapping displayed word ranges")
         }
-        return AlignmentTranscript(title: header.title, skipSeconds: header.skipSeconds,
-                                   ignoreRanges: header.ignoreRanges, displayMarkdown: displayMarkdown,
-                                   displayText: display,
-                                   speechText: speechText, displayWordRanges: displayRanges,
-                                   speechWordToDisplayWord: speechWordMap)
+        return AlignmentTranscript(
+            title: header.title, skipSeconds: header.skipSeconds,
+            ignoreRanges: header.ignoreRanges, displayMarkdown: displayMarkdown,
+            displayText: display,
+            speechText: speechText, displayWordRanges: displayRanges,
+            speechWordToDisplayWord: speechWordMap)
     }
 
-    private init(title: String?, skipSeconds: Double, ignoreRanges: [AlignmentTimeRange],
-                 displayMarkdown: String,
-                 displayText: String, speechText: String, displayWordRanges: [NSRange],
-                 speechWordToDisplayWord: [Int]) {
+    private init(
+        title: String?, skipSeconds: Double, ignoreRanges: [AlignmentTimeRange],
+        displayMarkdown: String,
+        displayText: String, speechText: String, displayWordRanges: [NSRange],
+        speechWordToDisplayWord: [Int]
+    ) {
         self.title = title
         self.skipSeconds = skipSeconds
         self.ignoreRanges = ignoreRanges
@@ -176,7 +188,7 @@ public struct AlignmentTranscript: Sendable {
 
     private static func parseHeader(_ text: String) throws -> Header {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-                              .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         var lines = normalized.components(separatedBy: "\n")
         var header = Header(body: "")
         var index = 0
@@ -204,8 +216,9 @@ public struct AlignmentTranscript: Sendable {
     private static func quotedValue(_ line: String, key: String) -> String? {
         let escaped = NSRegularExpression.escapedPattern(for: key)
         guard let regex = try? NSRegularExpression(pattern: "^\\{\\s*\(escaped):\\s*\"([^\"]*)\"\\s*\\}$"),
-              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              let range = Range(match.range(at: 1), in: line) else { return nil }
+            let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+            let range = Range(match.range(at: 1), in: line)
+        else { return nil }
         return String(line[range])
     }
 
@@ -242,7 +255,7 @@ public struct AlignmentTranscript: Sendable {
 
     private static func speechSegments(in body: String) throws -> [Segment] {
         let normalized = body.replacingOccurrences(of: "\r\n", with: "\n")
-                             .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var isSpoken = true
         var segments = [Segment]()
@@ -260,7 +273,8 @@ public struct AlignmentTranscript: Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = trimmed.lowercased()
             let startsStatic = ["{unspoken}", "[unspoken]", "{static}", "[static]", "{vocabulary}"].contains(lower)
-            let endsStatic = ["{endunspoken}", "[/unspoken]", "[endunspoken]", "{endstatic}", "[/static]", "{spoken}"].contains(lower)
+            let endsStatic = ["{endunspoken}", "[/unspoken]", "[endunspoken]", "{endstatic}", "[/static]", "{spoken}"]
+                .contains(lower)
             let vocabularyBracket = lower == "[vocabulary]" || lower == "[vocabulary:]"
             let standaloneBracket = trimmed.count > 2 && trimmed.hasPrefix("[") && trimmed.hasSuffix("]")
             let opensBracketBlock = trimmed.hasPrefix("[") && !trimmed.contains("]")
@@ -296,10 +310,12 @@ public struct AlignmentTranscript: Sendable {
     }
 
     private static func renderMarkdown(_ text: String) -> String {
-        guard let attributed = try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) else { return text }
+        guard
+            let attributed = try? AttributedString(
+                markdown: text,
+                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            )
+        else { return text }
         return String(attributed.characters)
     }
 
@@ -319,10 +335,12 @@ public struct AlignmentTranscript: Sendable {
             value = value.replacingOccurrences(of: source, with: target)
         }
         if let punctuation = try? NSRegularExpression(pattern: #"([.!?])(\w)"#) {
-            value = punctuation.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "$1 $2")
+            value = punctuation.stringByReplacingMatches(
+                in: value, range: NSRange(value.startIndex..., in: value), withTemplate: "$1 $2")
         }
         if let hyphen = try? NSRegularExpression(pattern: #"(?<=\p{L})-(?=\p{L})"#) {
-            value = hyphen.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: " ")
+            value = hyphen.stringByReplacingMatches(
+                in: value, range: NSRange(value.startIndex..., in: value), withTemplate: " ")
         }
         return value.replacingOccurrences(of: protectedDot, with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
     }

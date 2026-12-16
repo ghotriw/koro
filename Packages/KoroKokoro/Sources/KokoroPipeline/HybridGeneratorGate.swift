@@ -43,7 +43,8 @@ extension HybridGenerator {
     private static let failureMemoryLock = NSLock()
     /// The recorded failure's description, or nil.
     public static var recordedFailure: String? {
-        failureMemoryLock.lock(); defer { failureMemoryLock.unlock() }
+        failureMemoryLock.lock()
+        defer { failureMemoryLock.unlock() }
         return failure
     }
     public static var failedThisProcess: Bool { recordedFailure != nil }
@@ -53,12 +54,16 @@ extension HybridGenerator {
         let first = failure == nil
         if first { failure = "\(error)" }
         failureMemoryLock.unlock()
-        if first { fputs("kokoro: hybrid generator failed (\(error)); using the folded generator until relaunch\n", stderr) }
+        if first {
+            fputs("kokoro: hybrid generator failed (\(error)); using the folded generator until relaunch\n", stderr)
+        }
     }
     /// Clears the recorded failure. Tests only (also from KokoroTTSTests via
     /// `@testable import KokoroPipeline`).
     static func resetFailureForTesting() {
-        failureMemoryLock.lock(); failure = nil; failureMemoryLock.unlock()
+        failureMemoryLock.lock()
+        failure = nil
+        failureMemoryLock.unlock()
     }
 
     // MARK: - Row selection
@@ -82,11 +87,13 @@ extension HybridGenerator {
     public static func rows(bucketSec: Int, xPreFrames: Int, directory: URL) -> Int? {
         guard bucketSec >= minBucketSec else { return nil }
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("plan.json")),
-              let plan = try? JSONDecoder().decode(HybridPlan.self, from: data) else { return nil }
+            let plan = try? JSONDecoder().decode(HybridPlan.self, from: data)
+        else { return nil }
         let needed = (xPreFrames + plan.core - 1) / plan.core
         let fm = FileManager.default
         // The merged package is checked at setup to hold every planned row count.
-        let merged = fm.fileExists(atPath: directory.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage).path)
+        let merged = fm.fileExists(
+            atPath: directory.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage).path)
         func hasPackage(_ r: Int) -> Bool {
             merged
                 || fm.fileExists(atPath: directory.appendingPathComponent("hybrid_generator_r\(r).mlpackage").path)
@@ -94,7 +101,9 @@ extension HybridGenerator {
         }
         // KOKORO_HYBRID_ROWS=4,11: only these packaged row counts (benchmarks that
         // mimic an app shipping fewer packages).
-        let only = ProcessInfo.processInfo.environment["KOKORO_HYBRID_ROWS"].map { Set($0.split(separator: ",").compactMap { Int($0) }) }
+        let only = ProcessInfo.processInfo.environment["KOKORO_HYBRID_ROWS"].map {
+            Set($0.split(separator: ",").compactMap { Int($0) })
+        }
         return plan.rows.sorted().first { $0 >= needed && hasPackage($0) && (only?.contains($0) ?? true) }
     }
 
@@ -103,7 +112,9 @@ extension HybridGenerator {
     /// Rejects an adain.bin too short for plan.json's offsets: `run` reads
     /// weight [2C x 128], bias [2C] and alpha [C] at each entry's offsets
     /// without bounds checks, so a mismatched pair would read past the table.
-    static func checkAdaINOffsets(_ entries: [HybridPlan.AdaIN], tableCount: Int, styleDim: Int = PipelineConstants.styleDim) throws {
+    static func checkAdaINOffsets(
+        _ entries: [HybridPlan.AdaIN], tableCount: Int, styleDim: Int = PipelineConstants.styleDim
+    ) throws {
         for e in entries {
             let spans = [(e.weight, 2 * e.channels * styleDim), (e.bias, 2 * e.channels), (e.alpha, e.channels)]
             guard e.channels > 0, spans.allSatisfy({ $0.0 >= 0 && $0.0 + $0.1 <= tableCount }) else {

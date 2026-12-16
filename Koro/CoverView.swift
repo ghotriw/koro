@@ -21,7 +21,7 @@ struct CoverView: View {
         }
         return nil
     }
-    
+
     private var color: Color {
         // ... (hash calculation remains same)
         var hash: UInt32 = 0
@@ -32,7 +32,7 @@ struct CoverView: View {
         let hue = Double(abs(Int(hash)) % 360) / 360.0
         return Color(hue: hue, saturation: 0.4, brightness: 0.8)
     }
-    
+
     private var gradient: LinearGradient {
         LinearGradient(
             colors: [color, color.opacity(0.6)],
@@ -40,7 +40,7 @@ struct CoverView: View {
             endPoint: .bottomTrailing
         )
     }
-    
+
     private var cleanedInitial: String {
         // ... (regex calculation remains same)
         let pattern = "^[0-9]+([\\.\\-\\–\\—\\)]\\s*|\\s+[\\.\\-\\–\\—\\)]?\\s*)"
@@ -103,8 +103,8 @@ struct CoverView: View {
     }
 }
 
-private extension UInt32 {
-    func shl(_ bits: UInt32) -> UInt32 {
+extension UInt32 {
+    fileprivate func shl(_ bits: UInt32) -> UInt32 {
         return (self << bits) | (self >> (32 - bits))
     }
 }

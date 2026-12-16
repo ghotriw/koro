@@ -69,7 +69,9 @@ struct HybridPlan: Decodable {
     var w2s: Int { w2 - 2 * (crop2 ?? 0) }
 
     private enum CodingKeys: String, CodingKey {
-        case core, halo, w0, w1, w2, extra2, rows, functions, adain, q6, phase, crop2, harPad = "har_pad", residGPU = "resid_gpu"
+        case core, halo, w0, w1, w2, extra2, rows, functions, adain, q6, phase, crop2
+        case harPad = "har_pad"
+        case residGPU = "resid_gpu"
     }
 }
 
@@ -94,18 +96,20 @@ final class SharedTensor {
     let width: Int
     let rows: Int
     #if KOKORO_E5
-    /// A tensor at `offset` in an e5rt arena (no Core ML array of its own).
-    init(arena: E5Arena, offset: Int, rows: Int, channels: Int, width: Int) throws {
-        self.rows = rows
-        self.channels = channels
-        self.width = width
-        let length = rows * channels * width * 2
-        (buffer, self.offset) = try arena.metal(offset: offset, length: length)
-        e5 = try arena.buffer(offset: offset, length: length)
-        pixelBuffer = nil
-        array = try MLMultiArray(dataPointer: buffer.contents() + self.offset, shape: [rows, channels, 1, width].map { NSNumber(value: $0) },
-                                 dataType: .float16, strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
-    }
+        /// A tensor at `offset` in an e5rt arena (no Core ML array of its own).
+        init(arena: E5Arena, offset: Int, rows: Int, channels: Int, width: Int) throws {
+            self.rows = rows
+            self.channels = channels
+            self.width = width
+            let length = rows * channels * width * 2
+            (buffer, self.offset) = try arena.metal(offset: offset, length: length)
+            e5 = try arena.buffer(offset: offset, length: length)
+            pixelBuffer = nil
+            array = try MLMultiArray(
+                dataPointer: buffer.contents() + self.offset,
+                shape: [rows, channels, 1, width].map { NSNumber(value: $0) },
+                dataType: .float16, strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
+        }
     #endif
 
     init(device: MTLDevice, rows: Int, channels: Int, width: Int) throws {
@@ -118,20 +122,27 @@ final class SharedTensor {
         guard (width * 2) % 64 == 0 else {
             // Rows an IOSurface would pad (x_pre, the ups0 output): plain shared
             // memory. Core ML copies these on each call; both are small and used once.
-            guard let buffer = device.makeBuffer(length: rows * channels * width * 2, options: .storageModeShared) else {
+            guard let buffer = device.makeBuffer(length: rows * channels * width * 2, options: .storageModeShared)
+            else {
                 throw HybridGeneratorError.noMetal
             }
             self.buffer = buffer
             pixelBuffer = nil
-            array = try MLMultiArray(dataPointer: buffer.contents(), shape: shape, dataType: .float16,
-                                     strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
+            array = try MLMultiArray(
+                dataPointer: buffer.contents(), shape: shape, dataType: .float16,
+                strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
             return
         }
         var pb: CVPixelBuffer?
-        let attrs: [String: Any] = [kCVPixelBufferIOSurfacePropertiesKey as String: [:],
-                                    kCVPixelBufferMetalCompatibilityKey as String: true]
-        guard CVPixelBufferCreate(nil, width, rows * channels, kCVPixelFormatType_OneComponent16Half,
-                                  attrs as CFDictionary, &pb) == kCVReturnSuccess, let pb else {
+        let attrs: [String: Any] = [
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        guard
+            CVPixelBufferCreate(
+                nil, width, rows * channels, kCVPixelFormatType_OneComponent16Half,
+                attrs as CFDictionary, &pb) == kCVReturnSuccess, let pb
+        else {
             throw HybridGeneratorError.noMetal
         }
         CVPixelBufferLockBaseAddress(pb, [])
@@ -142,7 +153,10 @@ final class SharedTensor {
             throw HybridGeneratorError.badPlan("width \(width) pads IOSurface rows to \(rowBytes) bytes")
         }
         let length = (rowBytes * rows * channels + 16383) / 16384 * 16384
-        guard let buffer = device.makeBuffer(bytesNoCopy: base, length: length, options: .storageModeShared, deallocator: nil) else {
+        guard
+            let buffer = device.makeBuffer(
+                bytesNoCopy: base, length: length, options: .storageModeShared, deallocator: nil)
+        else {
             throw HybridGeneratorError.noMetal
         }
         self.buffer = buffer
@@ -155,8 +169,9 @@ final class SharedTensor {
     /// as an output backing on the next call ("pixel buffer ... has been locked").
     var hostView: MLMultiArray {
         // The memory outlives the view: the tensor is pooled by the generator.
-        try! MLMultiArray(dataPointer: buffer.contents() + offset, shape: [rows, channels, 1, width].map { NSNumber(value: $0) },
-                          dataType: .float16, strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
+        try! MLMultiArray(
+            dataPointer: buffer.contents() + offset, shape: [rows, channels, 1, width].map { NSNumber(value: $0) },
+            dataType: .float16, strides: [channels * width, width, width, 1].map { NSNumber(value: $0) })
     }
 
     /// First byte of this tensor.
@@ -164,13 +179,14 @@ final class SharedTensor {
 
     /// Writes Float values (same layout) as fp16.
     func write(_ values: UnsafePointer<Float>, count: Int) {
-        var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: values), height: 1,
-                                width: vImagePixelCount(count), rowBytes: count * 4)
-        var dst = vImage_Buffer(data: buffer.contents() + offset, height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
+        var src = vImage_Buffer(
+            data: UnsafeMutableRawPointer(mutating: values), height: 1,
+            width: vImagePixelCount(count), rowBytes: count * 4)
+        var dst = vImage_Buffer(
+            data: buffer.contents() + offset, height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
         vImageConvert_PlanarFtoPlanar16F(&src, &dst, vImage_Flags(kvImageNoFlags))
     }
 }
-
 
 /// The hybrid generator for one bucket's row count. Needs multifunction
 /// packages, so macOS 15 / iOS 18 (the minimum the SDK already ships for).
@@ -190,9 +206,9 @@ public final class HybridGenerator {
     let models: [String: MLModel]
     let table: [Float]
     #if KOKORO_E5
-    private var e5Library: E5Library?
-    private var e5Arena: E5Arena?
-    private var e5Layout: HybridArenaLayout?
+        private var e5Library: E5Library?
+        private var e5Arena: E5Arena?
+        private var e5Layout: HybridArenaLayout?
     #endif
     /// Accumulated seconds per step kind when KOKORO_HYBRID_PROFILE=1.
     public private(set) var profile: [String: Double] = [:]
@@ -221,7 +237,9 @@ public final class HybridGenerator {
     private var runStartTime = 0.0
     private func noteCall(_ name: String, _ a: Double, _ b: Double) {
         guard logCalls else { return }
-        profileLock.lock(); calls.append((name, a, b)); profileLock.unlock()
+        profileLock.lock()
+        calls.append((name, a, b))
+        profileLock.unlock()
     }
     private func printCalls() {
         guard logCalls else { return }
@@ -241,13 +259,18 @@ public final class HybridGenerator {
     static func union(_ spans: [(Double, Double)]) -> (Double, [(Double, Double)]) {
         var merged: [(Double, Double)] = []
         for s in spans.sorted(by: { $0.0 < $1.0 }) {
-            if let last = merged.last, s.0 <= last.1 { merged[merged.count - 1].1 = max(last.1, s.1) } else { merged.append(s) }
+            if let last = merged.last, s.0 <= last.1 {
+                merged[merged.count - 1].1 = max(last.1, s.1)
+            } else {
+                merged.append(s)
+            }
         }
         return (merged.reduce(0) { $0 + $1.1 - $1.0 }, merged)
     }
     private func summarizeTimeline(start: Double, end: Double) {
         guard timeline else { return }
-        let (ane, am) = Self.union(aneSpans), (gpu, gm) = Self.union(gpuSpans)
+        let (ane, am) = Self.union(aneSpans)
+        let (gpu, gm) = Self.union(gpuSpans)
         var both = 0.0
         for a in am { for g in gm { both += max(0, min(a.1, g.1) - max(a.0, g.0)) } }
         let busy = ane + gpu - both
@@ -264,7 +287,8 @@ public final class HybridGenerator {
     /// One-line timeline summary of the last run (ms).
     public func timelineLine() -> String {
         func ms(_ k: String) -> String { String(format: "%.0f", (profile[k] ?? 0) * 1000) }
-        return "hybrid timeline: span \(ms("tl.span")) ane \(ms("tl.ane_busy")) gpu \(ms("tl.gpu_busy")) both \(ms("tl.both_busy")) neither \(ms("tl.neither")) (ane call sum \(ms("tl.ane_calls_sum"))) ms\n"
+        return
+            "hybrid timeline: span \(ms("tl.span")) ane \(ms("tl.ane_busy")) gpu \(ms("tl.gpu_busy")) both \(ms("tl.both_busy")) neither \(ms("tl.neither")) (ane call sum \(ms("tl.ane_calls_sum"))) ms\n"
     }
 
     private func gpuTimed(_ key: String, _ cb: MTLCommandBuffer) {
@@ -281,14 +305,14 @@ public final class HybridGenerator {
     private func pooled(_ key: String, _ c: Int, _ w: Int) throws -> SharedTensor {
         if let t = pool[key] { return t }
         #if KOKORO_E5
-        if let arena = e5Arena, let layout = e5Layout {
-            guard let offset = layout.offsets[key], layout.lengths[key] == rows * c * w * 2 else {
-                throw HybridGeneratorError.badPlan("arena layout has no slot for \(key) (\(c) x \(w))")
+            if let arena = e5Arena, let layout = e5Layout {
+                guard let offset = layout.offsets[key], layout.lengths[key] == rows * c * w * 2 else {
+                    throw HybridGeneratorError.badPlan("arena layout has no slot for \(key) (\(c) x \(w))")
+                }
+                let t = try SharedTensor(arena: arena, offset: offset, rows: rows, channels: c, width: w)
+                pool[key] = t
+                return t
             }
-            let t = try SharedTensor(arena: arena, offset: offset, rows: rows, channels: c, width: w)
-            pool[key] = t
-            return t
-        }
         #endif
         let t = try SharedTensor(device: device, rows: rows, channels: c, width: w)
         pool[key] = t
@@ -309,7 +333,8 @@ public final class HybridGenerator {
     ///   - functionPrefix: prepended to each plan function name, for a package that
     ///     holds several row counts (`hybrid_generator_multifunction.mlpackage`).
     public init(directory: URL, rows: Int, compiledModel: URL? = nil, functionPrefix: String = "") throws {
-        plan = try JSONDecoder().decode(HybridPlan.self, from: Data(contentsOf: directory.appendingPathComponent("plan.json")))
+        plan = try JSONDecoder().decode(
+            HybridPlan.self, from: Data(contentsOf: directory.appendingPathComponent("plan.json")))
         guard plan.rows.contains(rows) else { throw HybridGeneratorError.badPlan("rows \(rows) not in \(plan.rows)") }
         // The Metal kernels read phase-major rows four samples at a time.
         for (name, d) in plan.phase ?? [:] where plan.w1 % (4 * d) != 0 || plan.w2s % (4 * d) != 0 {
@@ -342,27 +367,28 @@ public final class HybridGenerator {
             modelURL = try Self.compiled(directory.appendingPathComponent("hybrid_generator_r\(rows).mlpackage"))
         }
         #if KOKORO_E5
-        // KOKORO_HYBRID_E5=1: private e5rt dispatch with all tensors in one
-        // lifetime-planned arena (E5Runtime.swift, HybridArenaLayout.swift).
-        // Compiled only with -DKOKORO_E5 (benchmarks): it names private
-        // frameworks, which App Store review rejects.
-        if ProcessInfo.processInfo.environment["KOKORO_HYBRID_E5"] == "1" {
-            let layout = HybridArenaLayout(rows: rows, w0: plan.w0, w1: plan.w1, w2s: plan.w2s, q6: plan.q6, chains: maxChains,
-                                           shared: HybridArenaLayout.sharesMemoryOnThisDevice)
-            e5Library = try E5Library(mil: modelURL.appendingPathComponent("model.mil"), functions: plan.functions)
-            e5Arena = try E5Arena(device: device, slotStarts: layout.slotStarts, size: layout.size)
-            e5Layout = layout
-            models = [:]
-            logFootprint("hybrid.loaded e5 r\(rows)")
-            return
-        }
+            // KOKORO_HYBRID_E5=1: private e5rt dispatch with all tensors in one
+            // lifetime-planned arena (E5Runtime.swift, HybridArenaLayout.swift).
+            // Compiled only with -DKOKORO_E5 (benchmarks): it names private
+            // frameworks, which App Store review rejects.
+            if ProcessInfo.processInfo.environment["KOKORO_HYBRID_E5"] == "1" {
+                let layout = HybridArenaLayout(
+                    rows: rows, w0: plan.w0, w1: plan.w1, w2s: plan.w2s, q6: plan.q6, chains: maxChains,
+                    shared: HybridArenaLayout.sharesMemoryOnThisDevice)
+                e5Library = try E5Library(mil: modelURL.appendingPathComponent("model.mil"), functions: plan.functions)
+                e5Arena = try E5Arena(device: device, slotStarts: layout.slotStarts, size: layout.size)
+                e5Layout = layout
+                models = [:]
+                logFootprint("hybrid.loaded e5 r\(rows)")
+                return
+            }
         #else
-        // Fail loudly rather than time the public path under an e5rt label: the
-        // benchmarks request the hybrid (HybridGenerator.requested), so this
-        // error fails the run instead of falling back to folded.
-        if ProcessInfo.processInfo.environment["KOKORO_HYBRID_E5"] == "1" {
-            throw HybridGeneratorError.badPlan("KOKORO_HYBRID_E5=1 needs a build with -Xswiftc -DKOKORO_E5")
-        }
+            // Fail loudly rather than time the public path under an e5rt label: the
+            // benchmarks request the hybrid (HybridGenerator.requested), so this
+            // error fails the run instead of falling back to folded.
+            if ProcessInfo.processInfo.environment["KOKORO_HYBRID_E5"] == "1" {
+                throw HybridGeneratorError.badPlan("KOKORO_HYBRID_E5=1 needs a build with -Xswiftc -DKOKORO_E5")
+            }
         #endif
         // Load the functions concurrently: a serial loop took ~1.4 s on an M1,
         // paid again on every bucket switch (one generator stays resident).
@@ -374,17 +400,24 @@ public final class HybridGenerator {
             cfg.computeUnits = .cpuAndNeuralEngine
             cfg.functionName = functionPrefix + names[i]
             let r = Result { try MLModel(contentsOf: modelURL, configuration: cfg) }
-            lock.lock(); slots[i] = r; lock.unlock()
+            lock.lock()
+            slots[i] = r
+            lock.unlock()
         }
         var loaded: [String: MLModel] = [:]
         for (i, name) in names.enumerated() {
-            do { loaded[name] = try slots[i]!.get() } catch { throw HybridGeneratorError.modelLoad("\(name): \(error)") }
+            do { loaded[name] = try slots[i]!.get() } catch {
+                throw HybridGeneratorError.modelLoad("\(name): \(error)")
+            }
         }
         // A package exported for another plan (e.g. before the stage-2 crop) fails
         // later with a shape error deep in a run; check the output width up front.
-        let postWidth = loaded["post"]?.modelDescription.outputDescriptionsByName["y"]?.multiArrayConstraint?.shape.last?.intValue
+        let postWidth = loaded["post"]?.modelDescription.outputDescriptionsByName["y"]?.multiArrayConstraint?.shape
+            .last?.intValue
         if let postWidth, postWidth != plan.w2s {
-            throw HybridGeneratorError.badPlan("hybrid_generator_r\(rows) has width \(postWidth), plan.json says \(plan.w2s): re-export or copy matching packages")
+            throw HybridGeneratorError.badPlan(
+                "hybrid_generator_r\(rows) has width \(postWidth), plan.json says \(plan.w2s): re-export or copy matching packages"
+            )
         }
         models = loaded
         logFootprint("hybrid.loaded r\(rows)")
@@ -397,18 +430,23 @@ public final class HybridGenerator {
     }
 
     /// out = z + sin(z)^2 with z the AdaIN of x (masked statistics), scaled by alpha.
-    private func adaSnake(_ x: SharedTensor, out: SharedTensor, sm: SharedTensor, zm: SharedTensor,
-                          gb: MTLBuffer, count: Float, eps: Float, partial: MTLBuffer, ss: MTLBuffer,
-                          dIn: Int = 1, dOut: Int = 1, residual: SharedTensor? = nil) {
+    private func adaSnake(
+        _ x: SharedTensor, out: SharedTensor, sm: SharedTensor, zm: SharedTensor,
+        gb: MTLBuffer, count: Float, eps: Float, partial: MTLBuffer, ss: MTLBuffer,
+        dIn: Int = 1, dOut: Int = 1, residual: SharedTensor? = nil
+    ) {
         timed("metal.adasnake.\(x.channels == 256 ? "s1" : "s2")") {
-            adaSnakeBody(x, out: out, sm: sm, zm: zm, gb: gb, count: count, eps: eps, partial: partial, ss: ss,
-                         dIn: dIn, dOut: dOut, residual: residual)
+            adaSnakeBody(
+                x, out: out, sm: sm, zm: zm, gb: gb, count: count, eps: eps, partial: partial, ss: ss,
+                dIn: dIn, dOut: dOut, residual: residual)
         }
     }
 
-    private func adaSnakeBody(_ x: SharedTensor, out: SharedTensor, sm: SharedTensor, zm: SharedTensor,
-                              gb: MTLBuffer, count: Float, eps: Float, partial: MTLBuffer, ss: MTLBuffer,
-                              dIn: Int, dOut: Int, residual: SharedTensor?) {
+    private func adaSnakeBody(
+        _ x: SharedTensor, out: SharedTensor, sm: SharedTensor, zm: SharedTensor,
+        gb: MTLBuffer, count: Float, eps: Float, partial: MTLBuffer, ss: MTLBuffer,
+        dIn: Int, dOut: Int, residual: SharedTensor?
+    ) {
         var d = dims(x)
         d.w = UInt32(dIn)
         var params = SIMD4<Float>(count, eps, 0, 0)
@@ -422,21 +460,26 @@ public final class HybridGenerator {
         e.setBuffer(sm.buffer, offset: sm.offset, index: 1)
         e.setBuffer(partial, offset: 0, index: 2)
         e.setBytes(&d, length: 16, index: 3)
-        e.dispatchThreadgroups(MTLSize(width: x.channels, height: x.rows, depth: 1),
-                               threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        if residual != nil { e.memoryBarrier(scope: .buffers) }   // apply reads the x stats_add wrote (arena buffers are untracked)
+        e.dispatchThreadgroups(
+            MTLSize(width: x.channels, height: x.rows, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+        if residual != nil { e.memoryBarrier(scope: .buffers) }  // apply reads the x stats_add wrote (arena buffers are untracked)
         e.setComputePipelineState(finalizePipe)
         e.setBuffer(partial, offset: 0, index: 0)
         e.setBuffer(gb, offset: 0, index: 1)
         e.setBuffer(ss, offset: 0, index: 2)
         e.setBytes(&d, length: 16, index: 3)
         e.setBytes(&params, length: 16, index: 4)
-        e.dispatchThreads(MTLSize(width: x.channels, height: 1, depth: 1),
-                          threadsPerThreadgroup: MTLSize(width: min(x.channels, 256), height: 1, depth: 1))
+        e.dispatchThreads(
+            MTLSize(width: x.channels, height: 1, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: min(x.channels, 256), height: 1, depth: 1))
         if profiling {  // separate command buffers so the profile can split stats from apply
-            e.endEncoding(); cb.commit(); wait(cb)
+            e.endEncoding()
+            cb.commit()
+            wait(cb)
             gpuTimed(x.channels == 256 ? "stats.s1" : "stats.s2", cb)
-            cb = queue.makeCommandBuffer()!; e = cb.makeComputeCommandEncoder()!
+            cb = queue.makeCommandBuffer()!
+            e = cb.makeComputeCommandEncoder()!
         }
         if dIn == 1 && dOut == 1 {
             e.setComputePipelineState(applyPipe)
@@ -451,12 +494,14 @@ public final class HybridGenerator {
         e.setBuffer(out.buffer, offset: out.offset, index: 3)
         e.setBytes(&d, length: 16, index: 4)
         if dIn == 1 && dOut == 1 {
-            e.dispatchThreads(MTLSize(width: x.width / 4, height: x.channels, depth: x.rows),
-                              threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
+            e.dispatchThreads(
+                MTLSize(width: x.width / 4, height: x.channels, depth: x.rows),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
         } else {
-            let q4 = x.width / max(dIn, dOut) / 4   // apply_phase: tiles of 64 phase half4 columns
-            e.dispatchThreadgroups(MTLSize(width: (q4 + 63) / 64, height: x.channels, depth: x.rows),
-                                   threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+            let q4 = x.width / max(dIn, dOut) / 4  // apply_phase: tiles of 64 phase half4 columns
+            e.dispatchThreadgroups(
+                MTLSize(width: (q4 + 63) / 64, height: x.channels, depth: x.rows),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         }
         e.endEncoding()
         cb.commit()
@@ -475,9 +520,9 @@ public final class HybridGenerator {
     private let spinWait: Bool = {
         if let v = ProcessInfo.processInfo.environment["KOKORO_HYBRID_SPIN"] { return v == "1" }
         #if os(iOS)
-        return true
+            return true
         #else
-        return false
+            return false
         #endif
     }()
     private func wait(_ cb: MTLCommandBuffer) {
@@ -505,11 +550,15 @@ public final class HybridGenerator {
     }
 
     /// mode 0: out = a; 1: out += a; 2: out = (out + a) * zm * scale; 3: out = (a + b) * zm.
-    private func join(_ a: SharedTensor, _ b: SharedTensor?, zm: SharedTensor, out: SharedTensor, mode: Int, scale: Float = 1) {
+    private func join(
+        _ a: SharedTensor, _ b: SharedTensor?, zm: SharedTensor, out: SharedTensor, mode: Int, scale: Float = 1
+    ) {
         timed("metal.join") { joinBody(a, b, zm: zm, out: out, mode: mode, scale: scale) }
     }
 
-    private func joinBody(_ a: SharedTensor, _ b: SharedTensor?, zm: SharedTensor, out: SharedTensor, mode: Int, scale: Float) {
+    private func joinBody(
+        _ a: SharedTensor, _ b: SharedTensor?, zm: SharedTensor, out: SharedTensor, mode: Int, scale: Float
+    ) {
         var d = dims(out)
         var m = SIMD2<Float>(Float(mode), scale)
         let cb = queue.makeCommandBuffer()!
@@ -521,8 +570,9 @@ public final class HybridGenerator {
         e.setBuffer(out.buffer, offset: out.offset, index: 3)
         e.setBytes(&d, length: 16, index: 4)
         e.setBytes(&m, length: 8, index: 5)
-        e.dispatchThreads(MTLSize(width: out.width / 4, height: out.channels, depth: out.rows),
-                          threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
+        e.dispatchThreads(
+            MTLSize(width: out.width / 4, height: out.channels, depth: out.rows),
+            threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
         e.endEncoding()
         cb.commit()
         wait(cb)
@@ -530,8 +580,10 @@ public final class HybridGenerator {
     }
 
     /// out = (interleave(poly) + xs) * zm; see the `unshuffle` kernel.
-    private func unshuffle(_ poly: SharedTensor, stride sTaps: Int, reflect: Bool, xs: SharedTensor, zm: SharedTensor, out: SharedTensor,
-                           offset: Int = 0) {
+    private func unshuffle(
+        _ poly: SharedTensor, stride sTaps: Int, reflect: Bool, xs: SharedTensor, zm: SharedTensor, out: SharedTensor,
+        offset: Int = 0
+    ) {
         timed("metal.unshuffle") {
             var d = dims(out)
             var p = SIMD4<UInt32>(UInt32(sTaps), reflect ? 1 : 0, UInt32(poly.width), UInt32(offset))
@@ -544,8 +596,9 @@ public final class HybridGenerator {
             e.setBuffer(out.buffer, offset: out.offset, index: 3)
             e.setBytes(&d, length: 16, index: 4)
             e.setBytes(&p, length: 16, index: 5)
-            e.dispatchThreads(MTLSize(width: out.width, height: out.channels, depth: out.rows),
-                              threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
+            e.dispatchThreads(
+                MTLSize(width: out.width, height: out.channels, depth: out.rows),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 4, depth: 1))
             e.endEncoding()
             cb.commit()
             wait(cb)
@@ -556,22 +609,25 @@ public final class HybridGenerator {
     // MARK: - ANE steps
 
     private func ane(_ name: String, _ inputs: [String: SharedTensor], out: SharedTensor) throws {
-        try throwIfMetalFailed()   // stop at the next ANE call, not after the whole run
+        try throwIfMetalFailed()  // stop at the next ANE call, not after the whole run
         let perFunction = ProcessInfo.processInfo.environment["KOKORO_HYBRID_PROFILE_FN"] == "1"
-        let key = perFunction || !(name.hasPrefix("rb") || name.hasPrefix("nr")) ? "ane.\(name)" : "ane.\(out.channels == 256 ? "s1" : "s2")"
+        let key =
+            perFunction || !(name.hasPrefix("rb") || name.hasPrefix("nr"))
+            ? "ane.\(name)" : "ane.\(out.channels == 256 ? "s1" : "s2")"
         let a = CACurrentMediaTime()
         #if KOKORO_E5
-        if let op = e5Library?.operation(name) {   // private e5rt path (E5Runtime.swift)
-            try timed(key) { try op.run(inputs: inputs.mapValues { $0.e5! }, output: ("y", out.e5!)) }
-            let b = CACurrentMediaTime()
-            noteSpan(ane: true, a, b)
-            noteCall(name, a, b)
-            return
-        }
+            if let op = e5Library?.operation(name) {  // private e5rt path (E5Runtime.swift)
+                try timed(key) { try op.run(inputs: inputs.mapValues { $0.e5! }, output: ("y", out.e5!)) }
+                let b = CACurrentMediaTime()
+                noteSpan(ane: true, a, b)
+                noteCall(name, a, b)
+                return
+            }
         #endif
         let opts = MLPredictionOptions()
         opts.outputBackings = ["y": out.array]
-        let provider = try MLDictionaryFeatureProvider(dictionary: inputs.mapValues { MLFeatureValue(multiArray: $0.array) })
+        let provider = try MLDictionaryFeatureProvider(
+            dictionary: inputs.mapValues { MLFeatureValue(multiArray: $0.array) })
         // autoreleasepool: Core ML's per-call objects otherwise pile up until the
         // caller's pool drains; a CLI loop reached a 4.3 GB peak footprint.
         try autoreleasepool { _ = try timed(key) { try models[name]!.prediction(from: provider, options: opts) } }
@@ -598,10 +654,11 @@ public final class HybridGenerator {
     }
 
     private func chain(_ name: String, _ c: Int, _ w: Int) throws -> Chain {
-        Chain(t1: try pooled("\(name).t1", c, w),
-              ping: [try pooled("\(name).p0", c, w), try pooled("\(name).p1", c, w)],
-              partial: device.makeBuffer(length: 256 * rows * 16, options: .storageModeShared)!,
-              ss: device.makeBuffer(length: 256 * 8, options: .storageModeShared)!)
+        Chain(
+            t1: try pooled("\(name).t1", c, w),
+            ping: [try pooled("\(name).p0", c, w), try pooled("\(name).p1", c, w)],
+            partial: device.makeBuffer(length: 256 * rows * 16, options: .storageModeShared)!,
+            ss: device.makeBuffer(length: 256 * 8, options: .storageModeShared)!)
     }
 
     /// Runs the generator on folded inputs and returns conv_post logits (rows, 22, 1, w2) fp16.
@@ -617,44 +674,67 @@ public final class HybridGenerator {
     ///   - har: (rows, 22, 1, w2) folded harmonic features, Float.
     ///   - style: the 128-dim AdaIN style vector (ref_s[0..<128]).
     ///   - sm1, zm1, sm2, zm2: Float stats/zero masks at stage 1 (rows x w1) and stage 2 (rows x w2).
-    public func run(xPre: [Float], har: [Float], style: [Float],
-                    sm1: [Float], zm1: [Float], sm2: [Float], zm2: [Float]) throws -> MLMultiArray {
+    public func run(
+        xPre: [Float], har: [Float], style: [Float],
+        sm1: [Float], zm1: [Float], sm2: [Float], zm2: [Float]
+    ) throws -> MLMultiArray {
         profile = [:]
-        failureLock.lock(); metalFailure = nil; failureLock.unlock()
+        failureLock.lock()
+        metalFailure = nil
+        failureLock.unlock()
         let runStart = CACurrentMediaTime()
         runStartTime = runStart
-        defer { summarizeTimeline(start: runStart, end: CACurrentMediaTime()); printCalls() }
+        defer {
+            summarizeTimeline(start: runStart, end: CACurrentMediaTime())
+            printCalls()
+        }
 
         let setupStart = CFAbsoluteTimeGetCurrent()
         let r = rows
-        let w0 = plan.w0, w1 = plan.w1, w2 = plan.w2, w2s = plan.w2s, crop = plan.crop2 ?? 0
-        let xIn = try pooled("x_pre", 512, w0), harIn = try pooled("har", 22, w2s)
+        let w0 = plan.w0
+        let w1 = plan.w1
+        let w2 = plan.w2
+        let w2s = plan.w2s
+        let crop = plan.crop2 ?? 0
+        let xIn = try pooled("x_pre", 512, w0)
+        let harIn = try pooled("har", 22, w2s)
         let har6In = try pooled("har6", 22 * 6, plan.q6)
-        let m1s = try pooled("sm1", 1, w1), m1z = try pooled("zm1", 1, w1)
-        let m2s = try pooled("sm2", 1, w2s), m2z = try pooled("zm2", 1, w2s)
+        let m1s = try pooled("sm1", 1, w1)
+        let m1z = try pooled("zm1", 1, w1)
+        let m2s = try pooled("sm2", 1, w2s)
+        let m2z = try pooled("zm2", 1, w2s)
         xPre.withUnsafeBufferPointer { xIn.write($0.baseAddress!, count: $0.count) }
         har.withUnsafeBufferPointer {
-            HybridInputs.writeCropped($0.baseAddress!, rows: r * 22, srcWidth: w2, crop: crop, width: w2s, into: harIn.base)
+            HybridInputs.writeCropped(
+                $0.baseAddress!, rows: r * 22, srcWidth: w2, crop: crop, width: w2s, into: harIn.base)
         }
-        if har6Scratch.count != r * 22 * 6 * plan.q6 { har6Scratch = [Float](repeating: 0, count: r * 22 * 6 * plan.q6) }
+        if har6Scratch.count != r * 22 * 6 * plan.q6 {
+            har6Scratch = [Float](repeating: 0, count: r * 22 * 6 * plan.q6)
+        }
         har.withUnsafeBufferPointer { h in
             har6Scratch.withUnsafeMutableBufferPointer { sc in
-                HybridInputs.writeSpaceToDepth6(h.baseAddress!, rows: r, channels: 22, w2: w2, q6: plan.q6, pad: plan.harPad,
-                                                scratch: sc.baseAddress!, into: har6In.base)
+                HybridInputs.writeSpaceToDepth6(
+                    h.baseAddress!, rows: r, channels: 22, w2: w2, q6: plan.q6, pad: plan.harPad,
+                    scratch: sc.baseAddress!, into: har6In.base)
             }
         }
         sm1.withUnsafeBufferPointer { m1s.write($0.baseAddress!, count: $0.count) }
         zm1.withUnsafeBufferPointer { m1z.write($0.baseAddress!, count: $0.count) }
-        sm2.withUnsafeBufferPointer { HybridInputs.writeCropped($0.baseAddress!, rows: r, srcWidth: w2, crop: crop, width: w2s, into: m2s.base) }
-        zm2.withUnsafeBufferPointer { HybridInputs.writeCropped($0.baseAddress!, rows: r, srcWidth: w2, crop: crop, width: w2s, into: m2z.base) }
+        sm2.withUnsafeBufferPointer {
+            HybridInputs.writeCropped($0.baseAddress!, rows: r, srcWidth: w2, crop: crop, width: w2s, into: m2s.base)
+        }
+        zm2.withUnsafeBufferPointer {
+            HybridInputs.writeCropped($0.baseAddress!, rows: r, srcWidth: w2, crop: crop, width: w2s, into: m2z.base)
+        }
 
         // Per-AdaIN g = (1 + gamma) * alpha, b = beta * alpha (style projection on the host),
         // followed by the per-row stats-mask counts the finalize kernel needs.
         let rowCounts1 = (0..<r).map { n in sm1[(n * w1)..<((n + 1) * w1)].reduce(0, +) }
         let rowCounts2 = (0..<r).map { n in sm2[(n * w2)..<((n + 1) * w2)].reduce(0, +) }
-        if gbBuffers.isEmpty {   // allocated once; contents rewritten per run
+        if gbBuffers.isEmpty {  // allocated once; contents rewritten per run
             gbBuffers = try plan.adain.map { entry in
-                guard let b = device.makeBuffer(length: (2 * entry.channels + r) * 4, options: .storageModeShared) else {
+                guard let b = device.makeBuffer(length: (2 * entry.channels + r) * 4, options: .storageModeShared)
+                else {
                     throw HybridGeneratorError.noMetal
                 }
                 return b
@@ -665,7 +745,9 @@ public final class HybridGenerator {
             var h = [Float](repeating: 0, count: 2 * c)
             table.withUnsafeBufferPointer { t in
                 style.withUnsafeBufferPointer { s in
-                    vDSP_mmul(t.baseAddress! + entry.weight, 1, s.baseAddress!, 1, &h, 1, vDSP_Length(2 * c), 1, vDSP_Length(style.count))
+                    vDSP_mmul(
+                        t.baseAddress! + entry.weight, 1, s.baseAddress!, 1, &h, 1, vDSP_Length(2 * c), 1,
+                        vDSP_Length(style.count))
                 }
             }
             let counts = c == 256 ? rowCounts1 : rowCounts2
@@ -679,7 +761,8 @@ public final class HybridGenerator {
             gbBuffers[i].contents().copyMemory(from: gb, byteCount: gb.count * 4)
         }
         let adaBase = Dictionary(uniqueKeysWithValues: plan.adain.enumerated().map { ($0.element.name, $0.offset) })
-        let count1 = sm1.reduce(0, +), count2 = sm2.reduce(0, +)
+        let count1 = sm1.reduce(0, +)
+        let count2 = sm2.reduce(0, +)
         if profiling { profile["setup"] = CFAbsoluteTimeGetCurrent() - setupStart }
 
         /// One resblock (3 AdaIN-Snake-conv pairs) from `start`; returns the buffer holding the result.
@@ -687,38 +770,46 @@ public final class HybridGenerator {
         let deferredLock = NSLock()
         var deferred: [ObjectIdentifier: SharedTensor] = [:]
         func takeDeferred(_ y: SharedTensor) -> SharedTensor? {
-            deferredLock.lock(); defer { deferredLock.unlock() }
+            deferredLock.lock()
+            defer { deferredLock.unlock() }
             return deferred.removeValue(forKey: ObjectIdentifier(y))
         }
-        func resblock(_ prefix: String, start: SharedTensor, ch: Chain, sm: SharedTensor, zm: SharedTensor, count: Float,
-                      deferResidual: Bool = false) throws -> SharedTensor {
+        func resblock(
+            _ prefix: String, start: SharedTensor, ch: Chain, sm: SharedTensor, zm: SharedTensor, count: Float,
+            deferResidual: Bool = false
+        ) throws -> SharedTensor {
             var x = start
             // --resid-gpu: x holds conv2's output and `pending` the residual still
             // to add; the next pair's stats pass adds it (stats_add), the last
             // pair's is added by a join.
             var pending: SharedTensor?
             for k in 0..<3 {
-                let i1 = adaBase["\(prefix)_n1_\(k)"]!, i2 = adaBase["\(prefix)_n2_\(k)"]!
+                let i1 = adaBase["\(prefix)_n1_\(k)"]!
+                let i2 = adaBase["\(prefix)_n2_\(k)"]!
                 let next = ch.ping[k % 2]
                 // Dilated convs read and write phase-major rows (plan.phase); see PhaseConv in the exporter.
                 let d = plan.phase?["\(prefix)_c1_\(k)"] ?? 1
-                adaSnake(x, out: ch.t1, sm: sm, zm: zm, gb: gbBuffers[i1], count: count, eps: plan.adain[i1].eps,
-                         partial: ch.partial, ss: ch.ss, dIn: 1, dOut: d, residual: pending)
+                adaSnake(
+                    x, out: ch.t1, sm: sm, zm: zm, gb: gbBuffers[i1], count: count, eps: plan.adain[i1].eps,
+                    partial: ch.partial, ss: ch.ss, dIn: 1, dOut: d, residual: pending)
                 pending = nil
                 try ane("\(prefix)_c1_\(k)", ["t": ch.t1], out: next)
-                adaSnake(next, out: ch.t1, sm: sm, zm: zm, gb: gbBuffers[i2], count: count, eps: plan.adain[i2].eps,
-                         partial: ch.partial, ss: ch.ss, dIn: d, dOut: 1)
+                adaSnake(
+                    next, out: ch.t1, sm: sm, zm: zm, gb: gbBuffers[i2], count: count, eps: plan.adain[i2].eps,
+                    partial: ch.partial, ss: ch.ss, dIn: d, dOut: 1)
                 if plan.residGPU == true {
                     try ane("\(prefix)_c2_\(k)", ["t": ch.t1], out: next)
                     pending = x
                 } else {
-                    try ane("\(prefix)_c2_\(k)", ["t": ch.t1, "r": x], out: next)   // conv2 + residual
+                    try ane("\(prefix)_c2_\(k)", ["t": ch.t1, "r": x], out: next)  // conv2 + residual
                 }
                 x = next
             }
             if let pending {
                 if deferResidual {
-                    deferredLock.lock(); deferred[ObjectIdentifier(x)] = pending; deferredLock.unlock()
+                    deferredLock.lock()
+                    deferred[ObjectIdentifier(x)] = pending
+                    deferredLock.unlock()
                 } else {
                     join(pending, nil, zm: zm, out: x, mode: 1)
                 }
@@ -736,7 +827,11 @@ public final class HybridGenerator {
             var firstError: Error?
             let lock = NSLock()
             DispatchQueue.concurrentPerform(iterations: work.count) { i in
-                do { try work[i]() } catch { lock.lock(); if firstError == nil { firstError = error }; lock.unlock() }
+                do { try work[i]() } catch {
+                    lock.lock()
+                    if firstError == nil { firstError = error }
+                    lock.unlock()
+                }
             }
             if let firstError { throw firstError }
         }
@@ -746,9 +841,12 @@ public final class HybridGenerator {
             let first = chains[0].ping[0]
             let own = chains.count >= 3 ? nil : try pooled("acc.\(first.channels)", first.channels, first.width)
             let zm = first.channels == 256 ? m1z : m2z
-            return try Self.sumBranches(chains: chains, accumulator: own, parallel: parallel, body: body, claim: { y in
-                if let r = takeDeferred(y) { self.join(r, nil, zm: zm, out: y, mode: 1) }
-            }) { y, acc, mode in
+            return try Self.sumBranches(
+                chains: chains, accumulator: own, parallel: parallel, body: body,
+                claim: { y in
+                    if let r = takeDeferred(y) { self.join(r, nil, zm: zm, out: y, mode: 1) }
+                }
+            ) { y, acc, mode in
                 // A deferred last residual is added in the same pass (join modes 4-6).
                 let r = takeDeferred(y)
                 self.join(y, r, zm: zm, out: acc, mode: r == nil ? mode : mode + 4, scale: 1.0 / 3.0)
@@ -757,7 +855,7 @@ public final class HybridGenerator {
 
         // Stage-2 noise branch: depends only on har, so it runs during all of stage 1.
         let n1Chain = try chain("n1", 128, w2s)
-        let n1In = n1Chain.ping[1]   // pair 0 writes ping[0]; ping[1] is free until pair 1
+        let n1In = n1Chain.ping[1]  // pair 0 writes ping[0]; ping[1] is free until pair 1
         var xs2: SharedTensor?
         var n1Error: Error?
         let n1Group = DispatchGroup()
@@ -783,7 +881,7 @@ public final class HybridGenerator {
                 xs1 = try resblock("nr0", start: n0In, ch: n0Chain, sm: m1s, zm: m1z, count: count1)
             },
         ])
-        unshuffle(poly0, stride: 10, reflect: false, xs: xs1!, zm: m1z, out: x1)   // x = (ups + noise) * zm
+        unshuffle(poly0, stride: 10, reflect: false, xs: xs1!, zm: m1z, out: x1)  // x = (ups + noise) * zm
         let s1Chains = try (0..<maxChains).map { try chain("s1b\($0)", 256, w1) }
         let s1Out = try branches(chains: s1Chains) { j, ch in
             try resblock("rb\(j)", start: x1, ch: ch, sm: m1s, zm: m1z, count: count1, deferResidual: true)
@@ -825,18 +923,23 @@ public final class HybridGenerator {
     ///   - har: harmonic features, channel-major (22, harFrames).
     ///   - refS: 256-dim voice embedding (style = refS[0..<128]).
     /// - Returns: `validXPreFrames * 300` samples at 24 kHz.
-    public func synthesize(xPre: MLMultiArray, validXPreFrames: Int, har: [Float], harFrames: Int, refS: [Float]) throws -> [Float] {
+    public func synthesize(xPre: MLMultiArray, validXPreFrames: Int, har: [Float], harFrames: Int, refS: [Float]) throws
+        -> [Float]
+    {
         let g = geometry
         let prepStart = CFAbsoluteTimeGetCurrent()
         guard validXPreFrames <= g.capacity else {
-            throw PipelineError.modelContractMismatch("hybrid generator holds \(g.capacity) x_pre frames, got \(validXPreFrames)")
+            throw PipelineError.modelContractMismatch(
+                "hybrid generator holds \(g.capacity) x_pre frames, got \(validXPreFrames)")
         }
         let channels = xPre.shape[1].intValue
         let channelStride = xPre.strides[1].intValue
         var xValid = [Float](repeating: 0, count: channels * validXPreFrames)
         xValid.withUnsafeMutableBufferPointer { dst in
             for c in 0..<channels {
-                readRun(xPre, offset: c * channelStride, count: validXPreFrames, into: dst.baseAddress! + c * validXPreFrames)
+                readRun(
+                    xPre, offset: c * channelStride, count: validXPreFrames,
+                    into: dst.baseAddress! + c * validXPreFrames)
             }
         }
         let harValid = validXPreFrames * FoldGeometry.stage2Rate + 1
@@ -850,24 +953,33 @@ public final class HybridGenerator {
         }
         let extra = plan.extra2
         let xFold = try foldRows(xValid, channels: channels, time: validXPreFrames, rate: 1, extra: 0, geometry: g)
-        let harFold = try foldRows(harTrim, channels: HarmonicConstants.harChannels, time: harValid,
-                                   rate: FoldGeometry.stage2Rate, extra: extra, geometry: g)
-        let m1 = try foldMasks(rate: FoldGeometry.stage1Rate, extra: 0, valid: validXPreFrames * FoldGeometry.stage1Rate, geometry: g)
+        let harFold = try foldRows(
+            harTrim, channels: HarmonicConstants.harChannels, time: harValid,
+            rate: FoldGeometry.stage2Rate, extra: extra, geometry: g)
+        let m1 = try foldMasks(
+            rate: FoldGeometry.stage1Rate, extra: 0, valid: validXPreFrames * FoldGeometry.stage1Rate, geometry: g)
         let m2 = try foldMasks(rate: FoldGeometry.stage2Rate, extra: extra, valid: harValid, geometry: g)
         let inputs = (dense(xFold), dense(harFold), dense(m1.stats), dense(m1.zero), dense(m2.stats), dense(m2.zero))
         let prep = CFAbsoluteTimeGetCurrent() - prepStart
         let runStart = CFAbsoluteTimeGetCurrent()
-        let logits = try run(xPre: inputs.0, har: inputs.1, style: Array(refS[0..<128]),
-                             sm1: inputs.2, zm1: inputs.3, sm2: inputs.4, zm2: inputs.5)
+        let logits = try run(
+            xPre: inputs.0, har: inputs.1, style: Array(refS[0..<128]),
+            sm1: inputs.2, zm1: inputs.3, sm2: inputs.4, zm2: inputs.5)
         let body = CFAbsoluteTimeGetCurrent() - runStart
         let tailStart = CFAbsoluteTimeGetCurrent()
         let audio = foldedGeneratorAudio(logits: logits, validXPreFrames: validXPreFrames, geometry: g)
-        if timeline { FileHandle.standardError.write(Data(timelineLine().utf8)); print(timelineLine(), terminator: "") }
+        if timeline {
+            FileHandle.standardError.write(Data(timelineLine().utf8))
+            print(timelineLine(), terminator: "")
+        }
         if profiling {
             let ms = { (t: Double) in String(format: "%.1f", t * 1000) }
             let setup = profile["setup"].map(ms) ?? "?"
-            var lines = "hybrid synth: prep \(ms(prep)) run \(ms(body)) (setup \(setup)) tail \(ms(CFAbsoluteTimeGetCurrent() - tailStart)) ms\n"
-            for (k, v) in profile.sorted(by: { $0.value > $1.value }) where k != "setup" { lines += "  hybrid \(k) \(ms(v)) ms\n" }
+            var lines =
+                "hybrid synth: prep \(ms(prep)) run \(ms(body)) (setup \(setup)) tail \(ms(CFAbsoluteTimeGetCurrent() - tailStart)) ms\n"
+            for (k, v) in profile.sorted(by: { $0.value > $1.value }) where k != "setup" {
+                lines += "  hybrid \(k) \(ms(v)) ms\n"
+            }
             FileHandle.standardError.write(Data(lines.utf8))
         }
         return audio

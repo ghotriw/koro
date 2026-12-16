@@ -14,13 +14,14 @@ nonisolated enum PhononVoices {
     static func voices(manifestFiles: [String]?, directory: URL?) -> [TTSService.VoiceInfo] {
         struct Bundle: Decodable { let voices: [String] }
 
-        let names = manifestFiles.map { files in
-            files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".safetensors") }
-                .map { String($0.dropFirst("voices/".count).dropLast(".safetensors".count)) }
-        } ?? directory.flatMap { directory in
-            (try? Data(contentsOf: directory.appending(path: "bundle.json")))
-                .flatMap { try? JSONDecoder().decode(Bundle.self, from: $0) }?.voices
-        } ?? []
+        let names =
+            manifestFiles.map { files in
+                files.filter { $0.hasPrefix("voices/") && $0.hasSuffix(".safetensors") }
+                    .map { String($0.dropFirst("voices/".count).dropLast(".safetensors".count)) }
+            } ?? directory.flatMap { directory in
+                (try? Data(contentsOf: directory.appending(path: "bundle.json")))
+                    .flatMap { try? JSONDecoder().decode(Bundle.self, from: $0) }?.voices
+            } ?? []
 
         return names.sorted().map { name in
             let (flag, gender) = display[name] ?? ("👤", "👤")
@@ -35,15 +36,19 @@ nonisolated enum PhononVoices {
             ("🇺🇸", "👨", ["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles"]),
             ("🇬🇧", "👩", ["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony"]),
             ("🇬🇧", "👨", ["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy"]),
-            ("🎭", "👤", [
-                "Captain Silas Blackwater", "Morwenna of the Deep", "Old Mortlake", "Azgorath",
-                "Fennick the Young Elf", "The Thing Under the Stairs", "Vyrmathrax the Ancient",
-                "Grub the Ogre", "Master Aldric", "The Snow Queen", "Sir Bramwell", "Fairy Godmother",
-            ]),
+            (
+                "🎭", "👤",
+                [
+                    "Captain Silas Blackwater", "Morwenna of the Deep", "Old Mortlake", "Azgorath",
+                    "Fennick the Young Elf", "The Thing Under the Stairs", "Vyrmathrax the Ancient",
+                    "Grub the Ogre", "Master Aldric", "The Snow Queen", "Sir Bramwell", "Fairy Godmother",
+                ]
+            ),
         ]
-        return Dictionary(uniqueKeysWithValues: groups.flatMap { group in
-            group.names.map { ($0, (flag: group.flag, gender: group.gender)) }
-        })
+        return Dictionary(
+            uniqueKeysWithValues: groups.flatMap { group in
+                group.names.map { ($0, (flag: group.flag, gender: group.gender)) }
+            })
     }()
 }
 

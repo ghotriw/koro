@@ -36,7 +36,10 @@ nonisolated final class Folder: Versionable {
     @Relationship(deleteRule: .cascade)
     var entries: [Entry] = []
 
-    init(id: UUID = UUID(), name: String, createdAt: Date = .now, updatedAt: Date = .now, sortOrder: Int = 0, coverImageName: String? = nil, iconName: String = "folder.fill") {
+    init(
+        id: UUID = UUID(), name: String, createdAt: Date = .now, updatedAt: Date = .now, sortOrder: Int = 0,
+        coverImageName: String? = nil, iconName: String = "folder.fill"
+    ) {
         self.id = id
         self.name = name
         self.createdAt = createdAt
@@ -80,7 +83,10 @@ nonisolated final class Entry: Versionable {
     @Relationship(inverse: \Folder.entries)
     var folder: Folder?
 
-    init(id: UUID = UUID(), title: String, body: String, createdAt: Date = .now, updatedAt: Date = .now, sortOrder: Int = 0, folder: Folder? = nil) {
+    init(
+        id: UUID = UUID(), title: String, body: String, createdAt: Date = .now, updatedAt: Date = .now,
+        sortOrder: Int = 0, folder: Folder? = nil
+    ) {
         self.id = id
         self.title = title
         self.body = body
@@ -96,7 +102,7 @@ nonisolated final class Entry: Versionable {
 @Model
 nonisolated final class Tombstone {
     @Attribute(.unique) var id: UUID
-    var entityType: String   // "folder" | "entry" | "note"
+    var entityType: String  // "folder" | "entry" | "note"
     var deletedAt: Date
     var version: Int64
 
@@ -140,7 +146,10 @@ nonisolated final class Note: Versionable {
     var version: Int64 = 0
     var observedVersion: Int64 = 0
 
-    init(id: UUID = UUID(), entryId: UUID, quote: String, comment: String = "", range: NSRange, createdAt: Date = .now, updatedAt: Date = .now) {
+    init(
+        id: UUID = UUID(), entryId: UUID, quote: String, comment: String = "", range: NSRange, createdAt: Date = .now,
+        updatedAt: Date = .now
+    ) {
         self.id = id
         self.entryId = entryId
         self.quote = quote

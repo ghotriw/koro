@@ -1,12 +1,16 @@
 import Foundation
 import Testing
+
 @testable import KoroKokoro
 
 private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
 
 @Test func spacesAndPunctuationConsumeTimeWithoutShiftingTheFollowingWord() throws {
-    let input = try TextChunk.split([.init("Café", "aə", ""), .init(".", ".", " "),
-                                     .init("book", "b", "")], vocab: vocab)[0]
+    let input = try TextChunk.split(
+        [
+            .init("Café", "aə", ""), .init(".", ".", " "),
+            .init("book", "b", ""),
+        ], vocab: vocab)[0]
     #expect(input.ids == [0, 1, 4, 3, 16, 2, 0])
     let times = try input.timings(frames: [1, 2, 1, 1, 3, 2, 4], samples: 8400)
     #expect(times.map(\.text) == ["Café", ".", "book"])
@@ -38,7 +42,6 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
     }
 }
 
-
 @Test func bothAccentsShipEncoderAndDecoder() throws {
     for accent in ["us", "gb"] {
         for stage in ["encoder", "decoder"] {
@@ -54,7 +57,7 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
         .init("hour", String(repeating: "a", count: 193), ""), .init(",", ",", " "),
         .init("aloft", String(repeating: "a", count: 50), " "), .init("a", "a", " "),
         .init("grey", "aaaa", ""), .init("-", "—", ""), .init("pink", "bbbbb", " "),
-        .init("sack", "aaa", "")
+        .init("sack", "aaa", ""),
     ]
     let parts = try TextChunk.split(words, vocab: vocab.merging([",": 5, "—": 6]) { a, _ in a })
     #expect(parts.map { $0.spans.map(\.text) } == [["hour", ","], ["aloft", "a", "grey-pink", "sack"]])
@@ -67,7 +70,7 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
 @Test func nonbreakingHyphensJoinButSpacedDashesStaySeparate() throws {
     let words: [TextChunk.Word] = [
         .init("well", "a", ""), .init("‑", "—", ""), .init("read", "b", " "),
-        .init("-", "—", " "), .init("indeed", "a", "")
+        .init("-", "—", " "), .init("indeed", "a", ""),
     ]
     let parts = try TextChunk.split(words, vocab: ["a": 1, "b": 2, " ": 16, "—": 6], limit: 4)
     #expect(parts.flatMap { $0.spans.map(\.text) } == ["well‑read", "-", "indeed"])

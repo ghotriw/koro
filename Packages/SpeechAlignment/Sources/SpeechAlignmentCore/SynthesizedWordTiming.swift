@@ -36,8 +36,10 @@ public enum SynthesizedWordTiming {
             let range = trimmingPunctuation(found, in: text)
             let start = min(max(word.start, previousEnd), limit)
             let end = min(max(word.end, start), limit)
-            matched.append(TimedTextWord(word: String(text[range]), range: NSRange(range, in: text),
-                                         start: start, end: end))
+            matched.append(
+                TimedTextWord(
+                    word: String(text[range]), range: NSRange(range, in: text),
+                    start: start, end: end))
             previousEnd = end
             cursor = found.upperBound
         }
@@ -72,8 +74,10 @@ public enum SynthesizedWordTiming {
 
         var from = index
         while from < windowEnd,
-              let range = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive],
-                                     range: from..<windowEnd) {
+            let range = text.range(
+                of: word, options: [.caseInsensitive, .diacriticInsensitive],
+                range: from..<windowEnd)
+        {
             if isWholeWord(range, in: text) { return range }
             from = text.index(after: range.lowerBound)
         }
@@ -130,9 +134,10 @@ public enum SynthesizedWordTiming {
             for range in run {
                 let start = lower + span * done / total
                 done += Double(range.length)
-                result.append(TimedTextWord(
-                    word: (text as NSString).substring(with: range), range: range,
-                    start: start, end: lower + span * done / total))
+                result.append(
+                    TimedTextWord(
+                        word: (text as NSString).substring(with: range), range: range,
+                        start: start, end: lower + span * done / total))
             }
             run.removeAll()
         }

@@ -1,6 +1,6 @@
+import Combine
 import Foundation
 import Network
-import Combine
 
 @MainActor
 final class NetworkMonitor: ObservableObject {
@@ -66,10 +66,12 @@ final class NetworkMonitor: ObservableObject {
                     let name = String(cString: ptr.pointee.ifa_name)
                     if name == "en0" {
                         var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                        getnameinfo(ptr.pointee.ifa_addr, socklen_t(addr.sa_len),
-                                    &hostname, socklen_t(hostname.count),
-                                    nil, socklen_t(0), NI_NUMERICHOST)
-                        address = String(decoding: hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                        getnameinfo(
+                            ptr.pointee.ifa_addr, socklen_t(addr.sa_len),
+                            &hostname, socklen_t(hostname.count),
+                            nil, socklen_t(0), NI_NUMERICHOST)
+                        address = String(
+                            decoding: hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
                         break
                     }
                 }

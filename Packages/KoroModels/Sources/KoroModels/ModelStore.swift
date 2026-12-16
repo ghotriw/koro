@@ -51,18 +51,23 @@ public final class ModelStore {
                 states[pack.id] = .notInstalled(bytes: pack.totalBytes)
             }
         }
-        downloader = ModelDownloader(configuration: configuration, target: { name in
-            guard let (pack, file) = Self.resolve(name, in: packs) else { return nil }
-            return .init(url: pack.url(for: file),
-                         destination: files.stagingDirectory(pack).appending(path: file.path))
-        }, events: { [weak self] event in
-            // The main queue keeps events in order.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
-        }, finishedEvents: { [weak self] in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.sessionDidFinishEvents() }
-            }
-        })
+        downloader = ModelDownloader(
+            configuration: configuration,
+            target: { name in
+                guard let (pack, file) = Self.resolve(name, in: packs) else { return nil }
+                return .init(
+                    url: pack.url(for: file),
+                    destination: files.stagingDirectory(pack).appending(path: file.path))
+            },
+            events: { [weak self] event in
+                // The main queue keeps events in order.
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
+            },
+            finishedEvents: { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.sessionDidFinishEvents() }
+                }
+            })
         adoption = Task { [weak self] in await self?.adoptTasks() }
     }
 
@@ -81,7 +86,7 @@ public final class ModelStore {
 
     /// The folder of a completely installed current revision.
     public func directory(for id: String) -> URL? {
-        if case let .installed(url) = states[id] { url } else { nil }
+        if case .installed(let url) = states[id] { url } else { nil }
     }
 
     /// Where the engine may keep compiled models; removed together with the pack.
@@ -162,8 +167,9 @@ public final class ModelStore {
             if generations[pack.id] == nil {
                 if case .installed = state(for: pack.id) { continue }
                 meters[pack.id] = DownloadSpeedMeter()
-                states[pack.id] = .downloading(completed: startCounting(pack), total: pack.totalBytes,
-                                               bytesPerSecond: 0)
+                states[pack.id] = .downloading(
+                    completed: startCounting(pack), total: pack.totalBytes,
+                    bytesPerSecond: 0)
             } else if case .downloading = state(for: pack.id) {
                 continue
             } else {
@@ -176,15 +182,16 @@ public final class ModelStore {
     func handle(_ event: DownloadEvent) {
         deliveryContinues()
         guard !downloader.isDiscarded(event.identifier),
-              let (pack, file) = Self.resolve(event.task, in: packs),
-              !cancelled.contains(pack.id) else { return }
+            let (pack, file) = Self.resolve(event.task, in: packs),
+            !cancelled.contains(pack.id)
+        else { return }
         // Events may have been queued before a removal or failure; a staged file is picked up later.
         switch state(for: pack.id) {
         case .installed, .failed, .notInstalled: return
         case .paused, .downloading, .verifying: break
         }
         switch event.kind {
-        case let .progress(bytes):
+        case .progress(let bytes):
             // Not live: cancelled meanwhile, or not yet adopted, which sets the state itself.
             guard downloader.isActive(event.task) else { return }
             count(bytes, of: file, in: pack)
@@ -197,7 +204,7 @@ public final class ModelStore {
             } else {
                 publishProgress(of: pack)
             }
-        case let .failed(error):
+        case .failed(let error):
             fail(pack, error)
         case .interrupted:
             _ = advance(pack.id)
@@ -227,8 +234,9 @@ public final class ModelStore {
         let due = meter.record(totalBytes: completed)
         meters[pack.id] = meter
         if case .downloading = state(for: pack.id), !due { return }
-        states[pack.id] = .downloading(completed: completed, total: pack.totalBytes,
-                                       bytesPerSecond: meter.bytesPerSecond)
+        states[pack.id] = .downloading(
+            completed: completed, total: pack.totalBytes,
+            bytesPerSecond: meter.bytesPerSecond)
     }
 
     /// Hashes off the main actor.
@@ -250,7 +258,7 @@ public final class ModelStore {
             switch result {
             case .success:
                 finishIfComplete(pack)
-            case let .failure(error):
+            case .failure(let error):
                 fail(pack, error as? ModelStoreError ?? .network(error.localizedDescription))
             }
         }
@@ -266,7 +274,8 @@ public final class ModelStore {
         if files.isVerified(file, of: pack) {
             finishIfComplete(pack)
         } else if FileManager.default.fileExists(
-            atPath: files.stagingDirectory(pack).appending(path: file.path).path) {
+            atPath: files.stagingDirectory(pack).appending(path: file.path).path)
+        {
             verify(file, of: pack)
         } else {
             downloader.start(Self.name(file, of: pack))
@@ -278,7 +287,8 @@ public final class ModelStore {
         if case .installed = state(for: pack.id) { return }
         // Not complete while anything runs or is being checked, so the disk is not asked yet.
         guard !downloader.hasTasks(packID: pack.id),
-              !verifying.contains(where: { $0.hasPrefix(pack.id + "/") }) else { return }
+            !verifying.contains(where: { $0.hasPrefix(pack.id + "/") })
+        else { return }
         guard files.missingFiles(pack).isEmpty else {
             // Nothing left running, for example after a background launch delivered only some files.
             states[pack.id] = .paused(completed: files.verifiedBytes(pack), total: pack.totalBytes)
@@ -331,8 +341,9 @@ public final class ModelStore {
     private nonisolated static func resolve(_ name: String, in packs: [ModelPack]) -> (ModelPack, ModelPack.File)? {
         let parts = name.split(separator: "/", maxSplits: 2).map(String.init)
         guard parts.count == 3,
-              let pack = packs.first(where: { $0.id == parts[0] && $0.revision == parts[1] }),
-              let file = pack.files.first(where: { $0.path == parts[2] }) else { return nil }
+            let pack = packs.first(where: { $0.id == parts[0] && $0.revision == parts[1] }),
+            let file = pack.files.first(where: { $0.path == parts[2] })
+        else { return nil }
         return (pack, file)
     }
 }

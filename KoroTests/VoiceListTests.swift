@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import Koro
 
 @Test func manifestNamesTheVoicesBeforeTheDownload() {
@@ -18,8 +19,10 @@ import Testing
 }
 
 @Test func phononManifestNamesTheVoicesBeforeTheDownload() {
-    let files = ["bundle.json", "voices/Zoey.safetensors", "voices/Captain Silas Blackwater.safetensors",
-                 "flow-c1200.mlpackage/Manifest.json"]
+    let files = [
+        "bundle.json", "voices/Zoey.safetensors", "voices/Captain Silas Blackwater.safetensors",
+        "flow-c1200.mlpackage/Manifest.json",
+    ]
     let voices = PhononVoices.voices(manifestFiles: files, directory: nil)
     #expect(voices.map(\.id) == ["phonon:Captain Silas Blackwater", "phonon:Zoey"])
     #expect(voices.map(\.flag) == ["🎭", "🇺🇸"])

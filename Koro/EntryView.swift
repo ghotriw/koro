@@ -1,5 +1,5 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 struct EntryEditView: View {
     @Environment(\.modelContext) private var modelContext
@@ -32,10 +32,10 @@ struct EntryEditView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         #if os(iOS)
-        .background(Color(UIColor.systemGroupedBackground))
+            .background(Color(UIColor.systemGroupedBackground))
         #endif
         #if os(macOS)
-        .frame(width: 540, height: 365)
+            .frame(width: 540, height: 365)
         #endif
         .navigationTitle("Edit Entry")
         .inlineTitle()
@@ -135,12 +135,13 @@ extension WordToken {
         let updated = tokens.compactMap { token -> WordToken? in
             let range = token.nsRange
             guard range.location >= 0, range.length > 0, range.location <= before.count - range.length,
-                  let start = mapped(range.location),
-                  mapped(NSMaxRange(range) - 1) == start + range.length - 1,
-                  before[range.location..<NSMaxRange(range)].elementsEqual(after[start..<(start + range.length)])
+                let start = mapped(range.location),
+                mapped(NSMaxRange(range) - 1) == start + range.length - 1,
+                before[range.location..<NSMaxRange(range)].elementsEqual(after[start..<(start + range.length)])
             else { return nil }
-            return WordToken(word: token.word, nsRange: NSRange(location: start, length: range.length),
-                             startTime: token.startTime, endTime: token.endTime)
+            return WordToken(
+                word: token.word, nsRange: NSRange(location: start, length: range.length),
+                startTime: token.startTime, endTime: token.endTime)
         }
         return (try? JSONEncoder().encode(updated)) ?? empty
     }

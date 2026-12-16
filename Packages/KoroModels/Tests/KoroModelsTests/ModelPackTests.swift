@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import KoroModels
 
 private let rev = String(repeating: "0123456789", count: 4)
@@ -7,7 +8,7 @@ private let rev = String(repeating: "0123456789", count: 4)
 private func json(files: [(String, Int)], revision: String = rev, id: String = "kokoro") -> Data {
     let object: [String: Any] = [
         "id": id, "repository": "ghotriw/koro-kokoro-coreml", "revision": revision,
-        "files": files.map { ["path": $0.0, "size": $0.1, "sha256": String(repeating: "0", count: 64)] }
+        "files": files.map { ["path": $0.0, "size": $0.1, "sha256": String(repeating: "0", count: 64)] },
     ]
     return try! JSONSerialization.data(withJSONObject: object)
 }
@@ -42,8 +43,9 @@ func shortOrNonHexRevisionIsRejected(revision: String) {
 
 @Test func fileURLsEncodeSpacesHashAndQuestionMark() throws {
     let pack = try ModelPack.decode(json(files: [("dir with space/a#b?.bin", 1)]))
-    #expect(pack.url(for: pack.files[0]).absoluteString ==
-        "https://huggingface.co/ghotriw/koro-kokoro-coreml/resolve/\(rev)/dir%20with%20space/a%23b%3F.bin")
+    #expect(
+        pack.url(for: pack.files[0]).absoluteString
+            == "https://huggingface.co/ghotriw/koro-kokoro-coreml/resolve/\(rev)/dir%20with%20space/a%23b%3F.bin")
 }
 
 @Test(arguments: [".installed", "a.verified", "b/c.resume", "d.download"])

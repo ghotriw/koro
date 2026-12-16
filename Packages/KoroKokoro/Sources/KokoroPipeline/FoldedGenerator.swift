@@ -44,8 +44,9 @@ public struct FoldGeometry: Equatable {
     /// and the halo from its `kokoro.fold.halo` metadata. Nil for any other package.
     public init?(model: MLModel) {
         guard let shape = inputShapes(from: model)["x_pre"], shape.count == 4,
-              let haloText = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String],
-              let halo = haloText["kokoro.fold.halo"].flatMap(Int.init) else { return nil }
+            let haloText = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String],
+            let halo = haloText["kokoro.fold.halo"].flatMap(Int.init)
+        else { return nil }
         self.init(rows: shape[0], core: shape[3] - 2 * halo, halo: halo)
     }
 
@@ -64,8 +65,9 @@ func readRun(_ array: MLMultiArray, offset: Int, count: Int, into dst: UnsafeMut
     case .float32:
         dst.update(from: array.dataPointer.assumingMemoryBound(to: Float.self) + offset, count: count)
     case .float16:
-        var src = vImage_Buffer(data: array.dataPointer.assumingMemoryBound(to: UInt16.self) + offset,
-                                height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
+        var src = vImage_Buffer(
+            data: array.dataPointer.assumingMemoryBound(to: UInt16.self) + offset,
+            height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
         var out = vImage_Buffer(data: dst, height: 1, width: vImagePixelCount(count), rowBytes: count * 4)
         vImageConvert_Planar16FtoPlanarF(&src, &out, vImage_Flags(kvImageNoFlags))
     default:
@@ -75,18 +77,23 @@ func readRun(_ array: MLMultiArray, offset: Int, count: Int, into dst: UnsafeMut
 
 /// Copies a channel-major (C, T) signal at `rate` samples per x_pre frame into
 /// (rows, C, 1, W). Window positions outside [0, T) stay zero.
-func foldRows(_ values: [Float], channels: Int, time: Int, rate: Int, extra: Int, geometry g: FoldGeometry) throws -> MLMultiArray {
+func foldRows(_ values: [Float], channels: Int, time: Int, rate: Int, extra: Int, geometry g: FoldGeometry) throws
+    -> MLMultiArray
+{
     let w = g.w0 * rate + extra
-    let out = try MLMultiArray(shape: [NSNumber(value: g.rows), NSNumber(value: channels), 1, NSNumber(value: w)], dataType: .float32)
+    let out = try MLMultiArray(
+        shape: [NSNumber(value: g.rows), NSNumber(value: channels), 1, NSNumber(value: w)], dataType: .float32)
     let dst = out.dataPointer.assumingMemoryBound(to: Float.self)
     dst.update(repeating: 0, count: out.count)
     values.withUnsafeBufferPointer { src in
         for c in 0..<channels {
             for r in 0..<g.rows {
                 let g0 = g.rowStart(r, rate: rate)
-                let lo = max(g0, 0), hi = min(g0 + w, time)
+                let lo = max(g0, 0)
+                let hi = min(g0 + w, time)
                 guard hi > lo else { continue }
-                (dst + (r * channels + c) * w + (lo - g0)).update(from: src.baseAddress! + c * time + lo, count: hi - lo)
+                (dst + (r * channels + c) * w + (lo - g0)).update(
+                    from: src.baseAddress! + c * time + lo, count: hi - lo)
             }
         }
     }
@@ -95,7 +102,9 @@ func foldRows(_ values: [Float], channels: Int, time: Int, rate: Int, extra: Int
 
 /// Zero mask (global index in [0, valid)) and stats mask (zero mask and owned
 /// by this row, so every index is counted once), each (rows, 1, 1, W).
-func foldMasks(rate: Int, extra: Int, valid: Int, geometry g: FoldGeometry) throws -> (stats: MLMultiArray, zero: MLMultiArray) {
+func foldMasks(rate: Int, extra: Int, valid: Int, geometry g: FoldGeometry) throws -> (
+    stats: MLMultiArray, zero: MLMultiArray
+) {
     let w = g.w0 * rate + extra
     let shape: [NSNumber] = [NSNumber(value: g.rows), 1, 1, NSNumber(value: w)]
     let sm = try MLMultiArray(shape: shape, dataType: .float32)
@@ -126,7 +135,8 @@ public func foldedGeneratorInputs(
     xPre: MLMultiArray, validXPreFrames: Int, har: [Float], harFrames: Int, refS: [Float], geometry g: FoldGeometry
 ) throws -> MLFeatureProvider {
     guard validXPreFrames <= g.capacity else {
-        throw PipelineError.modelContractMismatch("folded generator holds \(g.capacity) x_pre frames, got \(validXPreFrames)")
+        throw PipelineError.modelContractMismatch(
+            "folded generator holds \(g.capacity) x_pre frames, got \(validXPreFrames)")
     }
     let channels = xPre.shape[1].intValue
     let channelStride = xPre.strides[1].intValue
@@ -134,7 +144,8 @@ public func foldedGeneratorInputs(
     var xValid = [Float](repeating: 0, count: channels * validXPreFrames)
     xValid.withUnsafeMutableBufferPointer { dst in
         for c in 0..<channels {
-            readRun(xPre, offset: c * channelStride, count: validXPreFrames, into: dst.baseAddress! + c * validXPreFrames)
+            readRun(
+                xPre, offset: c * channelStride, count: validXPreFrames, into: dst.baseAddress! + c * validXPreFrames)
         }
     }
     let harValid = validXPreFrames * FoldGeometry.stage2Rate + 1
@@ -145,11 +156,16 @@ public func foldedGeneratorInputs(
     }
     let ref = try makeZeroArray2D(dim: PipelineConstants.voiceEmbeddingDim)
     copyInto(array: ref, from: refS)
-    let m1 = try foldMasks(rate: FoldGeometry.stage1Rate, extra: 0, valid: validXPreFrames * FoldGeometry.stage1Rate, geometry: g)
+    let m1 = try foldMasks(
+        rate: FoldGeometry.stage1Rate, extra: 0, valid: validXPreFrames * FoldGeometry.stage1Rate, geometry: g)
     let m2 = try foldMasks(rate: FoldGeometry.stage2Rate, extra: FoldGeometry.stage2Extra, valid: harValid, geometry: g)
     return try MLDictionaryFeatureProvider(dictionary: [
-        "x_pre": MLFeatureValue(multiArray: try foldRows(xValid, channels: channels, time: validXPreFrames, rate: 1, extra: 0, geometry: g)),
-        "har": MLFeatureValue(multiArray: try foldRows(harTrim, channels: HarmonicConstants.harChannels, time: harValid, rate: FoldGeometry.stage2Rate, extra: FoldGeometry.stage2Extra, geometry: g)),
+        "x_pre": MLFeatureValue(
+            multiArray: try foldRows(xValid, channels: channels, time: validXPreFrames, rate: 1, extra: 0, geometry: g)),
+        "har": MLFeatureValue(
+            multiArray: try foldRows(
+                harTrim, channels: HarmonicConstants.harChannels, time: harValid, rate: FoldGeometry.stage2Rate,
+                extra: FoldGeometry.stage2Extra, geometry: g)),
         "ref_s": MLFeatureValue(multiArray: ref),
         "sm1": MLFeatureValue(multiArray: m1.stats), "zm1": MLFeatureValue(multiArray: m1.zero),
         "sm2": MLFeatureValue(multiArray: m2.stats), "zm2": MLFeatureValue(multiArray: m2.zero),
@@ -195,8 +211,10 @@ enum InverseSTFTBasis {
 /// took 16-19 ms of a 30 s clip on an A14, on the critical path.
 ///
 /// - Returns: `validXPreFrames * 300` audio samples at 24 kHz.
-public func foldedGeneratorAudio(logits: MLMultiArray, validXPreFrames: Int, geometry g: FoldGeometry,
-                                 chunks: Int = 4) -> [Float] {
+public func foldedGeneratorAudio(
+    logits: MLMultiArray, validXPreFrames: Int, geometry g: FoldGeometry,
+    chunks: Int = 4
+) -> [Float] {
     let bins = InverseSTFTBasis.bins
     let frames = validXPreFrames * FoldGeometry.stage2Rate + 1
     let rowStride = logits.strides[0].intValue
@@ -211,7 +229,9 @@ public func foldedGeneratorAudio(logits: MLMultiArray, validXPreFrames: Int, geo
     let lock = NSLock()
 
     DispatchQueue.concurrentPerform(iterations: parts) { part in
-        let f0 = part * per, f1 = min(frames, f0 + per), nf = f1 - f0
+        let f0 = part * per
+        let f1 = min(frames, f0 + per)
+        let nf = f1 - f0
         guard nf > 0 else { return }
         // Unfold frames [f0, f1) into (22, nf), each global frame from the row whose core owns it.
         var spec = [Float](repeating: 0, count: 2 * bins * nf)
@@ -222,8 +242,9 @@ public func foldedGeneratorAudio(logits: MLMultiArray, validXPreFrames: Int, geo
                     let hi = min(f1, r == g.rows - 1 ? frames : min((r + 1) * span, frames))
                     guard hi > lo else { continue }
                     let j0 = lo - g.rowStart(r, rate: FoldGeometry.stage2Rate)
-                    readRun(logits, offset: r * rowStride + c * channelStride + j0, count: hi - lo,
-                            into: dst.baseAddress! + c * nf + (lo - f0))
+                    readRun(
+                        logits, offset: r * rowStride + c * channelStride + j0, count: hi - lo,
+                        into: dst.baseAddress! + c * nf + (lo - f0))
                 }
             }
         }
@@ -245,17 +266,21 @@ public func foldedGeneratorAudio(logits: MLMultiArray, validXPreFrames: Int, geo
         }
         // Frame samples (nfft, nf) = basis (nfft, 22) x coef (22, nf), then overlap-add at hop 5.
         var frameSamples = [Float](repeating: 0, count: nfft * nf)
-        vDSP_mmul(InverseSTFTBasis.matrix, 1, coef, 1, &frameSamples, 1,
-                  vDSP_Length(nfft), vDSP_Length(nf), vDSP_Length(2 * bins))
+        vDSP_mmul(
+            InverseSTFTBasis.matrix, 1, coef, 1, &frameSamples, 1,
+            vDSP_Length(nfft), vDSP_Length(nf), vDSP_Length(2 * bins))
         var ola = [Float](repeating: 0, count: (nf - 1) * hop + nfft)
         for i in 0..<nfft {
             frameSamples.withUnsafeBufferPointer { f in
                 ola.withUnsafeMutableBufferPointer { o in
-                    vDSP_vadd(o.baseAddress! + i, hop, f.baseAddress! + i * nf, 1, o.baseAddress! + i, hop, vDSP_Length(nf))
+                    vDSP_vadd(
+                        o.baseAddress! + i, hop, f.baseAddress! + i * nf, 1, o.baseAddress! + i, hop, vDSP_Length(nf))
                 }
             }
         }
-        lock.lock(); locals[part] = ola; lock.unlock()
+        lock.lock()
+        locals[part] = ola
+        lock.unlock()
     }
 
     var out = [Float](repeating: 0, count: full)

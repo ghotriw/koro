@@ -1,11 +1,12 @@
+import Combine
 import Foundation
 import Network
-import Synchronization
-#if os(iOS)
-import UIKit
-#endif
 import SwiftData
-import Combine
+import Synchronization
+
+#if os(iOS)
+    import UIKit
+#endif
 
 // MARK: - Sync Logging
 
@@ -13,7 +14,7 @@ import Combine
 final class SyncLogger: ObservableObject {
     static let shared = SyncLogger()
     @Published var logs: [String] = []
-    
+
     func log(_ message: String) {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
@@ -22,7 +23,7 @@ final class SyncLogger: ObservableObject {
         print(formatted)
         logs.append(formatted)
     }
-    
+
     func clear() {
         logs.removeAll()
     }
@@ -46,7 +47,7 @@ enum PeerSyncState: Equatable {
 }
 
 struct PeerInfo: Identifiable {
-    let id: UUID          // remote peerUUID
+    let id: UUID  // remote peerUUID
     var displayName: String
     var state: PeerSyncState
 }
@@ -131,31 +132,32 @@ final class P2PManager: NSObject, ObservableObject {
 
     static var deviceName: String {
         #if os(macOS)
-        Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+            Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         #else
-        UIDevice.current.name
+            UIDevice.current.name
         #endif
     }
 
     #if os(macOS)
-    static let ownPeerUUID = MacPeerIdentity.load()
+        static let ownPeerUUID = MacPeerIdentity.load()
     #else
-    static var ownPeerUUID: UUID {
-        let defaults = UserDefaults.standard
-        let vendorKey = "koro.vendorID"
-        let peerKey = "koro.peerUUID"
-        let currentVendorID = UIDevice.current.identifierForVendor?.uuidString ?? ""
+        static var ownPeerUUID: UUID {
+            let defaults = UserDefaults.standard
+            let vendorKey = "koro.vendorID"
+            let peerKey = "koro.peerUUID"
+            let currentVendorID = UIDevice.current.identifierForVendor?.uuidString ?? ""
 
-        if let stored = defaults.string(forKey: peerKey),
-           let uuid = UUID(uuidString: stored),
-           defaults.string(forKey: vendorKey) == currentVendorID {
-            return uuid
+            if let stored = defaults.string(forKey: peerKey),
+                let uuid = UUID(uuidString: stored),
+                defaults.string(forKey: vendorKey) == currentVendorID
+            {
+                return uuid
+            }
+            let fresh = UUID()
+            defaults.set(fresh.uuidString, forKey: peerKey)
+            defaults.set(currentVendorID, forKey: vendorKey)
+            return fresh
         }
-        let fresh = UUID()
-        defaults.set(fresh.uuidString, forKey: peerKey)
-        defaults.set(currentVendorID, forKey: vendorKey)
-        return fresh
-    }
     #endif
 
     static var hasEverPaired: Bool {
@@ -309,8 +311,9 @@ final class P2PManager: NSObject, ObservableObject {
             // Strict filter: only services carrying our TXT marker and a valid peer id.
             // Mandatory because `_http._tcp` is shared with printers, routers, NAS, etc.
             guard case .bonjour(let txt) = result.metadata,
-                  txt[P2PManager.txtMarkerKey] == P2PManager.txtMarkerValue,
-                  let idStr = txt["id"], let remoteID = UUID(uuidString: idStr) else { continue }
+                txt[P2PManager.txtMarkerKey] == P2PManager.txtMarkerValue,
+                let idStr = txt["id"], let remoteID = UUID(uuidString: idStr)
+            else { continue }
 
             if remoteID == ownID { continue }
 
@@ -353,7 +356,9 @@ final class P2PManager: NSObject, ObservableObject {
     private func connect(to endpoint: NWEndpoint, displayName: String, expectedPeerID: UUID) {
         let params = createNetworkParameters()
         let conn = NWConnection(to: endpoint, using: params)
-        let peerConn = PeerConnection(connection: conn, displayName: displayName, endpoint: endpoint, isOutbound: true, manager: self, expectedPeerID: expectedPeerID)
+        let peerConn = PeerConnection(
+            connection: conn, displayName: displayName, endpoint: endpoint, isOutbound: true, manager: self,
+            expectedPeerID: expectedPeerID)
         pendingConnections.append(peerConn)
         peerConn.start()
     }
@@ -421,9 +426,15 @@ final class P2PManager: NSObject, ObservableObject {
 
     // MARK: - Send Resource
 
-    func sendResource(at fileURL: URL, withName resourceName: String, to peerUUID: UUID, completion: @escaping @MainActor (Error?) -> Void) {
+    func sendResource(
+        at fileURL: URL, withName resourceName: String, to peerUUID: UUID,
+        completion: @escaping @MainActor (Error?) -> Void
+    ) {
         guard let connection = activeConnections[peerUUID] else {
-            completion(NSError(domain: "P2PManager", code: -1, userInfo: [NSLocalizedDescriptionKey: "No active connection to peer"]))
+            completion(
+                NSError(
+                    domain: "P2PManager", code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "No active connection to peer"]))
             return
         }
         connection.sendResource(at: fileURL, name: resourceName, completion: completion)
@@ -457,7 +468,9 @@ final class P2PManager: NSObject, ObservableObject {
             sessionTransferStartTime = Date().addingTimeInterval(-duration)
         }
         let sessionElapsed = sessionTransferStartTime.map { Date().timeIntervalSince($0) } ?? duration
-        let speed = sessionElapsed > 0.05 ? Double(sessionBytesTransferred) / sessionElapsed : Double(bytes) / max(0.001, duration)
+        let speed =
+            sessionElapsed > 0.05
+            ? Double(sessionBytesTransferred) / sessionElapsed : Double(bytes) / max(0.001, duration)
 
         lastTransferSpeed = speed
         estimatedTransport = .wifi(speed: speed)
@@ -469,7 +482,9 @@ final class P2PManager: NSObject, ObservableObject {
 
         let speedStr = ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
         let sizeStr = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        syncLog("📊 Transfer metric: \(name) (\(sizeStr) in \(String(format: "%.1f", duration))s @ \(speedStr)) → \(estimatedTransport.displayName)")
+        syncLog(
+            "📊 Transfer metric: \(name) (\(sizeStr) in \(String(format: "%.1f", duration))s @ \(speedStr)) → \(estimatedTransport.displayName)"
+        )
     }
 }
 
@@ -494,8 +509,16 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
     /// Written on the connection queue, read from any thread — guarded by `finishLock`.
     private var receivedHello: Bool {
-        get { finishLock.lock(); defer { finishLock.unlock() }; return _receivedHello }
-        set { finishLock.lock(); _receivedHello = newValue; finishLock.unlock() }
+        get {
+            finishLock.lock()
+            defer { finishLock.unlock() }
+            return _receivedHello
+        }
+        set {
+            finishLock.lock()
+            _receivedHello = newValue
+            finishLock.unlock()
+        }
     }
 
     // Protocol limits — frames from non-Koro clients (e.g. HTTP on `_http._tcp`) are rejected early.
@@ -522,7 +545,10 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.koro.p2p.peerconnection", qos: .userInitiated)
 
-    init(connection: NWConnection, displayName: String, endpoint: NWEndpoint? = nil, isOutbound: Bool, manager: P2PManager, expectedPeerID: UUID? = nil) {
+    init(
+        connection: NWConnection, displayName: String, endpoint: NWEndpoint? = nil, isOutbound: Bool,
+        manager: P2PManager, expectedPeerID: UUID? = nil
+    ) {
         self.expectedPeerID = expectedPeerID
         self.connection = connection
         self.name = Mutex(displayName)
@@ -628,7 +654,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         // Only the initiator speaks first; the listener answers after a valid Hello arrives.
         if isOutbound {
             guard let manager = self.manager, let context = manager.modelContext,
-                  let manifest = SyncManifest.build(from: context) else { return }
+                let manifest = SyncManifest.build(from: context)
+            else { return }
             sendHello(manifest: manifest)
         }
         startReceiving()
@@ -650,11 +677,13 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: headerLen, dataLen: dataLen)
         frame.append(data)
 
-        connection.send(content: frame, completion: .contentProcessed { error in
-            if let error {
-                syncLog("❌ Failed to send hello: \(error)")
-            }
-        })
+        connection.send(
+            content: frame,
+            completion: .contentProcessed { error in
+                if let error {
+                    syncLog("❌ Failed to send hello: \(error)")
+                }
+            })
     }
 
     @MainActor
@@ -662,7 +691,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         let sendStart = Date()
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
         guard let fileData = try? Data(contentsOf: fileURL) else {
-            completion(NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: "File missing"]))
+            completion(
+                NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: "File missing"]))
             return
         }
 
@@ -674,15 +704,17 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         frame.append(nameData)
         frame.append(fileData)
 
-        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
-            let duration = Date().timeIntervalSince(sendStart)
-            if error == nil {
-                Task { @MainActor [weak self] in
-                    self?.manager?.recordTransferMetric(bytes: fileSize, duration: duration, name: name)
+        connection.send(
+            content: frame,
+            completion: .contentProcessed { [weak self] error in
+                let duration = Date().timeIntervalSince(sendStart)
+                if error == nil {
+                    Task { @MainActor [weak self] in
+                        self?.manager?.recordTransferMetric(bytes: fileSize, duration: duration, name: name)
+                    }
                 }
-            }
-            Task { @MainActor in completion(error) }
-        })
+                Task { @MainActor in completion(error) }
+            })
     }
 
     // MARK: - Receiving
@@ -693,7 +725,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
     private func receiveHeader() {
         let size = PeerConnection.frameHeaderSize
-        connection.receive(minimumIncompleteLength: size, maximumLength: size) { [weak self] content, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: size, maximumLength: size) {
+            [weak self] content, _, isComplete, error in
             guard let self else { return }
             if error != nil {
                 self.handleDisconnect()
@@ -711,7 +744,9 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 return
             }
             guard bytes[4] == PeerConnection.protocolVersion else {
-                syncLog("🚫 Incompatible protocol version \(bytes[4]) (ours \(PeerConnection.protocolVersion)) from \(self.displayName) — dropping")
+                syncLog(
+                    "🚫 Incompatible protocol version \(bytes[4]) (ours \(PeerConnection.protocolVersion)) from \(self.displayName) — dropping"
+                )
                 self.cancel()
                 return
             }
@@ -727,7 +762,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             } else {
                 switch type {
                 case 0x01: valid = headerLen == 0 && dataLen > 0 && dataLen <= PeerConnection.maxHelloSize
-                case 0x02: valid = headerLen <= PeerConnection.maxHeaderSize && dataLen <= PeerConnection.maxResourceSize
+                case 0x02:
+                    valid = headerLen <= PeerConnection.maxHeaderSize && dataLen <= PeerConnection.maxResourceSize
                 default: valid = false
                 }
             }
@@ -744,7 +780,10 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     private func receivePayload(type: UInt8, headerLen: Int, dataLen: Int) {
         if headerLen > 0 {
             readExact(count: headerLen, toFile: nil) { [weak self] headerData, error in
-                guard let self, let headerData else { self?.handleDisconnect(); return }
+                guard let self, let headerData else {
+                    self?.handleDisconnect()
+                    return
+                }
                 self.receiveData(type: type, headerData: headerData, dataLen: dataLen)
             }
         } else {
@@ -753,9 +792,12 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     }
 
     private func receiveData(type: UInt8, headerData: Data, dataLen: Int) {
-        if type == 0x01 { // Hello
+        if type == 0x01 {  // Hello
             readExact(count: dataLen, toFile: nil) { [weak self] bodyData, error in
-                guard let self, let bodyData else { self?.handleDisconnect(); return }
+                guard let self, let bodyData else {
+                    self?.handleDisconnect()
+                    return
+                }
                 guard let hello = try? JSONDecoder().decode(HelloPayload.self, from: bodyData) else {
                     syncLog("🚫 Malformed Hello from \(self.displayName) — dropping")
                     self.cancel()
@@ -778,7 +820,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                             return
                         }
                         if let context = self.manager?.modelContext,
-                           let manifest = SyncManifest.build(from: context) {
+                            let manifest = SyncManifest.build(from: context)
+                        {
                             self.sendHello(manifest: manifest)
                         }
                     }
@@ -786,7 +829,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 }
                 self.receiveHeader()
             }
-        } else if type == 0x02 { // Resource
+        } else if type == 0x02 {  // Resource
             let resourceName = String(data: headerData, encoding: .utf8) ?? ""
             let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).tmp")
             FileManager.default.createFile(atPath: tempURL.path, contents: nil)
@@ -804,7 +847,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 if error == nil {
                     let duration = Date().timeIntervalSince(receiveStart)
                     Task { @MainActor in
-                        self.manager?.recordTransferMetric(bytes: Int64(dataLen), duration: duration, name: resourceName)
+                        self.manager?.recordTransferMetric(
+                            bytes: Int64(dataLen), duration: duration, name: resourceName)
                         if let peerUUID = self.peerUUID, let context = self.manager?.modelContext {
                             SyncEngine.handleReceivedResource(
                                 name: resourceName,
@@ -836,7 +880,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
 
         @Sendable func nextChunk(remaining: Int) {
             let toRead = min(remaining, 64 * 1024)
-            connection.receive(minimumIncompleteLength: 1, maximumLength: toRead) { [weak self] data, _, isComplete, error in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: toRead) {
+                [weak self] data, _, isComplete, error in
                 guard self != nil else { return }
                 if let error {
                     completion(nil, error)
@@ -844,7 +889,11 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 }
                 guard let data, !data.isEmpty else {
                     if isComplete {
-                        completion(nil, NSError(domain: "PeerConnection", code: -1, userInfo: [NSLocalizedDescriptionKey: "Stream closed unexpectedly"]))
+                        completion(
+                            nil,
+                            NSError(
+                                domain: "PeerConnection", code: -1,
+                                userInfo: [NSLocalizedDescriptionKey: "Stream closed unexpectedly"]))
                     }
                     return
                 }

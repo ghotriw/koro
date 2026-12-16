@@ -15,7 +15,8 @@ struct DownloadSpeedMeter: Sendable {
             return true
         }
         let interval = start.duration(to: now)
-        let seconds = Double(interval.components.seconds)
+        let seconds =
+            Double(interval.components.seconds)
             + Double(interval.components.attoseconds) / 1e18
         guard seconds >= 1 else { return false }
         bytesPerSecond = Int64(Double(max(totalBytes - windowStartBytes, 0)) / seconds)

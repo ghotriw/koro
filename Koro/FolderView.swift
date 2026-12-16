@@ -1,20 +1,20 @@
-import SwiftUI
 import SwiftData
-import ZIPFoundation
+import SwiftUI
 import UniformTypeIdentifiers
+import ZIPFoundation
 
 struct FolderView: View {
     @Environment(\.modelContext) private var modelContext
     let folder: Folder
-    
+
     @AppStorage("entryDisplayMode") private var displayMode: DisplayMode = .grid
-    
+
     @State private var showingAddEntrySheet = false
     @State private var entryToEdit: Entry?
     @State private var entryToOpen: Entry?
     @State private var entryToDelete: Entry?
     @State private var showingDeleteConfirmation = false
-    
+
     @State private var showingImporter = false
     @State private var importError: String?
     @State private var isImporting = false
@@ -51,9 +51,9 @@ struct FolderView: View {
         }
         .toolbar {
             #if os(iOS)
-            ToolbarItem(placement: .navigationBarLeading) {
-                EditButton()
-            }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    EditButton()
+                }
             #endif
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -66,12 +66,15 @@ struct FolderView: View {
                 }
                 .disabled(isImporting)
 
-                Button { showingAddEntrySheet = true } label: {
+                Button {
+                    showingAddEntrySheet = true
+                } label: {
                     Label("Add", systemImage: "plus")
                 }
             }
         }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.zip], allowsMultipleSelection: false) {
+            result in
             switch result {
             case .success(let urls):
                 guard let selectedURL = urls.first else { return }
@@ -80,8 +83,9 @@ struct FolderView: View {
                 importError = error.localizedDescription
             }
         }
-        .alert("Import Error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button("OK", role: .cancel) { }
+        .alert("Import Error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } }))
+        {
+            Button("OK", role: .cancel) {}
         } message: {
             if let error = importError {
                 Text(error)
@@ -101,7 +105,9 @@ struct FolderView: View {
         }
         .overlay {
             if folder.entries.isEmpty {
-                ContentUnavailableView("No Entries", systemImage: "doc.badge.plus", description: Text("Tap the + button to create a new entry."))
+                ContentUnavailableView(
+                    "No Entries", systemImage: "doc.badge.plus",
+                    description: Text("Tap the + button to create a new entry."))
             }
         }
     }
@@ -124,7 +130,7 @@ struct FolderView: View {
                         Button {
                             Clipboard.copy("\(entry.title)\n\n\(entry.body)")
                             #if os(iOS)
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             #endif
                         } label: {
                             Label("Copy Text", systemImage: "doc.on.doc")
@@ -135,7 +141,7 @@ struct FolderView: View {
                         } label: {
                             Label("Edit", systemImage: "pencil")
                         }
-                        
+
                         Button(role: .destructive) {
                             entryToDelete = entry
                             showingDeleteConfirmation = true
@@ -170,7 +176,7 @@ struct FolderView: View {
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
-                    
+
                     Button {
                         entryToEdit = entry
                     } label: {
@@ -181,7 +187,7 @@ struct FolderView: View {
                     Button {
                         Clipboard.copy("\(entry.title)\n\n\(entry.body)")
                         #if os(iOS)
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         #endif
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
@@ -207,21 +213,21 @@ struct FolderView: View {
 
     private func importZip(from url: URL) {
         isImporting = true
-        
+
         Task {
             do {
                 // 1. Gain access to the file
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                
+
                 let fm = FileManager.default
                 let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
                 defer { try? fm.removeItem(at: tempDir) }
-                
+
                 // 2. Unzip
                 try fm.unzipItem(at: url, to: tempDir)
-                
+
                 // 3. Find manifest and content
                 // The ZIP might have a top-level folder (from our export) or files directly
                 var contentDir = tempDir
@@ -229,24 +235,28 @@ struct FolderView: View {
                 if items.count == 1, items[0].hasDirectoryPath {
                     contentDir = items[0]
                 }
-                
+
                 let manifestURL = contentDir.appendingPathComponent("manifest.json")
                 guard fm.fileExists(atPath: manifestURL.path) else {
-                    throw NSError(domain: "Import", code: 2, userInfo: [NSLocalizedDescriptionKey: "Manifest not found in archive"])
+                    throw NSError(
+                        domain: "Import", code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "Manifest not found in archive"])
                 }
-                
+
                 let manifestData = try Data(contentsOf: manifestURL)
                 let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any]
-                
+
                 guard let title = manifest?["title"] as? String,
-                      let textFile = manifest?["text_filename"] as? String else {
-                    throw NSError(domain: "Import", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
+                    let textFile = manifest?["text_filename"] as? String
+                else {
+                    throw NSError(
+                        domain: "Import", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
                 }
-                
+
                 // 4. Read text
                 let textURL = contentDir.appendingPathComponent(textFile)
                 let body = try String(contentsOf: textURL, encoding: .utf8)
-                
+
                 // 5. Create Entry
                 let maxOrder = folder.entries.map { $0.sortOrder }.max() ?? -1
                 let newEntry = Entry(title: title, body: body, sortOrder: maxOrder + 1, folder: folder)
@@ -279,11 +289,11 @@ struct FolderView: View {
                         }
                     }
                 }
-                
+
                 await MainActor.run {
                     isImporting = false
                 }
-                
+
             } catch {
                 await MainActor.run {
                     isImporting = false

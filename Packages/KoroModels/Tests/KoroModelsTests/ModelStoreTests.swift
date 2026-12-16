@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import KoroModels
 
 /// A pack served by the stub under its own repository name, so tests can run in parallel.
@@ -24,8 +25,9 @@ private struct Fixture {
     @MainActor func store(capacity: Int64 = .max, packs: [ModelPack]? = nil) throws -> ModelStore {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
-        return ModelStore(packs: packs ?? [pack], files: try box.files(capacity: capacity),
-                          configuration: configuration)
+        return ModelStore(
+            packs: packs ?? [pack], files: try box.files(capacity: capacity),
+            configuration: configuration)
     }
 }
 
@@ -101,7 +103,7 @@ extension ModelStore {
     store.install("two")
     for id in ["one", "two"] {
         try await store.wait(for: id) {
-            if case let .downloading(completed, total, _) = $0 { #expect(completed <= total && total == 10) }
+            if case .downloading(let completed, let total, _) = $0 { #expect(completed <= total && total == 10) }
             if case .installed = $0 { return true }
             return false
         }
@@ -226,8 +228,10 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     store.install("kokoro")
     try await Task.sleep(for: .milliseconds(50))
     store.cancel("kokoro")
-    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
-                               kind: .progress(written: 2)))
+    store.handle(
+        DownloadEvent(
+            task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
+            kind: .progress(written: 2)))
     #expect(store.state(for: "kokoro") == .paused(completed: 0, total: 10))
 }
 
@@ -268,9 +272,11 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     try FileManager.default.removeItem(atPath: a.path + ".verified")
     // Past the one-second window, so this event is published.
     try await Task.sleep(for: .milliseconds(1100))
-    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/b.bin", identifier: 999,
-                               kind: .progress(written: 2)))
-    guard case let .downloading(completed, _, _) = store.state(for: "kokoro") else {
+    store.handle(
+        DownloadEvent(
+            task: "kokoro/\(fixture.pack.revision)/b.bin", identifier: 999,
+            kind: .progress(written: 2)))
+    guard case .downloading(let completed, _, _) = store.state(for: "kokoro") else {
         Issue.record("Not downloading: \(store.state(for: "kokoro"))")
         return
     }
@@ -283,8 +289,10 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     let fixture = Fixture()
     let store = try fixture.store()
     store.sessionDidFinishEvents()
-    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
-                               kind: .progress(written: 1)))
+    store.handle(
+        DownloadEvent(
+            task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999,
+            kind: .progress(written: 1)))
     var called = false
     store.backgroundEventsCompletion = { called = true }
     #expect(!called)
@@ -328,8 +336,10 @@ func aPendingCompletionSurvivesLaterActivity(activity: LaterActivity) async thro
     #expect(!called)
     switch activity {
     case .event:
-        store.handle(DownloadEvent(task: "kokoro/\(pack.revision)/big.bin", identifier: 999,
-                                   kind: .progress(written: 1)))
+        store.handle(
+            DownloadEvent(
+                task: "kokoro/\(pack.revision)/big.bin", identifier: 999,
+                kind: .progress(written: 1)))
     case .restart:
         store.cancel("kokoro")
         store.install("kokoro")

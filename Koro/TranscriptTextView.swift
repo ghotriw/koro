@@ -1,11 +1,11 @@
 import SwiftUI
 
 #if os(macOS)
-typealias ReaderFontDescriptor = NSFontDescriptor
-typealias ReaderColor = NSColor
+    typealias ReaderFontDescriptor = NSFontDescriptor
+    typealias ReaderColor = NSColor
 #else
-typealias ReaderFontDescriptor = UIFontDescriptor
-typealias ReaderColor = UIColor
+    typealias ReaderFontDescriptor = UIFontDescriptor
+    typealias ReaderColor = UIColor
 #endif
 
 enum ReaderFontDesign: String, CaseIterable, Identifiable {
@@ -92,20 +92,21 @@ struct TranscriptTextView {
         reveal: (NSRange) -> Void
     ) {
         let previous = coordinator.parent
-        let rebuild = !coordinator.hasRendered || previous.fontSize != fontSize ||
-            previous.lineSpacing != lineSpacing || previous.fontDesign != fontDesign ||
-            previous.textOpacity != textOpacity || previous.text != text
+        let rebuild =
+            !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
+            || previous.fontDesign != fontDesign || previous.textOpacity != textOpacity || previous.text != text
         coordinator.parent = self
         coordinator.hasRendered = true
 
         if rebuild {
-            storage.setAttributedString(MarkdownTextHelper.attributedString(
-                from: text,
-                fontSize: fontSize,
-                fontDesign: fontDesign,
-                lineSpacing: lineSpacing,
-                textOpacity: textOpacity
-            ))
+            storage.setAttributedString(
+                MarkdownTextHelper.attributedString(
+                    from: text,
+                    fontSize: fontSize,
+                    fontDesign: fontDesign,
+                    lineSpacing: lineSpacing,
+                    textOpacity: textOpacity
+                ))
         }
 
         let colorChanged = previous.highlightColor != highlightColor
@@ -117,9 +118,12 @@ struct TranscriptTextView {
             let new = Set(noteRanges.filter { $0.fits(in: storage.length) })
             let removed = colorChanged ? old : old.subtracting(new)
             // Re-add removed-range overlaps too: removing one note's underline must not erase another's.
-            let toAdd = colorChanged ? new : new.filter { r in
-                !old.contains(r) || removed.contains { NSIntersectionRange($0, r).length > 0 }
-            }
+            let toAdd =
+                colorChanged
+                ? new
+                : new.filter { r in
+                    !old.contains(r) || removed.contains { NSIntersectionRange($0, r).length > 0 }
+                }
             if !removed.isEmpty || !toAdd.isEmpty {
                 storage.beginEditing()
                 for range in removed {
@@ -127,10 +131,11 @@ struct TranscriptTextView {
                     storage.removeAttribute(.underlineColor, range: range)
                 }
                 for range in toAdd {
-                    storage.addAttributes([
-                        .underlineStyle: NSUnderlineStyle.thick.rawValue,
-                        .underlineColor: highlightColor.uiColor.withAlphaComponent(0.7)
-                    ], range: range)
+                    storage.addAttributes(
+                        [
+                            .underlineStyle: NSUnderlineStyle.thick.rawValue,
+                            .underlineColor: highlightColor.uiColor.withAlphaComponent(0.7),
+                        ], range: range)
                 }
                 storage.endEditing()
             }
@@ -148,16 +153,17 @@ struct TranscriptTextView {
         }
 
         // Selections and manual scrolling pause only automatic playback following.
-        let canFollow = allowsPlaybackFollowing && !coordinator.isInteracting &&
-            Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
+        let canFollow =
+            allowsPlaybackFollowing && !coordinator.isInteracting
+            && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
         if navigateToNote || canFollow {
             reveal(range)
         }
     }
 }
 
-private extension NSRange {
-    func fits(in count: Int) -> Bool {
+extension NSRange {
+    fileprivate func fits(in count: Int) -> Bool {
         location >= 0 && location <= count && length > 0 && length <= count - location
     }
 }

@@ -96,9 +96,9 @@ public struct TensorDumpReader {
         let manifestURL = directory.appendingPathComponent("tensor_manifest.json")
         let data = try Data(contentsOf: manifestURL)
         guard let manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let schema = manifest["schema_version"] as? Int,
-              schema == 1,
-              let tensorRows = manifest["tensors"] as? [[String: Any]]
+            let schema = manifest["schema_version"] as? Int,
+            schema == 1,
+            let tensorRows = manifest["tensors"] as? [[String: Any]]
         else {
             throw TensorDumpError.invalidManifest(manifestURL.path)
         }
@@ -106,9 +106,9 @@ public struct TensorDumpReader {
         var parsed: [String: TensorDumpRecord] = [:]
         for row in tensorRows {
             guard let name = row["name"] as? String,
-                  let dtype = row["dtype"] as? String,
-                  let shape = row["shape"] as? [Int],
-                  let path = row["path"] as? String
+                let dtype = row["dtype"] as? String,
+                let shape = row["shape"] as? [Int],
+                let path = row["path"] as? String
             else {
                 throw TensorDumpError.invalidManifest(manifestURL.path)
             }

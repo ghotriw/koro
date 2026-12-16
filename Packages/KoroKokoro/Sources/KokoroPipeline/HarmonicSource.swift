@@ -34,8 +34,8 @@
 /// - ``kokoro/custom_stft.py:43-382`` (CustomSTFT, DFT math)
 /// - ``kokoro/synthesis_backends.py:95-99`` (usage in build_decoder_har_post_inputs_np)
 
-import Foundation
 import Accelerate
+import Foundation
 
 // MARK: - Constants
 
@@ -156,9 +156,9 @@ public func sineGen(
     seed: UInt64? = nil
 ) -> [Float] {
     let L = f0Upsampled.count
-    let dim = HarmonicConstants.harmonicDim // 9
-    let sr = HarmonicConstants.sampleRate   // 24000.0
-    let scale = HarmonicConstants.upsampleScale // 300
+    let dim = HarmonicConstants.harmonicDim  // 9
+    let sr = HarmonicConstants.sampleRate  // 24000.0
+    let scale = HarmonicConstants.upsampleScale  // 300
     let sineAmp = HarmonicConstants.sineAmp
     let noiseStd = HarmonicConstants.noiseStd
     let threshold = HarmonicConstants.voicedThreshold
@@ -185,7 +185,8 @@ public func sineGen(
     var sineWaves = [Float](repeating: 0, count: dim * L)
 
     // RNG for initial phase noise
-    var rng: RandomNumberGenerator = seed.map { SeededRNG(seed: $0) as RandomNumberGenerator } ?? SystemRandomNumberGenerator()
+    var rng: RandomNumberGenerator =
+        seed.map { SeededRNG(seed: $0) as RandomNumberGenerator } ?? SystemRandomNumberGenerator()
 
     let twoPiTimesScale = 2.0 * Double.pi * Double(scale)
 
@@ -267,8 +268,10 @@ public func sineGen(
                                 let sineBase = sinePtr.baseAddress!.advanced(by: offset)
                                 let noiseBase = noisePtr.baseAddress!.advanced(by: offset)
                                 vDSP_vmul(sineBase, 1, uvPtr.baseAddress!, 1, maskedPtr.baseAddress!, 1, vDSP_Length(L))
-                                vDSP_vmul(noiseBase, 1, ampPtr.baseAddress!, 1, scaledPtr.baseAddress!, 1, vDSP_Length(L))
-                                vDSP_vadd(maskedPtr.baseAddress!, 1, scaledPtr.baseAddress!, 1, sineBase, 1, vDSP_Length(L))
+                                vDSP_vmul(
+                                    noiseBase, 1, ampPtr.baseAddress!, 1, scaledPtr.baseAddress!, 1, vDSP_Length(L))
+                                vDSP_vadd(
+                                    maskedPtr.baseAddress!, 1, scaledPtr.baseAddress!, 1, sineBase, 1, vDSP_Length(L))
                             }
                         }
                     }
@@ -339,7 +342,8 @@ public func sineGenFromF0Frames(
     // sample 0 of the old nearest-neighbour geometry and is not sampled by the
     // align_corners=false downsample point, but the draws are kept so a seed
     // still yields the same stream. Consumed in order before the fan-out.
-    var rng: RandomNumberGenerator = seed.map { SeededRNG(seed: $0) as RandomNumberGenerator } ?? SystemRandomNumberGenerator()
+    var rng: RandomNumberGenerator =
+        seed.map { SeededRNG(seed: $0) as RandomNumberGenerator } ?? SystemRandomNumberGenerator()
     for _ in 1..<dim {
         _ = Double.random(in: 0..<1, using: &rng)
     }
@@ -404,13 +408,14 @@ public func sineGenFromF0Frames(
                 // generator reads); testSineGenMatchesSequentialReferenceAcrossChunkBoundary.
                 let srcLen = Double(frameCount)
                 let ratio = srcLen / Double(L)
-                var padded = phaseScaled + [phaseScaled[frameCount - 1]]   // vlint reads index + 1
+                var padded = phaseScaled + [phaseScaled[frameCount - 1]]  // vlint reads index + 1
                 var idx = [Double](repeating: 0, count: chunk)
                 var phaseUp = [Double](repeating: 0, count: chunk)
                 var whole = [Double](repeating: 0, count: chunk)
                 var frac = [Float](repeating: 0, count: chunk)
                 var floatSines = [Float](repeating: 0, count: chunk)
-                var lo = 0.0, hi = srcLen - 1
+                var lo = 0.0
+                var hi = srcLen - 1
                 var invTwoPi = 1.0 / (2.0 * Double.pi)
                 var two: Float = 2
                 var ampScalar = sineAmp
@@ -419,17 +424,18 @@ public func sineGenFromF0Frames(
                 while a < L {
                     let b = min(a + chunk, L)
                     let n = b - a
-                    var start = (Double(a) + 0.5) * ratio - 0.5, step = ratio
+                    var start = (Double(a) + 0.5) * ratio - 0.5
+                    var step = ratio
                     vDSP_vrampD(&start, &step, &idx, 1, vDSP_Length(n))
                     vDSP_vclipD(idx, 1, &lo, &hi, &idx, 1, vDSP_Length(n))
                     vDSP_vlintD(&padded, idx, 1, &phaseUp, 1, vDSP_Length(n), vDSP_Length(frameCount + 1))
-                    vDSP_vsmulD(phaseUp, 1, &invTwoPi, &phaseUp, 1, vDSP_Length(n))   // cycles
+                    vDSP_vsmulD(phaseUp, 1, &invTwoPi, &phaseUp, 1, vDSP_Length(n))  // cycles
                     var count32 = Int32(n)
                     vvfloor(&whole, phaseUp, &count32)
-                    vDSP_vsubD(whole, 1, phaseUp, 1, &phaseUp, 1, vDSP_Length(n))      // [0, 1)
+                    vDSP_vsubD(whole, 1, phaseUp, 1, &phaseUp, 1, vDSP_Length(n))  // [0, 1)
                     vDSP_vdpsp(phaseUp, 1, &frac, 1, vDSP_Length(n))
                     vDSP_vsmul(frac, 1, &two, &frac, 1, vDSP_Length(n))
-                    vvsinpif(&floatSines, frac, &count32)                               // sin(2*pi*frac)
+                    vvsinpif(&floatSines, frac, &count32)  // sin(2*pi*frac)
                     vDSP_vsmul(floatSines, 1, &ampScalar, sineBase.advanced(by: a), 1, vDSP_Length(n))
                     a = b
                 }
@@ -446,8 +452,12 @@ public func sineGenFromF0Frames(
                         var a = 0
                         while a < L {
                             let n = min(chunk, L - a)
-                            vDSP_vmul(sineBase.advanced(by: a), 1, uvPtr.baseAddress!.advanced(by: a), 1, &maskedSine, 1, vDSP_Length(n))
-                            vDSP_vmul(noiseBase.advanced(by: a), 1, ampPtr.baseAddress!.advanced(by: a), 1, &scaledNoise, 1, vDSP_Length(n))
+                            vDSP_vmul(
+                                sineBase.advanced(by: a), 1, uvPtr.baseAddress!.advanced(by: a), 1, &maskedSine, 1,
+                                vDSP_Length(n))
+                            vDSP_vmul(
+                                noiseBase.advanced(by: a), 1, ampPtr.baseAddress!.advanced(by: a), 1, &scaledNoise, 1,
+                                vDSP_Length(n))
                             vDSP_vadd(maskedSine, 1, scaledNoise, 1, sineBase.advanced(by: a), 1, vDSP_Length(n))
                             a += n
                         }
@@ -484,7 +494,8 @@ public func sineGenFromF0Frames(
 /// (harmonic-major, dim × frames × upsampleScale), made ahead of time: it depends
 /// only on the seed and the length, so the executor starts it while F0Ntrain runs.
 public func harmonicNoise(f0FrameCount: Int, seed: UInt64?) -> [Float] {
-    var noise = [Float](repeating: 0, count: HarmonicConstants.harmonicDim * f0FrameCount * HarmonicConstants.upsampleScale)
+    var noise = [Float](
+        repeating: 0, count: HarmonicConstants.harmonicDim * f0FrameCount * HarmonicConstants.upsampleScale)
     noise.withUnsafeMutableBufferPointer { generateGaussianNoise(into: $0, seed: seed) }
     return noise
 }
@@ -500,10 +511,10 @@ public func harmonicNoise(f0FrameCount: Int, seed: UInt64?) -> [Float] {
 ///            where freqBins = 11, nFrames depends on signal length.
 ///            Stored as flat arrays in frequency-major order (freq outer, time inner).
 public func stftTransform(_ signal: [Float]) -> (magnitude: [Float], phase: [Float]) {
-    let nfft = HarmonicConstants.stftNfft   // 20
-    let hop = HarmonicConstants.stftHop     // 5
-    let freqBins = HarmonicConstants.stftFreqBins // 11
-    let padLen = nfft / 2                   // 10
+    let nfft = HarmonicConstants.stftNfft  // 20
+    let hop = HarmonicConstants.stftHop  // 5
+    let freqBins = HarmonicConstants.stftFreqBins  // 11
+    let padLen = nfft / 2  // 10
 
     // Center padding (replicate mode, matching PyTorch)
     var padded = [Float](repeating: signal.first ?? 0, count: padLen)
@@ -528,7 +539,8 @@ public func stftTransform(_ signal: [Float]) -> (magnitude: [Float], phase: [Flo
             HarmonicSTFTBasis.imaginary.withUnsafeBufferPointer { imagBasisPtr in
                 magnitude.withUnsafeMutableBufferPointer { magnitudePtr in
                     phase.withUnsafeMutableBufferPointer { phasePtr in
-                        let magBase = magnitudePtr.baseAddress!, phaseBase = phasePtr.baseAddress!
+                        let magBase = magnitudePtr.baseAddress!
+                        let phaseBase = phasePtr.baseAddress!
                         DispatchQueue.concurrentPerform(iterations: freqBins) { k in
                             var real = [Float](repeating: 0, count: nFrames)
                             var imag = [Float](repeating: 0, count: nFrames)
@@ -536,8 +548,9 @@ public func stftTransform(_ signal: [Float]) -> (magnitude: [Float], phase: [Flo
                             var eps = Float(1e-14)
                             var vectorCount = Int32(nFrames)
                             let rowOffset = k * nFrames
-                            vDSP_desamp(paddedPtr.baseAddress!, vDSP_Stride(hop), realBasisPtr.baseAddress! + k * nfft,
-                                        &real, frameCount, vDSP_Length(nfft))
+                            vDSP_desamp(
+                                paddedPtr.baseAddress!, vDSP_Stride(hop), realBasisPtr.baseAddress! + k * nfft,
+                                &real, frameCount, vDSP_Length(nfft))
                             if k == 0 || k == freqBins - 1 {
                                 // DC and Nyquist: the imaginary part is exactly zero.
                                 // Keep +0.0 rather than dot-multiplying a zero filter,
@@ -545,8 +558,9 @@ public func stftTransform(_ signal: [Float]) -> (magnitude: [Float], phase: [Flo
                                 // atan2 report -pi where torch.stft reports +pi. The
                                 // imaginary basis rows for these bins are never read.
                             } else {
-                                vDSP_desamp(paddedPtr.baseAddress!, vDSP_Stride(hop), imagBasisPtr.baseAddress! + k * nfft,
-                                            &imag, frameCount, vDSP_Length(nfft))
+                                vDSP_desamp(
+                                    paddedPtr.baseAddress!, vDSP_Stride(hop), imagBasisPtr.baseAddress! + k * nfft,
+                                    &imag, frameCount, vDSP_Length(nfft))
                             }
                             vDSP_vsq(real, 1, &magSquared, 1, frameCount)
                             vDSP_vma(imag, 1, imag, 1, magSquared, 1, &magSquared, 1, frameCount)
@@ -627,8 +641,12 @@ public func buildHarComponents(
     let t1 = CFAbsoluteTimeGetCurrent()
     // 2. STFT transform
     let (mag, ph) = stftTransform(harSource)
-    if profile { print(String(format: "HNSF sine %.1f ms stft %.1f ms", (t1 - t0) * 1000, (CFAbsoluteTimeGetCurrent() - t1) * 1000)) }
-    let freqBins = HarmonicConstants.stftFreqBins // 11
+    if profile {
+        print(
+            String(format: "HNSF sine %.1f ms stft %.1f ms", (t1 - t0) * 1000, (CFAbsoluteTimeGetCurrent() - t1) * 1000)
+        )
+    }
+    let freqBins = HarmonicConstants.stftFreqBins  // 11
     let nFrames = mag.count / freqBins
 
     // 3. Concatenate [magnitude, phase] along the channel dim: (22, nFrames),
@@ -784,9 +802,12 @@ func generateGaussianNoise(into buffer: UnsafeMutableBufferPointer<Float>, seed:
             let tiny = Float.ulpOfOne
             var minusTwo = Float(-2.0)
             var twoPi = Float(2.0 * Float.pi)
-            var u1 = [Float](repeating: 0, count: n), u2 = [Float](repeating: 0, count: n)
-            var radii = [Float](repeating: 0, count: n), theta = [Float](repeating: 0, count: n)
-            var cosTheta = [Float](repeating: 0, count: n), sinTheta = [Float](repeating: 0, count: n)
+            var u1 = [Float](repeating: 0, count: n)
+            var u2 = [Float](repeating: 0, count: n)
+            var radii = [Float](repeating: 0, count: n)
+            var theta = [Float](repeating: 0, count: n)
+            var cosTheta = [Float](repeating: 0, count: n)
+            var sinTheta = [Float](repeating: 0, count: n)
             for i in 0..<n {
                 u1[i] = max(tiny, Float(r[2 * (p0 + i)]) / scale)
                 u2[i] = Float(r[2 * (p0 + i) + 1]) / scale

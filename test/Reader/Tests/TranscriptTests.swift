@@ -107,15 +107,17 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
     _ = NSApplication.shared
     let text = String(repeating: "👩🏽‍💻 **Привіт** *світ*\n", count: 300)
     let plain = MarkdownTextHelper.cleanText(from: text) as NSString
-    let target = plain.range(of: "світ", options: atEnd ? .backwards : [],
-                             range: NSRange(location: plain.length / 2, length: plain.length / 2))
+    let target = plain.range(
+        of: "світ", options: atEnd ? .backwards : [],
+        range: NSRange(location: plain.length / 2, length: plain.length / 2))
     let transcript = TranscriptTextView(
         text: text, activeRange: scenario == .playbackGap ? nil : target,
         fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
         textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }
     )
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
-                          styleMask: .borderless, backing: .buffered, defer: false)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+        styleMask: .borderless, backing: .buffered, defer: false)
     let host = NSHostingView(rootView: transcript)
     window.contentView = host
     host.layoutSubtreeIfNeeded()
@@ -170,7 +172,7 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         (.dark, .standard, .darkAqua),
         (.light, .standard, .aqua),
         (.light, .increased, .accessibilityHighContrastAqua),
-        (.dark, .increased, .accessibilityHighContrastDarkAqua)
+        (.dark, .increased, .accessibilityHighContrastDarkAqua),
     ]
     for (scheme, contrast, expected) in cases {
         let name = TranscriptTextView.appearanceName(for: scheme, contrast: contrast)

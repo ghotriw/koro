@@ -1,8 +1,8 @@
-import Foundation
 import Combine
-import SwiftData
+import Foundation
 import SpeechAlignmentCore
 import SpeechAlignmentRuntime
+import SwiftData
 
 @MainActor
 final class AlignmentBookCreationService: ObservableObject {
@@ -40,8 +40,10 @@ final class AlignmentBookCreationService: ObservableObject {
 
     struct TextReplacementRequired: Error {}
 
-    func create(audioURL: URL, markdown: String, title: String, tempo: Double = 1,
-                target: BookTarget, replaceText: Bool = false, modelContext: ModelContext) async throws -> Entry {
+    func create(
+        audioURL: URL, markdown: String, title: String, tempo: Double = 1,
+        target: BookTarget, replaceText: Bool = false, modelContext: ModelContext
+    ) async throws -> Entry {
         guard !isRunning else { throw CancellationError() }
         isRunning = true
         progress = 0.02
@@ -61,9 +63,10 @@ final class AlignmentBookCreationService: ObservableObject {
         case .existing: preserveText = !replaceText
         }
         let worker = Task.detached(priority: .userInitiated) {
-            try await Self.buildArtifact(audioURL: audioURL, markdown: markdown, title: title,
-                                   tempo: tempo, preserveText: preserveText, cancellation: cancellation,
-                                   progress: progressHandler)
+            try await Self.buildArtifact(
+                audioURL: audioURL, markdown: markdown, title: title,
+                tempo: tempo, preserveText: preserveText, cancellation: cancellation,
+                progress: progressHandler)
         }
         self.worker = worker
 
@@ -83,9 +86,10 @@ final class AlignmentBookCreationService: ObservableObject {
             progress = 0.96
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let storedAudioURL = documents.appendingPathComponent("\(UUID().uuidString).m4a")
-            if case let .existing(entry) = target {
+            if case .existing(let entry) = target {
                 guard entry.modelContext === modelContext, !entry.isDeleted,
-                      entry.body.utf8.elementsEqual(markdown.utf8), entry.audioFileURL == nil else {
+                    entry.body.utf8.elementsEqual(markdown.utf8), entry.audioFileURL == nil
+                else {
                     throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
                 }
             }
@@ -96,8 +100,9 @@ final class AlignmentBookCreationService: ObservableObject {
             switch target {
             case .new(let folder):
                 let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
-                entry = Entry(title: artifact.title, body: artifact.body,
-                              sortOrder: nextOrder, folder: folder)
+                entry = Entry(
+                    title: artifact.title, body: artifact.body,
+                    sortOrder: nextOrder, folder: folder)
                 modelContext.insert(entry)
             case .existing(let existing):
                 entry = existing
@@ -155,9 +160,11 @@ final class AlignmentBookCreationService: ObservableObject {
         (stage, progress) = next
     }
 
-    private nonisolated static func buildArtifact(audioURL: URL, markdown: String, title: String,
-                                                  tempo: Double, preserveText: Bool, cancellation: AlignmentCancellationToken,
-                                                  progress: @escaping @Sendable (BookProgress) -> Void) async throws -> AlignmentBookArtifact {
+    private nonisolated static func buildArtifact(
+        audioURL: URL, markdown: String, title: String,
+        tempo: Double, preserveText: Bool, cancellation: AlignmentCancellationToken,
+        progress: @escaping @Sendable (BookProgress) -> Void
+    ) async throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
             throw AlignmentError.invalidInput("Playback tempo must be between 0.5 and 2.0")
@@ -178,21 +185,24 @@ final class AlignmentBookCreationService: ObservableObject {
             .appendingPathComponent("KoroAlignment-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         do {
-            let run = try await BookAlignment.run(source: audioURL, transcript: transcript,
+            let run = try await BookAlignment.run(
+                source: audioURL, transcript: transcript,
                 directory: workingDirectory, tempo: tempo, cancellation: cancellation, progress: progress)
             let finalAudioURL = run.audioURL
             let aligned = run.result
             let wordTokens = aligned.tokens.map { token in
-                WordToken(word: token.word,
-                          nsRange: NSRange(location: token.nsRange[0], length: token.nsRange[1]),
-                          startTime: token.startTime, endTime: token.endTime)
+                WordToken(
+                    word: token.word,
+                    nsRange: NSRange(location: token.nsRange[0], length: token.nsRange[1]),
+                    startTime: token.startTime, endTime: token.endTime)
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let tokenData = try encoder.encode(wordTokens)
             let attributes = try FileManager.default.attributesOfItem(atPath: finalAudioURL.path)
             let hash = try FileHashing.sha256(url: finalAudioURL)
-            let bookTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let bookTitle =
+                title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? (transcript.title ?? audioURL.deletingPathExtension().lastPathComponent)
                 : title.trimmingCharacters(in: .whitespacesAndNewlines)
             return AlignmentBookArtifact(
@@ -220,7 +230,6 @@ private struct AlignmentBookArtifact: Sendable {
     let audioHash: String
     let fileSize: Int64?
 }
-
 
 enum BookTarget {
     case new(Folder)

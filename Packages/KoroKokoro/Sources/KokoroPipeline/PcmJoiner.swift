@@ -26,7 +26,8 @@ public enum PcmJoiner {
                     let t = Double(sampleIndex + 1) / Double(fadeSamples + 1)
                     let previousGain = Float(cos(t * Double.pi * 0.5))
                     let nextGain = Float(sin(t * Double.pi * 0.5))
-                    output[fadeStart + sampleIndex] = output[fadeStart + sampleIndex] * previousGain + chunk[sampleIndex] * nextGain
+                    output[fadeStart + sampleIndex] =
+                        output[fadeStart + sampleIndex] * previousGain + chunk[sampleIndex] * nextGain
                 }
             }
             output.append(contentsOf: chunk.dropFirst(fadeSamples))
@@ -41,7 +42,7 @@ public enum PcmJoiner {
 /// concatenated output equals `join` of the same segments.
 public struct PcmStreamJoiner {
     private let fadeTarget: Int
-    private var pending: [Float] = []   // tail not yet emitted (at most fadeTarget once anything is emitted)
+    private var pending: [Float] = []  // tail not yet emitted (at most fadeTarget once anything is emitted)
     private var started = false
 
     public init(sampleRate: Int = 24_000, crossfadeMs: Double = PcmJoiner.defaultCrossfadeMs) {
@@ -61,7 +62,9 @@ public struct PcmStreamJoiner {
             let fadeStart = pending.count - fade
             for i in 0..<fade {
                 let t = Double(i + 1) / Double(fade + 1)
-                pending[fadeStart + i] = pending[fadeStart + i] * Float(cos(t * Double.pi * 0.5)) + chunk[i] * Float(sin(t * Double.pi * 0.5))
+                pending[fadeStart + i] =
+                    pending[fadeStart + i] * Float(cos(t * Double.pi * 0.5)) + chunk[i]
+                    * Float(sin(t * Double.pi * 0.5))
             }
             pending.append(contentsOf: chunk.dropFirst(fade))
         }

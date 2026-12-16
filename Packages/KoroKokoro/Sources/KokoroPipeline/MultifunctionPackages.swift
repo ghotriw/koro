@@ -13,22 +13,22 @@
 import CoreML
 import Foundation
 
-public extension PipelineConstants {
-    static let durationMultifunctionPackage = "kokoro_duration_multifunction.mlpackage"
-    static let f0ntrainMultifunctionPackage = "kokoro_f0ntrain_multifunction.mlpackage"
-    static let decoderPreMultifunctionPackage = "kokoro_decoder_pre_multifunction.mlpackage"
+extension PipelineConstants {
+    public static let durationMultifunctionPackage = "kokoro_duration_multifunction.mlpackage"
+    public static let f0ntrainMultifunctionPackage = "kokoro_f0ntrain_multifunction.mlpackage"
+    public static let decoderPreMultifunctionPackage = "kokoro_decoder_pre_multifunction.mlpackage"
     /// Native-sin and polynomial folded generators, one function per bucket.
-    static let foldedNativeMultifunctionPackage = "kokoro_generator_fold_multifunction.mlpackage"
-    static let foldedPolyMultifunctionPackage = "kokoro_generator_fold_poly_multifunction.mlpackage"
+    public static let foldedNativeMultifunctionPackage = "kokoro_generator_fold_multifunction.mlpackage"
+    public static let foldedPolyMultifunctionPackage = "kokoro_generator_fold_poly_multifunction.mlpackage"
     /// Inside `hybrid/`: every row count's conv functions, each prefixed with `r{rows}_`.
-    static let hybridMultifunctionPackage = "hybrid_generator_multifunction.mlpackage"
+    public static let hybridMultifunctionPackage = "hybrid_generator_multifunction.mlpackage"
 
     /// Function names inside the multifunction packages; the build script uses the same forms.
-    static func durationFunctionName(tokenLength: Int) -> String { "t\(tokenLength)" }
-    static func f0ntrainFunctionName(tFrames: Int) -> String { "t\(tFrames)" }
-    static func decoderPreFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
-    static func foldedFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
-    static func hybridFunctionPrefix(rows: Int) -> String { "r\(rows)_" }
+    public static func durationFunctionName(tokenLength: Int) -> String { "t\(tokenLength)" }
+    public static func f0ntrainFunctionName(tFrames: Int) -> String { "t\(tFrames)" }
+    public static func decoderPreFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
+    public static func foldedFunctionName(bucketSec: Int) -> String { "bucket_\(bucketSec)s" }
+    public static func hybridFunctionPrefix(rows: Int) -> String { "r\(rows)_" }
 }
 
 /// A compiled multifunction package and the functions it exposes.
@@ -45,7 +45,9 @@ public struct MultifunctionPackage {
         // Function selection needs the macOS 15 / iOS 18 runtime; an older OS
         // reports no functions and the loaders fall back to separate packages.
         guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
-        let compiled = try CompiledModelCache.compiledURL(for: url, cache: cache) { (try? MLModelAsset(url: $0)) != nil }
+        let compiled = try CompiledModelCache.compiledURL(for: url, cache: cache) {
+            (try? MLModelAsset(url: $0)) != nil
+        }
         let asset = try MLModelAsset(url: compiled)
         let semaphore = DispatchSemaphore(value: 0)
         var names: [String] = []
@@ -78,8 +80,10 @@ enum FoldedSource {
     case separate(String)
     case merged(MultifunctionPackage)
 
-    static func resolve(buckets: [Int], nativeSin: Bool, exists: (String) -> Bool,
-                        open: (String) throws -> MultifunctionPackage?) rethrows -> [Int: FoldedSource] {
+    static func resolve(
+        buckets: [Int], nativeSin: Bool, exists: (String) -> Bool,
+        open: (String) throws -> MultifunctionPackage?
+    ) rethrows -> [Int: FoldedSource] {
         var sources: [Int: FoldedSource] = [:]
         for poly in [!nativeSin, nativeSin] {
             for sec in buckets where sources[sec] == nil {
@@ -88,10 +92,13 @@ enum FoldedSource {
             }
             let missing = buckets.filter { sources[$0] == nil }
             if missing.isEmpty { break }
-            let name = poly ? PipelineConstants.foldedPolyMultifunctionPackage
-                            : PipelineConstants.foldedNativeMultifunctionPackage
+            let name =
+                poly
+                ? PipelineConstants.foldedPolyMultifunctionPackage
+                : PipelineConstants.foldedNativeMultifunctionPackage
             guard let package = try open(name) else { continue }
-            for sec in missing where package.functionNames.contains(PipelineConstants.foldedFunctionName(bucketSec: sec)) {
+            for sec in missing
+            where package.functionNames.contains(PipelineConstants.foldedFunctionName(bucketSec: sec)) {
                 sources[sec] = .merged(package)
             }
         }

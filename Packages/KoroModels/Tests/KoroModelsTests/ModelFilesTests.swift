@@ -1,18 +1,22 @@
 import CryptoKit
 import Foundation
 import Testing
+
 @testable import KoroModels
 
 func sha256Hex(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
 
-func makePack(_ contents: [String: Data], id: String = "kokoro",
-              revision: String = String(repeating: "a", count: 40)) -> ModelPack {
-    ModelPack(id: id, repository: "ghotriw/koro-kokoro-coreml", revision: revision,
-              files: contents.sorted { $0.key < $1.key }.map {
-                  .init(path: $0.key, size: Int64($0.value.count), sha256: sha256Hex($0.value))
-              })
+func makePack(
+    _ contents: [String: Data], id: String = "kokoro",
+    revision: String = String(repeating: "a", count: 40)
+) -> ModelPack {
+    ModelPack(
+        id: id, repository: "ghotriw/koro-kokoro-coreml", revision: revision,
+        files: contents.sorted { $0.key < $1.key }.map {
+            .init(path: $0.key, size: Int64($0.value.count), sha256: sha256Hex($0.value))
+        })
 }
 
 func write(_ data: Data, to url: URL) throws {
@@ -135,7 +139,8 @@ func modelsWithoutAManifestAreKept(current: [ModelPack]) throws {
 
 @Test func spaceCheckCountsOnlyWhatIsLeftWithMargin() throws {
     let box = Sandbox()
-    let done = Data(count: 400), left = Data(count: 600)
+    let done = Data(count: 400)
+    let left = Data(count: 600)
     let pack = makePack(["done": done, "left": left])
     let short = try box.files(capacity: 719)
     try write(done, to: short.stagingDirectory(pack).appending(path: "done"))

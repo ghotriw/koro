@@ -18,15 +18,19 @@ public struct BookAlignment {
     public let alignmentSeconds: Double
 
     /// The caller owns a fresh working directory and removes it after consuming audioURL.
-    public static func run(source: URL, transcript: AlignmentTranscript, directory: URL,
-                           tempo: Double = 1, fineRadius: Double = AlignmentOptions.defaultFineRadiusSeconds,
-                           cancellation: AlignmentCancellationToken = .init(),
-                           progress: @escaping @Sendable (BookProgress) -> Void = { _ in }) async throws -> Self {
+    public static func run(
+        source: URL, transcript: AlignmentTranscript, directory: URL,
+        tempo: Double = 1, fineRadius: Double = AlignmentOptions.defaultFineRadiusSeconds,
+        cancellation: AlignmentCancellationToken = .init(),
+        progress: @escaping @Sendable (BookProgress) -> Void = { _ in }
+    ) async throws -> Self {
         let audio = directory.appendingPathComponent("audio.m4a")
         guard !transcript.displayWordRanges.isEmpty, tempo.isFinite, (0.5...2).contains(tempo),
-              fineRadius.isFinite, fineRadius > 0,
-              !FileManager.default.fileExists(atPath: audio.path) else {
-            throw AlignmentError.invalidInput("Expected spoken text, valid tempo and radius, and a fresh output directory")
+            fineRadius.isFinite, fineRadius > 0,
+            !FileManager.default.fileExists(atPath: audio.path)
+        else {
+            throw AlignmentError.invalidInput(
+                "Expected spoken text, valid tempo and radius, and a fresh output directory")
         }
         let cancelled: @Sendable () -> Bool = { cancellation.isCancelled || Task.isCancelled }
         if cancelled() { throw CancellationError() }
@@ -35,7 +39,8 @@ public struct BookAlignment {
         let canCopy = transcript.skipSeconds == 0 && tempo == 1
         let copied = canCopy ? try await AudioConverter.copyIfCompatibleAACM4A(from: source, to: audio) : false
         if !copied {
-            try await AlignmentAudioPreparation.prepare(sourceURL: source, finalAudioURL: audio,
+            try await AlignmentAudioPreparation.prepare(
+                sourceURL: source, finalAudioURL: audio,
                 skipSeconds: transcript.skipSeconds, tempo: tempo, cancellationCheck: cancelled)
         }
         if cancelled() { throw CancellationError() }
@@ -50,15 +55,17 @@ public struct BookAlignment {
         let synthesized = Date()
         var options = AlignmentOptions(fineRadiusSeconds: fineRadius)
         options.ignoreRanges = try transcript.alignmentIgnoreRanges(tempo: tempo)
-        let result = try SpeechAlignment.align(sourceAudioURL: audio, referenceAudioURL: reference.wavURL,
+        let result = try SpeechAlignment.align(
+            sourceAudioURL: audio, referenceAudioURL: reference.wavURL,
             transcript: transcript, wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks,
             options: options, applyTranscriptAudioDirectives: false,
             progress: { progress(.alignment($0)) })
         if cancelled() { throw CancellationError() }
-        return Self(result: result, audioURL: audio, wordEventCount: reference.wordMarks.count,
-                    phonemeEventCount: reference.phonemeMarks.count,
-                    preparationSeconds: prepared.timeIntervalSince(start),
-                    synthesisSeconds: synthesized.timeIntervalSince(prepared),
-                    alignmentSeconds: Date().timeIntervalSince(synthesized))
+        return Self(
+            result: result, audioURL: audio, wordEventCount: reference.wordMarks.count,
+            phonemeEventCount: reference.phonemeMarks.count,
+            preparationSeconds: prepared.timeIntervalSince(start),
+            synthesisSeconds: synthesized.timeIntervalSince(prepared),
+            alignmentSeconds: Date().timeIntervalSince(synthesized))
     }
 }

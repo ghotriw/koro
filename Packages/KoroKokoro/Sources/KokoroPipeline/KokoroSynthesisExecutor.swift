@@ -30,13 +30,13 @@ public protocol KokoroModelProvider {
     func splitF0N(tFrames: Int) throws -> SplitF0N?
 }
 
-public extension KokoroModelProvider {
-    func prepareForBucket(bucketSec: Int, tFrames: Int) throws {}
-    func flexibleGeneratorModel() -> MLModel? { nil }
-    func foldedGeneratorModel(bucketSec: Int) -> MLModel? { nil }
-    func hybridGenerator(bucketSec: Int, xPreFrames: Int) -> AnyObject? { nil }
-    func splitDuration(choice: DurationModelChoice) -> SplitDuration? { nil }
-    func splitF0N(tFrames: Int) -> SplitF0N? { nil }
+extension KokoroModelProvider {
+    public func prepareForBucket(bucketSec: Int, tFrames: Int) throws {}
+    public func flexibleGeneratorModel() -> MLModel? { nil }
+    public func foldedGeneratorModel(bucketSec: Int) -> MLModel? { nil }
+    public func hybridGenerator(bucketSec: Int, xPreFrames: Int) -> AnyObject? { nil }
+    public func splitDuration(choice: DurationModelChoice) -> SplitDuration? { nil }
+    public func splitF0N(tFrames: Int) -> SplitF0N? { nil }
 }
 
 /// Pre-tokenized synthesis request for the shared Swift/Core ML pipeline.
@@ -111,15 +111,19 @@ func logFootprint(_ stage: String) {
         }
     }
     if kr == KERN_SUCCESS {
-        fputs(String(format: "FOOTPRINT %@ %.0f MB (peak %.0f MB)\n", stage, Double(info.phys_footprint) / 1048576,
-                     Double(info.ledger_phys_footprint_peak) / 1048576), stderr)
+        fputs(
+            String(
+                format: "FOOTPRINT %@ %.0f MB (peak %.0f MB)\n", stage, Double(info.phys_footprint) / 1_048_576,
+                Double(info.ledger_phys_footprint_peak) / 1_048_576), stderr)
     }
 }
 
 /// The hybrid generator for one clip, or nil. Any error getting it (plan,
 /// digest, compile, ANE load, no Metal) goes to `hybridFailed`.
-func resolveHybridGenerator(_ provider: KokoroModelProvider, bucketSec: Int, xPreFrames: Int,
-                            requested: Bool = hybridRequested()) throws -> AnyObject? {
+func resolveHybridGenerator(
+    _ provider: KokoroModelProvider, bucketSec: Int, xPreFrames: Int,
+    requested: Bool = hybridRequested()
+) throws -> AnyObject? {
     // No failure check here: every provider gates on HybridGenerator.allowed /
     // .enabled itself, and must be called after a failure so it can release
     // the dead hybrid (its ANE functions and IOSurfaces) instead of holding it
@@ -151,8 +155,9 @@ func hybridFailed(_ error: Error, requested: Bool = hybridRequested()) throws {
 /// the granule and clamped to the program's bounds; nil for a fixed shape.
 private func flexibleXPreTime(_ model: MLModel, realFrames: Int) throws -> Int? {
     guard let accepted = flexibleTimeRange(of: model, input: "x_pre") else { return nil }
-    return try flexibleTimeAxis(realFrames: realFrames, accepted: accepted,
-                                granule: PipelineConstants.flexibleXPreGranuleFrames, stage: "generator")
+    return try flexibleTimeAxis(
+        realFrames: realFrames, accepted: accepted,
+        granule: PipelineConstants.flexibleXPreGranuleFrames, stage: "generator")
 }
 
 /// HybridGenerator owns fixed IOSurface tensors and an arena, so two concurrent
@@ -174,9 +179,10 @@ public func executeKokoroSynthesis(
     var dump = tensorDump
     defer { tensorDump = dump }
     return try autoreleasepool {
-        try executeKokoroSynthesisBody(request: request, modelProvider: modelProvider,
-                                       linearWeights: linearWeights, linearBias: linearBias, tensorDump: &dump,
-                                       beforeBucketStages: beforeBucketStages)
+        try executeKokoroSynthesisBody(
+            request: request, modelProvider: modelProvider,
+            linearWeights: linearWeights, linearBias: linearBias, tensorDump: &dump,
+            beforeBucketStages: beforeBucketStages)
     }
 }
 
@@ -203,7 +209,8 @@ private func executeKokoroSynthesisBody(
         speed: request.speed,
         choice: durationChoice
     )
-    let durationModel: StagePredictor = try modelProvider.splitDuration(choice: durationChoice)
+    let durationModel: StagePredictor =
+        try modelProvider.splitDuration(choice: durationChoice)
         ?? modelProvider.durationModel(choice: durationChoice)
     let durationPath = durationModel is SplitDuration ? "split" : "whole"
 
@@ -266,7 +273,8 @@ private func executeKokoroSynthesisBody(
     // Stage 2: alignment metadata. Tensor dumps keep the old sparse matrix as
     // debug data; the hot path expands token vectors directly in Stage 3.
     let t2 = CFAbsoluteTimeGetCurrent()
-    let alignment: [Float]? = tensorDump == nil
+    let alignment: [Float]? =
+        tensorDump == nil
         ? nil
         : buildAlignmentMatrix(predDur: predDur, traceLength: tokenCount, frameCount: frames)
     let t3 = CFAbsoluteTimeGetCurrent()
@@ -302,10 +310,12 @@ private func executeKokoroSynthesisBody(
 
     // Stage 4: F0Ntrain Core ML.
     let t6 = CFAbsoluteTimeGetCurrent()
-    guard let bucketSec = selectBucket(
-        totalSeconds: bucketSelectionSeconds,
-        availableBuckets: modelProvider.availableBucketSeconds()
-    ) else {
+    guard
+        let bucketSec = selectBucket(
+            totalSeconds: bucketSelectionSeconds,
+            availableBuckets: modelProvider.availableBucketSeconds()
+        )
+    else {
         throw PipelineError.noBucketAvailable
     }
     guard let tFrames = PipelineConstants.tFramesForBucket[bucketSec] else {
@@ -314,7 +324,8 @@ private func executeKokoroSynthesisBody(
     // The harmonic source's Gaussian noise depends only on the seed and the
     // bucket length: make it now, while F0Ntrain runs (~28 ms off the critical
     // path at 30 s on an M1). buildHar ignores it if the length differs.
-    let noiseFrames = Int(round(Double(bucketSec * PipelineConstants.sampleRate) / Double(HarmonicConstants.upsampleScale)))
+    let noiseFrames = Int(
+        round(Double(bucketSec * PipelineConstants.sampleRate) / Double(HarmonicConstants.upsampleScale)))
     let noiseBox = NoiseBox()
     let noiseGroup = DispatchGroup()
     DispatchQueue.global(qos: .userInitiated).async(group: noiseGroup) {
@@ -326,7 +337,8 @@ private func executeKokoroSynthesisBody(
     // previous chunk has finished.
     beforeBucketStages?()
     try modelProvider.prepareForBucket(bucketSec: bucketSec, tFrames: tFrames)
-    let f0nModel: StagePredictor = try modelProvider.splitF0N(tFrames: tFrames)
+    let f0nModel: StagePredictor =
+        try modelProvider.splitF0N(tFrames: tFrames)
         ?? modelProvider.f0ntrainModel(tFrames: tFrames)
     let f0Path = f0nModel is SplitF0N ? "split" : "whole"
     let enPadded = try zeroPad3D(
@@ -343,10 +355,12 @@ private func executeKokoroSynthesisBody(
     try tensorDump?.writeMLMultiArray(name: "en_padded", array: enPadded)
     try tensorDump?.writeMLMultiArray(name: "s", array: sArray)
 
-    let f0nInput = try stageInputs(for: f0nModel, [
-        "en": MLFeatureValue(multiArray: enPadded),
-        "s": MLFeatureValue(multiArray: sArray),
-    ], validFrames: frames, totalFrames: tFrames)
+    let f0nInput = try stageInputs(
+        for: f0nModel,
+        [
+            "en": MLFeatureValue(multiArray: enPadded),
+            "s": MLFeatureValue(multiArray: sArray),
+        ], validFrames: frames, totalFrames: tFrames)
     let f0nOutput = try f0nModel.prediction(from: f0nInput)
     let f0PredArray = f0nOutput.featureValue(for: "F0_pred")!.multiArrayValue!
     let nPredArray = f0nOutput.featureValue(for: "N_pred")!.multiArrayValue!
@@ -399,18 +413,22 @@ private func executeKokoroSynthesisBody(
     // still matches the wall time.
     let wantDebug = tensorDump != nil
     let harGroup = DispatchGroup()
-    var harResult: (har: [Float], nFrames: Int, debug: HarDebugComponents?, start: Double, end: Double) = ([], 0, nil, 0, 0)
+    var harResult: (har: [Float], nFrames: Int, debug: HarDebugComponents?, start: Double, end: Double) = (
+        [], 0, nil, 0, 0
+    )
     let harQueue = DispatchQueue(label: "kokoro.hnsf", qos: .userInitiated)
     harQueue.async(group: harGroup) {
         let start = CFAbsoluteTimeGetCurrent()
         noiseGroup.wait()
         if wantDebug {
-            let components = buildHarComponents(f0Padded: harF0, linearWeights: linearWeights, linearBias: linearBias,
-                                                seed: request.seed, noise: noiseBox.take())
+            let components = buildHarComponents(
+                f0Padded: harF0, linearWeights: linearWeights, linearBias: linearBias,
+                seed: request.seed, noise: noiseBox.take())
             harResult = (components.har, components.nFrames, components, start, CFAbsoluteTimeGetCurrent())
         } else {
-            let built = buildHar(f0Padded: harF0, linearWeights: linearWeights, linearBias: linearBias,
-                                 seed: request.seed, noise: noiseBox.take())
+            let built = buildHar(
+                f0Padded: harF0, linearWeights: linearWeights, linearBias: linearBias,
+                seed: request.seed, noise: noiseBox.take())
             harResult = (built.har, built.nFrames, nil, start, CFAbsoluteTimeGetCurrent())
         }
     }
@@ -428,12 +446,14 @@ private func executeKokoroSynthesisBody(
     let decRefS = try makeZeroArray2D(dim: PipelineConstants.voiceEmbeddingDim)
     copyInto(array: decRefS, from: request.refS)
 
-    let decPreInput = try stageInputs(for: decPreModel, [
-        "asr": MLFeatureValue(multiArray: asrPadded),
-        "f0": MLFeatureValue(multiArray: f0Array3D),
-        "n_input": MLFeatureValue(multiArray: nArray3D),
-        "ref_s": MLFeatureValue(multiArray: decRefS),
-    ], validFrames: frames, totalFrames: frameCount)
+    let decPreInput = try stageInputs(
+        for: decPreModel,
+        [
+            "asr": MLFeatureValue(multiArray: asrPadded),
+            "f0": MLFeatureValue(multiArray: f0Array3D),
+            "n_input": MLFeatureValue(multiArray: nArray3D),
+            "ref_s": MLFeatureValue(multiArray: decRefS),
+        ], validFrames: frames, totalFrames: frameCount)
     let decPreOutput = try decPreModel.prediction(from: decPreInput)
     let xPre = decPreOutput.featureValue(for: "x_pre")!.multiArrayValue!
     let t11 = CFAbsoluteTimeGetCurrent()
@@ -481,8 +501,9 @@ private func executeKokoroSynthesisBody(
         do {
             hybridSynthesisLock.lock()
             defer { hybridSynthesisLock.unlock() }
-            hybridAudio = try hybrid.synthesize(xPre: xPre, validXPreFrames: originalF0Len, har: harFlat,
-                                                harFrames: harFrames, refS: request.refS)
+            hybridAudio = try hybrid.synthesize(
+                xPre: xPre, validXPreFrames: originalF0Len, har: harFlat,
+                harFrames: harFrames, refS: request.refS)
         } catch {
             // Any hybrid failure (no GPU in the iOS background, an ANE predict
             // error): this clip and the rest of the process use the folded
@@ -572,7 +593,8 @@ private func executeKokoroSynthesisBody(
     let xPreExpectedTime = genXPreTime ?? genShapes["x_pre"]?.last ?? xPre.shape.last!.intValue
     let harExpectedTime = genXPreTime == nil ? (genShapes["har"]?.last ?? harFrames) : harFrames
     if let genModel = flexibleGen, let harRange = flexibleTimeRange(of: genModel, input: "har"),
-       !harRange.contains(harFrames) {
+        !harRange.contains(harFrames)
+    {
         throw PipelineError.modelContractMismatch(
             "generator: har has \(harFrames) frames, the flexible program accepts \(harRange)"
         )
@@ -594,12 +616,16 @@ private func executeKokoroSynthesisBody(
 
     // `x_pre` is at twice the decoder frame rate (decode's last block upsamples
     // 2x), so the valid region doubles with it.
-    let genInput = try stageInputs(for: genModel, [
-        "x_pre": MLFeatureValue(multiArray: xPrePadded),
-        "ref_s": MLFeatureValue(multiArray: genRefS),
-        "har": MLFeatureValue(multiArray: harPadded),
-    ].merging(try flexibleMaskInputs(for: genModel, xPreTime: xPreExpectedTime, validXPreFrames: frames * 2)) { $1 },
-    validFrames: frames * 2, totalFrames: xPreExpectedTime)
+    let genInput = try stageInputs(
+        for: genModel,
+        [
+            "x_pre": MLFeatureValue(multiArray: xPrePadded),
+            "ref_s": MLFeatureValue(multiArray: genRefS),
+            "har": MLFeatureValue(multiArray: harPadded),
+        ].merging(try flexibleMaskInputs(for: genModel, xPreTime: xPreExpectedTime, validXPreFrames: frames * 2)) {
+            $1
+        },
+        validFrames: frames * 2, totalFrames: xPreExpectedTime)
     let genOutput = try genModel.prediction(from: genInput)
     let t15 = CFAbsoluteTimeGetCurrent()
     timings.generatorCoreML = t15 - t14
@@ -665,8 +691,10 @@ public func makeDurationInputFeatures(
     speed: Float,
     choice: DurationModelChoice
 ) throws -> MLFeatureProvider {
-    try buildDurationInput(inputIds: inputIds, attentionMask: attentionMask, refS: refS,
-                           speed: speed, choice: choice).provider
+    try buildDurationInput(
+        inputIds: inputIds, attentionMask: attentionMask, refS: refS,
+        speed: speed, choice: choice
+    ).provider
 }
 
 private func buildDurationInput(
@@ -678,7 +706,8 @@ private func buildDurationInput(
 ) throws -> DurationInputBundle {
     let tokenLength = choice.tokenLength
     let idsArray = try MLMultiArray(shape: [1, NSNumber(value: tokenLength)], dataType: .int32)
-    let maskArray = choice.requiresAttentionMask
+    let maskArray =
+        choice.requiresAttentionMask
         ? try MLMultiArray(shape: [1, NSNumber(value: tokenLength)], dataType: .int32)
         : nil
     let refSArray = try makeZeroArray2D(dim: PipelineConstants.voiceEmbeddingDim)
@@ -764,10 +793,12 @@ private func probeDurationAndBucket(
     let predDur = try readDurationFrames(from: predDurArray, validCount: validTokenLimit)
     let totalFrames = predDur.reduce(0, +)
     let totalSeconds = Double(totalFrames * 2) / PipelineConstants.f0FrameRate
-    guard let bucketSec = selectBucket(
-        totalSeconds: bucketDurationOverrideSeconds ?? totalSeconds,
-        availableBuckets: modelProvider.availableBucketSeconds()
-    ) else {
+    guard
+        let bucketSec = selectBucket(
+            totalSeconds: bucketDurationOverrideSeconds ?? totalSeconds,
+            availableBuckets: modelProvider.availableBucketSeconds()
+        )
+    else {
         throw PipelineError.noBucketAvailable
     }
     guard let tFrames = PipelineConstants.tFramesForBucket[bucketSec] else {
@@ -792,17 +823,20 @@ private func warmModels(
 ) throws {
     _ = try durationModel.prediction(from: durationInput)
 
-    let f0nModel: StagePredictor = try modelProvider.splitF0N(tFrames: probe.tFrames)
+    let f0nModel: StagePredictor =
+        try modelProvider.splitF0N(tFrames: probe.tFrames)
         ?? modelProvider.f0ntrainModel(tFrames: probe.tFrames)
     let warmEnArr = try makeZeroArray3D(
         channels: PipelineConstants.hiddenDim,
         time: probe.tFrames
     )
     let warmSArr = try makeZeroArray2D(dim: PipelineConstants.styleDim)
-    let warmF0nIn = try stageInputs(for: f0nModel, [
-        "en": MLFeatureValue(multiArray: warmEnArr),
-        "s": MLFeatureValue(multiArray: warmSArr),
-    ], validFrames: probe.validFrames, totalFrames: probe.tFrames)
+    let warmF0nIn = try stageInputs(
+        for: f0nModel,
+        [
+            "en": MLFeatureValue(multiArray: warmEnArr),
+            "s": MLFeatureValue(multiArray: warmSArr),
+        ], validFrames: probe.validFrames, totalFrames: probe.tFrames)
     _ = try f0nModel.prediction(from: warmF0nIn)
 
     // Same program choice and lengths as the timed run.
@@ -816,12 +850,14 @@ private func warmModels(
     let warmF0 = try makeZeroArray3D(channels: 1, time: warmF0Len)
     let warmN = try makeZeroArray3D(channels: 1, time: warmF0Len)
     let warmRefS = try makeZeroArray2D(dim: PipelineConstants.voiceEmbeddingDim)
-    let warmDecIn = try stageInputs(for: decPreModel, [
-        "asr": MLFeatureValue(multiArray: warmAsr),
-        "f0": MLFeatureValue(multiArray: warmF0),
-        "n_input": MLFeatureValue(multiArray: warmN),
-        "ref_s": MLFeatureValue(multiArray: warmRefS),
-    ], validFrames: probe.validFrames, totalFrames: warmFrameCount)
+    let warmDecIn = try stageInputs(
+        for: decPreModel,
+        [
+            "asr": MLFeatureValue(multiArray: warmAsr),
+            "f0": MLFeatureValue(multiArray: warmF0),
+            "n_input": MLFeatureValue(multiArray: warmN),
+            "ref_s": MLFeatureValue(multiArray: warmRefS),
+        ], validFrames: probe.validFrames, totalFrames: warmFrameCount)
     _ = try decPreModel.prediction(from: warmDecIn)
 
     // With a folded ANE generator, warm only that: loading the GPU generator as
@@ -849,7 +885,9 @@ private func warmModels(
     let genShapes = inputShapes(from: genModel)
     var warmXPreTime: Int? = nil
     if let flexibleGen, let accepted = flexibleTimeRange(of: flexibleGen, input: "x_pre") {
-        warmXPreTime = try flexibleTimeAxis(realFrames: 2 * probe.validFrames, accepted: accepted, granule: PipelineConstants.flexibleXPreGranuleFrames, stage: "generator")
+        warmXPreTime = try flexibleTimeAxis(
+            realFrames: 2 * probe.validFrames, accepted: accepted, granule: PipelineConstants.flexibleXPreGranuleFrames,
+            stage: "generator")
     }
     var warmGenInputs: [String: MLFeatureValue] = [:]
     for (name, shape) in genShapes {
@@ -877,7 +915,9 @@ private func warmModels(
     let warmGenFrameCount = warmXPreTime ?? genShapes["x_pre"]?.last ?? probe.validFrames * 2
     let warmGenIn = try stageInputs(
         for: genModel,
-        warmGenInputs.merging(try flexibleMaskInputs(for: genModel, xPreTime: warmGenFrameCount, validXPreFrames: probe.validFrames * 2)) { $1 },
+        warmGenInputs.merging(
+            try flexibleMaskInputs(for: genModel, xPreTime: warmGenFrameCount, validXPreFrames: probe.validFrames * 2)
+        ) { $1 },
         validFrames: probe.validFrames * 2,
         totalFrames: warmGenFrameCount
     )

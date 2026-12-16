@@ -22,8 +22,7 @@ private final class ConversionCompletion: @unchecked Sendable {
         let pending = continuation
         continuation = nil
         lock.unlock()
-        if let error { pending?.resume(throwing: error) }
-        else { pending?.resume() }
+        if let error { pending?.resume(throwing: error) } else { pending?.resume() }
     }
 }
 
@@ -45,31 +44,39 @@ public enum AudioConverter {
         guard sourceURL.pathExtension.lowercased() == "m4a" else { return false }
         let asset = AVURLAsset(url: sourceURL)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first,
-              let description = try await track.load(.formatDescriptions).first,
-              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
-              stream.mFormatID == kAudioFormatMPEG4AAC else { return false }
-        try FileManager.default.createDirectory(at: destinationURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+            let description = try await track.load(.formatDescriptions).first,
+            let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+            stream.mFormatID == kAudioFormatMPEG4AAC
+        else { return false }
+        try FileManager.default.createDirectory(
+            at: destinationURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: destinationURL)
         try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
         return true
     }
 
-    public static func convert(inputURL: URL, outputURL: URL, profile: Profile,
-                               cancellationCheck: @escaping @Sendable () -> Bool = { false }) async throws {
-        try await encode(asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile,
-                   cancellationCheck: cancellationCheck)
+    public static func convert(
+        inputURL: URL, outputURL: URL, profile: Profile,
+        cancellationCheck: @escaping @Sendable () -> Bool = { false }
+    ) async throws {
+        try await encode(
+            asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile,
+            cancellationCheck: cancellationCheck)
     }
 
     /// Encodes an asset or edited composition. Supplying an audio mix preserves muted ignore ranges.
-    public static func encode(asset: AVAsset, audioMix: AVAudioMix? = nil, outputURL: URL,
-                              profile: Profile,
-                              cancellationCheck: @escaping @Sendable () -> Bool = { false }) async throws {
+    public static func encode(
+        asset: AVAsset, audioMix: AVAudioMix? = nil, outputURL: URL,
+        profile: Profile,
+        cancellationCheck: @escaping @Sendable () -> Bool = { false }
+    ) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw EncodingFailure("Input audio has no audio track")
         }
         guard let description = try await track.load(.formatDescriptions).first,
-              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else {
+            let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee
+        else {
             throw EncodingFailure("Could not inspect source audio format")
         }
 
@@ -89,11 +96,11 @@ public enum AudioConverter {
 
         func settings(channels: Int) -> [String: Any] {
             [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: channels,
-            AVEncoderBitRateKey: bitRate,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: channels,
+                AVEncoderBitRateKey: bitRate,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
             ]
         }
         let readerSettings: [String: Any] = [
@@ -101,16 +108,18 @@ public enum AudioConverter {
             AVLinearPCMBitDepthKey: 16,
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false
+            AVLinearPCMIsNonInterleaved: false,
         ]
 
-        try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: outputURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: outputURL)
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
         var outputSettings = settings(channels: channelCount)
         if !writer.canApply(outputSettings: outputSettings, forMediaType: .audio), profile == .audiobook,
-           channelCount > 2 {
+            channelCount > 2
+        {
             channelCount = 2
             outputSettings = settings(channels: channelCount)
         }
@@ -153,8 +162,9 @@ public enum AudioConverter {
         }
         writer.startSession(atSourceTime: .zero)
 
-        let session = ConversionSession(reader: reader, readerOutput: readerOutput,
-                                        writer: writer, writerInput: writerInput)
+        let session = ConversionSession(
+            reader: reader, readerOutput: readerOutput,
+            writer: writer, writerInput: writerInput)
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let completion = ConversionCompletion(continuation)
@@ -183,7 +193,8 @@ public enum AudioConverter {
                                     if session.writer.status == .completed {
                                         completion.finish(nil)
                                     } else {
-                                        completion.finish(session.writer.error ?? EncodingFailure("AAC encoding failed"))
+                                        completion.finish(
+                                            session.writer.error ?? EncodingFailure("AAC encoding failed"))
                                     }
                                 }
                             }

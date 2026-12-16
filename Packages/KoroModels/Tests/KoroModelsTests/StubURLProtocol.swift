@@ -21,7 +21,9 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     /// Paths requested from `repository`, as `<file path>`.
     static func requests(_ repository: String) -> [String] {
-        lock.withLock { log.filter { $0.hasPrefix(repository + "/") }.map { String($0.dropFirst(repository.count + 1)) } }
+        lock.withLock {
+            log.filter { $0.hasPrefix(repository + "/") }.map { String($0.dropFirst(repository.count + 1)) }
+        }
     }
 
     private var stopped = false
@@ -39,8 +41,9 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [self] in
             guard !Self.lock.withLock({ stopped }) else { return }
-            let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Length": String(reply.body.count)])!
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Length": String(reply.body.count)])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             if let count = reply.breakAfter {
                 client?.urlProtocol(self, didLoad: reply.body.prefix(count))

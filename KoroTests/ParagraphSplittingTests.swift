@@ -1,4 +1,5 @@
 import Testing
+
 @testable import Koro
 
 /// TTSService feeds G2P one piece at a time; TextChunk then splits pieces by phoneme count.
@@ -38,7 +39,8 @@ struct ParagraphSplittingTests {
     }
 
     @Test func aWordLongerThanTheLimitIsCutAtTheLimit() {
-        #expect(TTSService.boundedSentence(String(repeating: "x", count: 4500), maxPiece: 2000).map(\.count)
+        #expect(
+            TTSService.boundedSentence(String(repeating: "x", count: 4500), maxPiece: 2000).map(\.count)
                 == [2000, 2000, 500])
     }
 
@@ -47,7 +49,10 @@ struct ParagraphSplittingTests {
         let text = (0..<400).map { $0 % 3 == 0 ? "at 12:30 we paid 1,000" : "word\($0)" }.joined(separator: " ")
         let pieces = TTSService.splitIntoParagraphs(text, maxPiece: 300)
         #expect(pieces.allSatisfy { $0.count <= 300 })
-        #expect(pieces.allSatisfy { !$0.hasSuffix("1,") && !$0.hasSuffix("12:") && !$0.hasPrefix("000") && !$0.hasPrefix("30 ") })
+        #expect(
+            pieces.allSatisfy {
+                !$0.hasSuffix("1,") && !$0.hasSuffix("12:") && !$0.hasPrefix("000") && !$0.hasPrefix("30 ")
+            })
         #expect(words(pieces) == text.split(whereSeparator: \.isWhitespace))
     }
 

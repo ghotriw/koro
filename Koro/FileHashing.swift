@@ -1,5 +1,5 @@
-import Foundation
 import CryptoKit
+import Foundation
 
 enum FileHashing {
     /// SHA-256 of a file, streamed in 1 MB chunks. Safe for large files. Nonisolated — pure I/O.
@@ -76,7 +76,8 @@ enum FileHashing {
                 var entryResults: [(ObjectIdentifier, String, Int64)] = []
                 for snap in entrySnapshots {
                     guard let hash = try? FileHashing.sha256(url: snap.resolvedURL) else { continue }
-                    let size = (try? FileManager.default.attributesOfItem(atPath: snap.resolvedURL.path)[.size] as? Int64) ?? 0
+                    let size =
+                        (try? FileManager.default.attributesOfItem(atPath: snap.resolvedURL.path)[.size] as? Int64) ?? 0
                     entryResults.append((snap.objectID, hash, size))
                 }
 

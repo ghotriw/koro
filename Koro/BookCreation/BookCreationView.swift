@@ -1,12 +1,13 @@
-import SwiftUI
-#if os(iOS)
-import UIKit
-#else
-import AppKit
-#endif
-import SwiftData
-import UniformTypeIdentifiers
 import SpeechAlignmentCore
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
+
+#if os(iOS)
+    import UIKit
+#else
+    import AppKit
+#endif
 
 struct BookCreationView: View {
     @Environment(\.dismiss) private var dismiss
@@ -60,7 +61,7 @@ struct BookCreationView: View {
     @AppStorage("lastSelectedSpeed") private var speed = 1.0
 
     private var title: String {
-        if case let .existing(entry) = target { return entry.title }
+        if case .existing(let entry) = target { return entry.title }
         if let manualTitle { return manualTitle }
         if let inferred = try? AlignmentTranscript.headerTitle(in: markdown) { return inferred }
         if mode == .alignment, let audioURL {
@@ -73,7 +74,8 @@ struct BookCreationView: View {
 
     private var canCreate: Bool {
         guard !busy, aligningExisting || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              markdown.contains(where: { !$0.isWhitespace }) else { return false }
+            markdown.contains(where: { !$0.isWhitespace })
+        else { return false }
         switch mode {
         case .speech: return speech.canGenerate(voice: voice)
         case .alignment: return audioURL != nil
@@ -87,26 +89,27 @@ struct BookCreationView: View {
                 Text(title)
                     .font(.headline)
                     #if os(macOS)
-                    .fixedSize(horizontal: false, vertical: true)
+                        .fixedSize(horizontal: false, vertical: true)
                     #endif
             } else {
                 Section {
                     TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
                         .font(.headline)
                         #if os(macOS)
-                        .multilineTextAlignment(.leading)
+                            .multilineTextAlignment(.leading)
                         #endif
                     Button {
                         if markdown.isEmpty { picking = .text } else { replacingText = true }
                     } label: {
-                        filePickerRow(title: "Text file", filename: textFilename.isEmpty ? nil : textFilename,
-                                      icon: "doc.text")
+                        filePickerRow(
+                            title: "Text file", filename: textFilename.isEmpty ? nil : textFilename,
+                            icon: "doc.text")
                     }
                     TextEditor(text: $markdown)
                         #if os(macOS)
-                        .frame(height: 128)
+                            .frame(height: 128)
                         #else
-                        .frame(height: 190)
+                            .frame(height: 190)
                         #endif
                         .accessibilityLabel("Entry text")
                         .overlay(alignment: .topLeading) {
@@ -130,9 +133,12 @@ struct BookCreationView: View {
                     .pickerStyle(.segmented)
                 }
                 if mode == .alignment {
-                    Button { picking = .audio } label: {
-                        filePickerRow(title: "Audio file", filename: audioURL?.lastPathComponent,
-                                      icon: "waveform")
+                    Button {
+                        picking = .audio
+                    } label: {
+                        filePickerRow(
+                            title: "Audio file", filename: audioURL?.lastPathComponent,
+                            icon: "waveform")
                     }
                 }
             }
@@ -146,8 +152,8 @@ struct BookCreationView: View {
         .scrollDismissesKeyboard(.interactively)
         .disabled(busy)
         #if os(macOS)
-        .formStyle(.grouped)
-        .frame(width: 540, height: 408)
+            .formStyle(.grouped)
+            .frame(width: 540, height: 408)
         #endif
         .navigationTitle(aligningExisting ? "Align Audio" : "New Entry")
         .inlineTitle()
@@ -171,7 +177,10 @@ struct BookCreationView: View {
                     } else if mode == .speech {
                         SpeechProgress()
                     }
-                    Button(cancelling ? "Cancelling…" : (aligningExisting ? "Cancel alignment" : "Cancel creation"), role: .destructive) {
+                    Button(
+                        cancelling ? "Cancelling…" : (aligningExisting ? "Cancel alignment" : "Cancel creation"),
+                        role: .destructive
+                    ) {
                         cancelling = true
                         if mode == .alignment { service.cancel() } else { creation.cancel() }
                     }
@@ -181,37 +190,46 @@ struct BookCreationView: View {
                 .background(.regularMaterial)
             }
         }
-        .confirmationDialog("Replace the saved text during alignment?",
-                            isPresented: $confirmingAlignmentChanges, titleVisibility: .visible) {
+        .confirmationDialog(
+            "Replace the saved text during alignment?",
+            isPresented: $confirmingAlignmentChanges, titleVisibility: .visible
+        ) {
             Button("Replace Text and Align", role: .destructive) {
                 startCreation(replaceText: true)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("If alignment succeeds, the saved text will permanently lose any header directives, leading blank lines and speech-control markers. Keep a copy of the original if you need them later.")
+            Text(
+                "If alignment succeeds, the saved text will permanently lose any header directives, leading blank lines and speech-control markers. Keep a copy of the original if you need them later."
+            )
         }
-        .confirmationDialog("Replace the current text with a file?", isPresented: $replacingText,
-                            titleVisibility: .visible) {
+        .confirmationDialog(
+            "Replace the current text with a file?", isPresented: $replacingText,
+            titleVisibility: .visible
+        ) {
             Button("Choose replacement…", role: .destructive) { picking = .text }
         }
         #if os(macOS)
-        .onChange(of: picking) { _, input in
-            guard let input else { return }
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = input.contentTypes
-            panel.begin { response in
-                select(input, url: response == .OK ? panel.url : nil)
+            .onChange(of: picking) { _, input in
+                guard let input else { return }
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = input.contentTypes
+                panel.begin { response in
+                    select(input, url: response == .OK ? panel.url : nil)
+                }
             }
-        }
         #else
-        .sheet(item: $picking) { input in
-            BookFilePicker(input: input) { select(input, url: $0) }
-        }
+            .sheet(item: $picking) { input in
+                BookFilePicker(input: input) { select(input, url: $0) }
+            }
         #endif
-        .alert(aligningExisting ? "Couldn’t align audio" : "Couldn’t create book", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
+        .alert(
+            aligningExisting ? "Couldn’t align audio" : "Couldn’t create book",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )
+        ) {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
@@ -225,14 +243,15 @@ struct BookCreationView: View {
         isStagingInput = true
         Task {
             #if os(macOS)
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             #endif
             defer { isStagingInput = false }
             do {
                 guard input.accepts(url) else {
-                    throw AlignmentError.invalidInput(input == .audio
-                        ? "Choose an audio file." : "Choose a plain text or Markdown file.")
+                    throw AlignmentError.invalidInput(
+                        input == .audio
+                            ? "Choose an audio file." : "Choose a plain text or Markdown file.")
                 }
                 switch input {
                 case .audio: try await selectAudio(url)
@@ -248,7 +267,7 @@ struct BookCreationView: View {
         HStack {
             Label(title, systemImage: icon)
                 #if os(macOS)
-                .fixedSize()
+                    .fixedSize()
                 #endif
             Spacer()
             Text(filename ?? "Choose…")
@@ -275,9 +294,9 @@ struct BookCreationView: View {
         let copy = directory.appendingPathComponent(url.lastPathComponent)
         do {
             #if os(macOS)
-            try FileManager.default.copyItem(at: url, to: copy)
+                try FileManager.default.copyItem(at: url, to: copy)
             #else
-            try FileManager.default.moveItem(at: url, to: copy)
+                try FileManager.default.moveItem(at: url, to: copy)
             #endif
         } catch {
             try? FileManager.default.removeItem(at: directory)
@@ -305,12 +324,13 @@ struct BookCreationView: View {
                 let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 if mode == .alignment {
                     guard let audioURL else { return }
-                    entry = try await service.create(audioURL: audioURL, markdown: markdown,
-                                                     title: name, tempo: tempo,
-                                                     target: target, replaceText: replaceText,
-                                                     modelContext: modelContext)
+                    entry = try await service.create(
+                        audioURL: audioURL, markdown: markdown,
+                        title: name, tempo: tempo,
+                        target: target, replaceText: replaceText,
+                        modelContext: modelContext)
                 } else {
-                    guard case let .new(folder) = target else { return }
+                    guard case .new(let folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
                     if mode == .speech {
                         try await speech.generateAudio(for: entry, voiceName: voice, speed: Float(speed))
@@ -356,8 +376,10 @@ private enum BookInput: Identifiable {
     func accepts(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         if self == .text && ["txt", "md", "markdown"].contains(ext) { return true }
-        guard let type = UTType(filenameExtension: ext)
-            ?? (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) else { return false }
+        guard
+            let type = UTType(filenameExtension: ext)
+                ?? (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+        else { return false }
         return contentTypes.contains { type.conforms(to: $0) }
     }
 
@@ -370,36 +392,36 @@ private enum BookInput: Identifiable {
 }
 
 #if os(iOS)
-private struct BookFilePicker: UIViewControllerRepresentable {
-    let input: BookInput
-    let onSelection: (URL?) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onSelection: onSelection)
-    }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes, asCopy: true)
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    private struct BookFilePicker: UIViewControllerRepresentable {
+        let input: BookInput
         let onSelection: (URL?) -> Void
 
-        init(onSelection: @escaping (URL?) -> Void) {
-            self.onSelection = onSelection
+        func makeCoordinator() -> Coordinator {
+            Coordinator(onSelection: onSelection)
         }
 
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            onSelection(urls.first)
+        func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes, asCopy: true)
+            picker.delegate = context.coordinator
+            return picker
         }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            onSelection(nil)
+        func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+        final class Coordinator: NSObject, UIDocumentPickerDelegate {
+            let onSelection: (URL?) -> Void
+
+            init(onSelection: @escaping (URL?) -> Void) {
+                self.onSelection = onSelection
+            }
+
+            func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+                onSelection(urls.first)
+            }
+
+            func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+                onSelection(nil)
+            }
         }
     }
-}
 #endif

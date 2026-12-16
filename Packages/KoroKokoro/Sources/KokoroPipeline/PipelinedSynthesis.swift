@@ -24,12 +24,15 @@ public func executeKokoroSynthesisPipelined(
 ) throws {
     precondition(requests.allSatisfy { !$0.warmModelsBeforeTiming }, "pipelined chunks cannot warm models")
     let provider = LockedModelProvider(modelProvider)
-    try runPipelinedChunks(count: requests.count, work: { i, gate in
-        var dump: TensorDumpWriter? = nil
-        return try executeKokoroSynthesis(request: requests[i], modelProvider: provider,
-                                          linearWeights: linearWeights, linearBias: linearBias,
-                                          tensorDump: &dump, beforeBucketStages: gate)
-    }, onResult: onResult)
+    try runPipelinedChunks(
+        count: requests.count,
+        work: { i, gate in
+            var dump: TensorDumpWriter? = nil
+            return try executeKokoroSynthesis(
+                request: requests[i], modelProvider: provider,
+                linearWeights: linearWeights, linearBias: linearBias,
+                tensorDump: &dump, beforeBucketStages: gate)
+        }, onResult: onResult)
 }
 
 /// Two-stage pipeline over `count` work items. `work(i, gate)` runs on a
@@ -46,11 +49,11 @@ func runPipelinedChunks<T>(
 ) throws {
     // Semaphores start at 0 and are signalled once: libdispatch traps when a
     // semaphore is freed with a count below its initial value.
-    let frontFree = DispatchSemaphore(value: 0)   // one item in its first stage at a time
-    let turn = (0...n).map { _ in DispatchSemaphore(value: 0) }   // second-stage order
+    let frontFree = DispatchSemaphore(value: 0)  // one item in its first stage at a time
+    let turn = (0...n).map { _ in DispatchSemaphore(value: 0) }  // second-stage order
     frontFree.signal()
     turn[0].signal()
-    let ready = (0..<n).map { _ in DispatchSemaphore(value: 0) }   // result stored, or item skipped
+    let ready = (0..<n).map { _ in DispatchSemaphore(value: 0) }  // result stored, or item skipped
     let lock = NSLock()
     var results = [Result<T, Error>?](repeating: nil, count: n)
     var stopped = false
@@ -59,17 +62,22 @@ func runPipelinedChunks<T>(
 
     func runItem(_ i: Int) {
         var passedGate = false
-        let result = Result { try work(i) {
-            guard !passedGate else { return }
-            turn[i].wait()
-            passedGate = true
-            frontFree.signal()
-        } }
-        if !passedGate {   // never reached the gate (failed early, or no second stage)
+        let result = Result {
+            try work(i) {
+                guard !passedGate else { return }
+                turn[i].wait()
+                passedGate = true
+                frontFree.signal()
+            }
+        }
+        if !passedGate {  // never reached the gate (failed early, or no second stage)
             turn[i].wait()
             frontFree.signal()
         }
-        lock.lock(); results[i] = result; if case .failure = result { stopped = true }; lock.unlock()
+        lock.lock()
+        results[i] = result
+        if case .failure = result { stopped = true }
+        lock.unlock()
         turn[i + 1].signal()
         ready[i].signal()
     }
@@ -77,10 +85,12 @@ func runPipelinedChunks<T>(
     DispatchQueue.global(qos: .userInitiated).async(group: spawner) {
         for i in 0..<n {
             frontFree.wait()
-            lock.lock(); let stop = stopped; lock.unlock()
+            lock.lock()
+            let stop = stopped
+            lock.unlock()
             if stop {
                 frontFree.signal()
-                for j in i..<n { ready[j].signal() }   // skipped
+                for j in i..<n { ready[j].signal() }  // skipped
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async(group: items) { runItem(i) }
@@ -88,15 +98,19 @@ func runPipelinedChunks<T>(
     }
 
     func finish() {
-        lock.lock(); stopped = true; lock.unlock()
+        lock.lock()
+        stopped = true
+        lock.unlock()
         spawner.wait()
         items.wait()
     }
     do {
         for i in 0..<n {
             ready[i].wait()
-            lock.lock(); let r = results[i]; lock.unlock()
-            guard let r else { break }   // skipped after an earlier failure
+            lock.lock()
+            let r = results[i]
+            lock.unlock()
+            guard let r else { break }  // skipped after an earlier failure
             try onResult(i, try r.get())
         }
     } catch {
@@ -112,18 +126,36 @@ final class LockedModelProvider: KokoroModelProvider {
     private let base: KokoroModelProvider
     private let lock = NSRecursiveLock()
     init(_ base: KokoroModelProvider) { self.base = base }
-    private func locked<T>(_ f: () throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try f() }
+    private func locked<T>(_ f: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try f()
+    }
 
     func durationModelChoices() -> [DurationModelChoice] { locked { base.durationModelChoices() } }
     func availableBucketSeconds() -> [Int] { locked { base.availableBucketSeconds() } }
-    func durationModel(choice: DurationModelChoice) throws -> MLModel { try locked { try base.durationModel(choice: choice) } }
+    func durationModel(choice: DurationModelChoice) throws -> MLModel {
+        try locked { try base.durationModel(choice: choice) }
+    }
     func f0ntrainModel(tFrames: Int) throws -> MLModel { try locked { try base.f0ntrainModel(tFrames: tFrames) } }
-    func decoderPreModel(bucketSec: Int) throws -> MLModel { try locked { try base.decoderPreModel(bucketSec: bucketSec) } }
-    func generatorModel(bucketSec: Int) throws -> MLModel { try locked { try base.generatorModel(bucketSec: bucketSec) } }
-    func prepareForBucket(bucketSec: Int, tFrames: Int) throws { try locked { try base.prepareForBucket(bucketSec: bucketSec, tFrames: tFrames) } }
+    func decoderPreModel(bucketSec: Int) throws -> MLModel {
+        try locked { try base.decoderPreModel(bucketSec: bucketSec) }
+    }
+    func generatorModel(bucketSec: Int) throws -> MLModel {
+        try locked { try base.generatorModel(bucketSec: bucketSec) }
+    }
+    func prepareForBucket(bucketSec: Int, tFrames: Int) throws {
+        try locked { try base.prepareForBucket(bucketSec: bucketSec, tFrames: tFrames) }
+    }
     func flexibleGeneratorModel() throws -> MLModel? { try locked { try base.flexibleGeneratorModel() } }
-    func foldedGeneratorModel(bucketSec: Int) throws -> MLModel? { try locked { try base.foldedGeneratorModel(bucketSec: bucketSec) } }
-    func hybridGenerator(bucketSec: Int, xPreFrames: Int) throws -> AnyObject? { try locked { try base.hybridGenerator(bucketSec: bucketSec, xPreFrames: xPreFrames) } }
-    func splitDuration(choice: DurationModelChoice) throws -> SplitDuration? { try locked { try base.splitDuration(choice: choice) } }
+    func foldedGeneratorModel(bucketSec: Int) throws -> MLModel? {
+        try locked { try base.foldedGeneratorModel(bucketSec: bucketSec) }
+    }
+    func hybridGenerator(bucketSec: Int, xPreFrames: Int) throws -> AnyObject? {
+        try locked { try base.hybridGenerator(bucketSec: bucketSec, xPreFrames: xPreFrames) }
+    }
+    func splitDuration(choice: DurationModelChoice) throws -> SplitDuration? {
+        try locked { try base.splitDuration(choice: choice) }
+    }
     func splitF0N(tFrames: Int) throws -> SplitF0N? { try locked { try base.splitF0N(tFrames: tFrames) } }
 }

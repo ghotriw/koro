@@ -1,5 +1,6 @@
 import MisakiKit
 import Testing
+
 @testable import Koro
 
 struct EnglishTaggingTests {
@@ -28,7 +29,7 @@ struct EnglishTaggingTests {
         for (text, reading) in [
             ("3:47", "three forty seven"), ("03:45PM", "three forty five PM"),
             ("03.00pm", "three PM"),
-            ("03:00", "three"), ("1:06", "one oh six"), ("10:30", "ten thirty")
+            ("03:00", "three"), ("1:06", "one oh six"), ("10:30", "ten thirty"),
         ] {
             let words = TTSService.kokoroTokens(text, g2p: g2p)
             #expect(words.map(\.text) == [text])
@@ -57,7 +58,7 @@ struct EnglishTaggingTests {
         "See www.kyutai.org. Pi is 3.14.",
         "The ratio was 3:1 and the score 2-0.",
         "Call 555-0199 before 9 pm.",
-        "Hello.world"
+        "Hello.world",
     ])
     func kokoroPreservesInternalPunctuation(text: String) {
         #expect(TTSService.normalizeText(text) == text)
@@ -68,9 +69,9 @@ struct EnglishTaggingTests {
 
     @Test func kokoroKeepsTimeAbbreviationsTogetherBeforeAComma() throws {
         let text = """
-        Our flight to Chicago leaves at 6 a.m., which means we will have to set the alarm for half past three, \
-        skip breakfast at home, and leave the house no later than four if we want to get through security in time.
-        """
+            Our flight to Chicago leaves at 6 a.m., which means we will have to set the alarm for half past three, \
+            skip breakfast at home, and leave the house no later than four if we want to get through security in time.
+            """
         let pieces = TTSService.splitIntoParagraphs(TTSService.normalizeText(text))
         #expect(pieces == [text])
         let g2p = try TTSService.kokoroPhonemizer(british: false, fallback: nil)
@@ -90,19 +91,20 @@ struct EnglishTaggingTests {
     @Test func kokoroRepairsMissingSpacesWithoutSplittingInitialsOrDecimals() {
         #expect(TTSService.normalizeText("We left.J.R.R. Tolkien arrived.") == "We left. J.R.R. Tolkien arrived.")
         #expect(TTSService.normalizeText("We arrived.10 minutes later") == "We arrived. 10 minutes later")
-        #expect(TTSService.normalizeText("5 p.m. in the U.S.A. costs 3.14.Wait!Really?Yes.") ==
-            "5 p.m. in the U.S.A. costs 3.14. Wait! Really? Yes.")
+        #expect(
+            TTSService.normalizeText("5 p.m. in the U.S.A. costs 3.14.Wait!Really?Yes.")
+                == "5 p.m. in the U.S.A. costs 3.14. Wait! Really? Yes.")
     }
 
     @Test(arguments: [false, true])
     func kokoroDistinguishesArticlesFromLetterNames(british: Bool) throws {
         let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: nil)
         let text = """
-        Yet if you should forget me for a while
-        A vestige of the thoughts that once I had,
-        It was snowing again. Gentle six-pointed flakes from a picture book, settling on her jacket sleeve.
-        Plan A.
-        """
+            Yet if you should forget me for a while
+            A vestige of the thoughts that once I had,
+            It was snowing again. Gentle six-pointed flakes from a picture book, settling on her jacket sleeve.
+            Plan A.
+            """
         let phones = TTSService.splitIntoParagraphs(text).flatMap { paragraph in
             g2p.phonemize(text: paragraph).1
                 .filter { $0.text.lowercased() == "a" }

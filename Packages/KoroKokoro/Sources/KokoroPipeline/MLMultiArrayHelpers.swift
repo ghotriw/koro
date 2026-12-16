@@ -5,8 +5,8 @@
 /// (``build_decoder_har_post_inputs_np`` padding, ``d @ alignment``
 /// matrix multiply, etc.) with native Swift + Accelerate.
 
-import CoreML
 import Accelerate
+import CoreML
 
 // MARK: - Validation
 
@@ -22,7 +22,8 @@ public enum PipelineValidationError: Error, LocalizedError {
         case .invalidArrayShape(let operation, let expected, let actual):
             return "\(operation) expected \(expected), got shape \(actual)"
         case .invalidDurationAgreement(let inputKey, let canonical, let observed, let toleranceFraction):
-            return "Config F duration mismatch for \(inputKey): observed \(String(format: "%.3f", observed))s vs canonical \(String(format: "%.3f", canonical))s exceeds \(Int(toleranceFraction * 100))% tolerance"
+            return
+                "Config F duration mismatch for \(inputKey): observed \(String(format: "%.3f", observed))s vs canonical \(String(format: "%.3f", canonical))s exceeds \(Int(toleranceFraction * 100))% tolerance"
         }
     }
 }
@@ -275,7 +276,8 @@ public func alignTokenMajorToFrames(
 ) throws -> MLMultiArray {
     let sourceShape = source.shape.map { $0.intValue }
     guard sourceShape.count >= 3, sourceShape[0] == 1,
-          sourceShape[2] == channels else {
+        sourceShape[2] == channels
+    else {
         throw PipelineValidationError.invalidArrayShape(
             operation: "alignTokenMajorToFrames",
             expected: "(1, tokens, \(channels))",
@@ -335,7 +337,8 @@ public func alignChannelMajorToFrames(
 ) throws -> MLMultiArray {
     let sourceShape = source.shape.map { $0.intValue }
     guard sourceShape.count >= 3, sourceShape[0] == 1,
-          sourceShape[1] == channels else {
+        sourceShape[1] == channels
+    else {
         throw PipelineValidationError.invalidArrayShape(
             operation: "alignChannelMajorToFrames",
             expected: "(1, \(channels), tokens)",
@@ -420,9 +423,10 @@ private func alignValuesToFrames(
 public func zeroPad3D(source: MLMultiArray, channels: Int, targetTime: Int) throws -> MLMultiArray {
     let sourceShape = source.shape.map { $0.intValue }
     if sourceShape.count >= 3,
-       sourceShape[0] == 1,
-       sourceShape[1] == channels,
-       sourceShape[2] == targetTime {
+        sourceShape[0] == 1,
+        sourceShape[1] == channels,
+        sourceShape[2] == targetTime
+    {
         return source
     }
     guard sourceShape.count >= 3, sourceShape[0] == 1, sourceShape[1] == channels else {
@@ -534,8 +538,9 @@ public func inputShapes(from model: MLModel) -> [String: [Int]] {
 /// is the lower bound and whose `length` counts the accepted sizes.
 public func flexibleTimeRange(of model: MLModel, input name: String) -> ClosedRange<Int>? {
     guard let constraint = model.modelDescription.inputDescriptionsByName[name]?.multiArrayConstraint,
-          constraint.shapeConstraint.type == .range,
-          let last = constraint.shapeConstraint.sizeRangeForDimension.last else {
+        constraint.shapeConstraint.type == .range,
+        let last = constraint.shapeConstraint.sizeRangeForDimension.last
+    else {
         return nil
     }
     let range = last.rangeValue
@@ -565,7 +570,9 @@ public func flexibleTimeAxis(realFrames: Int, accepted: ClosedRange<Int>, granul
 /// factor and extra frame come from its upper bound against x_pre's: output
 /// frame j is valid when input frame j / factor is, and the extra last frame
 /// follows the last input frame (`_align_mask_to` in `export_synth.wrappers`).
-public func flexibleMaskInputs(for model: MLModel, xPreTime: Int, validXPreFrames: Int) throws -> [String: MLFeatureValue] {
+public func flexibleMaskInputs(for model: MLModel, xPreTime: Int, validXPreFrames: Int) throws -> [String:
+    MLFeatureValue]
+{
     guard let xPreRange = flexibleTimeRange(of: model, input: "x_pre") else { return [:] }
     var features: [String: MLFeatureValue] = [:]
     for name in model.modelDescription.inputDescriptionsByName.keys where name.hasPrefix("mask") {

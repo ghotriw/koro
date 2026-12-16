@@ -72,9 +72,10 @@ nonisolated struct SyncManifest: Codable {
         let tombstoneDesc = FetchDescriptor<Tombstone>()
 
         guard let folders = try? context.fetch(folderDesc),
-              let entries = try? context.fetch(entryDesc),
-              let tombstones = try? context.fetch(tombstoneDesc),
-              let notes = try? context.fetch(FetchDescriptor<Note>()) else { return nil }
+            let entries = try? context.fetch(entryDesc),
+            let tombstones = try? context.fetch(tombstoneDesc),
+            let notes = try? context.fetch(FetchDescriptor<Note>())
+        else { return nil }
 
         let folderRecords = folders.map { f in
             FolderRecord(
@@ -130,11 +131,14 @@ nonisolated struct SyncManifest: Codable {
             )
         }
 
-        let manifest = SyncManifest(folders: folderRecords, entries: entryRecords, tombstones: tombstoneRecords, notes: noteRecords)
+        let manifest = SyncManifest(
+            folders: folderRecords, entries: entryRecords, tombstones: tombstoneRecords, notes: noteRecords)
         let folderTombs = tombstoneRecords.filter { $0.entityType == "folder" }.count
         let entryTombs = tombstoneRecords.filter { $0.entityType == "entry" }.count
         let noteTombs = tombstoneRecords.filter { $0.entityType == "note" }.count
-        syncLog("📦 SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) notes=\(noteRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs), note=\(noteTombs))")
+        syncLog(
+            "📦 SyncManifest.build: folders=\(folderRecords.count) entries=\(entryRecords.count) notes=\(noteRecords.count) tombstones(folder=\(folderTombs), entry=\(entryTombs), note=\(noteTombs))"
+        )
         return manifest
     }
 }

@@ -1,18 +1,20 @@
 import Foundation
 import Testing
+
 @testable import SpeechAlignmentCore
 
 @Test func directivesAndUTF16SurviveNormalization() throws {
     let input = """
-    {skip: "00:03"}
-    {ignore: "2-6"}
-    🎧 **Don’t** miss bbclearningenglish.com
-    """
+        {skip: "00:03"}
+        {ignore: "2-6"}
+        🎧 **Don’t** miss bbclearningenglish.com
+        """
     let transcript = try AlignmentTranscript.prepare(markdown: input)
     #expect(transcript.skipSeconds == 3)
     #expect(try transcript.alignmentIgnoreRanges(tempo: 2) == [AlignmentTimeRange(start: 1, end: 3)])
     let text = transcript.displayText as NSString
-    #expect(transcript.displayWordRanges.map { text.substring(with: $0) } == ["Don’t", "miss", "bbclearningenglish.com"])
+    #expect(
+        transcript.displayWordRanges.map { text.substring(with: $0) } == ["Don’t", "miss", "bbclearningenglish.com"])
 }
 
 @Test func checkpointedPathMatchesFullAcrossBlockBoundaries() throws {
@@ -31,9 +33,11 @@ import Testing
 
 @Test func transcriptImportDetectsByteOrderAndStripsBOM() throws {
     let value = "{title: \"The book\"}\nFirst page"
-    for (encoding, bom) in [(String.Encoding.utf8, Data([0xef, 0xbb, 0xbf])),
-                            (.utf16LittleEndian, Data([0xff, 0xfe])),
-                            (.utf16BigEndian, Data([0xfe, 0xff]))] {
+    for (encoding, bom) in [
+        (String.Encoding.utf8, Data([0xef, 0xbb, 0xbf])),
+        (.utf16LittleEndian, Data([0xff, 0xfe])),
+        (.utf16BigEndian, Data([0xfe, 0xff])),
+    ] {
         let bytes = try #require(value.data(using: encoding))
         for data in [bytes, bom + bytes] {
             let decoded = try AlignmentTranscript.decode(data)
@@ -47,8 +51,10 @@ import Testing
 }
 
 @Test func ambiguousTextIsNotReinterpretedAsUTF16() throws {
-    for bytes in [Data([0x4e, 0, 0x4e, 0xba]), Data([0, 0x4e, 0xba, 0x4e]),
-                  Data("abc\0defg".utf8), Data("abc\0def".utf8), Data("a\0b\0".utf8)] {
+    for bytes in [
+        Data([0x4e, 0, 0x4e, 0xba]), Data([0, 0x4e, 0xba, 0x4e]),
+        Data("abc\0defg".utf8), Data("abc\0def".utf8), Data("a\0b\0".utf8),
+    ] {
         #expect(throws: AlignmentError.self) { try AlignmentTranscript.decode(bytes) }
     }
 }
@@ -56,8 +62,10 @@ import Testing
 @Test func multilingualTranscriptsKeepTheirOriginalCharacters() throws {
     for text in ["Привіт, світе!", "一人", "🎧", "Chapter One 🎧 一人"] {
         #expect(try AlignmentTranscript.decode(Data(text.utf8)) == text)
-        for (encoding, bom) in [(String.Encoding.utf16LittleEndian, Data([0xff, 0xfe])),
-                                (.utf16BigEndian, Data([0xfe, 0xff]))] {
+        for (encoding, bom) in [
+            (String.Encoding.utf16LittleEndian, Data([0xff, 0xfe])),
+            (.utf16BigEndian, Data([0xfe, 0xff])),
+        ] {
             let bytes = try #require(text.data(using: encoding))
             #expect(try AlignmentTranscript.decode(bom + bytes) == text)
             if text.hasPrefix("Chapter") {

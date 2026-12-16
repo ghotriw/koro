@@ -19,9 +19,9 @@
 ///
 /// Every stage is timed with ``ContinuousClock`` and reported in ``SynthesisResult``.
 
+import Accelerate
 import CoreML
 import Foundation
-import Accelerate
 import OSLog
 
 // MARK: - Configuration
@@ -99,9 +99,9 @@ public enum PipelineConstants {
         sysctlbyname("hw.machine", nil, &size, nil, 0)
         var machine = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.machine", &machine, &size, nil, 0)
-        let id = String(cString: machine)                 // e.g. "iPhone16,2"
+        let id = String(cString: machine)  // e.g. "iPhone16,2"
         guard id.hasPrefix("iPhone"), let major = Int(id.dropFirst(6).prefix { $0 != "," }) else { return false }
-        return major >= 16                                // iPhone16,x = A17 Pro
+        return major >= 16  // iPhone16,x = A17 Pro
     }
 
     /// Folded package names to try for a bucket, preferred first.
@@ -123,9 +123,9 @@ public enum PipelineConstants {
     /// and 104-181 ms on CPU+GPU (ios-bench, 2026-10-21).
     public static func durationComputeUnits(tokenLength: Int) -> MLComputeUnits {
         #if os(iOS)
-        return aneHasNativeSin ? .cpuAndNeuralEngine : .cpuOnly
+            return aneHasNativeSin ? .cpuAndNeuralEngine : .cpuOnly
         #else
-        return tokenLength <= 64 ? .cpuOnly : .cpuAndNeuralEngine
+            return tokenLength <= 64 ? .cpuOnly : .cpuAndNeuralEngine
         #endif
     }
 
@@ -213,9 +213,8 @@ public struct StageTimings {
 
     /// Total pipeline wall time.
     public var total: Double {
-        durationCoreML + alignment + matrixOps + f0ntrainCoreML +
-        padding + decoderPre + hnsfSwift - decoderPreHnsfOverlap +
-        generatorCoreML + trim
+        durationCoreML + alignment + matrixOps + f0ntrainCoreML + padding + decoderPre + hnsfSwift
+            - decoderPreHnsfOverlap + generatorCoreML + trim
     }
 
     /// Pre-decoder overhead (everything before GeneratorFromHar predict).
@@ -364,7 +363,8 @@ public class KokoroPipeline: KokoroModelProvider {
 
         // Duration: padded mask-aware packages for production by default;
         // exact native packages are an opt-in benchmark path.
-        let durationChoices = Self.discoverDurationChoices(modelsDirectory: directory, compiledModelCache: compiledModelCache)
+        let durationChoices = Self.discoverDurationChoices(
+            modelsDirectory: directory, compiledModelCache: compiledModelCache)
         guard !durationChoices.isEmpty else {
             throw PipelineError.modelNotLoaded("duration")
         }
@@ -372,14 +372,19 @@ public class KokoroPipeline: KokoroModelProvider {
         // Multifunction packages serve the shapes they have a function for;
         // separate packages fill the rest.
         let f0Multi = try MultifunctionPackage.open(
-            at: directory.appendingPathComponent(PipelineConstants.f0ntrainMultifunctionPackage), cache: compiledModelCache)
+            at: directory.appendingPathComponent(PipelineConstants.f0ntrainMultifunctionPackage),
+            cache: compiledModelCache)
         let preMulti = try MultifunctionPackage.open(
-            at: directory.appendingPathComponent(PipelineConstants.decoderPreMultifunctionPackage), cache: compiledModelCache)
-        let durationMulti = durationChoices.contains { $0.functionName != nil }
+            at: directory.appendingPathComponent(PipelineConstants.decoderPreMultifunctionPackage),
+            cache: compiledModelCache)
+        let durationMulti =
+            durationChoices.contains { $0.functionName != nil }
             ? try MultifunctionPackage.open(
-                at: directory.appendingPathComponent(PipelineConstants.durationMultifunctionPackage), cache: compiledModelCache)
+                at: directory.appendingPathComponent(PipelineConstants.durationMultifunctionPackage),
+                cache: compiledModelCache)
             : nil
-        let foldedSources = PipelineConstants.foldedGeneratorAllowed
+        let foldedSources =
+            PipelineConstants.foldedGeneratorAllowed
             ? try FoldedSource.resolve(buckets: buckets, nativeSin: PipelineConstants.aneHasNativeSin, exists: exists) {
                 try MultifunctionPackage.open(at: directory.appendingPathComponent($0), cache: compiledModelCache)
             } : [:]
@@ -390,19 +395,23 @@ public class KokoroPipeline: KokoroModelProvider {
         // generator ships (PipelineConstants.usesFlexibleGenerator).
         var flexibleSupported = false
         if #available(macOS 15.0, iOS 18.0, *) { flexibleSupported = true }
-        let usesFlexibleGenerator = flexibleSupported && PipelineConstants.usesFlexibleGenerator(
-            hasFlexibleGenerator: exists(PipelineConstants.flexibleGeneratorPackage),
-            hasAnyBucketGenerator: buckets.contains { exists("kokoro_decoder_har_post_\($0)s.mlpackage") }
-        )
+        let usesFlexibleGenerator =
+            flexibleSupported
+            && PipelineConstants.usesFlexibleGenerator(
+                hasFlexibleGenerator: exists(PipelineConstants.flexibleGeneratorPackage),
+                hasAnyBucketGenerator: buckets.contains { exists("kokoro_decoder_har_post_\($0)s.mlpackage") }
+            )
 
         // A bucket is available when every stage it needs has a package.
         let availableBuckets = buckets.filter { sec in
             guard let tFrames = PipelineConstants.tFramesForBucket[sec] else { return false }
             let split = SplitF0N.packageNames(tFrames: tFrames)
-            let hasF0 = f0Multi?.functionNames.contains(PipelineConstants.f0ntrainFunctionName(tFrames: tFrames)) == true
+            let hasF0 =
+                f0Multi?.functionNames.contains(PipelineConstants.f0ntrainFunctionName(tFrames: tFrames)) == true
                 || exists("kokoro_f0ntrain_t\(tFrames).mlpackage")
                 || (SplitF0N.allowed && exists(split.front) && exists(split.back))
-            let hasPre = preMulti?.functionNames.contains(PipelineConstants.decoderPreFunctionName(bucketSec: sec)) == true
+            let hasPre =
+                preMulti?.functionNames.contains(PipelineConstants.decoderPreFunctionName(bucketSec: sec)) == true
                 || exists("kokoro_decoder_pre_\(sec)s.mlpackage")
             let hasFolded = foldedSources[sec] != nil
             let hasGenerator = hasFolded || usesFlexibleGenerator || exists("kokoro_decoder_har_post_\(sec)s.mlpackage")
@@ -470,7 +479,8 @@ public class KokoroPipeline: KokoroModelProvider {
     /// Callers apply ``PipelineConstants/flexibleGeneratorAllowed(osVersion:environment:)``.
     public static func loadFlexibleProgram(at url: URL, compiledModelCache: URL? = nil) throws -> MLModel? {
         guard #available(macOS 15.0, iOS 18.0, *),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
+            FileManager.default.fileExists(atPath: url.path)
+        else { return nil }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuAndGPU
         return try CompiledModelCache.load(package: url, configuration: config, cache: compiledModelCache)
@@ -490,28 +500,33 @@ public class KokoroPipeline: KokoroModelProvider {
             return tokenLength <= maxDurationTokenLength
         }
 
-        if useExactDurationModels, let urls = try? fm.contentsOfDirectory(
-            at: resolvedModelsDirectory,
-            includingPropertiesForKeys: nil
-        ) {
+        if useExactDurationModels,
+            let urls = try? fm.contentsOfDirectory(
+                at: resolvedModelsDirectory,
+                includingPropertiesForKeys: nil
+            )
+        {
             for url in urls {
                 let name = url.lastPathComponent
                 guard name.hasPrefix("kokoro_duration_exact_t"),
-                      name.hasSuffix(".mlpackage") else {
+                    name.hasSuffix(".mlpackage")
+                else {
                     continue
                 }
-                let raw = name
+                let raw =
+                    name
                     .replacingOccurrences(of: "kokoro_duration_exact_t", with: "")
                     .replacingOccurrences(of: ".mlpackage", with: "")
                 guard let tokenLength = Int(raw) else { continue }
                 guard accepts(tokenLength) else { continue }
-                choices.append(DurationModelChoice(
-                    cacheKey: "exact_t\(tokenLength)",
-                    tokenLength: tokenLength,
-                    packageURL: url,
-                    requiresAttentionMask: false,
-                    allowsPadding: false
-                ))
+                choices.append(
+                    DurationModelChoice(
+                        cacheKey: "exact_t\(tokenLength)",
+                        tokenLength: tokenLength,
+                        packageURL: url,
+                        requiresAttentionMask: false,
+                        allowsPadding: false
+                    ))
             }
         }
 
@@ -523,45 +538,50 @@ public class KokoroPipeline: KokoroModelProvider {
             guard accepts(tokenLength) else { continue }
             let functionName = PipelineConstants.durationFunctionName(tokenLength: tokenLength)
             if let multi, multi.functionNames.contains(functionName) {
-                choices.append(DurationModelChoice(
-                    cacheKey: "padded_t\(tokenLength)",
-                    tokenLength: tokenLength,
-                    packageURL: multiURL,
-                    requiresAttentionMask: true,
-                    allowsPadding: true,
-                    functionName: functionName
-                ))
+                choices.append(
+                    DurationModelChoice(
+                        cacheKey: "padded_t\(tokenLength)",
+                        tokenLength: tokenLength,
+                        packageURL: multiURL,
+                        requiresAttentionMask: true,
+                        allowsPadding: true,
+                        functionName: functionName
+                    ))
                 continue
             }
             let url = resolvedModelsDirectory.appendingPathComponent("kokoro_duration_t\(tokenLength).mlpackage")
             let split = SplitDuration.packageNames(tokenLength: tokenLength)
-            let hasSplit = SplitDuration.allowed
+            let hasSplit =
+                SplitDuration.allowed
                 && fm.fileExists(atPath: resolvedModelsDirectory.appendingPathComponent(split.front).path)
                 && fm.fileExists(atPath: resolvedModelsDirectory.appendingPathComponent(split.back).path)
             // A split pair alone (SDK schema-2 bundles ship no whole model)
             // also makes the size available; `packageURL` still names the
             // whole package, and providers serve the choice with the split.
             if fm.fileExists(atPath: url.path) || hasSplit {
-                choices.append(DurationModelChoice(
-                    cacheKey: "padded_t\(tokenLength)",
-                    tokenLength: tokenLength,
-                    packageURL: url,
-                    requiresAttentionMask: true,
-                    allowsPadding: true
-                ))
+                choices.append(
+                    DurationModelChoice(
+                        cacheKey: "padded_t\(tokenLength)",
+                        tokenLength: tokenLength,
+                        packageURL: url,
+                        requiresAttentionMask: true,
+                        allowsPadding: true
+                    ))
             }
         }
 
         let legacyURL = resolvedModelsDirectory.appendingPathComponent("kokoro_duration.mlpackage")
         if fm.fileExists(atPath: legacyURL.path),
-           !choices.contains(where: { $0.cacheKey == "padded_t128" }) {
-            choices.append(DurationModelChoice(
-                cacheKey: "padded_t128",
-                tokenLength: PipelineConstants.durationTokenLength,
-                packageURL: legacyURL,
-                requiresAttentionMask: true,
-                allowsPadding: true
-            ))
+            !choices.contains(where: { $0.cacheKey == "padded_t128" })
+        {
+            choices.append(
+                DurationModelChoice(
+                    cacheKey: "padded_t128",
+                    tokenLength: PipelineConstants.durationTokenLength,
+                    packageURL: legacyURL,
+                    requiresAttentionMask: true,
+                    allowsPadding: true
+                ))
         }
 
         return choices.sorted {
@@ -616,9 +636,11 @@ public class KokoroPipeline: KokoroModelProvider {
         try open("f0ntrain.t\(tFrames)") {
             let function = PipelineConstants.f0ntrainFunctionName(tFrames: tFrames)
             if let f0ntrainMultifunction, f0ntrainMultifunction.functionNames.contains(function) {
-                return try f0ntrainMultifunction.load(function: function, computeUnits: PipelineConstants.f0ntrainComputeUnits)
+                return try f0ntrainMultifunction.load(
+                    function: function, computeUnits: PipelineConstants.f0ntrainComputeUnits)
             }
-            return try load(package("kokoro_f0ntrain_t\(tFrames).mlpackage"), units: PipelineConstants.f0ntrainComputeUnits)
+            return try load(
+                package("kokoro_f0ntrain_t\(tFrames).mlpackage"), units: PipelineConstants.f0ntrainComputeUnits)
         }
     }
 
@@ -652,13 +674,19 @@ public class KokoroPipeline: KokoroModelProvider {
         lock.lock()
         defer { lock.unlock() }
         // After a failure the folded generator serves; free the hybrid instead of holding both.
-        guard permitsHybrid, HybridGenerator.allowed else { residentHybrid = nil; return nil }
+        guard permitsHybrid, HybridGenerator.allowed else {
+            residentHybrid = nil
+            return nil
+        }
         if let residentHybrid,
-           HybridGenerator.canReuse(residentHybrid.geometry, bucketSec: bucketSec, xPreFrames: xPreFrames) {
+            HybridGenerator.canReuse(residentHybrid.geometry, bucketSec: bucketSec, xPreFrames: xPreFrames)
+        {
             return residentHybrid
         }
         let dir = modelsDirectory.appendingPathComponent("hybrid")
-        guard let rows = HybridGenerator.rows(bucketSec: bucketSec, xPreFrames: xPreFrames, directory: dir) else { return nil }
+        guard let rows = HybridGenerator.rows(bucketSec: bucketSec, xPreFrames: xPreFrames, directory: dir) else {
+            return nil
+        }
         // Keep one resident: several loaded at once failed on an M1 (README/Notes/ane-folded-generator.md).
         residentHybrid = nil
         let start = Date()
@@ -668,10 +696,12 @@ public class KokoroPipeline: KokoroModelProvider {
         let package = dir.appendingPathComponent("hybrid_generator_r\(rows).mlpackage")
         // One package for every row count, its functions prefixed `r{rows}_`.
         if !FileManager.default.fileExists(atPath: package.path),
-           let multi = try MultifunctionPackage.open(
-               at: dir.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage), cache: compiledModelCache) {
-            let g = try HybridGenerator(directory: dir, rows: rows, compiledModel: multi.compiledURL,
-                                        functionPrefix: PipelineConstants.hybridFunctionPrefix(rows: rows))
+            let multi = try MultifunctionPackage.open(
+                at: dir.appendingPathComponent(PipelineConstants.hybridMultifunctionPackage), cache: compiledModelCache)
+        {
+            let g = try HybridGenerator(
+                directory: dir, rows: rows, compiledModel: multi.compiledURL,
+                functionPrefix: PipelineConstants.hybridFunctionPrefix(rows: rows))
             residentHybrid = g
             return g
         }
@@ -684,7 +714,8 @@ public class KokoroPipeline: KokoroModelProvider {
         // OS upgrade) is evicted and recompiled once. Other errors (plan, Metal,
         // KOKORO_HYBRID_E5) are not the cache's fault and are not retried.
         func make(reuseCache: Bool) throws -> HybridGenerator {
-            let compiled = try CompiledModelCache.compiledURL(for: package, cache: compiledModelCache) { _ in reuseCache }
+            let compiled = try CompiledModelCache.compiledURL(for: package, cache: compiledModelCache) { _ in reuseCache
+            }
             return try HybridGenerator(directory: dir, rows: rows, compiledModel: compiled)
         }
         let g: HybridGenerator
@@ -708,9 +739,14 @@ public class KokoroPipeline: KokoroModelProvider {
         let frontURL = modelsDirectory.appendingPathComponent(names.front)
         let backURL = modelsDirectory.appendingPathComponent(names.back)
         guard FileManager.default.fileExists(atPath: frontURL.path),
-              FileManager.default.fileExists(atPath: backURL.path) else { return nil }
-        let front = try open("duration.front.t\(choice.tokenLength)") { try load(frontURL, units: SplitDuration.frontComputeUnits) }
-        let back = try open("duration.back.t\(choice.tokenLength)") { try load(backURL, units: SplitDuration.backComputeUnits) }
+            FileManager.default.fileExists(atPath: backURL.path)
+        else { return nil }
+        let front = try open("duration.front.t\(choice.tokenLength)") {
+            try load(frontURL, units: SplitDuration.frontComputeUnits)
+        }
+        let back = try open("duration.back.t\(choice.tokenLength)") {
+            try load(backURL, units: SplitDuration.backComputeUnits)
+        }
         return SplitDuration(front: front, back: back)
     }
 
@@ -721,7 +757,8 @@ public class KokoroPipeline: KokoroModelProvider {
         let frontURL = modelsDirectory.appendingPathComponent(names.front)
         let backURL = modelsDirectory.appendingPathComponent(names.back)
         guard FileManager.default.fileExists(atPath: frontURL.path),
-              FileManager.default.fileExists(atPath: backURL.path) else { return nil }
+            FileManager.default.fileExists(atPath: backURL.path)
+        else { return nil }
         let front = try open("f0ntrain.front.t\(tFrames)") { try load(frontURL, units: SplitF0N.frontComputeUnits) }
         let back = try open("f0ntrain.back.t\(tFrames)") { try load(backURL, units: SplitF0N.backComputeUnits) }
         return SplitF0N(front: front, back: back)
@@ -734,8 +771,9 @@ public class KokoroPipeline: KokoroModelProvider {
             case .separate(let name):
                 return try load(package(name), units: .cpuAndNeuralEngine)
             case .merged(let multi):
-                return try multi.load(function: PipelineConstants.foldedFunctionName(bucketSec: bucketSec),
-                                      computeUnits: .cpuAndNeuralEngine)
+                return try multi.load(
+                    function: PipelineConstants.foldedFunctionName(bucketSec: bucketSec),
+                    computeUnits: .cpuAndNeuralEngine)
             }
         }
     }
@@ -761,7 +799,11 @@ public class KokoroPipeline: KokoroModelProvider {
         _ = try decoderPreModel(bucketSec: bucketSec)
         // The executor prefers the hybrid; opening the folded or GPU generator
         // too would only hold memory.
-        if try resolveHybridGenerator(self, bucketSec: bucketSec, xPreFrames: bucketSec * Int(PipelineConstants.f0FrameRate)) != nil { return }
+        if try resolveHybridGenerator(
+            self, bucketSec: bucketSec, xPreFrames: bucketSec * Int(PipelineConstants.f0FrameRate)) != nil
+        {
+            return
+        }
         if try foldedGeneratorModel(bucketSec: bucketSec) != nil { return }
         if try flexibleGeneratorModel() == nil {
             _ = try generatorModel(bucketSec: bucketSec)

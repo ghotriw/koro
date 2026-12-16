@@ -7,8 +7,10 @@ public struct ModelFiles: Sendable {
     let cachesRoot: URL
     private let availableCapacity: @Sendable (URL) throws -> Int64
 
-    public init(root: URL, cachesRoot: URL,
-                availableCapacity: @Sendable @escaping (URL) throws -> Int64 = ModelFiles.systemCapacity) throws {
+    public init(
+        root: URL, cachesRoot: URL,
+        availableCapacity: @Sendable @escaping (URL) throws -> Int64 = ModelFiles.systemCapacity
+    ) throws {
         self.root = root
         self.cachesRoot = cachesRoot
         self.availableCapacity = availableCapacity
@@ -134,7 +136,8 @@ public struct ModelFiles: Sendable {
 
     /// Frees everything this pack owns, whatever its revision.
     public func remove(_ pack: ModelPack) throws {
-        let folders = [root.appending(path: pack.id), cachesRoot.appending(path: pack.id)]
+        let folders =
+            [root.appending(path: pack.id), cachesRoot.appending(path: pack.id)]
             + stagingFolders(of: pack.id)
         for folder in folders where exists(folder) {
             try FileManager.default.removeItem(at: folder)

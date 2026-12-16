@@ -22,8 +22,9 @@ struct PhononSpeedSection: View {
     @Binding var speed: Double
 
     private var step: Binding<Double> {
-        Binding(get: { Double(PhononSpeed.step(nearest: speed)) },
-                set: { speed = PhononSpeed.steps[Int($0.rounded())].speed })
+        Binding(
+            get: { Double(PhononSpeed.step(nearest: speed)) },
+            set: { speed = PhononSpeed.steps[Int($0.rounded())].speed })
     }
 
     var body: some View {
@@ -56,21 +57,23 @@ struct SpeechSettings: View {
 
     /// Switching engines picks that engine's last voice, or its first one, and its last speed.
     private var engineSelection: Binding<SpeechEngineKind> {
-        Binding(get: { engine }, set: { kind in
-            guard kind != engine else { return }
-            let voices = ttsService.voices(for: kind)
-            let remembered = kind == .phonon ? lastPhononVoice : lastKokoroVoice
-            let voice: String
-            if voices.contains(where: { $0.id == remembered }) || (kind == .kokoro && voices.isEmpty) {
-                voice = remembered
-            } else if let first = voices.first {
-                voice = first.id
-            } else {
-                return  // No voice to switch to: leave the voice and the speed as they are.
-            }
-            selectedSpeed = kind == .phonon ? lastPhononSpeed : lastKokoroSpeed
-            selectedVoice = voice
-        })
+        Binding(
+            get: { engine },
+            set: { kind in
+                guard kind != engine else { return }
+                let voices = ttsService.voices(for: kind)
+                let remembered = kind == .phonon ? lastPhononVoice : lastKokoroVoice
+                let voice: String
+                if voices.contains(where: { $0.id == remembered }) || (kind == .kokoro && voices.isEmpty) {
+                    voice = remembered
+                } else if let first = voices.first {
+                    voice = first.id
+                } else {
+                    return  // No voice to switch to: leave the voice and the speed as they are.
+                }
+                selectedSpeed = kind == .phonon ? lastPhononSpeed : lastKokoroSpeed
+                selectedVoice = voice
+            })
     }
 
     var body: some View {
@@ -155,9 +158,10 @@ struct SpeechProgress: View {
     @ObservedObject private var ttsService = TTSService.shared
 
     var body: some View {
-        AudioProgress(stage: ttsService.progress == 0 ? "Preparing audio…" : "Generating audio",
-                      progress: Double(ttsService.progress),
-                      remaining: ttsService.estimatedTimeRemaining)
+        AudioProgress(
+            stage: ttsService.progress == 0 ? "Preparing audio…" : "Generating audio",
+            progress: Double(ttsService.progress),
+            remaining: ttsService.estimatedTimeRemaining)
     }
 }
 

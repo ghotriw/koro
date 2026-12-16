@@ -14,7 +14,10 @@ public struct TextChunk: Sendable {
         }
     }
 
-    public enum Failure: Error { case oversizedWord(String), noPhonemes, invalidVoice }
+    public enum Failure: Error {
+        case oversizedWord(String)
+        case noPhonemes, invalidVoice
+    }
     let words: [Word]
     public let ids: [Int32]
     public let spans: [WordSpan]
@@ -35,12 +38,15 @@ public struct TextChunk: Sendable {
                 let joiner = words[words.count - 1]
                 let left = words[words.count - 2]
                 if ["-", "‐", "‑"].contains(joiner.text),
-                   left.whitespace.isEmpty, joiner.whitespace.isEmpty,
-                   left.text.last?.isLetter == true, next.text.first?.isLetter == true,
-                   !left.phonemes.isEmpty, !next.phonemes.isEmpty {
+                    left.whitespace.isEmpty, joiner.whitespace.isEmpty,
+                    left.text.last?.isLetter == true, next.text.first?.isLetter == true,
+                    !left.phonemes.isEmpty, !next.phonemes.isEmpty
+                {
                     words.removeLast(2)
-                    words.append(Word(left.text + joiner.text + next.text,
-                                      left.phonemes + " " + next.phonemes, next.whitespace))
+                    words.append(
+                        Word(
+                            left.text + joiner.text + next.text,
+                            left.phonemes + " " + next.phonemes, next.whitespace))
                     continue
                 }
             }
@@ -55,7 +61,8 @@ public struct TextChunk: Sendable {
         var result: [Self] = []
         var start = 0
         while start < words.count {
-            var count = 0, end = start
+            var count = 0
+            var end = start
             var sentenceEnd: Int?
             var clauseEnd: Int?
             while end < words.count {

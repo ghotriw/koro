@@ -1,5 +1,5 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 struct SyncView: View {
     @Environment(\.modelContext) private var modelContext
@@ -9,7 +9,8 @@ struct SyncView: View {
     @ObservedObject private var logger = SyncLogger.shared
     @ObservedObject private var netMonitor = NetworkMonitor.shared
 
-    private let syncInstructions = "Finds and syncs with Koro on other devices on the same Wi-Fi network. Keep this screen open during sync."
+    private let syncInstructions =
+        "Finds and syncs with Koro on other devices on the same Wi-Fi network. Keep this screen open during sync."
 
     var body: some View {
         NavigationStack {
@@ -24,14 +25,14 @@ struct SyncView: View {
                             }
                         }
                     #if os(macOS)
-                    Text(syncInstructions)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        Text(syncInstructions)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     #endif
                 } footer: {
                     #if os(iOS)
-                    Text(syncInstructions)
+                        Text(syncInstructions)
                     #endif
                 }
 
@@ -65,7 +66,10 @@ struct SyncView: View {
                     LabeledContent("Local Network") {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(netMonitor.isWiFi ? Color.green : (netMonitor.isConnected ? Color.orange : Color.red))
+                                .fill(
+                                    netMonitor.isWiFi
+                                        ? Color.green : (netMonitor.isConnected ? Color.orange : Color.red)
+                                )
                                 .frame(width: 8, height: 8)
                             if let ip = netMonitor.localIP {
                                 Text("\(netMonitor.interfaceName) (\(ip))")
@@ -86,23 +90,27 @@ struct SyncView: View {
                         }
                     }
                     #if os(macOS)
-                    if manager.estimatedTransport.isBluetooth {
-                        Text("Sync appears to be running over Bluetooth. Connect both devices to the same Wi-Fi network and allow Local Network access in System Settings.")
+                        if manager.estimatedTransport.isBluetooth {
+                            Text(
+                                "Sync appears to be running over Bluetooth. Connect both devices to the same Wi-Fi network and allow Local Network access in System Settings."
+                            )
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
+                        }
                     #endif
                 } header: {
                     Text("About Sync")
                 } footer: {
                     #if os(iOS)
-                    if manager.estimatedTransport.isBluetooth {
-                        Text("⚠️ Low transfer speed detected. Sync appears to be running over Bluetooth instead of Wi-Fi. Ensure both devices are connected to the same Wi-Fi network and Local Network access is allowed in iOS Settings.")
+                        if manager.estimatedTransport.isBluetooth {
+                            Text(
+                                "⚠️ Low transfer speed detected. Sync appears to be running over Bluetooth instead of Wi-Fi. Ensure both devices are connected to the same Wi-Fi network and Local Network access is allowed in iOS Settings."
+                            )
                             .foregroundStyle(.orange)
-                    }
+                        }
                     #endif
                 }
-                
+
                 if !logger.logs.isEmpty {
                     Section {
                         ScrollView {
@@ -127,7 +135,7 @@ struct SyncView: View {
                 }
             }
             #if os(macOS)
-            .frame(width: 480, height: 330)
+                .frame(width: 480, height: 330)
             #endif
             .navigationTitle("Sync")
             .inlineTitle()

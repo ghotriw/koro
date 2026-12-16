@@ -45,7 +45,9 @@ public struct ModelPack: Sendable, Equatable, Decodable {
                 return try load(from: url)
             } catch {
                 Logger(subsystem: "com.koro.models", category: "manifest")
-                    .error("Skipping \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+                    .error(
+                        "Skipping \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)"
+                    )
                 return nil
             }
         }
@@ -65,24 +67,28 @@ public struct ModelPack: Sendable, Equatable, Decodable {
             guard condition else { throw ModelStoreError.invalidManifest(message()) }
         }
         func isSafe(_ path: String) -> Bool {
-            !path.isEmpty && path.split(separator: "/", omittingEmptySubsequences: false)
-                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+            !path.isEmpty
+                && path.split(separator: "/", omittingEmptySubsequences: false)
+                    .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
         }
         // The id and revision name folders that are later deleted, so neither may escape its parent.
         try require(isSafe(id) && !id.contains("/") && !id.hasPrefix("."), "Bad id \(id)")
-        try require(repository.split(separator: "/").count == 2 && isSafe(repository)
-                    && URL(string: "https://huggingface.co/\(repository)") != nil, "Bad repository \(repository)")
+        try require(
+            repository.split(separator: "/").count == 2 && isSafe(repository)
+                && URL(string: "https://huggingface.co/\(repository)") != nil, "Bad repository \(repository)")
         try require(revision.count == 40 && revision.allSatisfy(\.isHexDigit), "Bad revision \(revision)")
         try require(!files.isEmpty, "No files")
         var seen = Set<String>()
         for file in files {
             try require(isSafe(file.path), "Unsafe path \(file.path)")
-            try require(file.path != Self.marker && !Self.serviceSuffixes.contains(where: file.path.hasSuffix),
-                        "Reserved path \(file.path)")
+            try require(
+                file.path != Self.marker && !Self.serviceSuffixes.contains(where: file.path.hasSuffix),
+                "Reserved path \(file.path)")
             try require(seen.insert(file.path).inserted, "Duplicate path \(file.path)")
             try require(file.size > 0, "Bad size for \(file.path)")
-            try require(file.sha256.count == 64 && file.sha256.allSatisfy { "0123456789abcdef".contains($0) },
-                        "Bad sha256 for \(file.path)")
+            try require(
+                file.sha256.count == 64 && file.sha256.allSatisfy { "0123456789abcdef".contains($0) },
+                "Bad sha256 for \(file.path)")
         }
     }
 }

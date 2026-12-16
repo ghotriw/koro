@@ -12,11 +12,13 @@ extension HybridGenerator {
     /// branch's chain never goes back to the free list: `parallel` may run the
     /// branches one after another, and a reused chain would overwrite the sum.
     /// `claim(y)` runs (under the lock) when y becomes the accumulator.
-    static func sumBranches<C, T: AnyObject>(chains: [C], accumulator: T?,
-                                             parallel: ([() throws -> Void]) throws -> Void,
-                                             body: @escaping (Int, C) throws -> T,
-                                             claim: @escaping (T) -> Void = { _ in },
-                                             add: @escaping (T, T, Int) -> Void) throws -> T {
+    static func sumBranches<C, T: AnyObject>(
+        chains: [C], accumulator: T?,
+        parallel: ([() throws -> Void]) throws -> Void,
+        body: @escaping (Int, C) throws -> T,
+        claim: @escaping (T) -> Void = { _ in },
+        add: @escaping (T, T, Int) -> Void
+    ) throws -> T {
         let lock = NSLock()
         var acc = accumulator
         var added = 0
@@ -26,15 +28,23 @@ extension HybridGenerator {
         for j in 0..<3 {
             work.append {
                 slots.wait()
-                lock.lock(); let ch = free.removeLast(); lock.unlock()
+                lock.lock()
+                let ch = free.removeLast()
+                lock.unlock()
                 var holdsSum = false
-                defer { lock.lock(); if !holdsSum { free.append(ch) }; lock.unlock(); slots.signal() }
+                defer {
+                    lock.lock()
+                    if !holdsSum { free.append(ch) }
+                    lock.unlock()
+                    slots.signal()
+                }
                 let y = try body(j, ch)
-                lock.lock(); defer { lock.unlock() }
+                lock.lock()
+                defer { lock.unlock() }
                 if let a = acc {
                     add(y, a, added == 0 ? 0 : (added == 1 ? 1 : 2))
                 } else {
-                    claim(y)   // y becomes the accumulator
+                    claim(y)  // y becomes the accumulator
                     acc = y
                     holdsSum = true
                 }

@@ -21,10 +21,10 @@ class PlaybackViewModel: ObservableObject {
     private var seekTarget: TimeInterval?
     private var seekDeadline = Date.distantPast
     #if os(iOS)
-    /// Identifies this player to `AudioSessionController` (unique, unlike `ObjectIdentifier`).
-    private let audioSessionToken = UUID()
-    private var interruptionObserver: NSObjectProtocol?
-    private var resumeAfterInterruption = false
+        /// Identifies this player to `AudioSessionController` (unique, unlike `ObjectIdentifier`).
+        private let audioSessionToken = UUID()
+        private var interruptionObserver: NSObjectProtocol?
+        private var resumeAfterInterruption = false
     #endif
     /// Targets this view model added to the shared `MPRemoteCommandCenter`.
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
@@ -43,15 +43,15 @@ class PlaybackViewModel: ObservableObject {
         loadTokens()
         Self.liveModels.add(self)
         #if os(iOS)
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
-            queue: .main
-        ) { [weak self] note in
-            guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
-            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            MainActor.assumeIsolated { self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
-        }
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] note in
+                guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+                let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                MainActor.assumeIsolated { self?.handleInterruption(rawType: rawType, rawOptions: rawOptions) }
+            }
         #endif
     }
 
@@ -65,17 +65,17 @@ class PlaybackViewModel: ObservableObject {
             command.removeTarget(target)
         }
         #if os(iOS)
-        let token = audioSessionToken
-        if let interruptionObserver {
-            NotificationCenter.default.removeObserver(interruptionObserver)
-        }
+            let token = audioSessionToken
+            if let interruptionObserver {
+                NotificationCenter.default.removeObserver(interruptionObserver)
+            }
         #endif
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
         Task { @MainActor in
             #if os(iOS)
-            AudioSessionController.shared.release(token)
+                AudioSessionController.shared.release(token)
             #endif
             PlaybackViewModel.reassignRemoteCommands()
         }
@@ -139,7 +139,9 @@ class PlaybackViewModel: ObservableObject {
             updateHighlight(at: lastPos)
         }
 
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main
+        ) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
                 if let target = self.seekTarget {
@@ -153,7 +155,9 @@ class PlaybackViewModel: ObservableObject {
             }
         }
 
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.isPlaying = false
                 self?.player?.seek(to: .zero)
@@ -206,8 +210,8 @@ class PlaybackViewModel: ObservableObject {
         activeRange = nil
         seekTarget = nil
         #if os(iOS)
-        resumeAfterInterruption = false
-        AudioSessionController.shared.release(audioSessionToken)
+            resumeAfterInterruption = false
+            AudioSessionController.shared.release(audioSessionToken)
         #endif
     }
 
@@ -223,16 +227,16 @@ class PlaybackViewModel: ObservableObject {
             player?.pause()
         } else {
             #if os(iOS)
-            let activation = AudioSessionController.shared.acquire(audioSessionToken)
+                let activation = AudioSessionController.shared.acquire(audioSessionToken)
             #endif
             claimRemoteCommands()
             player?.play()
             player?.rate = playbackRate
             #if os(iOS)
-            Task { [weak self] in
-                let activated = await activation.value
-                self?.reconcileAfterActivation(activated: activated)
-            }
+                Task { [weak self] in
+                    let activated = await activation.value
+                    self?.reconcileAfterActivation(activated: activated)
+                }
             #endif
         }
         isPlaying.toggle()
@@ -240,42 +244,42 @@ class PlaybackViewModel: ObservableObject {
     }
 
     #if os(iOS)
-    /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
-    /// on failure, show the player as paused; on success, restart the player if a deactivation
-    /// that was already in flight stopped it in the meantime.
-    private func reconcileAfterActivation(activated: Bool) {
-        guard isPlaying, let player else { return }
-        if !activated {
-            player.pause()
-            isPlaying = false
-            updateNowPlayingInfo()
-        } else if player.rate == 0 {
-            player.play()
-            player.rate = playbackRate
-        }
-    }
-
-    /// Calls and Siri pause the player and deactivate the session; keep `isPlaying` truthful so the
-    /// next Play tap re-acquires the session, and resume when the system says it's appropriate.
-    private func handleInterruption(rawType: UInt, rawOptions: UInt) {
-        guard let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
-        switch type {
-        case .began:
-            resumeAfterInterruption = isPlaying
-            if isPlaying {
+        /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
+        /// on failure, show the player as paused; on success, restart the player if a deactivation
+        /// that was already in flight stopped it in the meantime.
+        private func reconcileAfterActivation(activated: Bool) {
+            guard isPlaying, let player else { return }
+            if !activated {
+                player.pause()
                 isPlaying = false
                 updateNowPlayingInfo()
+            } else if player.rate == 0 {
+                player.play()
+                player.rate = playbackRate
             }
-        case .ended:
-            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
-            if resumeAfterInterruption && shouldResume && !isPlaying {
-                togglePlayback()
-            }
-            resumeAfterInterruption = false
-        @unknown default:
-            break
         }
-    }
+
+        /// Calls and Siri pause the player and deactivate the session; keep `isPlaying` truthful so the
+        /// next Play tap re-acquires the session, and resume when the system says it's appropriate.
+        private func handleInterruption(rawType: UInt, rawOptions: UInt) {
+            guard let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            switch type {
+            case .began:
+                resumeAfterInterruption = isPlaying
+                if isPlaying {
+                    isPlaying = false
+                    updateNowPlayingInfo()
+                }
+            case .ended:
+                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
+                if resumeAfterInterruption && shouldResume && !isPlaying {
+                    togglePlayback()
+                }
+                resumeAfterInterruption = false
+            @unknown default:
+                break
+            }
+        }
 
     #endif
     private func seekPlayer(_ player: AVPlayer, to time: TimeInterval) {
@@ -305,7 +309,9 @@ class PlaybackViewModel: ObservableObject {
 
     /// Seeks to the first word overlapping `nsRange` and highlights it immediately (even while paused).
     func seek(to nsRange: NSRange, autoplay: Bool) {
-        guard let token = wordTokens.first(where: { NSIntersectionRange($0.nsRange, nsRange).length > 0 }) else { return }
+        guard let token = wordTokens.first(where: { NSIntersectionRange($0.nsRange, nsRange).length > 0 }) else {
+            return
+        }
         guard let player else { return }
         seekPlayer(player, to: token.startTime)
         activeRange = token.nsRange
@@ -396,8 +402,10 @@ class PlaybackViewModel: ObservableObject {
             return
         }
         let commandCenter = MPRemoteCommandCenter.shared()
-        for command in [commandCenter.playCommand, commandCenter.pauseCommand,
-                        commandCenter.skipForwardCommand, commandCenter.skipBackwardCommand] {
+        for command in [
+            commandCenter.playCommand, commandCenter.pauseCommand,
+            commandCenter.skipForwardCommand, commandCenter.skipBackwardCommand,
+        ] {
             command.removeTarget(nil)
             command.isEnabled = false
         }
@@ -440,7 +448,8 @@ class PlaybackViewModel: ObservableObject {
 
     private func updateNowPlayingPlaybackValues() {
         guard Self.remoteCommandOwner === self,
-              var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+            var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        else { return }
 
         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(playbackRate) : 0.0

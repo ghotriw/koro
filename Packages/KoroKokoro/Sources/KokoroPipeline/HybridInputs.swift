@@ -9,14 +9,18 @@ import Foundation
 enum HybridInputs {
     /// Writes columns [crop, crop + width) of each `srcWidth`-wide Float row as
     /// fp16 rows of `width` values, rows in parallel.
-    static func writeCropped(_ src: UnsafePointer<Float>, rows: Int, srcWidth: Int, crop: Int, width: Int,
-                             into dst: UnsafeMutableRawPointer) {
+    static func writeCropped(
+        _ src: UnsafePointer<Float>, rows: Int, srcWidth: Int, crop: Int, width: Int,
+        into dst: UnsafeMutableRawPointer
+    ) {
         let chunk = max(1, rows / 8)
         DispatchQueue.concurrentPerform(iterations: (rows + chunk - 1) / chunk) { part in
             for i in (part * chunk)..<min(rows, (part + 1) * chunk) {
-                var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: src + i * srcWidth + crop), height: 1,
-                                      width: vImagePixelCount(width), rowBytes: width * 4)
-                var d = vImage_Buffer(data: dst + i * width * 2, height: 1, width: vImagePixelCount(width), rowBytes: width * 2)
+                var s = vImage_Buffer(
+                    data: UnsafeMutableRawPointer(mutating: src + i * srcWidth + crop), height: 1,
+                    width: vImagePixelCount(width), rowBytes: width * 4)
+                var d = vImage_Buffer(
+                    data: dst + i * width * 2, height: 1, width: vImagePixelCount(width), rowBytes: width * 2)
                 vImageConvert_PlanarFtoPlanar16F(&s, &d, vImage_Flags(kvImageNoFlags))
             }
         }
@@ -25,8 +29,10 @@ enum HybridInputs {
     /// Space-to-depth for the stride-6 noise conv, as fp16:
     /// out[n, c*6+e, q] = har[n, c, q*6 + e - pad] (0 outside [0, w2)).
     /// `scratch` holds `rows * channels * 6 * q6` Floats and is overwritten.
-    static func writeSpaceToDepth6(_ har: UnsafePointer<Float>, rows: Int, channels: Int, w2: Int, q6: Int, pad: Int,
-                                   scratch: UnsafeMutablePointer<Float>, into dst: UnsafeMutableRawPointer) {
+    static func writeSpaceToDepth6(
+        _ har: UnsafePointer<Float>, rows: Int, channels: Int, w2: Int, q6: Int, pad: Int,
+        scratch: UnsafeMutablePointer<Float>, into dst: UnsafeMutableRawPointer
+    ) {
         let planes = rows * channels
         DispatchQueue.concurrentPerform(iterations: planes) { plane in
             let src = har + plane * w2

@@ -1,7 +1,8 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
+
 #if os(iOS)
-import UIKit
+    import UIKit
 #endif
 
 /// Lists saved notes. With an `entry` it shows that entry's notes in text order (presented as a
@@ -65,7 +66,7 @@ struct NotesView: View {
         var order: [UUID] = []
         var grouped: [UUID: [Note]] = [:]
         var orphans: [Note] = []
-        for note in notes {   // `notes` is newest first
+        for note in notes {  // `notes` is newest first
             guard entryMap[note.entryId] != nil else {
                 orphans.append(note)
                 continue
@@ -226,7 +227,7 @@ struct NotesView: View {
     private func copy(_ text: String, message: String) {
         Clipboard.copy(text)
         #if os(iOS)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
         toast = ToastMessage(message)
     }
@@ -290,8 +291,8 @@ struct NoteCommentEditor: View {
             }
         }
         #if os(macOS)
-        .formStyle(.grouped)
-        .frame(width: 460, height: 300)
+            .formStyle(.grouped)
+            .frame(width: 460, height: 300)
         #endif
         .navigationTitle("Comment")
         .inlineTitle()

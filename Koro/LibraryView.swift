@@ -1,7 +1,7 @@
 import KoroModels
-import SwiftUI
-import SwiftData
 import PhotosUI
+import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
 
 enum DisplayMode: String, CaseIterable {
@@ -58,7 +58,7 @@ struct LibraryView: View {
                 FolderEditView(folder: folder) { name, icon, imageName in
                     folder.name = name
                     folder.iconName = icon
-                    
+
                     if let imageName {
                         // Delete old image if it exists and is different
                         if let old = folder.coverImageName, old != imageName {
@@ -77,7 +77,7 @@ struct LibraryView: View {
                         folder.coverImageName = nil
                         folder.coverHash = nil
                     }
-                    
+
                     folder.markAsUpdated()
                 }
             }
@@ -89,7 +89,9 @@ struct LibraryView: View {
                     folderToDelete = nil
                 }
             } message: { folder in
-                Text("Are you sure you want to delete '\(folder.name)' and all its \(folder.entries.count) entries? This action cannot be undone.")
+                Text(
+                    "Are you sure you want to delete '\(folder.name)' and all its \(folder.entries.count) entries? This action cannot be undone."
+                )
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -112,14 +114,16 @@ struct LibraryView: View {
                     }
                 }
                 #if os(iOS)
-                ToolbarItem(placement: .navigationBarLeading) {
-                    EditButton()
-                }
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        EditButton()
+                    }
                 #endif
             }
             .overlay {
                 if folders.isEmpty {
-                    ContentUnavailableView("No Folders", systemImage: "folder.badge.plus", description: Text("Tap the + button to create a new folder."))
+                    ContentUnavailableView(
+                        "No Folders", systemImage: "folder.badge.plus",
+                        description: Text("Tap the + button to create a new folder."))
                 }
             }
         }
@@ -176,7 +180,10 @@ struct LibraryView: View {
             ForEach(folders) { folder in
                 NavigationLink(destination: FolderView(folder: folder)) {
                     HStack(spacing: 12) {
-                        if let imageName = folder.coverImageName, let url = CoverImageManager.shared.getURL(for: imageName), let uiImage = PlatformImage(contentsOfFile: url.path) {
+                        if let imageName = folder.coverImageName,
+                            let url = CoverImageManager.shared.getURL(for: imageName),
+                            let uiImage = PlatformImage(contentsOfFile: url.path)
+                        {
                             Image(platformImage: uiImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -274,14 +281,14 @@ struct FolderEditView: View {
         "folder.fill", "book.fill", "books.vertical.fill",
         "newspaper.fill", "doc.text.fill", "globe",
         "mic.fill", "antenna.radiowaves.left.and.right", "airpodspro",
-        "graduationcap.fill", "briefcase.fill", "heart.fill"
+        "graduationcap.fill", "briefcase.fill", "heart.fill",
     ]
 
     #if os(macOS)
-    private let iconNames = [
-        "Folder", "Book", "Books", "Newspaper", "Document", "Globe",
-        "Microphone", "Broadcast", "AirPods", "Graduation Cap", "Briefcase", "Heart"
-    ]
+        private let iconNames = [
+            "Folder", "Book", "Books", "Newspaper", "Document", "Globe",
+            "Microphone", "Broadcast", "AirPods", "Graduation Cap", "Briefcase", "Heart",
+        ]
     #endif
 
     private let isEditing: Bool
@@ -341,44 +348,44 @@ struct FolderEditView: View {
                 Section("Folder Details") {
                     TextField("Name", text: $name)
                         #if os(macOS)
-                        .multilineTextAlignment(.leading)
+                            .multilineTextAlignment(.leading)
                         #endif
                     #if os(macOS)
-                    Picker("Icon", selection: $selectedIcon) {
-                        ForEach(Array(zip(icons, iconNames)), id: \.0) { icon, name in
-                            Label(name, systemImage: icon).tag(icon)
+                        Picker("Icon", selection: $selectedIcon) {
+                            ForEach(Array(zip(icons, iconNames)), id: \.0) { icon, name in
+                                Label(name, systemImage: icon).tag(icon)
+                            }
                         }
-                    }
-                    .pickerStyle(.menu)
+                        .pickerStyle(.menu)
                     #endif
                 }
 
                 #if os(iOS)
-                Section("Icon") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
-                        ForEach(icons, id: \.self) { icon in
-                            Image(systemName: icon)
-                                .font(.title2)
-                                .padding(8)
-                                .background(selectedIcon == icon ? Color.accentColor.opacity(0.2) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .onTapGesture {
-                                    selectedIcon = icon
-                                }
+                    Section("Icon") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
+                            ForEach(icons, id: \.self) { icon in
+                                Image(systemName: icon)
+                                    .font(.title2)
+                                    .padding(8)
+                                    .background(selectedIcon == icon ? Color.accentColor.opacity(0.2) : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .onTapGesture {
+                                        selectedIcon = icon
+                                    }
+                            }
                         }
+                        .padding(.vertical, 8)
                     }
-                    .padding(.vertical, 8)
-                }
                 #endif
             }
             #if os(macOS)
-            .formStyle(.grouped)
-            .frame(width: 460, height: 400)
+                .formStyle(.grouped)
+                .frame(width: 460, height: 400)
             #endif
             #if os(macOS)
-            .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
+                .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
             #else
-            .navigationTitle(name.isEmpty ? "New Folder" : "Edit Folder")
+                .navigationTitle(name.isEmpty ? "New Folder" : "Edit Folder")
             #endif
             .inlineTitle()
             .toolbar {
@@ -405,7 +412,8 @@ struct FolderEditView: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
                     if let data = try? Data(contentsOf: url),
-                       let image = PlatformImage(data: data) {
+                        let image = PlatformImage(data: data)
+                    {
                         updateCoverImage(image)
                     } else {
                         coverError = true
@@ -417,7 +425,8 @@ struct FolderEditView: View {
             .onChange(of: selectedItem) { _, newItem in
                 Task {
                     if let data = try? await newItem?.loadTransferable(type: Data.self),
-                       let image = PlatformImage(data: data) {
+                        let image = PlatformImage(data: data)
+                    {
                         updateCoverImage(image)
                     }
                 }
@@ -507,8 +516,8 @@ struct LibrarySettingsView: View {
                 }
             }
             #if os(macOS)
-            .formStyle(.grouped)
-            .frame(width: 410, height: 400)
+                .formStyle(.grouped)
+                .frame(width: 410, height: 400)
             #endif
             .navigationTitle("Settings")
             .inlineTitle()
@@ -583,8 +592,8 @@ struct LibrarySettingsView: View {
         .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self], inMemory: true)
 }
 
-private extension UInt32 {
-    func shl(_ bits: UInt32) -> UInt32 {
+extension UInt32 {
+    fileprivate func shl(_ bits: UInt32) -> UInt32 {
         return (self << bits) | (self >> (32 - bits))
     }
 }

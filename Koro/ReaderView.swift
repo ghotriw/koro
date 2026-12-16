@@ -1,5 +1,5 @@
-import SwiftUI
 import SwiftData
+import SwiftUI
 
 enum ReaderAppearance: String, CaseIterable {
     case system = "System"
@@ -117,21 +117,21 @@ struct ReaderView: View {
             }
         }
         #if os(macOS)
-        // Keep the page color below the native title bar, which follows the window.
-        .background(readerBackground, ignoresSafeAreaEdges: [])
-        .clipped()
+            // Keep the page color below the native title bar, which follows the window.
+            .background(readerBackground, ignoresSafeAreaEdges: [])
+            .clipped()
         #else
-        .background(readerBackground)
+            .background(readerBackground)
         #endif
         .environment(\.colorScheme, readerScheme)
         #if os(iOS)
-        .ignoresSafeArea(edges: hasAudio ? .all : [])
+            .ignoresSafeArea(edges: hasAudio ? .all : [])
         #endif
         .navigationTitle(entry.title)
         .inlineTitle()
         #if os(macOS)
-        .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+            .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+            .toolbarBackground(.visible, for: .windowToolbar)
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -188,7 +188,10 @@ struct ReaderView: View {
             Group {
                 switch sheet {
                 case .settings:
-                    SettingsView(fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign, appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity, highlightColor: $highlightColor)
+                    SettingsView(
+                        fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign,
+                        appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
+                        highlightColor: $highlightColor)
                 case .generation:
                     generationSheet
                 }
@@ -197,15 +200,19 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $showingNotes) {
             NavigationStack {
-                NotesView(entry: entry, canSelect: { note in
-                    note.range.map(viewModel.canSeek(to:)) ?? false
-                }, onSelect: { note in
-                    if let range = note.range {
-                        navigateToNote(range)
+                NotesView(
+                    entry: entry,
+                    canSelect: { note in
+                        note.range.map(viewModel.canSeek(to:)) ?? false
+                    },
+                    onSelect: { note in
+                        if let range = note.range {
+                            navigateToNote(range)
+                        }
                     }
-                })
+                )
                 #if os(macOS)
-                .frame(width: 480, height: 320)
+                    .frame(width: 480, height: 320)
                 #endif
             }
             .presentationDetents([.medium, .large])
@@ -251,7 +258,7 @@ struct ReaderView: View {
                 if hasAudio {
                     playerBar
                         #if os(iOS)
-                        .environment(\.colorScheme, readerScheme)
+                            .environment(\.colorScheme, readerScheme)
                         #endif
                 }
             }
@@ -272,7 +279,8 @@ struct ReaderView: View {
         .onChange(of: playbackRate) { _, newValue in
             viewModel.playbackRate = Float(newValue)
         }
-        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) { old, new in
+        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) {
+            old, new in
             if entry.preservesAudioOnEdit, old.url == new.url, old.audioHash == new.audioHash {
                 viewModel.loadTokens()
             } else {
@@ -322,7 +330,7 @@ struct ReaderView: View {
         note.markAsUpdated()
         modelContext.insert(note)
         #if os(iOS)
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
         toast = ToastMessage("Added to Notes")
     }
@@ -388,7 +396,7 @@ struct ReaderView: View {
                     .foregroundStyle(.primary)
             }
             #if os(macOS)
-            .keyboardShortcut(.space, modifiers: [])
+                .keyboardShortcut(.space, modifiers: [])
             #endif
         }
         .buttonStyle(.plain)
@@ -460,8 +468,8 @@ struct ReaderView: View {
                 SpeechSettings(selectedVoice: $selectedVoice, selectedSpeed: $selectedSpeed)
             }
             #if os(macOS)
-            .formStyle(.grouped)
-            .frame(width: 480, height: 350)
+                .formStyle(.grouped)
+                .frame(width: 480, height: 350)
             #endif
             .navigationTitle("Generate Audio")
             .inlineTitle()
@@ -486,9 +494,10 @@ struct ReaderView: View {
         errorMessage = nil
         Task {
             do {
-                try await ttsService.generateAudio(for: entry,
-                                                   voiceName: selectedVoice,
-                                                   speed: Float(selectedSpeed))
+                try await ttsService.generateAudio(
+                    for: entry,
+                    voiceName: selectedVoice,
+                    speed: Float(selectedSpeed))
             } catch {
                 print("❌ UI: Generation failed: \(error)")
                 errorMessage = "Failed to generate audio: \(error.localizedDescription)"
@@ -541,7 +550,7 @@ struct ReaderView: View {
             "title": entry.title,
             "audio_filename": exportedAudioFileName ?? "",
             "text_filename": textFileName,
-            "tokens_filename": tokensFileName ?? ""
+            "tokens_filename": tokensFileName ?? "",
         ]
         if let manifestData = try? JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted) {
             let manifestURL = folderURL.appendingPathComponent("manifest.json")
@@ -552,7 +561,8 @@ struct ReaderView: View {
             let coordinator = NSFileCoordinator()
             var coordinatorError: NSError?
             let fm = FileManager.default
-            coordinator.coordinate(readingItemAt: folderURL, options: .forUploading, error: &coordinatorError) { zipURL in
+            coordinator.coordinate(readingItemAt: folderURL, options: .forUploading, error: &coordinatorError) {
+                zipURL in
                 let finalZipURL = tempDir.appendingPathComponent("\(safeTitle).zip")
                 do {
                     try fm.copyItem(at: zipURL, to: finalZipURL)
@@ -599,7 +609,7 @@ struct ReaderView: View {
 
 struct SettingsView: View {
     #if os(macOS)
-    @Environment(\.dismiss) private var dismiss
+        @Environment(\.dismiss) private var dismiss
     #endif
     @Binding var fontSize: Double
     @Binding var lineSpacing: Double
@@ -612,8 +622,8 @@ struct SettingsView: View {
     private var fontSizeSlider: some View {
         HStack {
             #if os(iOS)
-            Image(systemName: "textformat.size.larger")
-                .accessibilityHidden(true)
+                Image(systemName: "textformat.size.larger")
+                    .accessibilityHidden(true)
             #endif
             Slider(value: $fontSize, in: 14...32, step: 1) {
                 Text("Font Size")
@@ -641,29 +651,30 @@ struct SettingsView: View {
         .accessibilityLabel(Text(title))
         .accessibilityValue(percentage)
 
-        let readout = percentage
+        let readout =
+            percentage
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
             .frame(minWidth: 36, alignment: .trailing)
             .accessibilityHidden(true)
 
         #if os(macOS)
-        return LabeledContent(title) {
-            HStack {
-                slider
-                readout
+            return LabeledContent(title) {
+                HStack {
+                    slider
+                    readout
+                }
+                .accessibilityElement(children: .contain)
             }
-            .accessibilityElement(children: .contain)
-        }
         #else
-        return VStack {
-            HStack {
-                Text(title)
-                Spacer()
-                readout
+            return VStack {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    readout
+                }
+                slider
             }
-            slider
-        }
         #endif
     }
 
@@ -700,52 +711,53 @@ struct SettingsView: View {
 
                 Section("Text Settings") {
                     #if os(macOS)
-                    LabeledContent("Font Size") {
-                        fontSizeSlider
-                    }
-                    LabeledContent("Line Spacing") {
-                        HStack {
-                            Slider(value: $lineSpacing, in: 1.0...2.0, step: 0.1) {
-                                Text("Line Spacing")
-                            }
-                            .labelsHidden()
-                            .accessibilityLabel("Line Spacing")
-                            .accessibilityValue(Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×"))
-                            Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 36, alignment: .trailing)
-                                .accessibilityHidden(true)
+                        LabeledContent("Font Size") {
+                            fontSizeSlider
                         }
-                        .accessibilityElement(children: .contain)
-                    }
+                        LabeledContent("Line Spacing") {
+                            HStack {
+                                Slider(value: $lineSpacing, in: 1.0...2.0, step: 0.1) {
+                                    Text("Line Spacing")
+                                }
+                                .labelsHidden()
+                                .accessibilityLabel("Line Spacing")
+                                .accessibilityValue(
+                                    Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×"))
+                                Text("\(lineSpacing, format: .number.precision(.fractionLength(1)))×")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 36, alignment: .trailing)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityElement(children: .contain)
+                        }
                     #else
-                    fontSizeSlider
+                        fontSizeSlider
 
-                    HStack {
-                        Image(systemName: "line.3.horizontal")
-                        Slider(value: $lineSpacing, in: 1.0...2.0, step: 0.1)
-                        Text(String(format: "%.1fx", lineSpacing))
-                            .font(.caption.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    }
+                        HStack {
+                            Image(systemName: "line.3.horizontal")
+                            Slider(value: $lineSpacing, in: 1.0...2.0, step: 0.1)
+                            Text(String(format: "%.1fx", lineSpacing))
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
                     #endif
                 }
             }
             #if os(macOS)
-            .formStyle(.columns)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(24)
-            .frame(width: 440)
+                .formStyle(.columns)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(24)
+                .frame(width: 440)
             #endif
             .navigationTitle("Reader Settings")
             .inlineTitle()
             #if os(macOS)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
-            }
             #endif
         }
     }
@@ -763,39 +775,39 @@ struct PlayerSettingsView: View {
         NavigationStack {
             Form {
                 #if os(macOS)
-                Picker("Playback Speed", selection: $playbackRate) {
-                    rateOptions
-                }
-                .pickerStyle(.menu)
-                Picker("Skip Interval", selection: $skipSeconds) {
-                    intervalOptions
-                }
-                .pickerStyle(.menu)
-                #else
-                Section("Playback Speed") {
-                    Picker("Speed", selection: $playbackRate) {
+                    Picker("Playback Speed", selection: $playbackRate) {
                         rateOptions
                     }
-                    .pickerStyle(.segmented)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-
-                Section("Skip Interval") {
-                    Picker("Seconds", selection: $skipSeconds) {
+                    .pickerStyle(.menu)
+                    Picker("Skip Interval", selection: $skipSeconds) {
                         intervalOptions
                     }
-                    .pickerStyle(.segmented)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
+                    .pickerStyle(.menu)
+                #else
+                    Section("Playback Speed") {
+                        Picker("Speed", selection: $playbackRate) {
+                            rateOptions
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+
+                    Section("Skip Interval") {
+                        Picker("Seconds", selection: $skipSeconds) {
+                            intervalOptions
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
                 #endif
             }
             #if os(macOS)
-            .formStyle(.columns)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(24)
-            .frame(width: 340)
+                .formStyle(.columns)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(24)
+                .frame(width: 340)
             #endif
             .navigationTitle("Player")
             .inlineTitle()

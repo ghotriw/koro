@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+
 @testable import KokoroPipeline
 
 @Test func shorterClipsReuseTheLoadedHybridWithoutChangingTheShortClipPath() {
@@ -31,16 +32,21 @@ func packDecoderCoversEveryBucketWithoutDuplicatePackages() throws {
 
 @Test func foldedSelectionFillsMissingNativeBucketsFromPolynomialModels() {
     let directory = URL(fileURLWithPath: "/models")
-    let sources = FoldedSource.resolve(buckets: [3, 7, 10], nativeSin: true, exists: {
-        $0 == "kokoro_generator_fold_poly_7s.mlpackage"
-    }, open: { name in
-        let url = directory.appendingPathComponent(name)
-        let native = name == PipelineConstants.foldedNativeMultifunctionPackage
-        return MultifunctionPackage(packageURL: url, compiledURL: url,
-                                    functionNames: native ? ["bucket_3s"] : ["bucket_7s", "bucket_10s"])
-    })
+    let sources = FoldedSource.resolve(
+        buckets: [3, 7, 10], nativeSin: true,
+        exists: {
+            $0 == "kokoro_generator_fold_poly_7s.mlpackage"
+        },
+        open: { name in
+            let url = directory.appendingPathComponent(name)
+            let native = name == PipelineConstants.foldedNativeMultifunctionPackage
+            return MultifunctionPackage(
+                packageURL: url, compiledURL: url,
+                functionNames: native ? ["bucket_3s"] : ["bucket_7s", "bucket_10s"])
+        })
     guard case .merged(let native) = sources[3], case .separate(let separate) = sources[7],
-          case .merged(let poly) = sources[10] else {
+        case .merged(let poly) = sources[10]
+    else {
         Issue.record("Missing folded generator or incorrect package layout")
         return
     }

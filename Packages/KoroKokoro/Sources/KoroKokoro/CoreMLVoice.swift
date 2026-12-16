@@ -60,8 +60,9 @@ public final class CoreMLVoice {
 
     /// Voice ids in a model pack, for `voices/<id>.bin`.
     public static func voiceIDs(in pack: URL) -> [String] {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            atPath: pack.appendingPathComponent("voices").path)) ?? []
+        let files =
+            (try? FileManager.default.contentsOfDirectory(
+                atPath: pack.appendingPathComponent("voices").path)) ?? []
         return files.filter { $0.hasSuffix(".bin") }.map { String($0.dropLast(4)) }.sorted()
     }
 
@@ -73,11 +74,13 @@ public final class CoreMLVoice {
         let weights = try decoder.decode(
             Weights.self, from: Data(contentsOf: pack.appendingPathComponent("hnsf_weights.json")))
         vocab = try decoder.decode(
-            Config.self, from: Data(contentsOf: pack.appendingPathComponent("kokoro-vocab.json"))).vocab
+            Config.self, from: Data(contentsOf: pack.appendingPathComponent("kokoro-vocab.json"))
+        ).vocab
         self.voice = voice
-        pipeline = try KokoroPipeline(modelsDirectory: pack.appendingPathComponent("coreml"),
-                                      linearWeights: weights.linear_weights, linearBias: weights.linear_bias,
-                                      compiledModelCache: compiledModelCache)
+        pipeline = try KokoroPipeline(
+            modelsDirectory: pack.appendingPathComponent("coreml"),
+            linearWeights: weights.linear_weights, linearBias: weights.linear_bias,
+            compiledModelCache: compiledModelCache)
         guard !pipeline.availableBucketSeconds().isEmpty else { throw PipelineError.noBucketAvailable }
         // Reserve BOS and EOS, including on installations with only the original t128 pair.
         guard let capacity = pipeline.durationModelChoices().map(\.tokenLength).max(), capacity > 2 else {
@@ -91,13 +94,17 @@ public final class CoreMLVoice {
     /// Throws `TextChunk.Failure.noPhonemes` only when `words` has nothing to say, before any `emit`.
     /// - Parameter permitsHybrid: read before every model pass (nil keeps `permitsHybrid`), so a
     ///   long paragraph stops using Metal as soon as the app leaves the foreground.
-    public func render(_ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)? = nil,
-                       emit: ([Float], [TimedWord]) throws -> Void) throws {
+    public func render(
+        _ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)? = nil,
+        emit: ([Float], [TimedWord]) throws -> Void
+    ) throws {
         try render(words, speed: speed, permitsHybrid: permitsHybrid, half: false, emit: emit)
     }
 
-    private func render(_ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)?, half: Bool,
-                        emit: ([Float], [TimedWord]) throws -> Void) throws {
+    private func render(
+        _ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)?, half: Bool,
+        emit: ([Float], [TimedWord]) throws -> Void
+    ) throws {
         let parts: [TextChunk]
         do {
             parts = try TextChunk.split(words, vocab: vocab, limit: chunkLimit)
@@ -110,17 +117,22 @@ public final class CoreMLVoice {
             let start = Date()
             let result: SynthesisResult
             do {
-                result = try pipeline.synthesize(inputIds: part.ids,
+                result = try pipeline.synthesize(
+                    inputIds: part.ids,
                     attentionMask: Array(repeating: 1, count: part.ids.count),
                     refS: part.style(from: voice), speed: speed)
             } catch PipelineError.noBucketAvailable where part.words.count > 1 {
                 let mid = part.words.count / 2
-                try render(Array(part.words[..<mid]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
-                try render(Array(part.words[mid...]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
+                try render(
+                    Array(part.words[..<mid]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
+                try render(
+                    Array(part.words[mid...]), speed: speed, permitsHybrid: permitsHybrid, half: true, emit: emit)
                 continue
             }
             let elapsed = Date().timeIntervalSince(start)
-            Self.log.info("Kokoro \(result.generatorPath, privacy: .public) bucket=\(result.bucketSeconds)s audio=\(result.audioDurationSeconds)s wall=\(elapsed)s generator=\(result.timings.generatorCoreML)s")
+            Self.log.info(
+                "Kokoro \(result.generatorPath, privacy: .public) bucket=\(result.bucketSeconds)s audio=\(result.audioDurationSeconds)s wall=\(elapsed)s generator=\(result.timings.generatorCoreML)s"
+            )
             guard !result.audio.isEmpty, result.audio.allSatisfy(\.isFinite) else {
                 throw PipelineError.modelContractMismatch("Invalid audio")
             }

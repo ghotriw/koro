@@ -36,10 +36,12 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     /// Tasks continuing from resume data, which get one retry from the permanent link.
     private var resumed: Set<Int> = []
 
-    init(configuration: URLSessionConfiguration,
-         target: @escaping @Sendable (String) -> Target?,
-         events: @escaping @Sendable (DownloadEvent) -> Void,
-         finishedEvents: @escaping @Sendable () -> Void) {
+    init(
+        configuration: URLSessionConfiguration,
+        target: @escaping @Sendable (String) -> Target?,
+        events: @escaping @Sendable (DownloadEvent) -> Void,
+        finishedEvents: @escaping @Sendable () -> Void
+    ) {
         self.target = target
         self.events = events
         self.finishedEvents = finishedEvents
@@ -60,7 +62,8 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         lock.withLock {
             for task in tasks where task.state == .running || task.state == .suspended {
                 guard let name = task.taskDescription, live[name] == nil,
-                      !discarded.contains(task.taskIdentifier) else { continue }
+                    !discarded.contains(task.taskIdentifier)
+                else { continue }
                 guard target(name) != nil else {
                     discarded.insert(task.taskIdentifier)
                     task.cancel()
@@ -82,8 +85,9 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     func start(_ name: String) {
         guard let target = target(name) else { return }
-        try? FileManager.default.createDirectory(at: target.destination.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: target.destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         lock.withLock {
             guard live[name] == nil else { return }
             let task: URLSessionDownloadTask
@@ -113,7 +117,8 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         }
         for (name, task) in cancelled {
             guard keepingResumeData, let download = task as? URLSessionDownloadTask,
-                  let resume = target(name)?.resume else {
+                let resume = target(name)?.resume
+            else {
                 task.cancel()
                 continue
             }
@@ -135,8 +140,10 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         events(DownloadEvent(task: name, identifier: task.taskIdentifier, kind: kind))
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+    func urlSession(
+        _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
+    ) {
         guard let name = lock.withLock({ name(of: downloadTask) }) else { return }
         send(.progress(written: totalBytesWritten), name, downloadTask)
     }
@@ -162,8 +169,9 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
             }
             do {
                 let manager = FileManager.default
-                try manager.createDirectory(at: target.destination.deletingLastPathComponent(),
-                                            withIntermediateDirectories: true)
+                try manager.createDirectory(
+                    at: target.destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true)
                 if manager.fileExists(atPath: target.destination.path) {
                     try manager.removeItem(at: target.destination)
                 }
@@ -188,9 +196,11 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
             let wasResumed = resumed.remove(task.taskIdentifier) != nil
             let cancelled = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
             if let data = error.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
-               let resume = target(name)?.resume, !wasResumed || cancelled {
-                try? FileManager.default.createDirectory(at: resume.deletingLastPathComponent(),
-                                                         withIntermediateDirectories: true)
+                let resume = target(name)?.resume, !wasResumed || cancelled
+            {
+                try? FileManager.default.createDirectory(
+                    at: resume.deletingLastPathComponent(),
+                    withIntermediateDirectories: true)
                 try? data.write(to: resume, options: .atomic)
             }
             retry = wasResumed && !cancelled
