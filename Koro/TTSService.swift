@@ -1,11 +1,9 @@
 @preconcurrency import AVFoundation
 import AudioProcessing
 import Combine
-import CoreAI
 import Foundation
 import KoroKokoro
 import KoroModels
-import MisakiCoreAIFallback
 import MisakiKit
 import NaturalLanguage
 import OSLog
@@ -14,6 +12,10 @@ import os
 
 #if os(iOS)
     import UIKit
+#endif
+#if canImport(CoreAI)  // absent from the iOS Simulator SDK
+    import CoreAI
+    import MisakiCoreAIFallback
 #endif
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
@@ -168,11 +170,15 @@ final class TTSService: ObservableObject {
             let data = try Data(contentsOf: pack.appendingPathComponent("voices/\(name).bin"))
 
             let british = name.hasPrefix("b")
-            let fallback = try await CoreAIBartFallback(
-                british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
-            ) { error in
-                TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
-            }
+            #if canImport(CoreAI)
+                let fallback = try await CoreAIBartFallback(
+                    british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
+                ) { error in
+                    TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
+                }
+            #else
+                let fallback: G2PFallback? = nil
+            #endif
             let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: fallback)
             let synth = try CoreMLVoice(
                 voice: VoiceTable.decode(data), pack: pack,
