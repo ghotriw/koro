@@ -23,27 +23,22 @@ nonisolated enum PhononVoices {
                     .flatMap { try? JSONDecoder().decode(Bundle.self, from: $0) }?.voices
             } ?? []
 
-        return names.sorted().map { name in
-            let (flag, gender) = display[name] ?? ("👤", "👤")
-            return TTSService.VoiceInfo(id: idPrefix + name, name: name, flag: flag, genderEmoji: gender)
+        // Packs published before the narrators-only export also hold character voices: skip them.
+        return names.sorted().compactMap { name in
+            display[name].map {
+                TTSService.VoiceInfo(id: idPrefix + name, name: name, flag: $0.flag, genderEmoji: $0.gender)
+            }
         }
     }
 
-    // Locale and gender from the voice catalog (gradium/phonon-voices, voices.jsonl).
+    // Locale and gender of the narrator voices from the voice catalog (gradium/phonon-voices,
+    // voices.jsonl). Its `characters` voices are made for roles, not for reading a book.
     private static let display: [String: (flag: String, gender: String)] = {
         let groups: [(flag: String, gender: String, names: [String])] = [
             ("🇺🇸", "👩", ["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia"]),
             ("🇺🇸", "👨", ["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles"]),
             ("🇬🇧", "👩", ["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony"]),
             ("🇬🇧", "👨", ["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy"]),
-            (
-                "🎭", "👤",
-                [
-                    "Captain Silas Blackwater", "Morwenna of the Deep", "Old Mortlake", "Azgorath",
-                    "Fennick the Young Elf", "The Thing Under the Stairs", "Vyrmathrax the Ancient",
-                    "Grub the Ogre", "Master Aldric", "The Snow Queen", "Sir Bramwell", "Fairy Godmother",
-                ]
-            ),
         ]
         return Dictionary(
             uniqueKeysWithValues: groups.flatMap { group in

@@ -199,7 +199,7 @@ alone cannot change a revision already bundled in an app.
 
 The Phonon pack is a Core ML export of
 [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en) with the
-English voices of [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices).
+English narrator voices (not the `characters` ones) of [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices).
 [prepare.sh](Phonon/prepare.sh) pins the checkpoint, the voice catalog and the
 xn-ptts tag that matches the `ptts` package version in `Koro.xcodeproj`. It exports
 into `ModelPacks/phonon/` with the alignment head and shift `ptts` publishes for the

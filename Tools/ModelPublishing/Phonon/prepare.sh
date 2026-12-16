@@ -1,8 +1,8 @@
 #!/bin/bash
 # Export the Phonon Core ML bundle into ModelPacks/phonon, the source of the Phonon model pack.
 # Nobody publishes this model as Core ML with word timestamps and speaking rate, so it is exported
-# from the original sources: the gated gradium/phonon-40m-en checkpoint and the English voices of
-# gradium/phonon-voices, with the export tool of the xn-ptts version Koro's Swift package pins.
+# from the original sources: the gated gradium/phonon-40m-en checkpoint and the English narrator
+# voices of gradium/phonon-voices, with the export tool of the xn-ptts version Koro's Swift package pins.
 # Needs Rust (rustup) and a Hugging Face token that has accepted the model's terms
 # (HF_TOKEN or `hf auth login`).
 set -euo pipefail
@@ -14,7 +14,8 @@ PHONON_SOURCE="https://github.com/ghotriw/xn-ptts.git"
 PHONON_MODEL="hf://gradium/phonon-40m-en@7f272ab628805f627d4551034d9b7be3555723e9"
 PHONON_VOICES="https://huggingface.co/gradium/phonon-voices/resolve/a0637bef1714e5a42545a52932fedd71ed9ed522"
 PHONON_ALIGNMENT=(--alignment)                             # the head and shift ptts publishes for it
-PHONON_STAMP="$PHONON_TAG $PHONON_MODEL ${PHONON_ALIGNMENT[*]}"
+PHONON_VOICE_LOCALES="en-us en-gb"                         # narrators; the catalog's "characters" are roles
+PHONON_STAMP="$PHONON_TAG $PHONON_MODEL ${PHONON_ALIGNMENT[*]} $PHONON_VOICE_LOCALES"
 PHONON_WORK=".tmp/phonon-export"
 PHONON_STAMP_FILE="ModelPacks/phonon.export"
 
@@ -52,16 +53,17 @@ if [ ! -d "$src" ]; then
     git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$PHONON_TAG" "$PHONON_SOURCE" "$src"
 fi
 
-# The catalog's English voices, each saved under its name, which is what the bundle calls it.
+# The catalog's English narrator voices, each saved under its name, which is what the bundle calls it.
 rm -rf "$voices" && mkdir -p "$voices"
 curl -sfL "$PHONON_VOICES/voices.jsonl" -o "$PHONON_WORK/voices.jsonl"
 python3 -I -c '
 import json, sys
+locales = sys.argv[2].split()
 for line in open(sys.argv[1]):
     voice = json.loads(line)
-    if voice.get("language") == "en":
+    if voice.get("language") == "en" and voice.get("locale") in locales:
         print(voice["filename"] + "\t" + voice["name"])
-' "$PHONON_WORK/voices.jsonl" | while IFS=$'\t' read -r file name; do
+' "$PHONON_WORK/voices.jsonl" "$PHONON_VOICE_LOCALES" | while IFS=$'\t' read -r file name; do
     curl -sfL "$PHONON_VOICES/$file" -o "$voices/$name.safetensors"
 done
 if [ "$(find "$voices" -name '*.safetensors' | wc -l)" -eq 0 ]; then

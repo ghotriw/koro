@@ -25,7 +25,7 @@ It is not an official Gradium release.
 
 - Model and tokenizer: [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en)
   at revision `7f272ab628805f627d4551034d9b7be3555723e9`, CC BY-NC 4.0.
-- Voices: the 37 English voices of
+- Voices: the 25 English narrator voices (en-us, en-gb) of
   [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) at revision
   `a0637bef1714e5a42545a52932fedd71ed9ed522`, Apache-2.0.
 - Exporter: the `export_coreml` example of `ptts` from
@@ -48,7 +48,7 @@ It is not an official Gradium release.
 - `bundle.json`: the export settings, the voice names and every file with its size and SHA-256.
 - `flow-c1200.mlpackage`, `mimi-c266.mlpackage`: the Core ML models.
 - `host.safetensors`, `tokenizer.json`: tensors the runtime uses outside Core ML, and the tokenizer.
-- `voices/<name>.safetensors`: 37 English voices.
+- `voices/<name>.safetensors`: 25 English narrator voices.
 
 ## License
 

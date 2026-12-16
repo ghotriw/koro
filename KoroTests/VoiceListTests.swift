@@ -18,14 +18,14 @@ import Testing
     #expect(TTSService.kokoroVoices(manifestFiles: nil, directory: nil).isEmpty)
 }
 
-@Test func phononManifestNamesTheVoicesBeforeTheDownload() {
+@Test func phononManifestNamesTheNarratorVoicesBeforeTheDownload() {
     let files = [
         "bundle.json", "voices/Zoey.safetensors", "voices/Captain Silas Blackwater.safetensors",
         "flow-c1200.mlpackage/Manifest.json",
     ]
     let voices = PhononVoices.voices(manifestFiles: files, directory: nil)
-    #expect(voices.map(\.id) == ["phonon:Captain Silas Blackwater", "phonon:Zoey"])
-    #expect(voices.map(\.flag) == ["🎭", "🇺🇸"])
+    #expect(voices.map(\.id) == ["phonon:Zoey"])
+    #expect(voices.map(\.flag) == ["🇺🇸"])
 }
 
 /// `KORO_MODEL_PHONON_DIR` points at a local pack in a build that has no manifest yet.
