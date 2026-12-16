@@ -59,3 +59,6 @@ docs/superpowers
 
 # Local Swift package sources
 !/Packages/
+
+# Pin the app's resolved package versions so release builds are reproducible
+!/Koro.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

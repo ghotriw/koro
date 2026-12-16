@@ -13,6 +13,15 @@ between nearby devices over the local network.
 
 ![Koro on macOS in dark mode with the current word highlighted in green](docs/screenshot.webp)
 
+## Install
+
+Download the latest build from [Releases](https://github.com/ghotriw/koro/releases/latest).
+
+- **Mac** (Apple silicon, macOS 27 or later): `brew install --cask ghotriw/tap/koro`.
+  The app is ad-hoc signed and not notarized. The cask removes the quarantine flag.
+- **iPhone and iPad** (iOS 27 or later): the IPA is unsigned. Install it with a
+  sideloader that signs it with your Apple ID, such as SideStore or AltStore.
+
 ## Run on an iPhone or Mac
 
 Use Xcode 27 or later. Koro requires iOS 27 or macOS 27 for the Core AI
@@ -80,12 +89,35 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | `./build.sh all` | Build the iOS IPA first, then the native Mac app. |
 | `./run-simulator.sh` | Choose a simulator and build configuration, then build, install and launch Koro. |
 
+## Releasing
+
+Push a version tag to build and publish a release:
+
+```sh
+git tag -a v1.0.0 -m "Koro 1.0.0"
+git push origin v1.0.0
+```
+
+[The release workflow](.github/workflows/release.yml) runs the package and app tests
+and builds on GitHub's Xcode 27 runner: an ad-hoc signed Mac app and an unsigned IPA.
+It then publishes `Koro-X.Y.Z-macos.zip`, `Koro-X.Y.Z-ios.ipa` and their `.sha256`
+files. The apps get `X.Y.Z` from the tag and the commit count as the build number.
+A tag with a suffix, such as `v1.1.0-beta.1`, makes a prerelease of a `1.1.0` build.
+The Homebrew tap follows the latest release that is not a prerelease. To test and
+build without publishing, run the workflow from the Actions tab and download the apps
+from the run.
+
+Bump the major version when a release can no longer exchange libraries with older
+peers, the minor version for features and new model pack revisions, and the patch
+version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
+`KORO_BUILD`, and `KORO_ADHOC_SIGN=1` for the Mac app.
+
 ## Project layout
 
 - [Koro](Koro/) contains the SwiftUI, UIKit and AppKit interface, SwiftData models,
   playback, speech generation and library sync.
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
-  [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.1.x and its bundled English part-of-speech model.
+  [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
 - [KoroModels](Packages/KoroModels/) downloads, verifies and removes model packs.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the

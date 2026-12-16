@@ -1,0 +1,181 @@
+name: Release
+
+# Push a `vX.Y.Z` tag (or `vX.Y.Z-beta.1` for a prerelease) to test, build and publish Koro:
+# an ad-hoc signed Koro.app for macOS (the Homebrew tap follows it) and an unsigned Koro.ipa.
+# Run it by hand (Actions → Release → Run workflow) to test and build without publishing:
+# the apps are then attached to the run as artifacts.
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: Read the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      bundle-version: ${{ steps.meta.outputs.bundle-version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # version names the release and its files; bundle-version (X.Y.Z only, as Apple requires) goes into the apps.
+      - name: Read the version
+        id: meta
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            project="$(sed -nE 's/.*MARKETING_VERSION = ([^;]+);.*/\1/p' Koro.xcodeproj/project.pbxproj | head -n 1)"
+            version="$project-dev.${GITHUB_SHA::7}"
+          fi
+          [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $version"; exit 1; }
+          {
+            echo "version=$version"
+            echo "bundle-version=${BASH_REMATCH[1]}"
+            echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Koro $version (bundle ${BASH_REMATCH[1]})"
+
+  test:
+    name: Test
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      # The image's default Xcode is not its newest; Core AI wants the newest SDK.
+      - name: Select the newest Xcode 27
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Test packages
+        run: |
+          for package in Packages/SpeechAlignment Packages/KoroModels Packages/KoroKokoro test/Reader; do
+            echo "::group::$package"
+            swift test --package-path "$package"
+            echo "::endgroup::"
+          done
+
+      - name: Test the app
+        run: |
+          xcodebuild test \
+            -project Koro.xcodeproj \
+            -scheme Koro \
+            -destination 'platform=macOS' \
+            -derivedDataPath ./build \
+            -disableAutomaticPackageResolution \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+
+  build:
+    name: Build Koro (${{ matrix.platform }})
+    needs: meta
+    runs-on: xcode-27
+    strategy:
+      matrix:
+        platform: [mac, ios]
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      KORO_VERSION: ${{ needs.meta.outputs.bundle-version }}
+      KORO_ADHOC_SIGN: '1'
+    steps:
+      # Full history for the commit count; the eSpeak-NG submodule for SpeechAlignment.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: true
+
+      - name: Select the newest Xcode 27
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+          xcrun --sdk ${{ matrix.platform == 'mac' && 'macosx' || 'iphoneos' }} --show-sdk-version
+
+      - name: Build
+        run: KORO_BUILD="$(git rev-list --count HEAD)" ./build.sh ${{ matrix.platform }}
+
+      - name: Verify and package
+        run: |
+          mkdir -p release
+          if [ "${{ matrix.platform }}" = mac ]; then
+            codesign --verify --deep --strict dist/Koro.app
+            plist=dist/Koro.app/Contents/Info.plist
+            asset="Koro-$VERSION-macos.zip"
+            ditto -c -k --keepParent dist/Koro.app "release/$asset"
+          else
+            unzip -q dist/Koro.ipa -d "$RUNNER_TEMP/ipa"
+            plist="$RUNNER_TEMP/ipa/Payload/Koro.app/Info.plist"
+            asset="Koro-$VERSION-ios.ipa"
+            cp dist/Koro.ipa "release/$asset"
+          fi
+          short="$(plutil -extract CFBundleShortVersionString raw "$plist")"
+          echo "Built $short ($(plutil -extract CFBundleVersion raw "$plist"))"
+          [ "$short" = "$KORO_VERSION" ]
+          cd release
+          shasum -a 256 "$asset" > "$asset.sha256"
+
+      - name: Keep the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: koro-${{ matrix.platform }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [meta, test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.meta.outputs.version }}
+      PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+    steps:
+      - name: Collect the apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: koro-*
+          merge-multiple: true
+          path: release
+
+      - name: Write install notes
+        run: |
+          cat > notes.md <<'EOF'
+          **macOS** (Apple silicon, macOS 27+): `brew install --cask ghotriw/tap/koro`. The app is ad-hoc signed,
+          not notarized: if you download the zip yourself, run `xattr -dr com.apple.quarantine Koro.app` after
+          unzipping, or open it once and allow it in System Settings → Privacy & Security → Open Anyway.
+
+          **iPhone and iPad** (iOS 27+): the .ipa is not signed. Install it with a sideloader that signs it with
+          your Apple ID (SideStore, AltStore).
+
+          Koro downloads its speech models (Kokoro and Phonon) on first use.
+          EOF
+
+      # gh uploads the files to a draft and publishes it after, which immutable releases need.
+      - name: Publish
+        run: |
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "Koro $VERSION" \
+            --notes-file notes.md \
+            --generate-notes \
+            "${flags[@]}"
