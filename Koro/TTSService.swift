@@ -77,6 +77,71 @@ final class TTSService: ObservableObject {
         try EnglishG2P(british: british, tagger: .bundled, fallback: fallback)
     }
 
+    // Misaki emits "3", ":", "47". A literal colon adds a pause and can
+    // become a TextChunk boundary. Keep one source span for timing and lookup.
+    nonisolated static func kokoroTokens(_ text: String, g2p: EnglishG2P) -> [MToken] {
+        let tokens = g2p.phonemize(text: text).1
+        guard text.contains(":") || text.contains(".") else { return tokens }
+        var result: [MToken] = []
+        var index = 0
+        while index < tokens.count {
+            let first = tokens[index]
+            if first.text.first?.isNumber == true,
+               let time = clockTime(in: tokens, at: index) {
+                let end = tokens[time.last]
+                result.append(MToken(
+                    text: time.spelling, tokenRange: first.tokenRange.lowerBound..<end.tokenRange.upperBound,
+                    whitespace: end.whitespace, phonemes: g2p.phonemize(text: time.reading).0
+                ))
+                index = time.last + 1
+            } else {
+                result.append(first)
+                index += 1
+            }
+        }
+        return result
+    }
+
+    // Adapt xn-ptts times.rs to Misaki: H:MM is three tokens, H.MMam is one.
+    // Keep decimals, ratios with single digits and longer timestamps unchanged.
+    nonisolated private static func clockTime(
+        in tokens: [MToken], at start: Int
+    ) -> (last: Int, spelling: String, reading: String)? {
+        func hasColon(after i: Int) -> Bool {
+            i >= 0 && i + 2 < tokens.count && tokens[i].whitespace.isEmpty &&
+                tokens[i + 1].text == ":" && tokens[i + 1].whitespace.isEmpty &&
+                tokens[i + 2].text.first?.isNumber == true
+        }
+
+        var spelling = tokens[start].text
+        var last = start
+        if hasColon(after: start) {
+            last += 2
+            guard !hasColon(after: start - 2), !hasColon(after: last) else { return nil }
+            spelling += ":" + tokens[last].text
+        } else if !spelling.contains(".") {
+            return nil
+        }
+        guard let match = spelling.wholeMatch(of: #/([0-9]{1,2})([:.])([0-5][0-9])(AM|PM|am|pm)?/#),
+              let hour = Int(match.1), hour < 24, let minute = Int(match.3) else { return nil }
+        let separate = last + 1 < tokens.count && ["a.m.", "p.m."].contains(tokens[last + 1].text.lowercased())
+        if match.4 != nil || separate {
+            guard (1...12).contains(hour) else { return nil }
+        } else {
+            guard match.2 == ":" else { return nil }
+            let context = tokens[..<start].suffix(4).map { $0.text + $0.whitespace }.joined()
+            let ratio = #/\bratio(?:\s+(?:is|was|of))?\s*[:=]?\s*$/#.ignoresCase()
+            if context.firstMatch(of: ratio) != nil { return nil }
+        }
+
+        var reading = String(hour)
+        if minute > 0 {
+            reading += minute < 10 ? " oh \(minute)" : " \(minute)"
+        }
+        if let suffix = match.4 { reading += " " + suffix.uppercased() }
+        return (last, spelling, reading)
+    }
+
     private actor Engine {
         nonisolated let pack: URL
         private let compiledModelCache: URL
@@ -497,7 +562,7 @@ final class TTSService: ObservableObject {
         for chunk in chunks {
             try Task.checkCancellation()
             try autoreleasepool {
-                let (_, tokens) = g2p.phonemize(text: chunk)
+                let tokens = kokoroTokens(chunk, g2p: g2p)
                 let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
                 do {
                     try coreML.render(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
@@ -658,16 +723,24 @@ final class TTSService: ObservableObject {
             normalized = normalized.replacingOccurrences(of: target, with: replacement)
         }
 
-        // Leave dotted initials (a.m., U.S.A.) and decimal points intact for Misaki.
+        // Separate 6a.m. or 3.47P.M. first so the initials rule sees a word boundary.
+        normalized = normalized.replacingOccurrences(
+            of: #"(\d)(?=(?:[ap]\.m\.|[AP]\.M\.)(?!\w))"#,
+            with: "$1 ",
+            options: .regularExpression
+        )
+
+        // Like xn-ptts, keep inner dots before lowercase letters (domains and
+        // emails). Repair Done.Next and Done.123, but leave J.R.R., .5 and 3.14 intact.
         normalized = normalized.replacingOccurrences(
             of: #"""
             (?x)
             (
-                [!?]
-              | (?<!\d)\.(?=\d)       # Sentence before a number
-              | \.(?!\d|\p{L}\.)      # Ordinary sentence boundary
-              | (?<!\b\p{L})\.(?=\p{L}\.)  # Before initials, unless preceded by an initial
-            )(?=\w)
+                [!?](?=\w)
+              | (?<=\p{L})\.(?=\d)
+              | \.(?=\p{Lu})(?!\p{Lu}\.)
+              | (?<!\b\p{L})\.(?=\p{Lu}\.)
+            )
             """#,
             with: "$1 ",
             options: .regularExpression

@@ -3,6 +3,69 @@ import Testing
 @testable import Koro
 
 struct EnglishTaggingTests {
+    @Test(arguments: [false, true])
+    func kokoroSpeaksClockTimesAsOneWordSpan(british: Bool) throws {
+        let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: nil)
+        let line = "Every Tuesday at precisely 3:47 a.m.,"
+        let tokens = TTSService.kokoroTokens(TTSService.normalizeText(line), g2p: g2p)
+        #expect(tokens.map { $0.text + $0.whitespace }.joined() == line)
+        #expect(tokens.suffix(3).map(\.text) == ["3:47", "a.m.", ","])
+        let attached = TTSService.kokoroTokens(TTSService.normalizeText("3:47a.m.,"), g2p: g2p)
+        #expect(attached.map(\.text) == ["3:47", "a.m.", ","])
+        #expect(attached.map(\.phonemes) == tokens.suffix(3).map(\.phonemes))
+        for line in ["3.47p.m.,", "3.47 p.m.,", "3.47P.M.,"] {
+            let dotted = TTSService.kokoroTokens(TTSService.normalizeText(line), g2p: g2p)
+            #expect(dotted.first?.text == "3.47")
+            let reference = TTSService.kokoroTokens("3:47 p.m.,", g2p: g2p)
+            #expect(dotted.map(\.phonemes) == reference.map(\.phonemes))
+        }
+        for line in ["The dilution ratio is 1:10.", "A ratio of 1:10", "Ratio: 1:10"] {
+            let ratio = TTSService.kokoroTokens(line, g2p: g2p)
+            #expect(!ratio.contains { $0.text == "1:10" })
+            #expect(ratio.map(\.phonemes) == g2p.phonemize(text: line).1.map(\.phonemes))
+        }
+        #expect(TTSService.kokoroTokens("Meet at 1:10", g2p: g2p).last?.text == "1:10")
+        for (text, reading) in [
+            ("3:47", "three forty seven"), ("03:45PM", "three forty five PM"),
+            ("03.00pm", "three PM"),
+            ("03:00", "three"), ("1:06", "one oh six"), ("10:30", "ten thirty")
+        ] {
+            let words = TTSService.kokoroTokens(text, g2p: g2p)
+            #expect(words.map(\.text) == [text])
+            #expect(words.first?.phonemes == g2p.phonemize(text: reading).0)
+        }
+        // Bare AM after a spelled-out number can be tagged as the verb "am".
+        let morning = TTSService.kokoroTokens("03.45am", g2p: g2p)
+        let am = try #require(tokens.first { $0.text == "a.m." }?.phonemes)
+        let expected = g2p.phonemize(text: "three forty five").0 + " " + am
+        #expect(morning.first?.phonemes == expected)
+
+        for text in ["3:1", "3:4", "123:06", "3:60", "24:01", "12:30:45", "12.30", "3 : 47"] {
+            let words = TTSService.kokoroTokens(text, g2p: g2p)
+            #expect(words.map(\.phonemes) == g2p.phonemize(text: text).1.map(\.phonemes))
+        }
+    }
+
+    @Test(arguments: [
+        "Visit www.example.com or write to anna@example.org today.",
+        "Mr. Jones visited the U.S. at 10 a.m. and left at 5 p.m. in 20°C.",
+        "Compare e.g. apples vs. pears, i.e. fruit.",
+        "Use .5, -.5, 1,234,567.89, -1,234.5°F and 1.2.3.",
+        "The deadline is 12/05/2025 at 10:30 a.m.",
+        "Dr. Smith and Prof. Jones live on Elm St.",
+        "At 3:47 a.m, the socks vote.",
+        "See www.kyutai.org. Pi is 3.14.",
+        "The ratio was 3:1 and the score 2-0.",
+        "Call 555-0199 before 9 pm.",
+        "Hello.world"
+    ])
+    func kokoroPreservesInternalPunctuation(text: String) {
+        #expect(TTSService.normalizeText(text) == text)
+        let paragraph = Array(repeating: text, count: 12).joined(separator: " ")
+        let pieces = TTSService.splitIntoParagraphs(paragraph, maxPiece: 75)
+        #expect(pieces.joined(separator: " ") == paragraph)
+    }
+
     @Test func kokoroKeepsTimeAbbreviationsTogetherBeforeAComma() throws {
         let text = """
         Our flight to Chicago leaves at 6 a.m., which means we will have to set the alarm for half past three, \
