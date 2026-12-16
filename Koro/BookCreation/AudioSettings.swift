@@ -46,7 +46,7 @@ struct SpeechSettings: View {
     @Binding var selectedVoice: String
     @Binding var selectedSpeed: Double
     @AppStorage("lastKokoroVoice") private var lastKokoroVoice = "af_heart"
-    @AppStorage("lastPhononVoice") private var lastPhononVoice = ""
+    @AppStorage("lastPhononVoice") private var lastPhononVoice = PhononVoices.idPrefix + "Teddy"
     @AppStorage("lastKokoroSpeed") private var lastKokoroSpeed = 1.0
     @AppStorage("lastPhononSpeed") private var lastPhononSpeed = 1.0
 
