@@ -26,7 +26,7 @@ resumed, continue in the background on iOS, and every file is checked by sha256.
 The IPA is about 136 MB.
 
 1. From the repository root, initialize the pinned eSpeak-NG dependency and
-   prepare the speech models before opening Xcode. The script exports the Phonon
+   prepare the optional Phonon bundle before opening Xcode. The script exports the Phonon
    bundle, which the app includes and which needs [Rust](https://rustup.rs) and a
    Hugging Face token: accept the terms of
    [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en), then
@@ -46,10 +46,6 @@ The IPA is about 136 MB.
 
 The repository includes the US and GB pronunciation models. The Koro scheme
 needs no launch arguments.
-
-The same script also fetches the Kokoro pack sources into `ModelPacks/kokoro/`
-(Python 3 and curl; verified files are reused). They are needed only to publish
-the models or to run the pack tests, not to build the app.
 
 The Phonon bundle lands in `PhononAssets/phonon-40m-en`. The script exports it with
 the `export_coreml` tool of the xn-ptts version the app's Swift package pins, from
@@ -71,23 +67,36 @@ run `./build.sh mac` and open `dist/Koro.app`.
 
 ## Publishing the Kokoro models
 
-The app pins one commit of the model repository in
-`Koro/ModelManifests/kokoro.modelpack.json`, which the publish script writes.
+Only maintainers and developers testing local packs need these commands.
+Regular app builds download Kokoro at runtime.
 
 ```sh
-bash setup_assets.sh                  # pinned models, voices, vocabulary and hn-NSF weights
-bash scripts/export_kokoro_t256.sh    # the t256 duration pair; skip if ModelPacks/ already has the published one
-bash scripts/assemble_kokoro_pack.sh  # exactly the pack's files, in .tmp/packs/kokoro
-bash scripts/publish_model.sh kokoro .tmp/packs/kokoro ghotriw/koro-kokoro-coreml
+./models.sh prepare kokoro   # fetch pinned sources and export t256 if missing
+./models.sh build kokoro     # assemble .tmp/packs/kokoro from ModelPacks/kokoro
+./models.sh verify kokoro    # run KoroKokoro tests against the assembled pack
 ```
 
-Setup merges the bucketed decoder-pre and generator models into multifunction
-packages with `scripts/merge_kokoro_models.py` (320 MiB before t256, including
-both native-sin and polynomial generators). It creates
-`.tmp/coremltools` with coremltools 8.3, which needs Python 3.10-3.12
-(Homebrew `python@3.12`); without one it keeps the separate models.
-`KORO_KOKORO_MERGE=0` skips the merge. Publishing needs the `hf` CLI with write
-access. Commit the new manifest.
+Preparation needs Xcode, curl and Python 3.11 or 3.12. It reuses the existing
+t256 pair because exports can differ byte for byte. The tools in
+`Tools/ModelPublishing/Kokoro/` merge decoder-pre and generator models into
+multifunction packages with coremltools 8.3 in `.tmp/coremltools`. Set
+`KORO_KOKORO_MERGE=0` to skip merging separate models.
+
+To release a prepared pack, sign in with `hf auth login` using a token with
+write access to the public `ghotriw/koro-kokoro-coreml` repository. The command
+below rebuilds and tests the pack before uploading. **Remote files absent
+from the pack are deleted.** Fork maintainers should change the repository
+in `models.sh` before publishing.
+
+```sh
+./models.sh publish kokoro
+```
+
+After comparing the uploaded files with the local pack, the script writes
+`Koro/ModelManifests/kokoro.modelpack.json`. Commit this manifest to pin the
+app to the uploaded revision. To compare the local pack with a published
+revision without uploading or changing the manifest, run
+`./models.sh verify kokoro <40-character-commit>`.
 
 In a Mac Debug build, `KORO_MODEL_KOKORO_DIR` loads Kokoro from a local pack
 folder instead. The folder must be inside the app's sandbox container.

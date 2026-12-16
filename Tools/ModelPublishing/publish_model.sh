@@ -1,6 +1,6 @@
 #!/bin/bash
 # Publish a model pack to Hugging Face and write the manifest the app downloads by.
-# Usage: scripts/publish_model.sh <id> <dir> <hf-repo> [--verify-only <commit>]
+# Usage: Tools/ModelPublishing/publish_model.sh <id> <dir> <hf-repo> [--verify-only <commit>]
 # <dir> holds exactly the pack's files plus an optional README.md (the model card).
 # --verify-only compares <dir> with an existing commit; nothing is uploaded or written.
 # Needs the `hf` CLI, logged in with write access.
@@ -10,7 +10,7 @@ usage="Usage: $0 <id> <dir> <hf-repo> [--verify-only <commit>]"
 [ $# -eq 3 ] || { [ $# -eq 5 ] && [ "$4" = "--verify-only" ]; } || { echo "$usage"; exit 2; }
 id=$1 repo=$3 commit=${5:-}
 dir=$(cd "$2" && pwd)
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 [[ $id =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "Bad model id: $id"; exit 2; }
 if find "$dir" -name .DS_Store | grep -q .; then
@@ -19,7 +19,9 @@ if find "$dir" -name .DS_Store | grep -q .; then
 fi
 
 manifest=""
-if [ -z "$commit" ]; then
+if [ "$#" -eq 5 ]; then
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full HF commit hash."; exit 2; }
+else
     manifest="Koro/ModelManifests/$id.modelpack.json"
     output=$(hf upload "$repo" "$dir" . --repo-type model --exclude ".DS_Store" --delete "*" \
         --commit-message "Publish $id")

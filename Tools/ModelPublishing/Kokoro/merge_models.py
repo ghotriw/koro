@@ -12,11 +12,11 @@ Writes, into --out, for each stage whose separate packages are present:
 
 The weights are stored once (decoder-pre 321 -> 65, folded 214 -> 45, hybrid
 227 -> 38 MiB). The loaders in KokoroPipeline prefer separate packages when both
-are present. setup_assets.sh runs this script.
+are present. prepare.sh runs this script.
 
 Needs coremltools 8 with its native modules (e.g. Python 3.12):
     python3.12 -m venv .tmp/coremltools && .tmp/coremltools/bin/pip install coremltools==8.3.0
-    .tmp/coremltools/bin/python -I scripts/merge_kokoro_models.py \
+    .tmp/coremltools/bin/python -I Tools/ModelPublishing/Kokoro/merge_models.py \
         --models-dir ModelPacks/kokoro/coreml --out .tmp/merged
 """
 from __future__ import annotations

@@ -8,7 +8,7 @@ boundaries when needed.
 
 ## Model pack
 
-A pack is a folder that the app downloads (see `scripts/assemble_kokoro_pack.sh`):
+A pack is a folder that the app downloads (see `./models.sh build kokoro`):
 
 - `coreml/`: the Core ML models, the hybrid plan and `revision.txt`;
 - `voices/<name>.bin`: raw little-endian float32 510×256, 522,240 bytes each;
@@ -20,8 +20,8 @@ Compiled models are cached in `Caches/Koro/Models/kokoro/<pack revision>`.
 
 ## Model set
 
-`setup_assets.sh` downloads the pinned kokoro-coreml profile, then
-`scripts/merge_kokoro_models.py` merges the bucketed stages into multifunction
+`./models.sh prepare kokoro` downloads the pinned kokoro-coreml profile, then
+`Tools/ModelPublishing/Kokoro/merge_models.py` merges the bucketed stages into multifunction
 packages that store the weights once: decoder-pre (321 -> 65 MiB), the
 native-sin and polynomial folded generators (about 45 MiB each after merging, `kokoro.fold.halo` metadata copied
 because the merge drops it) and the hybrid row counts (227 -> 38 MiB, functions
@@ -42,7 +42,7 @@ hybrid set (that fails to load the separate one; the app loads one set).
 
 ### t256 duration
 
-The pinned profile has no t256 duration pair. `scripts/export_kokoro_t256.sh`
+The pinned profile has no t256 duration pair. `Tools/ModelPublishing/Kokoro/export_t256.sh`
 exports it from kokoro-coreml at 6b3bbac and `hexgrad/Kokoro-82M` into
 `ModelPacks/kokoro/coreml/`. Only publishing a pack needs it. The export is not
 byte-for-byte repeatable: the published pair is the reference. The pair adds
@@ -57,7 +57,7 @@ vendored because the upstream package pulls a different MisakiSwift fork
 and a separate binary tokenizer. Koro adds an oversized-duration guard to
 KokoroSynthesisExecutor and a per-instance hybrid switch to KokoroPipeline.
 The model profile omits upstream voices and G2P assets. The pinned model
-revision is set in setup_assets.sh.
+revision is set in `Tools/ModelPublishing/Kokoro/prepare.sh`.
 
 The speech engine retains one voice and its pipeline until the voice or
 engine changes or the idle timer unloads it. Models load on demand. The

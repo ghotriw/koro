@@ -1,8 +1,8 @@
 #!/bin/bash
 # Collect exactly the files of the Kokoro model pack into .tmp/packs/kokoro, for publish_model.sh.
-# Sources: bash setup_assets.sh, then bash scripts/export_kokoro_t256.sh.
+# Sources: ./models.sh prepare kokoro.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../../.."
 
 python3 -I - <<'PYTHON'
 import json
@@ -16,17 +16,17 @@ voices = [name for name in extras if name.startswith("voices/")]
 
 sizes = source / "coreml/sizes.json"
 if not sizes.is_file():
-    raise SystemExit("No Kokoro models: run bash setup_assets.sh first.")
+    raise SystemExit("No Kokoro models: run ./models.sh prepare kokoro first.")
 files = sorted(json.loads(sizes.read_text())) + ["coreml/revision.txt"]
 for prefix in ("kokoro_generator_fold", "kokoro_generator_fold_poly"):
     if f"coreml/{prefix}_multifunction.mlpackage/Manifest.json" not in files:
         for seconds in (3, 7, 10, 15, 30):
             if f"coreml/{prefix}_{seconds}s.mlpackage/Manifest.json" not in files:
-                raise SystemExit(f"Missing {prefix} bucket {seconds}s: run bash setup_assets.sh first.")
+                raise SystemExit(f"Missing {prefix} bucket {seconds}s: run ./models.sh prepare kokoro first.")
 for name in ("ane_front", "back"):
     package = source / f"coreml/kokoro_duration_{name}_t256.mlpackage"
     if not (package / "Manifest.json").is_file():
-        raise SystemExit(f"Missing {package.name}: run bash scripts/export_kokoro_t256.sh.")
+        raise SystemExit(f"Missing {package.name}: run ./models.sh prepare kokoro.")
     files += sorted(str(p.relative_to(source)) for p in package.rglob("*")
                     if p.is_file() and p.name != ".DS_Store")
 files += voices + [Path(name).name for name in extras if name.startswith("runtime/")]
@@ -42,7 +42,7 @@ shutil.rmtree(out, ignore_errors=True)
 for name in files:
     (out / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source / name, out / name)
-shutil.copyfile("scripts/model-cards/kokoro.md", out / "README.md")
+shutil.copyfile("Tools/ModelPublishing/Kokoro/model-card.md", out / "README.md")
 if any(out.rglob(".DS_Store")):
     raise SystemExit("The assembled pack contains .DS_Store")
 total = sum((out / name).stat().st_size for name in files)

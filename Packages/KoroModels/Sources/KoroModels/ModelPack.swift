@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 /// A model published on Hugging Face, pinned to one commit. Read from `<id>.modelpack.json`,
-/// which `scripts/publish_model.sh` writes.
+/// which `./models.sh publish` writes.
 public struct ModelPack: Sendable, Equatable, Decodable {
     public struct File: Sendable, Equatable, Decodable {
         public let path: String

@@ -3,7 +3,7 @@
 # Only whoever publishes the model pack needs this. The published pair is the reference:
 # a new export is not expected to match it byte for byte.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../../.."
 
 SOURCE_REVISION=6b3bbac077831ff7d4dd68a472c05dd2653237f7       # mattmireles/kokoro-coreml
 MODEL_REVISION=f3ff3571791e39611d31c381e3a41a3af07b4987        # hexgrad/Kokoro-82M
@@ -13,7 +13,7 @@ WEIGHTS=.tmp/kokoro-82m
 OUT=.tmp/kokoro-t256
 DEST=ModelPacks/kokoro/coreml
 
-[ -d "$DEST" ] || { echo "Run bash setup_assets.sh first."; exit 1; }
+[ -d "$DEST" ] || { echo "Run ./models.sh prepare kokoro first."; exit 1; }
 
 if [ ! -d "$SRC/.git" ]; then
     git init -q "$SRC"
