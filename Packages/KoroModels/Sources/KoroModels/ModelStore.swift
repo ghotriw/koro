@@ -27,12 +27,15 @@ public final class ModelStore {
     @ObservationIgnored private var adoption: Task<Void, Never>!
     /// Bumped by every install, cancel, failure and removal, so that late work is dropped.
     @ObservationIgnored private var generations: [String: Int] = [:]
+    /// Packs the user cancelled: events still queued for them are dropped until the next install.
+    /// Empty after a relaunch, so what a background session delivers then is accepted.
+    @ObservationIgnored private var cancelled: Set<String> = []
     /// Bytes counted per file, checked files in full and running downloads as far as they got,
     /// and their sum per pack. Kept in memory so that progress events never touch the disk.
     @ObservationIgnored private var received: [String: [String: Int64]] = [:]
     @ObservationIgnored private var receivedTotals: [String: Int64] = [:]
     @ObservationIgnored private var meters: [String: DownloadSpeedMeter] = [:]
-    @ObservationIgnored private var verifying: Set<String> = []
+    @ObservationIgnored private(set) var verifying: Set<String> = []
     @ObservationIgnored private var sessionFinishedEvents = false
 
     public init(packs: [ModelPack], files: ModelFiles, configuration: URLSessionConfiguration) {
@@ -96,7 +99,8 @@ public final class ModelStore {
             return
         }
         let generation = advance(id)
-        sessionFinishedEvents = false
+        cancelled.remove(id)
+        deliveryContinues()
         meters[id] = DownloadSpeedMeter()
         states[id] = .downloading(completed: startCounting(pack), total: pack.totalBytes, bytesPerSecond: 0)
         Task {
@@ -126,6 +130,7 @@ public final class ModelStore {
         case .notInstalled, .paused, .installed, .failed: return
         }
         _ = advance(id)
+        cancelled.insert(id)
         downloader.cancel(packID: id, keepingResumeData: true)
         states[id] = .paused(completed: files.verifiedBytes(pack), total: pack.totalBytes)
     }
@@ -164,10 +169,10 @@ public final class ModelStore {
     }
 
     func handle(_ event: DownloadEvent) {
-        // A delivery ends after its events, so one that arrives now belongs to a later delivery.
-        sessionFinishedEvents = false
+        deliveryContinues()
         guard !downloader.isDiscarded(event.identifier),
-              let (pack, file) = Self.resolve(event.task, in: packs) else { return }
+              let (pack, file) = Self.resolve(event.task, in: packs),
+              !cancelled.contains(pack.id) else { return }
         // Events may have been queued before a removal or failure; a staged file is picked up later.
         switch state(for: pack.id) {
         case .installed, .failed, .notInstalled: return
@@ -283,6 +288,12 @@ public final class ModelStore {
         _ = advance(pack.id)
         downloader.cancel(packID: pack.id, keepingResumeData: true)
         states[pack.id] = .failed(error)
+    }
+
+    /// A delivery ends after its events, so a "finished" seen before this activity is out of
+    /// date. A handler already waiting is still owed for the delivery it came with.
+    private func deliveryContinues() {
+        if backgroundEventsCompletion == nil { sessionFinishedEvents = false }
     }
 
     func sessionDidFinishEvents() {

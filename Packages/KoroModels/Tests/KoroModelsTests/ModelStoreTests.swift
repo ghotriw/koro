@@ -290,3 +290,50 @@ func eventsQueuedBeforeRemoveDoNotReviveTheDownload(kind: DownloadEvent.Kind) as
     store.sessionDidFinishEvents()
     #expect(called)
 }
+
+/// A task can report its end just before the cancel, with the event still on the main queue.
+@MainActor @Test(arguments: [DownloadEvent.Kind.failed(.network("lost")), .finished, .interrupted])
+func eventsQueuedBeforeCancelLeaveTheDownloadPaused(kind: DownloadEvent.Kind) async throws {
+    let fixture = Fixture(delay: 1)
+    let store = try fixture.store()
+    let files = try fixture.box.files()
+    store.install("kokoro")
+    store.cancel("kokoro")
+    // Everything is on disk, so accepting the event would even install the pack.
+    for (path, data) in fixture.contents {
+        try write(data, to: files.stagingDirectory(fixture.pack).appending(path: path))
+    }
+    store.handle(DownloadEvent(task: "kokoro/\(fixture.pack.revision)/a.bin", identifier: 999, kind: kind))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(store.state(for: "kokoro") == .paused(completed: 0, total: 10))
+}
+
+enum LaterActivity: CaseIterable { case event, restart }
+
+/// The system's handler is owed once its events arrived, whatever happens while files are checked.
+@MainActor @Test(arguments: LaterActivity.allCases)
+func aPendingCompletionSurvivesLaterActivity(activity: LaterActivity) async throws {
+    let box = Sandbox()
+    let big = Data(count: 128 << 20)
+    let pack = makePack(["big.bin": big])
+    let files = try box.files()
+    try write(big, to: files.stagingDirectory(pack).appending(path: "big.bin"))
+    let store = ModelStore(packs: [pack], files: files, configuration: .ephemeral)
+    store.install("kokoro")
+    while store.verifying.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+    var called = false
+    store.sessionDidFinishEvents()
+    store.backgroundEventsCompletion = { called = true }
+    #expect(!called)
+    switch activity {
+    case .event:
+        store.handle(DownloadEvent(task: "kokoro/\(pack.revision)/big.bin", identifier: 999,
+                                   kind: .progress(written: 1)))
+    case .restart:
+        store.cancel("kokoro")
+        store.install("kokoro")
+    }
+    _ = try await store.settle("kokoro")
+    while !store.verifying.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(called)
+}
