@@ -1,0 +1,4 @@
+# Bulk reformatting commits that git blame skips (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+
+# Format Swift sources with swift-format
+050a4fe8532d292599c4ae0f95d413e63481c1fb
