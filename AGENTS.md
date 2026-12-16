@@ -30,7 +30,7 @@ Preserve existing libraries when changing SwiftData models, file paths or sync f
 
 ## Coding Style
 
-Use four spaces for Swift indentation, UpperCamelCase for types, and lowerCamelCase for functions and properties.
+Use four spaces for Swift indentation, UpperCamelCase for types, and lowerCamelCase for functions and properties. Run `./format.sh` before committing; `.swift-format` holds the rules, and the pre-commit hook in `.githooks/` refuses unformatted Swift files.
 
 ## Testing
 

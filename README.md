@@ -88,6 +88,9 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | `./build.sh mac` | Build native macOS Release and replace `dist/Koro.app` only after a successful build and copy. |
 | `./build.sh all` | Build the iOS IPA first, then the native Mac app. |
 | `./run-simulator.sh` | Choose a simulator and build configuration, then build, install and launch Koro. |
+| `./format.sh` | Format the Swift sources with Xcode's `swift-format` and the settings in `.swift-format`. `./format.sh lint` reports violations without changing files. |
+
+Run `git config core.hooksPath .githooks` once per clone. The pre-commit hook then refuses Swift files that are not formatted. Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` too, so `git blame` skips the bulk formatting commit.
 
 ## Releasing
 

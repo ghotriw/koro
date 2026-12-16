@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Refuses a commit whose staged Swift files are not formatted. Enable with: git config core.hooksPath .githooks
+# It checks the staged content and changes nothing itself: re-staging a formatted file would sweep unstaged hunks
+# into the commit, and with `git commit <path>` it would update only git's temporary index.
+set -euo pipefail
+
+SWIFT_FORMAT_BIN="$(xcrun --find swift-format 2>/dev/null || command -v swift-format 2>/dev/null || true)"
+if [[ -z "$SWIFT_FORMAT_BIN" ]]; then
+    echo "Warning: swift-format not found, skipping the format check." >&2
+    exit 0
+fi
+
+unformatted=()
+while IFS= read -r file; do
+    # Submodule checkouts stay as upstream wrote them, as in format.sh.
+    [[ "$file" =~ (^|/)Dependencies/ ]] && continue
+    staged="$(git show ":$file")"
+    formatted="$(printf '%s\n' "$staged" | "$SWIFT_FORMAT_BIN" format --configuration .swift-format --assume-filename "$file" -)"
+    [[ "$staged" == "$formatted" ]] || unformatted+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACM -- '*.swift')
+
+if (( ${#unformatted[@]} )); then
+    echo "These staged Swift files are not formatted:" >&2
+    printf '  %s\n' "${unformatted[@]}" >&2
+    echo "Run ./format.sh (or: xcrun swift-format format -i <file>), stage the result and commit again." >&2
+    exit 1
+fi
