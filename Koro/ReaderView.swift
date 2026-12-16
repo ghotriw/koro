@@ -315,7 +315,14 @@ struct ReaderView: View {
             highlightColor: highlightColor,
             noteRanges: notes.compactMap(\.range),
             onWordTapped: viewModel.seekToWord,
-            onAddNote: addNote
+            onAddNote: addNote,
+            onPlaybackKey: { key in
+                switch key {
+                case .togglePlayback: viewModel.togglePlayback()
+                case .skipBackward: viewModel.skip(by: -Double(skipSeconds))
+                case .skipForward: viewModel.skip(by: Double(skipSeconds))
+                }
+            }
         )
     }
 
@@ -357,6 +364,9 @@ struct ReaderView: View {
                                 .font(.title2)
                                 .foregroundStyle(.primary)
                         }
+                        #if os(macOS)
+                            .keyboardShortcut(.leftArrow, modifiers: [])
+                        #endif
                         Spacer(minLength: 56)
                             .frame(maxWidth: 140)
                         Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
@@ -364,6 +374,9 @@ struct ReaderView: View {
                                 .font(.title2)
                                 .foregroundStyle(.primary)
                         }
+                        #if os(macOS)
+                            .keyboardShortcut(.rightArrow, modifiers: [])
+                        #endif
                     }
                     .padding(.vertical, 9)
                     .padding(.horizontal, 14)

@@ -165,10 +165,28 @@
             }
 
             override func keyDown(with event: NSEvent) {
+                // A focused text view gets plain keys before SwiftUI's shortcuts, so handle them here.
+                if let key = playbackKey(for: event) {
+                    // The latest interaction wins over a word click still waiting out the double-click interval.
+                    pendingClick?.cancel()
+                    renderer?.parent.onPlaybackKey(key)
+                    return
+                }
                 (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
                 pendingClick?.cancel()
                 renderer?.lastUserInteraction = Date()
                 super.keyDown(with: event)
+            }
+
+            private func playbackKey(for event: NSEvent) -> PlaybackKey? {
+                guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+                else { return nil }
+                switch event.specialKey {
+                case .leftArrow: return .skipBackward
+                case .rightArrow: return .skipForward
+                default: break
+                }
+                return event.charactersIgnoringModifiers == " " && !event.isARepeat ? .togglePlayback : nil
             }
 
             override func mouseDown(with event: NSEvent) {

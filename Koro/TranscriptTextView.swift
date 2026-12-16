@@ -60,6 +60,12 @@ struct TranscriptTextView {
     var onWordTapped: (NSRange) -> Void
     /// Called from the selection menu with the selected range (displayed-text offsets) and its text.
     var onAddNote: (NSRange, String) -> Void = { _, _ in }
+    /// Playback keys pressed while the transcript has keyboard focus (macOS).
+    var onPlaybackKey: (PlaybackKey) -> Void = { _ in }
+
+    enum PlaybackKey {
+        case togglePlayback, skipBackward, skipForward
+    }
 
     func addNote(in text: NSString, range: NSRange) {
         guard range.fits(in: text.length) else { return }
