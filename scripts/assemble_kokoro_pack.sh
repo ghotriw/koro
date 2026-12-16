@@ -18,6 +18,11 @@ sizes = source / "coreml/sizes.json"
 if not sizes.is_file():
     raise SystemExit("No Kokoro models: run bash setup_assets.sh first.")
 files = sorted(json.loads(sizes.read_text())) + ["coreml/revision.txt"]
+for prefix in ("kokoro_generator_fold", "kokoro_generator_fold_poly"):
+    if f"coreml/{prefix}_multifunction.mlpackage/Manifest.json" not in files:
+        for seconds in (3, 7, 10, 15, 30):
+            if f"coreml/{prefix}_{seconds}s.mlpackage/Manifest.json" not in files:
+                raise SystemExit(f"Missing {prefix} bucket {seconds}s: run bash setup_assets.sh first.")
 for name in ("ane_front", "back"):
     package = source / f"coreml/kokoro_duration_{name}_t256.mlpackage"
     if not (package / "Manifest.json").is_file():

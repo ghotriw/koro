@@ -4,8 +4,8 @@
 Writes, into --out, for each stage whose separate packages are present:
 - kokoro_decoder_pre_multifunction.mlpackage: one function per bucket
   (bucket_{N}s), from kokoro_decoder_pre_{N}s.mlpackage.
-- kokoro_generator_fold_poly_multifunction.mlpackage: one function per bucket
-  (bucket_{N}s), from kokoro_generator_fold_poly_{N}s.mlpackage. The fold halo
+- kokoro_generator_fold[_poly]_multifunction.mlpackage: one function per bucket
+  (bucket_{N}s), from kokoro_generator_fold[_poly]_{N}s.mlpackage. The fold halo
   metadata that FoldGeometry reads is copied, because the merge drops it.
 - hybrid/hybrid_generator_multifunction.mlpackage: every row count's conv
   functions, prefixed r{rows}_, from hybrid/hybrid_generator_r{rows}.mlpackage.
@@ -48,8 +48,9 @@ def merge_decoder_pre(models: Path, out: Path) -> None:
     print(f"{target.name}: {[f'bucket_{s}s' for s, _ in members]}")
 
 
-def merge_folded(models: Path, out: Path) -> None:
-    members = buckets(models, r"^kokoro_generator_fold_poly_(\d+)s\.mlpackage$")
+def merge_folded(models: Path, out: Path, *, poly: bool) -> None:
+    prefix = "kokoro_generator_fold_poly" if poly else "kokoro_generator_fold"
+    members = buckets(models, rf"^{prefix}_(\d+)s\.mlpackage$")
     if not members:
         return
     halos = {ct.utils.load_spec(str(p)).description.metadata.userDefined[HALO_KEY] for _, p in members}
@@ -59,7 +60,7 @@ def merge_folded(models: Path, out: Path) -> None:
     for seconds, path in members:
         desc.add_function(str(path.resolve()), src_function_name="main", target_function_name=f"bucket_{seconds}s")
     desc.default_function_name = f"bucket_{members[0][0]}s"
-    target = out / "kokoro_generator_fold_poly_multifunction.mlpackage"
+    target = out / f"{prefix}_multifunction.mlpackage"
     ct.utils.save_multifunction(desc, str(target))
     spec = ct.utils.load_spec(str(target))
     spec.description.metadata.userDefined[HALO_KEY] = halos.pop()
@@ -93,7 +94,8 @@ def main() -> None:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     merge_decoder_pre(args.models_dir, args.out)
-    merge_folded(args.models_dir, args.out)
+    merge_folded(args.models_dir, args.out, poly=False)
+    merge_folded(args.models_dir, args.out, poly=True)
     merge_hybrid(args.models_dir, args.out)
 
 

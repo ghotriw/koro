@@ -32,19 +32,17 @@ curl = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20"]
 
 
 # Bucketed stages merged into one multifunction package each (weights stored once).
-# The native-sin folded generators go too: only A17 Pro and newer prefer them,
-# and those fall back to the polynomial ones.
 merged = {
     "coreml/kokoro_decoder_pre_multifunction.mlpackage":
         {n for n in paths if n.startswith("coreml/kokoro_decoder_pre_")},
+    "coreml/kokoro_generator_fold_multifunction.mlpackage":
+        {n for n in paths if n.startswith("coreml/kokoro_generator_fold_")
+         and not n.startswith("coreml/kokoro_generator_fold_poly_")},
     "coreml/kokoro_generator_fold_poly_multifunction.mlpackage":
         {n for n in paths if n.startswith("coreml/kokoro_generator_fold_poly_")},
     "coreml/hybrid/hybrid_generator_multifunction.mlpackage":
         {n for n in paths if n.startswith("coreml/hybrid/hybrid_generator_r")},
 }
-native_fold = {n for n in paths if n.startswith("coreml/kokoro_generator_fold_")
-               and not n.startswith("coreml/kokoro_generator_fold_poly_")}
-fold_poly = "coreml/kokoro_generator_fold_poly_multifunction.mlpackage"
 
 
 def replaced(sizes):
@@ -53,8 +51,6 @@ def replaced(sizes):
     for name, separate in merged.items():
         if name + "/Manifest.json" in sizes:
             gone |= separate
-            if name == fold_poly:
-                gone |= native_fold
     return gone
 
 
@@ -134,7 +130,7 @@ def compact():
         return
     python = merge_python()
     if not python:
-        print("No Python 3.10-3.12 with coremltools: keeping the separate Kokoro models (884 MiB).")
+        print("No Python 3.10-3.12 with coremltools: keeping the separate Kokoro models.")
         return
     stage.mkdir(parents=True, exist_ok=True)
     work = Path(mkdtemp(dir=stage))
@@ -162,7 +158,7 @@ def compact():
     moved = []
     try:
         for name in todo:
-            removed = merged[name] | (native_fold if name == fold_poly else set())
+            removed = merged[name]
             for old in sorted(removed):
                 if (dest.parent / old).exists():
                     target = backup / old

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import KokoroPipeline
 @testable import KoroKokoro
 
 // Opt-in: KORO_KOKORO_PACK=<assembled or installed pack dir>
@@ -24,4 +25,29 @@ func packOffersTheTwentyEightEnglishVoices() {
     let voices = CoreMLVoice.voiceIDs(in: pack!)
     #expect(voices.count == 28)
     #expect(voices.contains("af_sarah"))
+}
+
+@Test(.enabled(if: pack != nil))
+func packProvidesBothFoldedVariantsForEveryBucket() throws {
+    let models = pack!.appendingPathComponent("coreml")
+    for native in [true, false] {
+        let expected = native ? PipelineConstants.foldedNativeMultifunctionPackage
+                              : PipelineConstants.foldedPolyMultifunctionPackage
+        let sources = try FoldedSource.resolve(buckets: PipelineConstants.defaultBuckets, nativeSin: native,
+                                               exists: { FileManager.default.fileExists(atPath: models.appendingPathComponent($0).path) },
+                                               open: { name in
+            #expect(name == expected)
+            return try MultifunctionPackage.open(at: models.appendingPathComponent(name))
+        })
+        for sec in PipelineConstants.defaultBuckets {
+            switch sources[sec] {
+            case .merged(let package):
+                #expect(package.packageURL.lastPathComponent == expected)
+            case .separate(let name):
+                #expect(name == PipelineConstants.foldedGeneratorPackage(bucketSec: sec, poly: !native))
+            case nil:
+                Issue.record("Missing folded bucket \(sec)s")
+            }
+        }
+    }
 }

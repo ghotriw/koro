@@ -23,13 +23,13 @@ Compiled models are cached in `Caches/Koro/Models/kokoro/<pack revision>`.
 `setup_assets.sh` downloads the pinned kokoro-coreml profile, then
 `scripts/merge_kokoro_models.py` merges the bucketed stages into multifunction
 packages that store the weights once: decoder-pre (321 -> 65 MiB), the
-polynomial folded generators (214 -> 45 MiB, `kokoro.fold.halo` metadata copied
+native-sin and polynomial folded generators (about 45 MiB each after merging, `kokoro.fold.halo` metadata copied
 because the merge drops it) and the hybrid row counts (227 -> 38 MiB, functions
-prefixed `r{rows}_`). The native-`sin` `kokoro_generator_fold_{N}s` set is
-removed: only A17 Pro and newer prefer it, and they fall back to the polynomial
-one. The loaders use a merged package when the separate ones are absent. Setup
+prefixed `r{rows}_`). iPhones with A17 Pro or newer prefer native `sin` when
+the hybrid generator is unavailable. Other devices prefer polynomial.
+The loaders use a merged package when the separate ones are absent. Setup
 compiles each merged package, checks its functions and keeps the originals under
-`.tmp/kokoro/`. Result: 313 MiB instead of 884, before the t256 pair.
+`.tmp/kokoro/`. Result: 320 MiB, before the t256 pair.
 
 Checked on a Mac (M-series, release), each model set in its own process with
 `ModelSetRenderTests` (now `KORO_RENDER_PACK`, see the test): folded audio is

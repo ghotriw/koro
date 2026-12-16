@@ -25,9 +25,9 @@ every file by its sha256.
 
 ## Changes
 
-- The bucketed decoder-pre, polynomial folded generator and hybrid generator packages are
-  merged into multifunction packages that store the weights once. The native-sin folded
-  generators are left out.
+- The bucketed decoder-pre, native-sin and polynomial folded generators, and hybrid
+  generator are merged into multifunction packages that store shared weights once
+  per package. Both folded variants cover 3, 7, 10, 15 and 30 seconds.
 - The t256 duration pair (`coreml/kokoro_duration_*_t256.mlpackage`) is exported from
   `hexgrad/Kokoro-82M` with `export_duration_ane.py --tokens 256` of
   [mattmireles/kokoro-coreml](https://github.com/mattmireles/kokoro-coreml) at commit `6b3bbac`.

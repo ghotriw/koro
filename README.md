@@ -82,7 +82,8 @@ bash scripts/publish_model.sh kokoro .tmp/packs/kokoro ghotriw/koro-kokoro-corem
 ```
 
 Setup merges the bucketed decoder-pre and generator models into multifunction
-packages with `scripts/merge_kokoro_models.py` (884 -> 313 MiB). It creates
+packages with `scripts/merge_kokoro_models.py` (320 MiB before t256, including
+both native-sin and polynomial generators). It creates
 `.tmp/coremltools` with coremltools 8.3, which needs Python 3.10-3.12
 (Homebrew `python@3.12`); without one it keeps the separate models.
 `KORO_KOKORO_MERGE=0` skips the merge. Publishing needs the `hf` CLI with write

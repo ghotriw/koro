@@ -17,7 +17,8 @@ public extension PipelineConstants {
     static let durationMultifunctionPackage = "kokoro_duration_multifunction.mlpackage"
     static let f0ntrainMultifunctionPackage = "kokoro_f0ntrain_multifunction.mlpackage"
     static let decoderPreMultifunctionPackage = "kokoro_decoder_pre_multifunction.mlpackage"
-    /// The polynomial folded generators, one function per bucket.
+    /// Native-sin and polynomial folded generators, one function per bucket.
+    static let foldedNativeMultifunctionPackage = "kokoro_generator_fold_multifunction.mlpackage"
     static let foldedPolyMultifunctionPackage = "kokoro_generator_fold_poly_multifunction.mlpackage"
     /// Inside `hybrid/`: every row count's conv functions, each prefixed with `r{rows}_`.
     static let hybridMultifunctionPackage = "hybrid_generator_multifunction.mlpackage"
@@ -70,5 +71,30 @@ public struct MultifunctionPackage {
         config.computeUnits = computeUnits
         config.functionName = name
         return try MLModel(contentsOf: compiledURL, configuration: config)
+    }
+}
+
+enum FoldedSource {
+    case separate(String)
+    case merged(MultifunctionPackage)
+
+    static func resolve(buckets: [Int], nativeSin: Bool, exists: (String) -> Bool,
+                        open: (String) throws -> MultifunctionPackage?) rethrows -> [Int: FoldedSource] {
+        var sources: [Int: FoldedSource] = [:]
+        for poly in [!nativeSin, nativeSin] {
+            for sec in buckets where sources[sec] == nil {
+                let name = PipelineConstants.foldedGeneratorPackage(bucketSec: sec, poly: poly)
+                if exists(name) { sources[sec] = .separate(name) }
+            }
+            let missing = buckets.filter { sources[$0] == nil }
+            if missing.isEmpty { break }
+            let name = poly ? PipelineConstants.foldedPolyMultifunctionPackage
+                            : PipelineConstants.foldedNativeMultifunctionPackage
+            guard let package = try open(name) else { continue }
+            for sec in missing where package.functionNames.contains(PipelineConstants.foldedFunctionName(bucketSec: sec)) {
+                sources[sec] = .merged(package)
+            }
+        }
+        return sources
     }
 }
