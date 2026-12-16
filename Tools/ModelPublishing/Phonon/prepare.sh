@@ -29,20 +29,20 @@ if [ -f "$OLD_DIR/bundle.json" ] && [ ! -e "$PHONON_DIR" ] \
 fi
 
 if [ -f "$PHONON_DIR/bundle.json" ] && [ "$(cat "$PHONON_STAMP_FILE" 2>/dev/null)" = "$PHONON_STAMP" ]; then
-    echo "✅ Phonon bundle already exported."
+    echo "  ✓ Phonon bundle already exported."
     exit 0
 fi
 if ! command -v cargo >/dev/null; then
-    echo "❌ Phonon needs Rust to export its models: install it from https://rustup.rs, then run this again." >&2
+    echo "  ✗ Phonon needs Rust to export its models: install it from https://rustup.rs, then run this again." >&2
     exit 1
 fi
 if [ -z "${HF_TOKEN:-}" ] && [ ! -f "${HF_HOME:-$HOME/.cache/huggingface}/token" ]; then
-    echo "❌ Phonon 40m is gated: accept its terms at https://huggingface.co/gradium/phonon-40m-en," >&2
+    echo "  ✗ Phonon 40m is gated: accept its terms at https://huggingface.co/gradium/phonon-40m-en," >&2
     echo "   then set HF_TOKEN or run \`hf auth login\`, and run this again." >&2
     exit 1
 fi
 
-echo "⬇️ Exporting the Phonon bundle (first run builds the export tool, a few minutes)..."
+echo "  → Exporting the Phonon bundle (first run builds the export tool, a few minutes)..."
 root="$(pwd)"
 src="$PHONON_WORK/xn-ptts-$PHONON_TAG"
 voices="$PHONON_WORK/voices-en"
@@ -67,7 +67,7 @@ for line in open(sys.argv[1]):
     curl -sfL "$PHONON_VOICES/$file" -o "$voices/$name.safetensors"
 done
 if [ "$(find "$voices" -name '*.safetensors' | wc -l)" -eq 0 ]; then
-    echo "❌ No Phonon voices were downloaded from the voice catalog." >&2
+    echo "  ✗ No Phonon voices were downloaded from the voice catalog." >&2
     exit 1
 fi
 
@@ -77,4 +77,4 @@ rm -rf "$out"
 
 rm -rf "$PHONON_DIR" && mkdir -p "$(dirname "$PHONON_DIR")" && mv "$out" "$PHONON_DIR"
 echo "$PHONON_STAMP" > "$PHONON_STAMP_FILE"
-echo "✅ Phonon bundle exported to $PHONON_DIR."
+echo "  ✓ Phonon bundle exported to $PHONON_DIR."

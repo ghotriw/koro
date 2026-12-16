@@ -2,6 +2,7 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$PROJECT_DIR/Tools/Shell/log.sh"
 DERIVED_DATA="$PROJECT_DIR/build/SimulatorDerivedData"
 BUNDLE_ID="ghotriw.Koro"
 
@@ -54,7 +55,8 @@ esac
 
 APP_PATH="$DERIVED_DATA/Build/Products/${BUILD_CONFIGURATION}-iphonesimulator/Koro.app"
 
-xcodebuild -project "$PROJECT_DIR/Koro.xcodeproj" \
+log_header "iOS Simulator" "$BUILD_CONFIGURATION"
+log_step spin "Building Koro.app" xcodebuild -quiet -project "$PROJECT_DIR/Koro.xcodeproj" \
   -scheme Koro \
   -configuration "$BUILD_CONFIGURATION" \
   -destination "platform=iOS Simulator,id=$DEVICE_ID" \
@@ -62,6 +64,6 @@ xcodebuild -project "$PROJECT_DIR/Koro.xcodeproj" \
   CODE_SIGNING_ALLOWED=NO build
 
 xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
-xcrun simctl bootstatus "$DEVICE_ID" -b
-xcrun simctl install "$DEVICE_ID" "$APP_PATH"
-xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID"
+log_step live "Starting simulator" xcrun simctl bootstatus "$DEVICE_ID" -b
+log_step spin "Installing Koro.app" xcrun simctl install "$DEVICE_ID" "$APP_PATH"
+log_step live "Launching Koro" xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID"

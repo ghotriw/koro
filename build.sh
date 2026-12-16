@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+source "$(dirname "$0")/Tools/Shell/log.sh"
 
 PLATFORM=${1:-all}
 mkdir -p dist
@@ -17,9 +18,10 @@ MAC_SIGN_SETTINGS=()
 [[ "${KORO_ADHOC_SIGN:-}" == 1 ]] && MAC_SIGN_SETTINGS=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
 
 build_ios() {
-    echo "📦 Building Koro.ipa for iOS..."
+    local started=$SECONDS
+    log_header iOS Release
     rm -rf build/Build/Products/Release-iphoneos dist/Koro.ipa dist/Payload
-    xcodebuild -project Koro.xcodeproj \
+    log_step spin "Building Koro.app" xcodebuild -project Koro.xcodeproj \
                -scheme Koro \
                -destination 'generic/platform=iOS' \
                -configuration Release \
@@ -28,15 +30,17 @@ build_ios() {
                ${BUILD_SETTINGS[@]+"${BUILD_SETTINGS[@]}"} \
                build -quiet
 
+    log_info "Packaging Koro.ipa"
     mkdir -p dist/Payload
     cp -R ./build/Build/Products/Release-iphoneos/Koro.app dist/Payload/
     (cd dist && zip -qr Koro.ipa Payload && rm -rf Payload)
-    echo "✅ Built: dist/Koro.ipa"
+    log_artifact dist/Koro.ipa "$started"
 }
 
 build_mac() (
-    echo "🍏 Building Koro.app for macOS..."
-    xcodebuild -project Koro.xcodeproj \
+    local started=$SECONDS
+    log_header macOS Release
+    log_step spin "Building Koro.app" xcodebuild -project Koro.xcodeproj \
                -scheme Koro \
                -destination 'platform=macOS' \
                -configuration Release \
@@ -46,6 +50,7 @@ build_mac() (
                build -quiet
 
     # Stage on the destination volume so a failed build or copy leaves the last app intact.
+    log_info "Staging Koro.app"
     stage=$(mktemp -d dist/.koro.XXXXXX)
     trap 'if [[ -e "$stage/previous.app" && ! -e dist/Koro.app ]]; then
               mv "$stage/previous.app" dist/Koro.app || exit 1
@@ -57,7 +62,7 @@ build_mac() (
         mv dist/Koro.app "$stage/previous.app"
     fi
     mv "$stage/Koro.app" dist/Koro.app
-    echo "✅ Built: dist/Koro.app"
+    log_artifact dist/Koro.app "$started"
 )
 
 case "$PLATFORM" in
@@ -69,10 +74,11 @@ case "$PLATFORM" in
         ;;
     all)
         build_ios
+        printf '\n'
         build_mac
         ;;
     *)
-        echo "Usage: ./build.sh [ios|mac|all]"
+        printf 'Usage: ./build.sh [ios|mac|all]\n' >&2
         exit 1
         ;;
 esac
