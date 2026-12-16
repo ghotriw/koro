@@ -15,6 +15,37 @@ struct CoverView: View {
         self.iconName = iconName
     }
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CoverArtwork(title: title, imageName: imageName, size: size, isFolder: isFolder, iconName: iconName)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.1), radius: 10, x: 0, y: 5)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: size, alignment: .leading)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// The square cover art alone: the cover image, or a gradient with the title's initial. Also
+/// rendered as the Now Playing artwork.
+struct CoverArtwork: View {
+    let title: String
+    let imageName: String?
+    let size: CGFloat
+    let isFolder: Bool
+    let iconName: String?
+
     private var uiImage: PlatformImage? {
         if let imageName, let url = CoverImageManager.shared.getURL(for: imageName) {
             return PlatformImage(contentsOfFile: url.path)
@@ -23,7 +54,6 @@ struct CoverView: View {
     }
 
     private var color: Color {
-        // ... (hash calculation remains same)
         var hash: UInt32 = 0
         for byte in title.utf8 {
             hash = (hash &+ UInt32(byte)).shl(5) &- (hash &+ UInt32(byte))
@@ -42,7 +72,6 @@ struct CoverView: View {
     }
 
     private var cleanedInitial: String {
-        // ... (regex calculation remains same)
         let pattern = "^[0-9]+([\\.\\-\\–\\—\\)]\\s*|\\s+[\\.\\-\\–\\—\\)]?\\s*)"
         if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
             let range = NSRange(location: 0, length: title.utf16.count)
@@ -54,52 +83,35 @@ struct CoverView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                if let uiImage {
-                    Image(platformImage: uiImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: size, height: size)
-                        .clipped()
-                } else {
-                    Rectangle()
-                        .fill(gradient)
+        ZStack {
+            if let uiImage {
+                Image(platformImage: uiImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipped()
+            } else {
+                Rectangle()
+                    .fill(gradient)
 
-                    Text(cleanedInitial)
-                        .font(.system(size: size * 0.4, weight: .bold, design: .serif))
-                        .foregroundColor(.white.opacity(0.8))
-                        .shadow(radius: 2)
+                Text(cleanedInitial)
+                    .font(.system(size: size * 0.4, weight: .bold, design: .serif))
+                    .foregroundColor(.white.opacity(0.8))
+                    .shadow(radius: 2)
 
-                    VStack {
+                VStack {
+                    Spacer()
+                    HStack {
                         Spacer()
-                        HStack {
-                            Spacer()
-                            Image(systemName: iconName ?? (isFolder ? "folder.fill" : "waveform"))
-                                .font(.system(size: size * 0.15))
-                                .foregroundColor(.white.opacity(0.5))
-                                .padding(8)
-                        }
+                        Image(systemName: iconName ?? (isFolder ? "folder.fill" : "waveform"))
+                            .font(.system(size: size * 0.15))
+                            .foregroundColor(.white.opacity(0.5))
+                            .padding(8)
                     }
                 }
             }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: .black.opacity(0.1), radius: 10, x: 0, y: 5)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: size, alignment: .leading)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(width: size, height: size)
     }
 }
 

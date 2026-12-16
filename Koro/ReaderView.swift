@@ -298,6 +298,11 @@ struct ReaderView: View {
                 entry.lastPosition = viewModel.currentTime
                 entry.lastPositionUpdatedAt = .now
             }
+            #if os(iOS)
+                if newPhase == .active {
+                    viewModel.sceneDidBecomeActive()
+                }
+            #endif
         }
     }
 
