@@ -39,19 +39,6 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
 }
 
 
-@Test func readsVoiceRowsAndRejectsTruncatedData() throws {
-    let header = "{'descr': '<f4', 'fortran_order': False, 'shape': (510, 1, 256)}"
-    var data = Data([0x93, 78, 85, 77, 80, 89, 1, 0, UInt8(header.utf8.count), 0])
-    data.append(contentsOf: header.utf8)
-    data.append(contentsOf: [0, 0, 128, 63])
-    data.append(Data(count: (510 * 256 - 1) * 4))
-    let floats = try VoiceTable.decode(data)
-    #expect(floats.first == 1)
-    #expect(floats.count == 510 * 256)
-    data.removeLast()
-    #expect(throws: CocoaError.self) { try VoiceTable.decode(data) }
-}
-
 @Test func bothAccentsShipEncoderAndDecoder() throws {
     for accent in ["us", "gb"] {
         for stage in ["encoder", "decoder"] {

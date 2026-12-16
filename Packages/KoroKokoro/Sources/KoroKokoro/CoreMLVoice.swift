@@ -49,7 +49,7 @@ public final class CoreMLVoice {
     public static var pronunciationModels: URL {
         get throws {
             guard let root = Bundle.module.resourceURL else { throw CocoaError(.fileNoSuchFile) }
-            return root.appendingPathComponent("Models/BART")
+            return root.appendingPathComponent("BART")
         }
     }
 
@@ -58,24 +58,26 @@ public final class CoreMLVoice {
         set { pipeline.permitsHybrid = newValue }
     }
 
-    public init(voice: [Float], config: URL) throws {
-        guard let root = Bundle.module.resourceURL,
-              let weightsURL = Bundle.module.url(forResource: "hnsf_weights", withExtension: "json") else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        let models = root.appendingPathComponent("Models/coreml")
-        let revision = try String(contentsOf: models.appendingPathComponent("revision.txt"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard revision.count == 40, revision.allSatisfy(\.isHexDigit) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
+    /// Voice ids in a model pack, for `voices/<id>.bin`.
+    public static func voiceIDs(in pack: URL) -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            atPath: pack.appendingPathComponent("voices").path)) ?? []
+        return files.filter { $0.hasSuffix(".bin") }.map { String($0.dropLast(4)) }.sorted()
+    }
+
+    /// - Parameters:
+    ///   - pack: an installed model pack with `coreml/`, `kokoro-vocab.json` and `hnsf_weights.json`.
+    ///   - compiledModelCache: where compiled models are kept; it belongs to this pack revision.
+    public init(voice: [Float], pack: URL, compiledModelCache: URL) throws {
         let decoder = JSONDecoder()
-        let weights = try decoder.decode(Weights.self, from: Data(contentsOf: weightsURL))
-        vocab = try decoder.decode(Config.self, from: Data(contentsOf: config)).vocab
+        let weights = try decoder.decode(
+            Weights.self, from: Data(contentsOf: pack.appendingPathComponent("hnsf_weights.json")))
+        vocab = try decoder.decode(
+            Config.self, from: Data(contentsOf: pack.appendingPathComponent("kokoro-vocab.json"))).vocab
         self.voice = voice
-        let cache = URL.cachesDirectory.appendingPathComponent("Koro/Kokoro/\(revision)")
-        pipeline = try KokoroPipeline(modelsDirectory: models, linearWeights: weights.linear_weights,
-                                      linearBias: weights.linear_bias, compiledModelCache: cache)
+        pipeline = try KokoroPipeline(modelsDirectory: pack.appendingPathComponent("coreml"),
+                                      linearWeights: weights.linear_weights, linearBias: weights.linear_bias,
+                                      compiledModelCache: compiledModelCache)
         guard !pipeline.availableBucketSeconds().isEmpty else { throw PipelineError.noBucketAvailable }
         // Reserve BOS and EOS, including on installations with only the original t128 pair.
         guard let capacity = pipeline.durationModelChoices().map(\.tokenLength).max(), capacity > 2 else {
@@ -83,6 +85,8 @@ public final class CoreMLVoice {
         }
         chunkLimit = min(254, capacity - 2)
     }
+
+    var maximumPhonemesPerPass: Int { chunkLimit }
 
     /// Throws `TextChunk.Failure.noPhonemes` only when `words` has nothing to say, before any `emit`.
     /// - Parameter permitsHybrid: read before every model pass (nil keeps `permitsHybrid`), so a

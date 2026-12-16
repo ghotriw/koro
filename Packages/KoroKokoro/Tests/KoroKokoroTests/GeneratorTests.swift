@@ -1,5 +1,4 @@
 import Foundation
-import KoroKokoro
 import Testing
 @testable import KokoroPipeline
 
@@ -11,9 +10,11 @@ import Testing
     #expect(!HybridGenerator.canReuse(loaded, bucketSec: 3, xPreFrames: 200))
 }
 
-@Test func bundledDecoderCoversEveryBucketWithoutDuplicatePackages() throws {
-    let models = try CoreMLVoice.pronunciationModels.deletingLastPathComponent()
-        .appendingPathComponent("coreml")
+private let pack = ProcessInfo.processInfo.environment["KORO_KOKORO_PACK"]
+
+@Test(.enabled(if: pack != nil))
+func packDecoderCoversEveryBucketWithoutDuplicatePackages() throws {
+    let models = URL(fileURLWithPath: pack!).appendingPathComponent("coreml")
     let merged = try MultifunctionPackage.open(
         at: models.appendingPathComponent(PipelineConstants.decoderPreMultifunctionPackage))
     for seconds in PipelineConstants.defaultBuckets {
