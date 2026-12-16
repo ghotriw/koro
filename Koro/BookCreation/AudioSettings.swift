@@ -94,10 +94,10 @@ struct SpeechSettings: View {
                     ModelDownloadRow(modelID: PhononVoices.packID, title: "Phonon")
                 }
 
-                if engine == .phonon && ttsService.isPreparingPhonon {
+                if ttsService.isLoading(voice: selectedVoice) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Preparing Phonon voices…")
+                        Text("Preparing voices…")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
