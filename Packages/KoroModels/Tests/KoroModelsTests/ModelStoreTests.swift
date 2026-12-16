@@ -1,0 +1,209 @@
+import Foundation
+import Testing
+@testable import KoroModels
+
+/// A pack served by the stub under its own repository name, so tests can run in parallel.
+private struct Fixture {
+    let box = Sandbox()
+    let contents = ["a.bin": Data("aaaa".utf8), "b.bin": Data("bbbbbb".utf8)]
+    let repository = "test/\(UUID().uuidString)"
+    let pack: ModelPack
+
+    init(id: String = "kokoro", delay: TimeInterval = 0) {
+        let base = makePack(contents, id: id)
+        pack = ModelPack(id: id, repository: repository, revision: base.revision, files: base.files)
+        for (path, data) in contents { serve(path, .init(body: data, delay: delay)) }
+    }
+
+    func serve(_ path: String, _ reply: StubURLProtocol.Reply) {
+        StubURLProtocol.serve(reply, at: "\(repository)/\(path)")
+    }
+
+    var requests: [String] { StubURLProtocol.requests(repository).sorted() }
+
+    @MainActor func store(capacity: Int64 = .max, packs: [ModelPack]? = nil) throws -> ModelStore {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        return ModelStore(packs: packs ?? [pack], files: try box.files(capacity: capacity),
+                          configuration: configuration)
+    }
+}
+
+private struct Timeout: Error { let state: ModelInstallState }
+
+extension ModelStore {
+    @discardableResult
+    func wait(for id: String, until done: (ModelInstallState) -> Bool) async throws -> ModelInstallState {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !done(state(for: id)) {
+            guard ContinuousClock.now < deadline else { throw Timeout(state: state(for: id)) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return state(for: id)
+    }
+
+    /// Waits until the download ends one way or the other.
+    func settle(_ id: String) async throws -> ModelInstallState {
+        try await wait(for: id) {
+            switch $0 {
+            case .installed, .failed: true
+            default: false
+            }
+        }
+    }
+}
+
+@MainActor @Test func installDownloadsVerifiesAndInstalls() async throws {
+    let fixture = Fixture()
+    let store = try fixture.store()
+    #expect(store.state(for: "kokoro") == .notInstalled(bytes: 10))
+    #expect(store.directory(for: "kokoro") == nil)
+    store.install("kokoro")
+    let state = try await store.settle("kokoro")
+    let directory = try #require(store.directory(for: "kokoro"))
+    #expect(state == .installed(directory))
+    #expect(FileManager.default.subpaths(atPath: directory.path)?.sorted() == [".installed", "a.bin", "b.bin"])
+}
+
+@MainActor @Test func wrongBodyFailsWithChecksumMismatch() async throws {
+    let fixture = Fixture()
+    fixture.serve("b.bin", .init(body: Data("zzzzzz".utf8)))
+    let store = try fixture.store()
+    store.install("kokoro")
+    #expect(try await store.settle("kokoro") == .failed(.checksumMismatch(path: "b.bin")))
+}
+
+@MainActor @Test func httpErrorFailsWithoutKeepingTheBody() async throws {
+    let fixture = Fixture()
+    fixture.serve("b.bin", .init(status: 404, body: Data("missing".utf8)))
+    let store = try fixture.store()
+    store.install("kokoro")
+    #expect(try await store.settle("kokoro") == .failed(.http(status: 404, path: "b.bin")))
+    #expect(!exists(try fixture.box.files().stagingDirectory(fixture.pack).appending(path: "b.bin")))
+}
+
+@MainActor @Test func secondInstallWhileDownloadingIsIgnored() async throws {
+    let fixture = Fixture(delay: 0.1)
+    let store = try fixture.store()
+    store.install("kokoro")
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    store.install("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+    #expect(fixture.requests == ["a.bin", "b.bin"])
+}
+
+@MainActor @Test func concurrentPacksKeepSeparateProgress() async throws {
+    let one = Fixture(id: "one", delay: 0.05)
+    let two = Fixture(id: "two", delay: 0.1)
+    let store = try one.store(packs: [one.pack, two.pack])
+    store.install("one")
+    store.install("two")
+    for id in ["one", "two"] {
+        try await store.wait(for: id) {
+            if case let .downloading(completed, total, _) = $0 { #expect(completed <= total && total == 10) }
+            if case .installed = $0 { return true }
+            return false
+        }
+    }
+    #expect(one.requests == ["a.bin", "b.bin"])
+    #expect(two.requests == ["a.bin", "b.bin"])
+}
+
+@MainActor @Test func removeDuringDownloadCancelsAndForgets() async throws {
+    let fixture = Fixture(delay: 0.3)
+    let store = try fixture.store()
+    let files = try fixture.box.files()
+    try write(Data("x".utf8), to: files.cacheDirectory(fixture.pack).appending(path: "compiled"))
+    store.install("kokoro")
+    try await Task.sleep(for: .milliseconds(50))
+    store.remove("kokoro")
+    #expect(store.state(for: "kokoro") == .notInstalled(bytes: 10))
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(store.state(for: "kokoro") == .notInstalled(bytes: 10))
+    #expect(!exists(files.stagingDirectory(fixture.pack)))
+    #expect(!exists(files.cacheDirectory(fixture.pack)))
+}
+
+@MainActor @Test func cancelPausesAndInstallFinishesLater() async throws {
+    let fixture = Fixture(delay: 0.2)
+    let store = try fixture.store()
+    store.install("kokoro")
+    try await Task.sleep(for: .milliseconds(50))
+    store.cancel("kokoro")
+    #expect(store.state(for: "kokoro") == .paused(completed: 0, total: 10))
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(store.state(for: "kokoro") == .paused(completed: 0, total: 10))
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+}
+
+@MainActor @Test func interruptedDownloadFailsAndCanBeRetried() async throws {
+    let fixture = Fixture()
+    fixture.serve("b.bin", .init(body: fixture.contents["b.bin"]!, breakAfter: 2))
+    let store = try fixture.store()
+    store.install("kokoro")
+    let failed = try await store.settle("kokoro")
+    guard case .failed(.network) = failed else {
+        Issue.record("Expected a network failure, got \(failed)")
+        return
+    }
+    fixture.serve("b.bin", .init(body: fixture.contents["b.bin"]!))
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+}
+
+@MainActor @Test func relaunchAfterLostTasksResumesOnlyMissingFiles() async throws {
+    let fixture = Fixture()
+    let files = try fixture.box.files()
+    try write(fixture.contents["a.bin"]!, to: files.stagingDirectory(fixture.pack).appending(path: "a.bin"))
+    try files.verify(fixture.pack.files[0], of: fixture.pack)
+    let store = try fixture.store()
+    try await store.wait(for: "kokoro") { $0 == .paused(completed: 4, total: 10) }
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(fixture.requests == ["b.bin"])
+}
+
+@MainActor @Test func relaunchVerifiesFilesThatArrivedWithoutAStamp() async throws {
+    let fixture = Fixture()
+    let files = try fixture.box.files()
+    try write(fixture.contents["a.bin"]!, to: files.stagingDirectory(fixture.pack).appending(path: "a.bin"))
+    let store = try fixture.store()
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+    #expect(fixture.requests == ["b.bin"])
+}
+
+@MainActor @Test func installedPackLoadsWithoutNetwork() throws {
+    let fixture = Fixture()
+    let files = try fixture.box.files()
+    for (path, data) in fixture.contents {
+        try write(data, to: files.stagingDirectory(fixture.pack).appending(path: path))
+    }
+    try files.finalize(fixture.pack)
+    let store = try fixture.store()
+    #expect(store.state(for: "kokoro") == .installed(files.installDirectory(fixture.pack)))
+    #expect(fixture.requests.isEmpty)
+}
+
+@MainActor @Test func insufficientSpaceFailsBeforeAnyRequest() throws {
+    let fixture = Fixture()
+    let store = try fixture.store(capacity: 0)
+    store.install("kokoro")
+    #expect(store.state(for: "kokoro") == .failed(.insufficientSpace(required: 12)))
+    #expect(fixture.requests.isEmpty)
+}
+
+@MainActor @Test func unusableResumeDataFallsBackToThePermanentLink() async throws {
+    let fixture = Fixture()
+    let files = try fixture.box.files()
+    try write(Data("stale".utf8), to: files.stagingDirectory(fixture.pack).appending(path: "b.bin.resume"))
+    let store = try fixture.store()
+    store.install("kokoro")
+    _ = try await store.settle("kokoro")
+    #expect(store.directory(for: "kokoro") != nil)
+}
