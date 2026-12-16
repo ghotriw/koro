@@ -42,6 +42,7 @@ public final class CoreMLVoice {
 
     private static let log = Logger(subsystem: "com.koro.tts", category: "synthesis")
     private let pipeline: KokoroPipeline
+    private let chunkLimit: Int
     private let voice: [Float]
     private let vocab: [String: Int32]
 
@@ -76,11 +77,16 @@ public final class CoreMLVoice {
         pipeline = try KokoroPipeline(modelsDirectory: models, linearWeights: weights.linear_weights,
                                       linearBias: weights.linear_bias, compiledModelCache: cache)
         guard !pipeline.availableBucketSeconds().isEmpty else { throw PipelineError.noBucketAvailable }
+        // Reserve BOS and EOS, including on installations with only the original t128 pair.
+        guard let capacity = pipeline.durationModelChoices().map(\.tokenLength).max(), capacity > 2 else {
+            throw PipelineError.modelContractMismatch("Missing duration token capacity")
+        }
+        chunkLimit = min(254, capacity - 2)
     }
 
     public func render(_ words: [TextChunk.Word], speed: Float,
                        emit: ([Float], [TimedWord]) throws -> Void) throws {
-        for part in try TextChunk.split(words, vocab: vocab) {
+        for part in try TextChunk.split(words, vocab: vocab, limit: chunkLimit) {
             try Task.checkCancellation()
             let start = Date()
             let result: SynthesisResult

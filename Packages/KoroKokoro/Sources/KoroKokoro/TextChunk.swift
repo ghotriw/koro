@@ -50,7 +50,7 @@ public struct TextChunk: Sendable {
     }
 
     /// Prefer sentence boundaries, retaining whitespace only between words within a chunk.
-    public static func split(_ words: [Word], vocab: [String: Int32], limit: Int = 126) throws -> [Self] {
+    public static func split(_ words: [Word], vocab: [String: Int32], limit: Int = 254) throws -> [Self] {
         let words = joiningCompounds(words)
         var result: [Self] = []
         var start = 0

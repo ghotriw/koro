@@ -1,3 +1,5 @@
+import Foundation
+import KoroKokoro
 import Testing
 @testable import KokoroPipeline
 
@@ -7,4 +9,21 @@ import Testing
     #expect(HybridGenerator.canReuse(loaded, bucketSec: 10, xPreFrames: 672))
     #expect(!HybridGenerator.canReuse(loaded, bucketSec: 10, xPreFrames: 674))
     #expect(!HybridGenerator.canReuse(loaded, bucketSec: 3, xPreFrames: 200))
+}
+
+@Test func bundledDecoderCoversEveryBucketWithoutDuplicatePackages() throws {
+    let models = try CoreMLVoice.pronunciationModels.deletingLastPathComponent()
+        .appendingPathComponent("coreml")
+    let merged = try MultifunctionPackage.open(
+        at: models.appendingPathComponent(PipelineConstants.decoderPreMultifunctionPackage))
+    for seconds in PipelineConstants.defaultBuckets {
+        let path = models.appendingPathComponent("kokoro_decoder_pre_\(seconds)s.mlpackage").path
+        let separate = FileManager.default.fileExists(atPath: path)
+        #expect(separate == (merged == nil))
+        if let merged {
+            let name = PipelineConstants.decoderPreFunctionName(bucketSec: seconds)
+            let model = try merged.load(function: name, computeUnits: .cpuOnly)
+            #expect(model.modelDescription.outputDescriptionsByName["x_pre"] != nil)
+        }
+    }
 }

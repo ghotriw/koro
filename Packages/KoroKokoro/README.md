@@ -1,9 +1,37 @@
 # KoroKokoro
 
 The app passes its Misaki tokens, Kokoro vocabulary and voice table to CoreMLVoice.
-It streams PCM and word times into the chapter writer. The duration
-model accepts 128 tokens including BOS and EOS. TextChunk prefers sentence
-boundaries and splits again at word boundaries when needed.
+It streams PCM and word times into the chapter writer. The pinned profile accepts 128 tokens including BOS and EOS. With the optional
+t256 pair, TextChunk allows 254 phoneme scalars plus BOS and EOS. Short inputs
+still use t128. TextChunk prefers sentence boundaries and splits again at word
+boundaries when needed.
+
+## Local t256 and multifunction setup
+
+After setup, use the upstream checkout at 6b3bbac with its export dependencies.
+Set KOKORO_REPO to that checkout and WEIGHTS to the hexgrad/Kokoro-82M
+directory containing the PyTorch checkpoint and matching config. Run from
+the Koro root.
+
+```sh
+models=Packages/KoroKokoro/Sources/KoroKokoro/Models/coreml
+python3 "$KOKORO_REPO/scripts/export_duration_ane.py" \
+    --weights "$WEIGHTS/kokoro-v1_0.pth" --config "$WEIGHTS/config.json" \
+    --tokens 256 --out .tmp/k256/duration
+cp -R .tmp/k256/duration/kokoro_duration_*_t256.mlpackage "$models/"
+python3 "$KOKORO_REPO/scripts/build_multifunction_packages.py" \
+    --models-dir "$models" --out .tmp/k256/multi
+KORO_DECODER_PRE=.tmp/k256/multi/kokoro_decoder_pre_multifunction.mlpackage bash setup_assets.sh
+```
+
+The merge script skips split duration and F0Ntrain. Setup compiles the merged
+decoder for validation, checks that it covers all five buckets and moves the
+separate packages to a backup under `.tmp/kokoro/`. Rerunning setup keeps
+this profile. After a model revision change, rebuild the optional packages.
+The merged decoder saves 256.32 MiB and the t256 pair adds 37.47 MiB.
+Together they reduce model files from 1102.64 to 883.79 MiB before compilation.
+
+## Pipeline
 
 Sources/KokoroPipeline, hnsf_weights.json and the full profile file list come
 from [kokoro-coreml at 6b3bbac](https://github.com/mattmireles/kokoro-coreml/tree/6b3bbac077831ff7d4dd68a472c05dd2653237f7)

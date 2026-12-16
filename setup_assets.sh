@@ -7,6 +7,9 @@ cd "$(dirname "$0")" || exit 1
 python3 -I - <<'PYTHON' || exit 1
 import hashlib
 import json
+import os
+import shutil
+from tempfile import TemporaryDirectory, mkdtemp
 from pathlib import Path
 import subprocess
 from urllib.parse import quote
@@ -20,6 +23,10 @@ stage = Path(".tmp/kokoro") / revision
 curl = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20"]
 
 
+decoder = "coreml/kokoro_decoder_pre_multifunction.mlpackage"
+separate = {name for name in paths if name.startswith("coreml/kokoro_decoder_pre_")}
+
+
 def complete(root):
     stamp = root / "revision.txt"
     if not stamp.is_file() or stamp.read_text().strip() != revision:
@@ -27,11 +34,17 @@ def complete(root):
     index = root / "sizes.json"
     if not index.is_file():
         return False
-    for name, size in json.loads(index.read_text()).items():
+    sizes = json.loads(index.read_text())
+    required = set(paths)
+    if decoder + "/Manifest.json" in sizes:
+        required = (required - separate) | {decoder}
+        if any((root.parent / name).exists() for name in separate):
+            return False
+    for name, size in sizes.items():
         item = root.parent / name
         if not item.is_file() or item.stat().st_size != size:
             return False
-    for name in paths:
+    for name in required:
         item = root.parent / name
         if name.endswith(".mlpackage"):
             item = item / "Manifest.json"
@@ -53,6 +66,51 @@ def valid(path, info):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest() == expected
+
+
+def compact():
+    source = os.environ.get("KORO_DECODER_PRE")
+    if not source:
+        return
+    source = Path(source).resolve()
+    if (dest.parent / decoder).exists():
+        return
+    stage.mkdir(parents=True, exist_ok=True)
+    work = Path(mkdtemp(dir=stage))
+    merged = work / decoder
+    shutil.copytree(source, merged)
+    for file in ("Manifest.json", "Data/com.apple.CoreML/model.mlmodel",
+                 "Data/com.apple.CoreML/weights/weight.bin"):
+        if not (merged / file).is_file() or not (merged / file).stat().st_size:
+            raise SystemExit(f"Incomplete multifunction package: {file}")
+    with TemporaryDirectory(dir=work) as output:
+        subprocess.run(["xcrun", "coremlcompiler", "compile", str(merged), output], check=True)
+        metadata = Path(output) / merged.with_suffix(".mlmodelc").name / "metadata.json"
+        functions = json.loads(metadata.read_text())[0]["functions"]
+        expected = {Path(name).stem.replace("kokoro_decoder_pre_", "bucket_") for name in separate}
+        if not expected.issubset({f["name"] for f in functions}):
+            raise SystemExit("Decoder does not cover all Kokoro buckets")
+    index = dest / "sizes.json"
+    sizes = {k: v for k, v in json.loads(index.read_text()).items()
+             if not any(k.startswith(name + "/") for name in separate)}
+    sizes.update({str(p.relative_to(work)): p.stat().st_size
+                  for p in merged.rglob("*") if p.is_file()})
+    backup = work / "original"
+    backup.mkdir()
+    shutil.copy2(index, backup)
+    merged.rename(dest.parent / decoder)
+    try:
+        for name in separate:
+            (dest.parent / name).rename(backup / Path(name).name)
+        index.write_text(json.dumps(sizes))
+        if not complete(dest):
+            raise SystemExit("Incomplete compact Kokoro profile")
+    except BaseException:
+        for old in backup.iterdir():
+            old.replace(dest / old.name)
+        (dest.parent / decoder).rename(merged)
+        raise
+    print(f"Installed multifunction decoder. Originals saved in {backup}")
 
 
 def install():
@@ -86,7 +144,6 @@ def install():
     if not complete(ready):
         raise SystemExit("Incomplete Kokoro Core ML profile")
     if dest.exists():
-        from tempfile import mkdtemp
         backup = Path(mkdtemp(dir=stage)) / "previous"
         dest.rename(backup)
         print(f"Previous models preserved in {backup}")
@@ -98,6 +155,8 @@ try:
     install()
 except subprocess.CalledProcessError:
     raise SystemExit("Kokoro download failed. Run bash setup_assets.sh again to retry.")
+
+compact()
 PYTHON
 
 # Phonon: the app reads a Core ML bundle, which nobody publishes for this model with word

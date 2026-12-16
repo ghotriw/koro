@@ -15,11 +15,13 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
     #expect(throws: (any Error).self) { try input.timings(frames: [1], samples: 600) }
 }
 
-@Test func durationModelNeverReceivesMoreThan128Tokens() throws {
+@Test func durationChunksReserveTwoTokensForBoundaries() throws {
     let words = (0..<240).map { TextChunk.Word(String($0), "ab", " ") }
     let parts = try TextChunk.split(words, vocab: vocab)
-    #expect(parts.count > 1)
-    #expect(parts.allSatisfy { $0.ids.count <= 128 && $0.ids.dropLast().last == 2 })
+    #expect(parts.map { $0.ids.count } == [256, 256, 211])
+    let shorter = try TextChunk.split(words, vocab: vocab, limit: 126)
+    #expect(shorter.allSatisfy { $0.ids.count <= 128 })
+    #expect(parts.allSatisfy { $0.ids.count <= 256 && $0.ids.dropLast().last == 2 })
     #expect(parts.flatMap { $0.spans.map(\.text) } == words.map(\.text))
 }
 
@@ -32,7 +34,7 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
 
 @Test func overlongWordsFailInsteadOfTruncating() {
     #expect(throws: TextChunk.Failure.self) {
-        try TextChunk.split([.init("long", String(repeating: "a", count: 127), "")], vocab: vocab)
+        try TextChunk.split([.init("long", String(repeating: "a", count: 255), "")], vocab: vocab)
     }
 }
 
@@ -62,7 +64,7 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
 
 @Test func greyPinkStaysTogetherWhenOnlyGreyFits() throws {
     let words: [TextChunk.Word] = [
-        .init("hour", String(repeating: "a", count: 65), ""), .init(",", ",", " "),
+        .init("hour", String(repeating: "a", count: 193), ""), .init(",", ",", " "),
         .init("aloft", String(repeating: "a", count: 50), " "), .init("a", "a", " "),
         .init("grey", "aaaa", ""), .init("-", "—", ""), .init("pink", "bbbbb", " "),
         .init("sack", "aaa", "")
