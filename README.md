@@ -88,7 +88,7 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 - [Koro](Koro/) contains the SwiftUI, UIKit and AppKit interface, SwiftData models,
   playback, speech generation and library sync.
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
-  [MisakiKit](https://github.com/ghotriw/MisakiKit) phonemes.
+  [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.1.x and its bundled English part-of-speech model.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the
   [iOS benchmark](experiments/swift-espeak-dtw/Tools/iOSBenchmark/) share its runtime.

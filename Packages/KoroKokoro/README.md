@@ -68,8 +68,10 @@ This does not guarantee background execution or interrupt an in-flight call.
 Filter Console by subsystem `com.koro.tts` with info messages enabled to
 compare model compilation, hybrid loading and per-clip synthesis times.
 
-Koro links only the MisakiCoreAIFallback product of MisakiKit at revision
-45172b9. This includes the core dictionary target. The four BART bundles
+Koro links the MisakiCoreAIFallback product of MisakiKit 1.1.0 or a later
+1.1.x release. This includes the core dictionary target. Both iOS and macOS
+use the bundled English tagger for Kokoro, so pronunciation does not require
+system language assets. The four BART bundles
 in Models/BART were exported from MisakiSwift 1.0.5 with the encoder and
 decoder exporter in `coreai-tts-spike` at 8fab119
 (`experiments/coreai-tts/python/export_bart.py`). They run on CPU for

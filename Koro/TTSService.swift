@@ -64,6 +64,11 @@ final class TTSService: ObservableObject {
         }
     }
 
+    nonisolated static func kokoroPhonemizer(british: Bool, fallback: G2PFallback?) throws -> EnglishG2P {
+        // System language assets can be unavailable in the host process.
+        try EnglishG2P(british: british, tagger: .bundled, fallback: fallback)
+    }
+
     private actor Engine {
         private let voices: Archive
         private var loadedVoice: (name: String, synth: CoreMLVoice, g2p: EnglishG2P)?
@@ -94,7 +99,7 @@ final class TTSService: ObservableObject {
             ) { error in
                 TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
             }
-            let g2p = EnglishG2P(british: british, fallback: fallback)
+            let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: fallback)
             let synth = try CoreMLVoice(voice: VoiceTable.decode(data), config: config)
             loadedVoice = (name, synth, g2p)
             return (synth, g2p)

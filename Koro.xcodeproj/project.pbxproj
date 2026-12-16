@@ -8,14 +8,24 @@
 
 /* Begin PBXBuildFile section */
 		D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = D307AE1C2FB3D71F00851C23 /* ZIPFoundation */; };
-		E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */; };
 		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
-		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
-		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
+		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
+		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
+		E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */; };
 		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
-		F2010000000000000000000B /* phonon-40m-en in Resources */ = {isa = PBXBuildFile; fileRef = F2010000000000000000000D /* phonon-40m-en */; };
+		F2010000000000000000000B /* PhononAssets/phonon-40m-en in Resources */ = {isa = PBXBuildFile; fileRef = F2010000000000000000000D /* PhononAssets/phonon-40m-en */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F30000000000000000000007 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D33C211E2FB30E77005B18F8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D33C21252FB30E77005B18F8;
+			remoteInfo = Koro;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		D3C33CE82FB31E4D0051729A /* Embed Frameworks */ = {
@@ -30,20 +40,10 @@
 		};
 /* End PBXCopyFilesBuildPhase section */
 
-/* Begin PBXContainerItemProxy section */
-		F30000000000000000000007 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = D33C211E2FB30E77005B18F8 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = D33C21252FB30E77005B18F8;
-			remoteInfo = Koro;
-		};
-/* End PBXContainerItemProxy section */
-
 /* Begin PBXFileReference section */
-		F30000000000000000000002 /* KoroTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoroTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		F2010000000000000000000D /* phonon-40m-en */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "PhononAssets/phonon-40m-en"; sourceTree = "<group>"; };
 		D33C21262FB30E77005B18F8 /* Koro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Koro.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F2010000000000000000000D /* PhononAssets/phonon-40m-en */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "PhononAssets/phonon-40m-en"; sourceTree = "<group>"; };
+		F30000000000000000000002 /* KoroTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoroTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -109,7 +109,7 @@
 				D33C21272FB30E77005B18F8 /* Products */,
 				F30000000000000000000001 /* KoroTests */,
 				D307ACA92FB37E0C00851C23 /* KokoroAssets */,
-				F2010000000000000000000D /* phonon-40m-en */,
+				F2010000000000000000000D /* PhononAssets/phonon-40m-en */,
 			);
 			sourceTree = "<group>";
 		};
@@ -209,8 +209,8 @@
 				E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */,
 				D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
-				E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */,
-				E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */,
+				E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */,
+				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D33C21272FB30E77005B18F8 /* Products */;
@@ -228,7 +228,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				F2010000000000000000000B /* phonon-40m-en in Resources */,
+				F2010000000000000000000B /* PhononAssets/phonon-40m-en in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -393,17 +393,18 @@
 		D33C21322FB30E78005B18F8 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				EXCLUDED_ARCHS = x86_64;
-				EXCLUDED_SOURCE_FILE_NAMES = "kokoro-v1_0.safetensors";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4BYHW85L4T;
 				ENABLE_APP_SANDBOX = YES;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				ENABLE_FILE_ACCESS_PICTURE_FOLDER = readonly;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				"ENABLE_INCOMING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				"ENABLE_OUTGOING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
 				ENABLE_RESOURCE_ACCESS_BLUETOOTH = NO;
@@ -414,10 +415,9 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
-				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
-				"ENABLE_INCOMING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
-				"ENABLE_OUTGOING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				"ENABLE_USER_SELECTED_FILES[sdk=macosx*]" = readwrite;
+				EXCLUDED_ARCHS = x86_64;
+				EXCLUDED_SOURCE_FILE_NAMES = "kokoro-v1_0.safetensors";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Koro/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
@@ -452,17 +452,18 @@
 		D33C21332FB30E78005B18F8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				EXCLUDED_ARCHS = x86_64;
-				EXCLUDED_SOURCE_FILE_NAMES = "kokoro-v1_0.safetensors";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4BYHW85L4T;
 				ENABLE_APP_SANDBOX = YES;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				ENABLE_FILE_ACCESS_PICTURE_FOLDER = readonly;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				"ENABLE_INCOMING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				"ENABLE_OUTGOING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
 				ENABLE_RESOURCE_ACCESS_BLUETOOTH = NO;
@@ -473,10 +474,9 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
-				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
-				"ENABLE_INCOMING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
-				"ENABLE_OUTGOING_NETWORK_CONNECTIONS[sdk=macosx*]" = YES;
 				"ENABLE_USER_SELECTED_FILES[sdk=macosx*]" = readwrite;
+				EXCLUDED_ARCHS = x86_64;
+				EXCLUDED_SOURCE_FILE_NAMES = "kokoro-v1_0.safetensors";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Koro/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.books";
@@ -593,6 +593,17 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SpeechAlignment;
+		};
+		E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoroKokoro;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -606,8 +617,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ghotriw/MisakiKit";
 			requirement = {
-				kind = revision;
-				revision = 45172b9ed5c60109baa634e3a03a6156a71d6268;
+				kind = upToNextMinorVersion;
+				minimumVersion = 1.1.0;
 			};
 		};
 		F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */ = {
@@ -620,47 +631,36 @@
 		};
 /* End XCRemoteSwiftPackageReference section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/SpeechAlignment;
-		};
-		E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/KoroKokoro;
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
 		D307AE1C2FB3D71F00851C23 /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
 			productName = ZIPFoundation;
 		};
+		E10100000000000000000005 /* SpeechAlignmentCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
+			productName = SpeechAlignmentCore;
+		};
+		E10100000000000000000006 /* SpeechAlignmentRuntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
+			productName = SpeechAlignmentRuntime;
+		};
+		E10100000000000000000015 /* AudioProcessing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
+			productName = AudioProcessing;
+		};
+		E20200000000000000000005 /* KoroKokoro */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */;
+			productName = KoroKokoro;
+		};
 		E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */;
 			productName = MisakiCoreAIFallback;
-		};
-		E10100000000000000000005 /* SpeechAlignmentCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
-			productName = SpeechAlignmentCore;
-		};
-		E20200000000000000000005 /* KoroKokoro */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E20200000000000000000008 /* XCLocalSwiftPackageReference "KoroKokoro" */;
-			productName = KoroKokoro;
-		};
-		E10100000000000000000015 /* AudioProcessing */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
-			productName = AudioProcessing;
-		};
-		E10100000000000000000006 /* SpeechAlignmentRuntime */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "SpeechAlignment" */;
-			productName = SpeechAlignmentRuntime;
 		};
 		F2010000000000000000000C /* ptts */ = {
 			isa = XCSwiftPackageProductDependency;
