@@ -185,3 +185,57 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         }
     }
 }
+
+@Test(arguments: ReaderFontWeight.allCases)
+func markdownWeightPreservesRenderedTextAndItalic(_ weight: ReaderFontWeight) throws {
+    let text = MarkdownTextHelper.attributedString(
+        from: "🙂 **Привіт** ***світ***", fontSize: 20, fontDesign: .standard, fontWeight: weight,
+        lineSpacing: 1.2, textOpacity: 1)
+    #expect(text.string == "🙂 Привіт світ")
+    let strong: NSFont.Weight = weight == .light ? .semibold : .bold
+    let expected = NSFont.systemFont(ofSize: 20, weight: strong)
+    let regular = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+    #expect(regular.fontName == NSFont.systemFont(ofSize: 20, weight: weight.systemWeight(bold: false)).fontName)
+    let bold = try #require(text.attribute(.font, at: 3, effectiveRange: nil) as? NSFont)
+    #expect(bold.fontName == expected.fontName)
+    let italic = try #require(text.attribute(.font, at: text.length - 1, effectiveRange: nil) as? NSFont)
+    #expect(italic.fontDescriptor.symbolicTraits.contains(.italic))
+    #expect(italic.fontName.contains(weight == .light ? "Semibold" : "Bold"))
+}
+
+@Test func namedReaderFontsUseAvailableWeights() {
+    #expect(!ReaderFontDesign.seravek.weights.contains(.light))
+    #expect(ReaderFontDesign.georgia.weights == [.regular])
+    #expect(ReaderFontDesign.georgia.font(size: 20, weight: .light, bold: true).fontName == "Georgia-Bold")
+    #expect(
+        ReaderFontDesign.avenir.font(size: 20, weight: .light, bold: true, italic: true).fontName
+            == "AvenirNext-DemiBoldItalic")
+    #expect(ReaderFontDesign.avenir.font(size: 20, weight: .medium).fontName == "AvenirNext-Medium")
+}
+
+@Test func missingMarkdownFaceIsRecheckedAfterCoreTextMatching() async {
+    // Exercise the real Core Text callback with a locally installed family.
+    var checks = 0
+    let available = await ReaderFontDesign.georgia.prepare { name in
+        guard name == "Georgia-BoldItalic" else { return true }
+        checks += 1
+        return false
+    }
+    #expect(!available)
+    #expect(checks == 2)
+}
+
+@Test func everyNamedReaderFontChecksAvailability() async {
+    for design in ReaderFontDesign.allCases {
+        var names = Set<String>()
+        let available = await design.prepare { name in
+            names.insert(name)
+            return true
+        }
+        #expect(available)
+        switch design {
+        case .standard, .serif, .rounded, .monospaced: #expect(names.isEmpty)
+        default: #expect(names.count >= 4)
+        }
+    }
+}

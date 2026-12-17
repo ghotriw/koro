@@ -72,6 +72,9 @@ struct ReaderView: View {
 
     @AppStorage("readerFontSize") private var fontSize: Double = 20
     @AppStorage("readerLineSpacing") private var lineSpacing: Double = 1.2
+    @AppStorage("readerFontWeight") private var readerWeight: ReaderFontWeight = .regular
+    @State private var activeFont: ReaderFontDesign = .standard
+    @State private var unavailableFont: ReaderFontDesign?
     @AppStorage("readerFontDesign") private var fontDesign: ReaderFontDesign = .standard
     @AppStorage("readerBackgroundSoftness") private var backgroundSoftness = ReaderBackground.initialSoftness
     @AppStorage("readerTextOpacity") private var textOpacity: Double = 0.95
@@ -184,12 +187,21 @@ struct ReaderView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .task(id: fontDesign) {
+            let requested = fontDesign
+            unavailableFont = nil
+            let available = await requested.prepare()
+            guard !Task.isCancelled else { return }
+            activeFont = available ? requested : .standard
+            unavailableFont = available ? nil : requested
+        }
         .sheet(item: $readerSheet) { sheet in
             Group {
                 switch sheet {
                 case .settings:
                     SettingsView(
                         fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign,
+                        readerWeight: $readerWeight, unavailableFont: unavailableFont,
                         appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
                         highlightColor: $highlightColor)
                 case .generation:
@@ -315,7 +327,7 @@ struct ReaderView: View {
             noteNavigationID: noteNavigationID,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
-            fontDesign: fontDesign,
+            fontDesign: activeFont, fontWeight: readerWeight,
             textOpacity: textOpacity,
             highlightColor: highlightColor,
             noteRanges: notes.compactMap(\.range),
@@ -632,6 +644,8 @@ struct SettingsView: View {
     @Binding var fontSize: Double
     @Binding var lineSpacing: Double
     @Binding var fontDesign: ReaderFontDesign
+    @Binding var readerWeight: ReaderFontWeight
+    let unavailableFont: ReaderFontDesign?
     @Binding var appearance: ReaderAppearance
     @Binding var backgroundSoftness: Double
     @Binding var textOpacity: Double
@@ -722,8 +736,25 @@ struct SettingsView: View {
                 Section("Typography") {
                     Picker("Font Style", selection: $fontDesign) {
                         ForEach(ReaderFontDesign.allCases) { design in
-                            Text(design.rawValue).tag(design)
+                            Text(design.title).tag(design)
                         }
+                    }
+                    Picker(
+                        "Weight",
+                        selection: Binding(
+                            get: { fontDesign.weights.contains(readerWeight) ? readerWeight : .regular },
+                            set: { readerWeight = $0 }
+                        )
+                    ) {
+                        ForEach(fontDesign.weights, id: \.self) { weight in
+                            Text(weight.rawValue).tag(weight)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(fontDesign.weights.count == 1)
+                    if let unavailableFont {
+                        Text("\(unavailableFont.title) is unavailable. Using San Francisco.")
+                            .font(.caption)
                     }
                 }
 

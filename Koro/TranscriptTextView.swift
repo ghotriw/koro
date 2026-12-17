@@ -1,29 +1,10 @@
 import SwiftUI
 
 #if os(macOS)
-    typealias ReaderFontDescriptor = NSFontDescriptor
     typealias ReaderColor = NSColor
 #else
-    typealias ReaderFontDescriptor = UIFontDescriptor
     typealias ReaderColor = UIColor
 #endif
-
-enum ReaderFontDesign: String, CaseIterable, Identifiable {
-    case standard = "Standard"
-    case serif = "Serif"
-    case monospaced = "Monospaced"
-    case rounded = "Rounded"
-    var id: String { self.rawValue }
-
-    var uiFontDesign: ReaderFontDescriptor.SystemDesign {
-        switch self {
-        case .standard: return .default
-        case .serif: return .serif
-        case .monospaced: return .monospaced
-        case .rounded: return .rounded
-        }
-    }
-}
 
 enum HighlightColor: String, CaseIterable, Identifiable {
     case yellow = "Yellow"
@@ -53,6 +34,7 @@ struct TranscriptTextView {
     let fontSize: Double
     let lineSpacing: Double
     let fontDesign: ReaderFontDesign
+    var fontWeight: ReaderFontWeight = .regular
     let textOpacity: Double
     let highlightColor: HighlightColor
     /// Ranges of saved notes, drawn underlined.
@@ -100,7 +82,8 @@ struct TranscriptTextView {
         let previous = coordinator.parent
         let rebuild =
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
-            || previous.fontDesign != fontDesign || previous.textOpacity != textOpacity || previous.text != text
+            || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
+            || previous.textOpacity != textOpacity || previous.text != text
         coordinator.parent = self
         coordinator.hasRendered = true
 
@@ -109,7 +92,7 @@ struct TranscriptTextView {
                 MarkdownTextHelper.attributedString(
                     from: text,
                     fontSize: fontSize,
-                    fontDesign: fontDesign,
+                    fontDesign: fontDesign, fontWeight: fontWeight,
                     lineSpacing: lineSpacing,
                     textOpacity: textOpacity
                 ))
