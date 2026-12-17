@@ -58,7 +58,7 @@ class PlaybackViewModel: ObservableObject {
     }
 
     var currentTime: TimeInterval {
-        active?.currentTime ?? session?.cuedTime(for: entryID) ?? entry.lastPosition ?? 0
+        active?.currentTime ?? session?.cuedTime(for: entryID) ?? entry.startTime(words: wordTokens) ?? 0
     }
     var duration: TimeInterval? { active?.duration }
     var isPlaying: Bool { active?.playWhenReady ?? false }

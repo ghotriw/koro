@@ -58,6 +58,18 @@ Required:
 - An older peer listens further in a chapter with the same audio: the new device opens at the newer place.
 - An older peer listens further with different audio: the new device keeps its text position and does not jump to the seconds.
 - A position derived during sync does not beat a newer position from a third device.
+- Regenerate on Mac, then listen on iPhone before its next sync: after the sync, iPhone stays at the place listened last.
+- A sync brings a newer text position for new audio that does not arrive. With matching text and local word timings, the old audio plays from that text position.
+- The local entry wins the sync and its audio has no word timings. A peer sends newer seconds for different audio without a usable text position. Playback resumes at the exact local seconds.
+- Listen after local word timings become unavailable, then replace the audio by sync or restore. The incoming seconds for the replacement are newer than the saved text position but older than the last local listen. Playback resumes at the incoming seconds and keeps their date.
+- Edit the visible text on one device: a peer's older position in the previous text is not applied.
+- Sync with a build from `main` in both directions after regeneration: once the new audio arrives, it has no position in wrong seconds, and this version keeps its place.
+- Seconds for new audio arrive before the file, then the file installs: playback resumes at those exact seconds.
+- New text and a position in it arrive in one sync: the old position is cleared and the new one stays.
+- Realigning the same audio file keeps the exact seconds, even if the words are split differently.
+- Regenerating during playback keeps the place the player had reached.
+- Several voice changes in a row without listening do not move the text position.
+- A change of Markdown formatting alone keeps the position.
 - Mismatched structure, stale timings or damaged contents: the chapter still opens.
 
 Desirable:

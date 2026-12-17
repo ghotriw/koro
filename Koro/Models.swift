@@ -107,6 +107,11 @@ nonisolated final class Entry: Versionable, Orderable {
     var fileSize: Int64?
     var lastPositionUpdatedAt: Date?
 
+    // The position's place in the text and the audio its seconds belong to; see `ReadingPosition`.
+    var textOffset: Int?
+    var textOffsetUpdatedAt: Date?
+    var lastPositionAudioHash: String?
+
     // Dated fields, as in `Folder`.
     /// When the entry was last finished; nil means not finished.
     var finishedAt: Date?

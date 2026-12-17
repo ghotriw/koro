@@ -460,9 +460,6 @@ final class TTSService: ObservableObject {
         ) { entry in
             entry.importedAudio = false
             entry.bodyHash = FileHashing.sha256(string: entry.body)
-            // Positions in the previous audio don't map onto this one.
-            entry.lastPosition = nil
-            entry.lastPositionUpdatedAt = .now
             entry.markAsUpdated()
         }
 

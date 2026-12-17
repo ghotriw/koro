@@ -70,7 +70,7 @@ struct EntryEditView: View {
             } else {
                 invalidateAudio(for: entry)
             }
-            entry.body = bodyText
+            entry.replaceBody(bodyText)
             entry.bodyHash = FileHashing.sha256(string: bodyText)
             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
         }
@@ -84,7 +84,6 @@ struct EntryEditView: View {
         entry.tokens = nil
         entry.audioHash = nil
         entry.fileSize = nil
-        entry.lastPosition = nil
     }
 }
 

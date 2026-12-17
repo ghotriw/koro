@@ -118,11 +118,20 @@ class BackupManager {
                 "sortOrder": entry.sortOrder,
                 "folderId": entry.folder?.id.uuidString ?? "",
             ]
-            if let lastPos = entry.lastPosition {
-                item["lastPosition"] = lastPos
+            // Seconds of other audio than the entry's would be read as its own.
+            if entry.lastPosition == nil || entry.position.secondsBelong(to: entry.audioHash) {
+                if let lastPos = entry.lastPosition {
+                    item["lastPosition"] = lastPos
+                }
+                if let lastPosAt = entry.lastPositionUpdatedAt {
+                    item["lastPositionUpdatedAt"] = lastPosAt.timeIntervalSince1970
+                }
             }
-            if let lastPosAt = entry.lastPositionUpdatedAt {
-                item["lastPositionUpdatedAt"] = lastPosAt.timeIntervalSince1970
+            if let textOffset = entry.textOffset, let textOffsetAt = entry.textOffsetUpdatedAt {
+                item["textOffset"] = textOffset
+                item["textOffsetUpdatedAt"] = textOffsetAt.timeIntervalSince1970
+                // The text the offset is in.
+                item["bodyHash"] = FileHashing.sha256(string: entry.body)
             }
             if let finishedAt = entry.finishedAt {
                 item["finishedAt"] = finishedAt.timeIntervalSince1970
@@ -316,31 +325,38 @@ class BackupManager {
         return loaded
     }
 
-    /// Applies the backup's position when it is newer than the local one, as sync does: by the position's own
-    /// date, whether or not the entry itself is restored. Seconds apply only to the audio they were measured
-    /// in: `audioFromBackup` says the entry's audio came from this backup; otherwise the backup's audio hash
-    /// must match the local one. A backup without a position keeps the local one, except that a cleared
-    /// position (a date without seconds, left when sync replaced the audio) carries its date to an entry
-    /// without a position, so an older position cannot come back by sync.
+    /// Applies the backup's position where it is newer than the local one, as sync does: by the position's own
+    /// date, whether or not the entry itself is restored. The text offset applies to the same text. Seconds
+    /// apply only to the audio they were measured in: `restoredHash` says the entry's audio comes from this
+    /// backup; otherwise the backup's audio hash must match the local one. A position cleared by an earlier
+    /// version of the app (a date without seconds) carries its date to an entry without a position.
     /// Backups made before positions carried a date count theirs as of the entry's date, and only when the
     /// entry itself is newer than the local one, as restores did before; they carry no audio hash either.
     private static func mergeRestoredPosition(
-        from item: [String: Any], recordUpdatedAt: Date, recordIsNewer: Bool, audioFromBackup: Bool,
+        from item: [String: Any], recordUpdatedAt: Date, recordIsNewer: Bool, restoredHash: String?,
         into entry: Entry
     ) {
-        let savedDate = (item["lastPositionUpdatedAt"] as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
-        guard audioFromBackup || sameAudio(item, entry) else { return }
-        guard let position = item["lastPosition"] as? TimeInterval else {
-            if let savedDate, entry.lastPosition == nil, savedDate > (entry.lastPositionUpdatedAt ?? .distantPast) {
+        var saved = ReadingPosition(
+            textOffset: item["textOffset"] as? Int, textOffsetUpdatedAt: date(item["textOffsetUpdatedAt"]))
+        let takesText =
+            saved.textOffset != nil && item["bodyHash"] as? String == FileHashing.sha256(string: entry.body)
+
+        if restoredHash != nil || sameAudio(item, entry) {
+            let savedDate = date(item["lastPositionUpdatedAt"])
+            if let seconds = item["lastPosition"] as? TimeInterval {
+                saved.seconds = seconds
+                saved.secondsUpdatedAt = savedDate ?? (recordIsNewer ? recordUpdatedAt : nil)
+                saved.audioHash = restoredHash ?? entry.audioHash
+            } else if let savedDate, entry.lastPosition == nil,
+                savedDate > (entry.lastPositionUpdatedAt ?? .distantPast)
+            {
                 entry.lastPositionUpdatedAt = savedDate
             }
-            return
         }
-        guard let positionDate = savedDate ?? (recordIsNewer ? recordUpdatedAt : nil),
-            positionDate > (entry.lastPositionUpdatedAt ?? .distantPast)
-        else { return }
-        entry.lastPosition = position
-        entry.lastPositionUpdatedAt = positionDate
+        // The hash of the audio about to be installed, when the backup brings it.
+        entry.position.merge(saved, takesText: takesText, audioHash: restoredHash ?? entry.audioHash)
+        // Without audio from the backup, the entry's own audio and timings are in place to read the seconds.
+        if restoredHash == nil, sameAudio(item, entry) { entry.keepPlaceAsText() }
     }
 
     private static func date(_ value: Any?) -> Date? {
@@ -529,7 +545,7 @@ class BackupManager {
             guard let assets = loadedAssets.removeValue(forKey: id) else {
                 if let existing = entryMap[id] {
                     Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, audioFromBackup: false,
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, restoredHash: nil,
                         into: existing)
                 }
                 continue
@@ -548,8 +564,10 @@ class BackupManager {
                 let tokens = item["tokens_filename"] is String ? assets.tokens : entry.tokens
                 // Installed even when the stored hashes match: they don't prove what the local file holds.
                 guard let audio = assets.audio else {
+                    let previousTokens = entry.tokens
                     entry.tokens = tokens
                     update(entry)
+                    if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
                 }
                 try AudioLibrary.install(
@@ -564,32 +582,25 @@ class BackupManager {
             if let existing = entryMap[id] {
                 if updatedAt > existing.updatedAt {
                     if existing.body != body { entriesToReanchor.insert(existing.id) }
-                    let replacesAudio = assets.audio.map { $0.hash != existing.audioHash } ?? false
                     try applyAssets(to: existing) { existing in
                         existing.title = title
-                        existing.body = body
+                        existing.replaceBody(body)
                         existing.bodyHash = FileHashing.sha256(string: body)
                         existing.updatedAt = updatedAt
                         existing.folder = targetFolder
                         existing.sortOrder = sortOrder
-                        if replacesAudio {
-                            // The local position was measured in the audio just replaced, as when sync installs audio.
-                            existing.lastPosition = nil
-                            existing.lastPositionUpdatedAt = nil
+                        if let hash = assets.audio?.hash {
+                            existing.position.dropSecondsThatCannotFollow(to: hash)
                         }
                         Self.mergeRestoredPosition(
                             from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
-                            audioFromBackup: assets.audio != nil,
-                            into: existing)
-                        if replacesAudio, existing.lastPositionUpdatedAt == nil {
-                            existing.lastPositionUpdatedAt = .now
-                        }
+                            restoredHash: assets.audio?.hash, into: existing)
                     }
                 } else {
                     // A sync made it newer while the files were loading.
                     if let audio = assets.audio { unusedAudio.append(audio.url) }
                     Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, audioFromBackup: false,
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, restoredHash: nil,
                         into: existing)
                 }
             } else {
@@ -600,7 +611,7 @@ class BackupManager {
                     newEntry.bodyHash = FileHashing.sha256(string: body)
                     Self.mergeRestoredPosition(
                         from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
-                        audioFromBackup: assets.audio != nil, into: newEntry)
+                        restoredHash: assets.audio?.hash, into: newEntry)
                     modelContext.insert(newEntry)
                 }
                 entryMap[id] = newEntry

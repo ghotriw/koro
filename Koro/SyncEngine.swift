@@ -431,7 +431,9 @@ enum SyncEngine {
             } else {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: in sync (v\(l.version))")
             }
-            mergeLastPosition(remote: r, local: l)
+            mergePosition(remote: r, local: l)
+            // A staged update has not touched the entry yet, so its audio, timings and text still agree.
+            l.keepPlaceAsText()
             l.mergeFinished(at: r.finishedAt, updatedAt: r.finishedUpdatedAt)
 
         case (let l?, nil, _, let rt?):
@@ -545,23 +547,22 @@ enum SyncEngine {
         l.folder = r.folderId.flatMap { localFolderMap[$0] }
     }
 
-    private static func mergeLastPosition(remote: SyncManifest.EntryRecord, local: Entry) {
-        guard let remoteLP = remote.lastPosition,
-            let remoteLPAt = remote.lastPositionUpdatedAt
-        else { return }
-        let localLPAt = local.lastPositionUpdatedAt ?? .distantPast
-        if remoteLPAt > localLPAt {
-            syncLog(
-                .position,
-                "lastPosition \(local.id) [\(local.title)]: remote \(remoteLP) @\(remoteLPAt) > local @\(localLPAt) → apply"
-            )
-            local.lastPosition = remoteLP
-            local.lastPositionUpdatedAt = remoteLPAt
-        } else {
-            syncLog(
-                .position,
-                "lastPosition \(local.id) [\(local.title)]: local @\(localLPAt) ≥ remote @\(remoteLPAt) → keep")
-        }
+    /// The peer's position.
+    private static func position(of r: SyncManifest.EntryRecord) -> ReadingPosition {
+        ReadingPosition(
+            textOffset: r.textOffset, textOffsetUpdatedAt: r.textOffsetUpdatedAt, seconds: r.lastPosition,
+            secondsUpdatedAt: r.lastPositionUpdatedAt,
+            audioHash: r.lastPosition == nil
+                ? nil
+                : ReadingPosition.audioHash(ofPeerPosition: r.lastPositionAudioHash, recordHash: r.audioHash))
+    }
+
+    private static func mergePosition(remote: SyncManifest.EntryRecord, local: Entry) {
+        let before = local.position
+        local.position.merge(
+            position(of: remote), takesText: remote.bodyHash == local.bodyHash, audioHash: local.audioHash)
+        guard local.position != before else { return }
+        syncLog(.position, "Position \(local.id) [\(local.title)]: \(before) → \(local.position)")
     }
 
     // MARK: - Note diff
@@ -983,8 +984,7 @@ enum SyncEngine {
                 entry.importedAudio = r.importedAudio
                 entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 entry.fileSize = r.fileSize
-                entry.lastPosition = r.lastPosition
-                entry.lastPositionUpdatedAt = r.lastPositionUpdatedAt
+                entry.position = position(of: r)
                 entry.finishedAt = r.finishedAt
                 entry.finishedUpdatedAt = r.finishedUpdatedAt
                 entry.tokens = pending.tokensData
@@ -999,30 +999,32 @@ enum SyncEngine {
                 // Resolve folder map fresh
                 let folders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
                 let folderMap = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
-                applyEntryMetadata(r, to: entry, localFolderMap: folderMap)
-
-                if pending.needsBody {
-                    entry.body = pending.bodyText
-                    entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
-                }
-                if pending.needsTokens { entry.tokens = pending.tokensData }
+                // First, while the entry still describes the audio being removed.
                 if pending.removesAudio {
                     syncLog(
                         .audioDropped,
                         "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
                     AudioLibrary.removeAudio(from: entry)
                 }
+                applyEntryMetadata(r, to: entry, localFolderMap: folderMap)
+
+                if pending.needsBody {
+                    entry.replaceBody(pending.bodyText)
+                    entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
+                }
+                if pending.needsTokens { entry.tokens = pending.tokensData }
                 // Peer notes point into the new body; notes created only here still point into the old one.
                 applyDeferredNotes(pending.notes, context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)
-                if pending.needsAudio {
-                    // Stale position invalid for new audio (plan §4 step 4)
-                    entry.lastPosition = nil
-                    entry.lastPositionUpdatedAt = .now
+                if pending.needsAudio, let hash = staged?.hash {
+                    entry.position.dropSecondsThatCannotFollow(to: hash)
                 }
+                // Again: the peer's text position applies only now that its text is here.
+                mergePosition(remote: r, local: entry)
             }
         }
 
+        let previousTokens = entry.tokens
         if let staged {
             do {
                 try AudioLibrary.install(
@@ -1038,6 +1040,12 @@ enum SyncEngine {
             }
         } else {
             apply(entry)
+            // Installing audio does this itself; here timings or a position arrived without it.
+            if pending.isInsert {
+                entry.keepPlaceAsText()
+            } else {
+                entry.keepPlaceAsText(previousTimings: previousTokens)
+            }
         }
 
         try? context.save()

@@ -63,6 +63,7 @@ final class PlaybackSession {
     @ObservationIgnored private var itemSubscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var saveObserver: NSObjectProtocol?
     @ObservationIgnored private var audioObserver: NotificationCenter.ObservationToken?
+    @ObservationIgnored private var replacementObserver: NotificationCenter.ObservationToken?
     /// Target of the latest explicit seek. Until the player reports a time near it, the periodic
     /// observer must not overwrite it with the pre-seek time. Tracked through the observer rather than
     /// a seek completion handler: one on an item that isn't `.readyToPlay` yet raises an exception.
@@ -109,6 +110,11 @@ final class PlaybackSession {
         audioObserver = NotificationCenter.default.addObserver(for: AudioLibrary.Change.self) { [weak self] change in
             self?.audioDidChange(change)
         }
+        replacementObserver = NotificationCenter.default.addObserver(for: AudioLibrary.WillChange.self) {
+            [weak self] change in
+            guard change.entryID == self?.entryID else { return }
+            self?.savePosition()
+        }
         #if os(iOS)
             observeAudioSession()
         #endif
@@ -118,6 +124,7 @@ final class PlaybackSession {
         unload()
         if let saveObserver { NotificationCenter.default.removeObserver(saveObserver) }
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
+        if let replacementObserver { NotificationCenter.default.removeObserver(replacementObserver) }
         #if os(iOS)
             for observer in sessionObservers { NotificationCenter.default.removeObserver(observer) }
             if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
@@ -229,8 +236,7 @@ final class PlaybackSession {
     func savePosition() {
         // The player lands within a fraction of a second of where it was sent: that is not a move.
         guard player != nil, abs(currentTime - savedTime) > 0.1, let entry else { return }
-        entry.lastPosition = currentTime
-        entry.lastPositionUpdatedAt = .now
+        entry.recordPosition(seconds: currentTime, duration: duration)
         savedTime = currentTime
     }
 
@@ -299,8 +305,9 @@ final class PlaybackSession {
             .store(in: &itemSubscriptions)
 
         let chosen = time ?? cue
-        let start = max(0, chosen ?? entry.lastPosition ?? 0)
-        savedTime = chosen == nil ? start : entry.lastPosition ?? 0
+        let saved = entry.startTime()
+        let start = max(0, chosen ?? saved ?? 0)
+        savedTime = chosen == nil ? start : saved ?? 0
         if start > 0 || cue != nil {
             seek(player, to: start)
             isAtStart = false
@@ -415,7 +422,7 @@ final class PlaybackSession {
         }
         switch change.kind {
         case .installed:
-            // The installer left the position that suits the new audio: none, or the one that came with it.
+            // The installer left the position that suits the new audio.
             load(change.entryID)
         case .removed:
             teardownPlayer()

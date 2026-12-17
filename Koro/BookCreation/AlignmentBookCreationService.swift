@@ -105,20 +105,19 @@ final class AlignmentBookCreationService: ObservableObject {
                 modelContext.insert(entry)
             case .existing(let existing):
                 entry = existing
-                if !entry.body.utf8.elementsEqual(artifact.body.utf8) {
-                    entry.body = artifact.body
-                    NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
-                }
             }
             do {
                 try AudioLibrary.install(
                     artifact.audioURL, as: storedAudioURL, in: entry, tokens: artifact.tokens,
                     hash: artifact.audioHash,
                     update: { entry in
+                        // Here, so that the place in the old text is settled against the old audio first.
+                        if !entry.body.utf8.elementsEqual(artifact.body.utf8) {
+                            entry.replaceBody(artifact.body)
+                            NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+                        }
                         entry.importedAudio = true
                         entry.bodyHash = FileHashing.sha256(string: artifact.body)
-                        entry.lastPosition = nil
-                        entry.lastPositionUpdatedAt = .now
                         entry.markAsUpdated()
                     },
                     commit: { try modelContext.save() })

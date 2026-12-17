@@ -17,6 +17,13 @@ final class AudioLibrary {
         let kind: Kind
     }
 
+    /// Posted while the old audio and its timings are still in place, so the player can save where it is.
+    struct WillChange: NotificationCenter.MainActorMessage {
+        typealias Subject = AudioLibrary
+
+        let entryID: UUID
+    }
+
     /// Per entry id, for this run of the app.
     private static var revisions: [UUID: Int] = [:]
 
@@ -41,6 +48,11 @@ final class AudioLibrary {
         discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
         update: (Entry) -> Void, commit: () throws -> Void = {}
     ) throws {
+        NotificationCenter.default.post(WillChange(entryID: entry.id))
+        entry.keepPlaceAsText()
+        let previousHash = entry.audioHash
+        let previousTokens = entry.tokens
+
         let fm = FileManager.default
         if staged != destination {
             if fm.fileExists(atPath: destination.path) {
@@ -51,6 +63,8 @@ final class AudioLibrary {
             }
         }
         let replaced = entry.audioFileURL
+        // Say which audio the seconds were measured in before the entry takes another.
+        entry.position.nameAudio(previousHash)
 
         update(entry)
 
@@ -58,6 +72,14 @@ final class AudioLibrary {
         entry.tokens = tokens
         entry.audioHash = hash
         entry.fileSize = (try? fm.attributesOfItem(atPath: destination.path))?[.size] as? Int64
+
+        entry.position.settle(audioHash: hash, words: { entry.words }, text: { entry.displayedText })
+        // Seconds that came with the audio may be newer than the text position.
+        if previousHash == hash {
+            entry.keepPlaceAsText(previousTimings: previousTokens)
+        } else {
+            entry.keepPlaceAsText()
+        }
 
         try commit()
         if let replaced, replaced.lastPathComponent != destination.lastPathComponent {
@@ -68,14 +90,16 @@ final class AudioLibrary {
         NotificationCenter.default.post(Change(entryID: entry.id, kind: .installed))
     }
 
-    /// Deletes the entry's audio. Its position was measured in that audio, so it goes too.
+    /// Deletes the entry's audio. The seconds were measured in it, so they go; the place in the text stays.
     static func removeAudio(from entry: Entry) {
         guard let url = entry.audioFileURL else { return }
+        NotificationCenter.default.post(WillChange(entryID: entry.id))
+        entry.keepPlaceAsText()
         try? FileManager.default.removeItem(at: file(of: url))
         entry.audioFileURL = nil
         entry.audioHash = nil
         entry.fileSize = nil
-        entry.lastPosition = nil
+        entry.position.clearSeconds()
         supersede(entry.id)
         NotificationCenter.default.post(Change(entryID: entry.id, kind: .removed))
     }

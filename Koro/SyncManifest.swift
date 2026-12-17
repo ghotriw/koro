@@ -43,6 +43,9 @@ nonisolated struct SyncManifest: Codable {
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
+        var lastPositionAudioHash: String?
+        var textOffset: Int?
+        var textOffsetUpdatedAt: Date?
         var finishedAt: Date?
         var finishedUpdatedAt: Date?
     }
@@ -100,7 +103,9 @@ nonisolated struct SyncManifest: Codable {
         }
 
         let entryRecords = entries.map { e in
-            EntryRecord(
+            // Seconds of other audio are not passed on: a peer that doesn't check the hash would use them.
+            let sendsSeconds = e.lastPosition == nil || e.position.secondsBelong(to: e.audioHash)
+            return EntryRecord(
                 id: e.id,
                 folderId: e.folder?.id,
                 title: e.title,
@@ -114,8 +119,11 @@ nonisolated struct SyncManifest: Codable {
                 tokensHash: FileHashing.sha256(data: e.tokens ?? Data()),
                 importedAudio: e.preservesAudioOnEdit,
                 bodyHash: e.bodyHash,
-                lastPosition: e.lastPosition,
-                lastPositionUpdatedAt: e.lastPositionUpdatedAt,
+                lastPosition: sendsSeconds ? e.lastPosition : nil,
+                lastPositionUpdatedAt: sendsSeconds ? e.lastPositionUpdatedAt : nil,
+                lastPositionAudioHash: sendsSeconds ? e.lastPositionAudioHash : nil,
+                textOffset: e.textOffset,
+                textOffsetUpdatedAt: e.textOffsetUpdatedAt,
                 finishedAt: e.finishedAt,
                 finishedUpdatedAt: e.finishedUpdatedAt
             )

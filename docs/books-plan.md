@@ -52,6 +52,7 @@ Breaking any of these loses user data or desynchronizes highlighting.
 - Characters from a source book that look like Markdown (`*`, `_`, `[`, `` ` ``, `\`) are escaped on import.
 - Freeing space on one device never removes audio on another.
 - A derived or converted value keeps the date of the user action it came from, never the time of the sync or calculation.
+- Seconds are used only with the audio they were measured in, for playback and for deriving a text position. Playing them needs no word timings; converting between seconds and `textOffset` needs the timings of that same audio.
 - Derived data never prevents opening a chapter. If structure does not match `renderedTextHash`, or a range is invalid, show the inline Markdown. Stale word timings turn highlighting off. Damaged or missing contents fall back to the plain chapter list.
 - Test migrations and restores on a copy of a real library.
 
@@ -78,8 +79,8 @@ Names are proposals.
 | `sourceRefs` | source href and fragment ranges; one chapter may have several |
 | `renderedTextLength` | UTF-16 length of the rendered body, for book progress without parsing every chapter |
 | `tokensHash` | stored hash of `tokens`, so a sync does not load and hash every entry's word timings |
-| `textOffset`, `textOffsetUpdatedAt` | current reading position and when the user set it |
-| `lastPositionAudioHash` | which audio `lastPosition` belongs to |
+| `textOffset`, `textOffsetUpdatedAt` | current position in the rendered text and when the user set it (Phase 1) |
+| `lastPositionAudioHash` | which audio `lastPosition` belongs to (Phase 1) |
 | `finishedAt` | the chapter was played or read to the end |
 | `localAudioState` | local only, never synced: see "Audio on each device" |
 
@@ -91,19 +92,41 @@ A book has hundreds of entries, and SwiftData loads a whole row when any of its 
 
 ### Position and progress
 
-`textOffset` is the main position. `lastPosition` (seconds) and its existing `lastPositionUpdatedAt` remain, because older peers keep sending them. The newer of the two positions wins:
+This applies to every entry, in a book or not. The model arrives in Phase 1; saving a position while reading without audio arrives in Phase 3.
+
+`textOffset` is the main position, a UTF-16 offset in the rendered body. No separate text node or block id is stored; the block is found from the offset. `lastPosition` (seconds) keeps playback exact while the audio is the same, and older peers keep sending it. Playback saves both together, with one date, when word timings are available.
 
 | Situation | Result |
 |---|---|
-| Text position is newer | Use it. Seconds are found from the word timings nearest to `textOffset`. |
-| Seconds are newer, their audio matches the local audio | Derive `textOffset` from the word timings. |
-| Seconds are newer, their audio differs or is unknown | Keep the text position. Never apply seconds to other audio. |
-| Only seconds exist (an entry from before books) | Keep the current behavior when the audio matches. |
+| Text position is newer | Use it. Seconds are found from the word timings at `textOffset`. |
+| Seconds are newer, their audio matches the local audio | Use them, and derive `textOffset` from the word timings. |
+| Dates are equal, the audio matches | Use the seconds. |
+| Seconds are newer or dated equally, their audio differs, is unknown or is not on this device | Use the text position. Never apply seconds to other audio. |
+| Only seconds exist (an entry from before this model) | Keep the current behavior when the audio matches. |
 | Seconds are newer, but there are no word timings | Keep both values. Derive the text position once timings arrive. |
+| The same audio gets other timings, and the dates are equal | Derive `textOffset` again, unless it is at the end. |
 
-"Audio matches" means `lastPositionAudioHash` equals the local `audioHash`. A record from an older peer has no `lastPositionAudioHash`; its `audioHash` is used instead when it matches the local one.
+"Audio matches" means `lastPositionAudioHash` equals the local `audioHash`. A record from an older peer has no `lastPositionAudioHash`, so its `audioHash` is stored as the position's hash, or an empty string if it has none. A local position saved before the field existed belongs to the audio the entry has.
+
+`lastPositionAudioHash` is a hash, nil or an empty string. Nil means the audio the entry has: a position saved before the field existed or before the audio was hashed. It is replaced by that audio's hash before the entry takes other audio. An empty string means audio nobody can name, such as a peer's unhashed audio: such seconds are used with none and are not sent. `ReadingPosition` holds these rules.
 
 A derived position takes the date of the position it came from, so a derivation never beats a newer position from another device.
+
+**Keeping the place when audio changes.** Before stored seconds are replaced, or their audio is replaced or removed, derive `textOffset` from them if they belong to that audio and are newer than `textOffset`, or there is no `textOffset`. A `textOffset` with the same date is already their text form and is kept, so repeated voice changes without listening do not move the place. The playing session saves its position first. This one rule covers regeneration, alignment, sync, restore and removal, on the device that made the audio and on every device that receives it.
+
+After the change:
+
+| Situation | Result |
+|---|---|
+| Same audio (same hash), even with other timings or none | Keep the seconds. |
+| New audio, the winning position has seconds for it | Keep them, with or without timings. |
+| New audio with timings, only a text position for it | Derive the seconds from `textOffset`. |
+| New audio without timings, only a text position for it | Keep `textOffset`, clear the seconds; derive them once timings arrive. |
+| Audio removed | Keep `textOffset`, clear the seconds. |
+
+**Keeping the place when text changes.** `textOffset` belongs to the rendered text. It survives any change that leaves `MarkdownTextHelper.cleanText` of the body the same: voice, speed, engine, Markdown formatting. When the rendered text changes, `textOffset` and its date are cleared on that device, so a position from a peer can fill them again. Seconds belong to the audio, not the text: they stay with audio that stays, such as an imported audiobook, and go with audio that the edit drops. Carrying a position over to edited text is deferred. A `textOffset` from a peer applies only when its record's `bodyHash` matches the local one. This is stricter than the local rule, as a change of formatting alone also changes `bodyHash`; once `renderedTextHash` exists, compare that instead.
+
+The word at a position is found by the range that contains the offset, or the nearest following one, then the nearest preceding one. Engines split words differently, so ranges are not expected to be equal. A position at the end of the audio is saved as `textOffset` at the end of the text, if the timings reach that far: no word may be left after the last timed one. With partial timings, a position past them is saved at the last timed word. It gives no seconds in new audio: playback starts over.
 
 - Without audio, the chapter opens as text at that place.
 - Opening or rewinding a finished chapter does not clear `finishedAt`. Only an explicit action does.
@@ -254,11 +277,12 @@ Design: [books-playback.md](books-playback.md).
 - [ ] Define what happens when the user opens another entry or folder, audio is removed, the order changes, or the last entry ends. The reader must not jump away while the user is reading elsewhere.
 - [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted.
 - [ ] Save the position during playback, not only on leaving the reader or going to the background.
+- [x] Position model: add `textOffset`, `textOffsetUpdatedAt` and `lastPositionAudioHash`, and keep the place when audio changes, as in "Position and progress".
 - [ ] Previous and next in the app and in system playback controls.
 - [x] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
-- [ ] Sync and backup for the new fields. Test the migration on a copy of a real library.
+- [ ] Sync and backup for the new fields. Test the migration on a copy of a real library, and sync with a build from `main`.
 
-Done when: a folder plays through on a locked iPhone when its audio exists, and resumes correctly after the app is killed.
+Done when: a folder plays through on a locked iPhone when its audio exists, resumes correctly after the app is killed, and keeps the place after the audio is regenerated, here or on another device.
 
 ### Phase 2: Book import
 
@@ -271,10 +295,10 @@ Done when: on the control books, no text is lost or duplicated compared with the
 
 ### Phase 3: Books in the library
 
-- [ ] New `Folder` and `Entry` fields.
+- [ ] New `Folder` and `Entry` fields not already added in Phase 1.
 - [ ] Import flow with progress, cancel and clear errors; atomic; keeps the source file.
 - [ ] Book screen: cover, author, contents, resume, progress.
-- [ ] Text position: saved while reading, restored with and without audio, merged with seconds from older peers as in "Position and progress".
+- [ ] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model.
 - [ ] Turn an existing folder into a book and back.
 - [ ] Protect imported books from structural edits; fall back to the chapter list when contents are unusable.
 - [ ] Apply the Phase 1 convergence rule to book fields, including when folder and entry versions match.
@@ -338,7 +362,8 @@ Measure for each engine before designing:
 The existing mechanism stays. Each kind of data gets its own conflict rule.
 
 - Content and metadata follow `version` and `updatedAt`, as now.
-- Position merges by its own date, as `lastPosition` does, and never bumps the book or entry version. Text and audio positions combine as in "Position and progress".
+- Position merges by its own date, as `lastPosition` does, and never bumps the book or entry version. Text and audio positions combine as in "Position and progress". Seconds are sent only when their hash equals the record's `audioHash`.
+- Known limit: an older peer applies seconds without checking its audio, and the sender's manifest can leave before it knows what that peer has. A peer on the current release can show seconds of the sender's audio on its own until the new audio arrives, when it clears the position as it does today. If the audio never arrives, the wrong position stays. Until then that peer also passes it on with its own `audioHash`, so a third device with the same old audio, on any version, takes it as a real position and keeps it. Accepted; the protocol does not change for it.
 - Structure and contents travel with a hash, as tokens do.
 - Audio availability is per device; see "Audio on each device".
 - Manifest fields are optional. `SyncEngine.applyFolderRecord` and `applyEntryMetadata` keep local values when a key is absent.
@@ -346,11 +371,13 @@ The existing mechanism stays. Each kind of data gets its own conflict rule.
 
 ### New fields through an older peer
 
-A new device that receives a record through an older peer gets it without the new fields, at the same version, so it never converges with the original. This affects `continuousPlayback` and `finishedAt` in Phase 1 and every book field in Phase 3.
+A new device that receives a record through an older peer gets it without the new fields, at the same version, so it never converges with the original. This affects `continuousPlayback`, `finishedAt` and `textOffset` in Phase 1 and every book field in Phase 3.
 
 Phase 1 chooses one rule for all new fields: either a separate hash for the new fields, or filling absent fields from a peer that has them. Values cleared on purpose must not come back.
 
 ### Fixed: backup positions
+
+Phase 1 changes part of this: restoring other audio keeps the place through `textOffset` instead of dropping it.
 
 Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges the position by its own date, whether or not the entry itself is restored. Seconds apply only to the audio they were measured in: backups save the entry's `audioHash`, restoring other audio drops the local position, and a backup position for other or not yet hashed audio is ignored. A backup without a position keeps the local one; a cleared position (a date without seconds) for the same audio keeps its date in an entry without a position, so an older one cannot return by sync. Backups made earlier count their position as of the entry's date, and only when the entry itself is restored.
 
@@ -372,3 +399,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-17: "Circe" measured (4 h 14 min of audio in about 12 minutes): no technical audio segments in the MVP; huge chapters wait for whole-chapter generation and need about 12× the audio size in temporary space.
 - 2026-12-17: no separate many-chapter measurement in Phase 0; instead lists never read large fields, `structure` uses external storage, `tokensHash` is stored, and Phase 3 checks a 200–300 chapter book.
 - 2026-12-17: Phase 0 closed: the position model and the audio policy are accepted as written. Backup positions fixed.
+- 2026-12-17: the position model moves from Phase 3 to Phase 1, for every entry, so regeneration and sync keep the place. Equal dates resolve by audio; positions are tied to their audio and text; a position keeps the date of the user's action when its audio is replaced.

@@ -44,8 +44,8 @@ for existing folders, such as podcasts, before books exist.
    turns it on by default for books.
 6. **Choosing the next entry is a pure function with a policy.** A collection skips entries without audio; a book
    waits for them. Phase 1 always passes the collection policy; Phase 3 passes the book policy for books.
-7. **`finishedAt` is history, `lastPosition` is where to resume.** A finished entry replayed to the middle resumes
-   from the middle. Playback starts from the beginning only when the saved position is at the end.
+7. **`finishedAt` is history, the saved position is where to resume.** A finished entry replayed to the middle
+   resumes from the middle. Playback starts from the beginning only when the saved position is at the end.
 8. **The user's intent to play is kept apart from the audio being ready** (`playWhenReady`). Audio that becomes
    ready never starts playback the user has paused.
 9. **New synced fields are dated fields:** a value plus its own update date, merged by that date on every sync,
@@ -85,15 +85,22 @@ entry (a text edit or sync; deleting the entry removes its file separately). Ins
 - increments the entry's install revision, then posts an "audio installed" or "audio removed" event with the
   entry's id, after the position is final and, for a caller that rolls back on failure, after its save.
 
-The caller chooses the position, because the right one depends on where the audio comes from:
+The position follows "Position and progress" in [the plan](books-plan.md#position-and-progress). Before it replaces
+the file, installing derives `textOffset` from the seconds and the old timings, while both are still there, if the
+seconds belong to the old audio and `textOffset` is older or absent. After the caller's changes it settles the
+seconds for the new audio as the plan's table says, and stores their hash with them. The position keeps the date of
+the user's action: replacing audio is not progress through the text, so nothing is dated "now".
 
 | Source | Position |
 |---|---|
-| Regeneration | cleared; `lastPositionUpdatedAt` set to now |
-| Sync replaces existing audio | cleared; `lastPositionUpdatedAt` set to now |
-| Sync inserts a new entry | the sender's position and date |
-| Restore replaces audio | the backup's position and date, merged as `BackupManager` does now; no "now" date that would make the backup's position lose |
-| Restore installs identical audio (by stored hash; the file is replaced anyway) | unchanged; the existing merge by date applies |
+| Regeneration, alignment | carried over through `textOffset` |
+| Sync replaces existing audio | the newer of the local position, carried over, and the sender's |
+| Sync inserts a new entry | the sender's positions, hash and dates |
+| Restore replaces audio | the newer of the local position, carried over, and the backup's |
+| Any source installs identical audio (by stored hash), such as realignment or restore | seconds unchanged; the merge by date applies |
+
+If the rendered text changed, the old text position is cleared first, and only then is a position for the new text
+applied. Removing audio derives `textOffset` first, then clears the seconds.
 
 The revision covers work that reads an entry's current audio. `FileHashing.backfillHashes` writes a hash only
 if the revision still matches the one it started with, so a hash of earlier audio is dropped. Revisions are in
@@ -216,17 +223,22 @@ No next entry means the end of the folder. The order is read at the moment of th
 
 ### Where an entry starts
 
-- From `lastPosition`. Installing other audio clears it or replaces it with a position for that audio, so a position never refers to other audio.
+- From the saved position, resolved as in "Position and progress". The seconds may belong to other audio, after a
+  sync for example, so they are used only when `lastPositionAudioHash` matches the entry's audio. Otherwise the
+  start is found from `textOffset`.
 - From the beginning when there is no position, or it is within 0.5 seconds of the end (the position a natural end
   saves, with rounding).
 - `finishedAt` does not change where playback starts.
 
 ### Saving the position
 
-The session saves `lastPosition` and `lastPositionUpdatedAt`:
+The session saves `lastPosition`, `lastPositionUpdatedAt` and `lastPositionAudioHash`. With word timings it also
+saves `textOffset` and `textOffsetUpdatedAt`, with the same date; without them the earlier text position and its
+date stay. It saves:
 
 - every 15 seconds of wall time while playing;
-- on pause, seek, entry change, end and when the app goes to the background.
+- on pause, seek, entry change, end, before the entry's audio is replaced or removed, and when the app goes to the
+  background.
 
 A save writes only when the position changed since the session's last save or load. A paused session that goes to
 the background therefore keeps a newer synced position. Saves of a superseded load generation are dropped, so a
@@ -265,6 +277,9 @@ and next/previous are offered must be checked on device; headphone and car contr
 | `Folder` | `continuousPlaybackUpdatedAt: Date?` | when the user last changed it |
 | `Entry` | `finishedAt: Date?` | when the entry was last finished; nil means not finished |
 | `Entry` | `finishedUpdatedAt: Date?` | when `finishedAt` was last set or cleared |
+| `Entry` | `textOffset: Int?` | UTF-16 offset of the position in the rendered body |
+| `Entry` | `textOffsetUpdatedAt: Date?` | when the user set it |
+| `Entry` | `lastPositionAudioHash: String?` | the audio `lastPosition` was measured in |
 
 All optional, so the SwiftData migration is lightweight. Clearing `finishedAt` is an explicit action ("Mark as
 unfinished") that sets `finishedUpdatedAt`. Finished entries show a check mark in the folder list.
@@ -279,6 +294,18 @@ records, whatever their versions:
 - a remote date newer than the local one: take the remote value, including nil (a cleared value);
 - a missing remote date (an older peer, or never set): keep the local value;
 - an inserted record copies the values and dates.
+
+`textOffset` is a dated field with one more condition: it applies only when the record's `bodyHash` matches the
+local one. When the body arrives with the same sync, it is applied after the body.
+
+`lastPosition`, its date and its hash merge as one value. They are sent only when the hash equals the record's
+`audioHash`. A backup follows the same rule, so its `audioHash` key already names the audio of the seconds, and it
+has no `lastPositionAudioHash`. It saves `bodyHash` with `textOffset`.
+
+Seconds for a different file stay in the pending sync record until installation. If the file never arrives,
+local seconds remain usable. A matching text position can merge immediately. When sync or restore installs
+another file, discard the old file's seconds before comparing dates. Only the transferable text position
+can compete with the incoming file's seconds.
 
 Dated fields never bump `version`, as `lastPosition` does not. Older peers decode manifests with unknown keys and
 drop them; they never send a date, so they never overwrite these fields.
@@ -316,10 +343,17 @@ Each step builds, passes tests and keeps the app usable.
    with load generations, change observation and `playWhenReady`. Leaving the reader still
    pauses, so the change is a refactor. Remove the multi-reader Now Playing code.
    Done 2026-12-17; seeking, highlighting, interruptions and Lock Screen controls are not yet checked on a device.
-3. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules.
-4. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
+3. **Position model.** The three position fields, their sync and backup, one shared conversion between seconds and
+   `textOffset`, and carrying the position over in audio installation and removal. This replaces the position
+   clearing in generation, alignment and sync.
+   Done 2026-12-17: the rules are in `ReadingPosition`; unit tests and a migration of a library written by `main`'s
+   models pass. Not yet checked: a copy of a real library, sync with a running build of `main`, and regeneration and
+   realignment on a device.
+4. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules. Every save decodes
+   the entry's word timings; cache them before saving periodically.
+5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
    marks, "Mark as unfinished".
-5. **Previous and next** in the app and in system controls.
+6. **Previous and next** in the app and in system controls.
 
 ## Tests
 
@@ -334,6 +368,9 @@ Unit tests (Swift Testing):
   a superseded load is dropped.
 - Dated merge: newer, older, missing date, cleared value, equal versions through an older peer (A → B → C, then
   C syncs with A).
+- Position: each row of the resolution table; equal dates with matching and other audio; seconds to text and back
+  across different word splits, with emoji and Markdown; the end of the audio; a changed rendered text; a remote
+  position for other audio or other text.
 - Installing audio: each source sets the position from the table, whether or not the entry plays; a later hash or
   backfill does not reload the player; regeneration under the same file name reloads it; a hash of earlier audio
   finishing after a newer installation is dropped.
