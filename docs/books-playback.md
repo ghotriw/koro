@@ -1,0 +1,348 @@
+# Phase 1 design: continuous playback
+
+Status: **draft for review** (2026-12-17, revised after review). Part of [the book support plan](books-plan.md),
+Phase 1.
+
+Phase 1 makes a folder play through, entry after entry, and keeps playback alive outside the reader. It is useful
+for existing folders, such as podcasts, before books exist.
+
+## Today
+
+- Playback belongs to the reader screen. `ReaderView` owns a `PlaybackViewModel` as a `@StateObject`; leaving the
+  reader releases it, and its `deinit` pauses the player (`PlaybackViewModel.swift:78`).
+- Each open reader has its own player. Several Mac windows can play at once; `liveModels` and `claimNowPlaying`
+  decide which one owns the system controls.
+- At the end of the audio the player seeks to zero (`PlaybackViewModel.swift:175-185`), so a finished entry looks
+  unstarted.
+- The position is saved only when the reader disappears or the app goes to the background
+  (`ReaderView.swift:303-313`), always with the current date. A killed app loses the position since the last
+  save. A paused reader that goes to the background overwrites a newer position that sync brought meanwhile.
+- The reader notices new or removed audio through `.onChange` of the entry's audio identity
+  (`ReaderView.swift:294`).
+- Sync, deletion and generation all work in the main `ModelContext` from the SwiftUI environment.
+- Folder lists sort by `sortOrder` alone (`FolderView.swift:23`); two devices can give equal values.
+- System controls offer play, pause, skip ±10 s and seek (`ReaderNowPlaying.swift`). NowPlaying also has
+  `MediaCommand.next` and `.previous`.
+- `TTSService` publishes `generatingEntryID` while it generates an entry.
+- Generation usually keeps the audio file name, replaces the file, sets new tokens and computes `audioHash` later,
+  off the main actor (`TTSService.swift:460-477`). Until then the entry keeps the **old** hash, although
+  `SyncEngine.stageOrApplyUpdate` expects fresh audio to have no hash yet. Generation does not reset
+  `lastPosition`; only the open reader starts the new audio from the beginning. `FileHashing.backfillHashes` also
+  fills hashes of existing files at launch.
+
+## Decisions to review
+
+1. **One playback session for the whole app.** It outlives the reader screen. Only one entry plays at a time, on
+   iOS and on Mac; starting playback in another Mac window moves the session there.
+2. **Playback continues after leaving the reader.** A mini-player shows the session wherever the screen is not
+   the session's own entry; tapping it opens that entry's reader.
+3. **The reader's player bar always belongs to the open entry.** For the session's entry it drives the session.
+   For another entry it shows that entry's saved position, and Play or a word tap moves the session to it. The
+   mini-player above it keeps control of what actually plays.
+4. **The session never moves the screen.** When playback advances, an open reader stays where it is.
+5. **`continuousPlayback` is off for every existing folder.** The user turns it on in the folder's menu. Phase 3
+   turns it on by default for books.
+6. **Choosing the next entry is a pure function with a policy.** A collection skips entries without audio; a book
+   waits for them. Phase 1 always passes the collection policy; Phase 3 passes the book policy for books.
+7. **`finishedAt` is history, `lastPosition` is where to resume.** A finished entry replayed to the middle resumes
+   from the middle. Playback starts from the beginning only when the saved position is at the end.
+8. **The user's intent to play is kept apart from the audio being ready** (`playWhenReady`). Audio that becomes
+   ready never starts playback the user has paused.
+9. **New synced fields are dated fields:** a value plus its own update date, merged by that date on every sync,
+   independent of the record version. This is the Phase 1 rule for new fields through an older peer.
+10. **One order for every list and for playback:** `sortOrder`, then `createdAt`, then `id`.
+
+## Architecture
+
+### `PlaybackSession`
+
+A new `@MainActor @Observable` object, one per app, created in `KoroApp`, using the main `ModelContext`, and
+passed through the environment. It takes over what `PlaybackViewModel` does with the player:
+
+- the `AVPlayer`, its time and end observers, rate and seeking;
+- the audio session token and interruption handling (iOS);
+- the `MediaSession` and `ReaderNowPlaying`, so the system controls follow the session, not a screen;
+- saving the position;
+- choosing the next entry.
+
+It keeps the entry's `id` and resolves the model through the main context. With one session, the Now Playing
+claim queue, `liveModels` and `reassignNowPlaying` go away. The session claims Now Playing when playback starts and
+withdraws it when it becomes idle.
+
+### Installing audio
+
+Hashes change without the audio changing (the delayed hash after generation, backfill at launch), and the audio
+changes without the file name or, for a while, the hash changing (regeneration). So neither is a signal that the
+audio was replaced.
+
+Instead, one function installs audio for every source — generation, sync and backup restore — and is the only
+place that replaces or removes an entry's audio file. It:
+
+- replaces the file and sets the tokens;
+- sets `audioHash` to nil and `fileSize` to the new size, until the hash is computed, as sync already expects;
+- applies the position the caller chooses (below);
+- increments the entry's install revision, then posts an "audio installed" or "audio removed" event with the
+  entry's id, after the position is final.
+
+The caller chooses the position, because the right one depends on where the audio comes from:
+
+| Source | Position |
+|---|---|
+| Regeneration | cleared; `lastPositionUpdatedAt` set to now |
+| Sync replaces existing audio | cleared; `lastPositionUpdatedAt` set to now (as `SyncEngine.swift:1045-1047` does) |
+| Sync inserts a new entry | the sender's position and date (as `SyncEngine.swift:999-1000` does) |
+| Restore replaces audio | the backup's position and date, merged as `BackupManager` does now; no "now" date that would make the backup's position lose |
+| Restore installs identical audio | unchanged; the existing merge by date applies |
+
+The hash computed after installation is written only if the entry's install revision still matches the one it
+started with. Revisions are in memory, per entry id, so they cover entries that are not playing: a hash of audio A
+finishing after audio B replaced it under the same file name is dropped. `FileHashing.backfillHashes` follows the
+same check.
+
+### Noticing changes
+
+The session cannot rely on the reader's `.onChange`, because no reader may be open. It watches:
+
+| Change | How it is noticed | Result |
+|---|---|---|
+| The entry is deleted (UI, sync, folder deletion) | after each save of the main context, the entry no longer resolves or `isDeleted` | stop; idle |
+| Audio installed (generation, sync, restore) | the "audio installed" event | load the new audio from the start; keep `playWhenReady` |
+| Audio removed (text edit, sync) | the "audio removed" event | failed: "audio removed" |
+| Tokens changed, same audio (sync of timings only) | Observation on the entry's `tokens` | reload tokens only; playback continues |
+| `audioHash` filled in or backfilled | nothing to do | — |
+| Audio appears for the entry the session waits for | the "audio installed" event for that entry | preparing; plays only if `playWhenReady` |
+| Generation of the awaited entry fails | `TTSService` ends without audio for it | failed, with the reason |
+
+Readers use the same events instead of comparing `AudioIdentity`.
+
+### Load generations
+
+Every change of the loaded entry or audio increments a load generation. Asynchronous work — preparing an item,
+observers, the end notification of an `AVPlayerItem` — carries the generation it started with and is ignored when
+it no longer matches. Pressing Play on A, B and C quickly ends with C loaded; a late "ready" or "ended" from A or
+B changes nothing.
+
+### What stays in the reader
+
+`PlaybackViewModel` becomes the reader's view state:
+
+- the decoded word tokens and the active range;
+- for the session's entry: the session's time, turned into a highlight;
+- for another entry: the highlight at the entry's saved position, with no player.
+
+Play, seek or a word tap in a reader of another entry calls `session.play(entryID:at:)`.
+
+### Mini-player
+
+A bar shown when the session is not idle and the screen does not show the session's entry: in `LibraryView`,
+`FolderView` and in the reader of another entry, on iOS and Mac. It shows cover, entry title, folder name,
+play/pause and the waiting or failed state. Tapping it opens the session's entry.
+
+After a relaunch the session is idle, but the mini-player shows the last played entry, paused. This comes from a
+local `UserDefaults` key holding the last session's entry. It stays after Phase 3: the synced `lastEntryID` of a
+book says where that book resumes, while the local key says which book or collection was playing last.
+
+## Session state
+
+The session has a state and, separately, `playWhenReady`: whether the user wants audio to play. Play sets it;
+Pause, unplugged headphones, errors and becoming idle or finished clear it. An interruption pauses the player and
+remembers `resumeAfterInterruption` if `playWhenReady` was set; Pause during the interruption clears both, so the
+system's later resumption recommendation is ignored.
+
+| State | Meaning |
+|---|---|
+| idle | nothing loaded |
+| preparing | loading an entry's audio |
+| ready | audio loaded; plays when `playWhenReady` is set, otherwise paused |
+| waiting | a book's entry to play has no audio yet |
+| failed | the audio is missing, removed or cannot play, or its generation failed |
+| finished | the last entry ended, or an entry ended with continuous playback off |
+
+Transitions:
+
+| From | Event | To |
+|---|---|---|
+| any | play another entry (reader, mini-player, next, previous) | preparing, new load generation |
+| any | the entry is deleted | idle |
+| idle, finished, failed | the user closes the mini-player | idle |
+| finished | Play on the same entry | preparing, from the beginning |
+| failed | Play or retry | preparing |
+| preparing | audio loaded | ready |
+| preparing | file missing or unplayable | failed |
+| preparing | the user cancels | idle |
+| ready | Play / Pause | ready, with `playWhenReady` set or cleared |
+| ready | audio removed | failed |
+| ready | audio replaced | preparing, `playWhenReady` kept |
+| ready | natural end | see "End of an entry" |
+| waiting | audio appears | preparing, `playWhenReady` kept |
+| waiting | generation fails | failed |
+
+Pausing while waiting is allowed: it clears `playWhenReady`, so the audio is loaded paused when it arrives.
+
+## Rules
+
+### Next entry
+
+One function decides, given the folder's entries in the shared order, the current entry, a direction and a policy:
+
+- **collection:** the nearest entry with playable audio in that direction; skip the rest. An entry whose file
+  exists but fails while preparing is skipped too during automatic advance, and the mini-player notes it; a
+  manual move to it shows the failure;
+- **book:** the adjacent entry; if it has no audio, the session waits for it.
+
+No next entry means the end of the folder. The order is read at the moment of the decision; no queue is kept.
+
+### End of an entry
+
+1. Set `finishedAt` (with `finishedUpdatedAt`) and save the position as the audio's duration.
+2. If `continuousPlayback` is off, become finished.
+3. Otherwise move to the next entry with `playWhenReady` unchanged. No next entry: finished.
+
+### Manual moves
+
+| Action | Sets `finishedAt` | Next entry's playback |
+|---|---|---|
+| Natural end | yes | follows `playWhenReady` |
+| Next while playing | no | plays |
+| Next while paused | no | loaded paused |
+| Previous | no | as before the press |
+| Another entry from a reader | no | plays |
+
+- Previous within the first 3 seconds goes to the previous entry; later it returns to the start of the current one.
+- Next and previous work whether or not `continuousPlayback` is on; it only decides what happens at a natural end.
+- Next on the last entry and previous on the first do nothing; their buttons are disabled.
+
+### Where an entry starts
+
+- From `lastPosition`. Installing other audio clears it or replaces it with a position for that audio, so a position never refers to other audio.
+- From the beginning when there is no position, or it is within 0.5 seconds of the end (the position a natural end
+  saves, with rounding).
+- `finishedAt` does not change where playback starts.
+
+### Saving the position
+
+The session saves `lastPosition` and `lastPositionUpdatedAt`:
+
+- every 15 seconds of wall time while playing;
+- on pause, seek, entry change, end and when the app goes to the background.
+
+A save writes only when the position changed since the session's last save or load. A paused session that goes to
+the background therefore keeps a newer synced position. Saves of a superseded load generation are dropped, so a
+late save from the previous audio cannot land on new audio.
+
+At 2× speed a killed app can lose up to 30 seconds of audio; tests use that bound.
+
+### Positions arriving by sync
+
+- **Playing entry:** the player ignores them; its next save wins.
+- **Loaded, not playing** (`ready` without `playWhenReady`): a newer synced position moves the player there,
+  without starting it.
+- **Not loaded:** nothing to do; the entry starts from the synced position later.
+
+The reader no longer saves positions itself. A save never bumps the entry version, as today.
+
+### System controls
+
+`.next` and `.previous` are offered alongside skip and seek. Which buttons the Lock Screen shows when both skip
+and next/previous are offered must be checked on device; headphone and car controls use next/previous.
+
+### Events during playback
+
+| Event | Result |
+|---|---|
+| The user opens another entry or folder | Nothing. Playback continues. |
+| Entries are reordered or moved to another folder | Nothing now; the next entry is chosen at the end, by the current order. |
+| Phone call, Siri, other interruption | As now: pause; resume when the system recommends it and the user had been playing. |
+| Headphones disconnected | Pause and clear `playWhenReady` (verify the system's behavior on device). |
+
+## Data model
+
+| Model | Field | Meaning |
+|---|---|---|
+| `Folder` | `continuousPlayback: Bool?` | nil means the default for the folder kind (off for collections) |
+| `Folder` | `continuousPlaybackUpdatedAt: Date?` | when the user last changed it |
+| `Entry` | `finishedAt: Date?` | when the entry was last finished; nil means not finished |
+| `Entry` | `finishedUpdatedAt: Date?` | when `finishedAt` was last set or cleared |
+
+All optional, so the SwiftData migration is lightweight. Clearing `finishedAt` is an explicit action ("Mark as
+unfinished") that sets `finishedUpdatedAt`. Finished entries show a check mark in the folder list.
+
+## Sync and backup
+
+### Dated fields
+
+`FolderRecord` and `EntryRecord` gain the fields above, all optional. On every sync, for every pair of matching
+records, whatever their versions:
+
+- a remote date newer than the local one: take the remote value, including nil (a cleared value);
+- a missing remote date (an older peer, or never set): keep the local value;
+- an inserted record copies the values and dates.
+
+Dated fields never bump `version`, as `lastPosition` does not. Older peers decode manifests with unknown keys and
+drop them; they never send a date, so they never overwrite these fields.
+
+A device that receives a folder through an older peer gets it without the fields, but the next sync with any newer
+peer fills them in, even at equal versions. Phase 3 uses the same rule for book metadata such as `author`. Content
+that travels as files (structure, contents) needs its hash compared on every sync in the same way; that is
+Phase 3's design.
+
+### Backup
+
+The backup item gets the same keys. Restore merges them by date, as it now merges positions.
+
+### Order
+
+`sortOrder`, `createdAt`, `id` becomes one shared comparator, used by `FolderView`, the next-entry function and,
+later, the book screen. It changes no stored data.
+
+## Mac
+
+- One session per app, shared by all windows. A reader in another window shows the session's entry live when it
+  is the same entry.
+- The mini-player appears in every window where the screen is not the session's entry.
+- The menu bar Now Playing follows the session.
+
+## Implementation steps
+
+Each step builds, passes tests and keeps the app usable.
+
+1. **Fields, order, sync and backup.** The four fields, the shared order, manifest keys and dated merge in
+   `SyncEngine` and `BackupManager`, with tests. No playback change.
+2. **`PlaybackSession` without new behavior.** The single audio installation function first, used by
+   generation, sync and restore. Then move the player, audio session and Now Playing out of `PlaybackViewModel`,
+   with load generations, change observation and `playWhenReady`. Leaving the reader still
+   pauses, so the change is a refactor. Remove the multi-reader Now Playing code.
+3. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules.
+4. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
+   marks, "Mark as unfinished".
+5. **Previous and next** in the app and in system controls.
+
+## Tests
+
+Unit tests (Swift Testing):
+
+- Next entry: order with equal `sortOrder`, skipping in collections, waiting in books, first and last entry,
+  reorder during playback.
+- State: every transition in the table; Play on A, B, C in quick succession ends with C; a late end notification
+  of a previous item is ignored; audio arriving while paused does not start playback.
+- Start position: a replayed finished entry resumes from the middle; a position at the end starts over.
+- Position saving: an unchanged position is not saved; a paused session keeps a newer synced position; a save from
+  a superseded load is dropped.
+- Dated merge: newer, older, missing date, cleared value, equal versions through an older peer (A → B → C, then
+  C syncs with A).
+- Installing audio: each source sets the position from the table, whether or not the entry plays; a later hash or
+  backfill does not reload the player; regeneration under the same file name reloads it; a hash of earlier audio
+  finishing after a newer installation is dropped.
+- Backup round trip and restore over newer and older values.
+- Migration of a copy of a real library.
+
+On a physical iPhone:
+
+- A folder plays through with the screen locked.
+- Kill the app during playback at 1× and 2×; relaunch: at most 15 seconds of wall time lost.
+- Interruptions: call, Siri, headphones disconnected; no playback starts by itself afterwards unless the system
+  recommends resuming.
+- Lock Screen and headphone controls, including next and previous.
+- Reading another entry while one plays: the reader does not move; the mini-player pauses the playing entry.
+
+On Mac: two windows, one playing; play from the other moves the session.

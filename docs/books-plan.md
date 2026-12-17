@@ -245,6 +245,8 @@ Done when: the position model and the audio policy are settled and in the log.
 
 Useful on its own for existing folders, such as podcasts.
 
+Design: [books-playback.md](books-playback.md).
+
 - [ ] Move playback ownership out of the reader screen. `PlaybackViewModel` is bound to one `Entry` and pauses when released.
 - [ ] Apply the "Reading and listening at once" rules.
 - [ ] Define session states: idle, preparing, playing, paused, waiting for generation, failed, finished.
