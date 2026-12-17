@@ -18,7 +18,8 @@ enum DisplayMode: String, CaseIterable {
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Folder.sortOrder, order: .forward) private var folders: [Folder]
+    @Query private var unorderedFolders: [Folder]
+    private var folders: [Folder] { unorderedFolders.inLibraryOrder() }
     @AppStorage("libraryDisplayMode") private var displayMode: DisplayMode = .grid
 
     @State private var showingAddFolder = false

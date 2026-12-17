@@ -255,7 +255,7 @@ Design: [books-playback.md](books-playback.md).
 - [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted.
 - [ ] Save the position during playback, not only on leaving the reader or going to the background.
 - [ ] Previous and next in the app and in system playback controls.
-- [ ] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
+- [x] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
 - [ ] Sync and backup for the new fields. Test the migration on a copy of a real library.
 
 Done when: a folder plays through on a locked iPhone when its audio exists, and resumes correctly after the app is killed.

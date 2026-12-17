@@ -21,6 +21,9 @@ nonisolated struct SyncManifest: Codable {
         let coverImageName: String?
         let coverHash: String?
         let sortOrder: Int
+        // Optional for wire compatibility, as `notes`.
+        var continuousPlayback: Bool?
+        var continuousPlaybackUpdatedAt: Date?
     }
 
     struct EntryRecord: Codable {
@@ -40,6 +43,8 @@ nonisolated struct SyncManifest: Codable {
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
+        var finishedAt: Date?
+        var finishedUpdatedAt: Date?
     }
 
     /// Notes are small, so they travel inline in the manifest (no separate resource transfer).
@@ -88,7 +93,9 @@ nonisolated struct SyncManifest: Codable {
                 iconName: f.iconName,
                 coverImageName: f.coverImageName,
                 coverHash: f.coverHash,
-                sortOrder: f.sortOrder
+                sortOrder: f.sortOrder,
+                continuousPlayback: f.continuousPlayback,
+                continuousPlaybackUpdatedAt: f.continuousPlaybackUpdatedAt
             )
         }
 
@@ -108,7 +115,9 @@ nonisolated struct SyncManifest: Codable {
                 importedAudio: e.preservesAudioOnEdit,
                 bodyHash: e.bodyHash,
                 lastPosition: e.lastPosition,
-                lastPositionUpdatedAt: e.lastPositionUpdatedAt
+                lastPositionUpdatedAt: e.lastPositionUpdatedAt,
+                finishedAt: e.finishedAt,
+                finishedUpdatedAt: e.finishedUpdatedAt
             )
         }
 

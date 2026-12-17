@@ -266,6 +266,7 @@ enum SyncEngine {
             } else {
                 syncLog(.folder, "Folder \(id) [\(l.name)]: in sync (v\(l.version))")
             }
+            l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -368,6 +369,8 @@ enum SyncEngine {
         )
         f.version = r.version
         f.observedVersion = max(r.observedVersion, r.version)
+        f.continuousPlayback = r.continuousPlayback
+        f.continuousPlaybackUpdatedAt = r.continuousPlaybackUpdatedAt
 
         // Cover dedup on insert (plan §4 step 3).
         // Only set coverImageName if the file is already present locally — otherwise wait for
@@ -429,6 +432,7 @@ enum SyncEngine {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: in sync (v\(l.version))")
             }
             mergeLastPosition(remote: r, local: l)
+            l.mergeFinished(at: r.finishedAt, updatedAt: r.finishedUpdatedAt)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -998,6 +1002,8 @@ enum SyncEngine {
             entry.fileSize = r.fileSize
             entry.lastPosition = r.lastPosition
             entry.lastPositionUpdatedAt = r.lastPositionUpdatedAt
+            entry.finishedAt = r.finishedAt
+            entry.finishedUpdatedAt = r.finishedUpdatedAt
 
             if let audioURL = installedAudioURL {
                 entry.audioFileURL = audioURL

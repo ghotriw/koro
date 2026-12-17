@@ -308,6 +308,7 @@ Each step builds, passes tests and keeps the app usable.
 
 1. **Fields, order, sync and backup.** The four fields, the shared order, manifest keys and dated merge in
    `SyncEngine` and `BackupManager`, with tests. No playback change.
+   Done 2026-12-17; migration on a copy of a real library is still pending.
 2. **`PlaybackSession` without new behavior.** The single audio installation function first, used by
    generation, sync and restore. Then move the player, audio session and Now Playing out of `PlaybackViewModel`,
    with load generations, change observation and `playWhenReady`. Leaving the reader still

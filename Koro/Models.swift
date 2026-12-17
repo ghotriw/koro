@@ -16,10 +16,25 @@ extension Versionable {
     }
 }
 
+// MARK: - Order
+
+nonisolated protocol Orderable {
+    var id: UUID { get }
+    var createdAt: Date { get }
+    var sortOrder: Int { get }
+}
+
+extension Sequence where Element: Orderable {
+    /// The order of every list and of playback. Two devices can give equal `sortOrder` values.
+    func inLibraryOrder() -> [Element] {
+        sorted { ($0.sortOrder, $0.createdAt, $0.id.uuidString) < ($1.sortOrder, $1.createdAt, $1.id.uuidString) }
+    }
+}
+
 // MARK: - Folder
 
 @Model
-nonisolated final class Folder: Versionable {
+nonisolated final class Folder: Versionable, Orderable {
     @Attribute(.unique) var id: UUID
     var name: String
     var createdAt: Date
@@ -32,6 +47,11 @@ nonisolated final class Folder: Versionable {
     var version: Int64 = 0
     var observedVersion: Int64 = 0
     var coverHash: String?
+
+    // Dated fields: synced by their own date, whatever the record's version.
+    /// nil means the default for the folder kind.
+    var continuousPlayback: Bool?
+    var continuousPlaybackUpdatedAt: Date?
 
     @Relationship(deleteRule: .cascade)
     var entries: [Entry] = []
@@ -48,12 +68,19 @@ nonisolated final class Folder: Versionable {
         self.coverImageName = coverImageName
         self.iconName = iconName
     }
+
+    /// Takes another copy's setting if it was changed later. A copy without a date never set it.
+    func mergeContinuousPlayback(_ value: Bool?, updatedAt date: Date?) {
+        guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }
+        continuousPlayback = value
+        continuousPlaybackUpdatedAt = date
+    }
 }
 
 // MARK: - Entry
 
 @Model
-nonisolated final class Entry: Versionable {
+nonisolated final class Entry: Versionable, Orderable {
     @Attribute(.unique) var id: UUID
     var title: String
     var body: String
@@ -80,6 +107,11 @@ nonisolated final class Entry: Versionable {
     var fileSize: Int64?
     var lastPositionUpdatedAt: Date?
 
+    // Dated fields, as in `Folder`.
+    /// When the entry was last finished; nil means not finished.
+    var finishedAt: Date?
+    var finishedUpdatedAt: Date?
+
     @Relationship(inverse: \Folder.entries)
     var folder: Folder?
 
@@ -94,6 +126,13 @@ nonisolated final class Entry: Versionable {
         self.updatedAt = updatedAt
         self.sortOrder = sortOrder
         self.folder = folder
+    }
+
+    /// Takes another copy's `finishedAt`, including a cleared one, if it was set or cleared later.
+    func mergeFinished(at value: Date?, updatedAt date: Date?) {
+        guard let date, date > (finishedUpdatedAt ?? .distantPast) else { return }
+        finishedAt = value
+        finishedUpdatedAt = date
     }
 }
 

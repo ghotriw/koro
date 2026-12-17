@@ -87,6 +87,12 @@ class BackupManager {
                 "sortOrder": folder.sortOrder,
                 "iconName": folder.iconName,
             ]
+            if let continuous = folder.continuousPlayback {
+                item["continuousPlayback"] = continuous
+            }
+            if let continuousAt = folder.continuousPlaybackUpdatedAt {
+                item["continuousPlaybackUpdatedAt"] = continuousAt.timeIntervalSince1970
+            }
 
             if let coverName = folder.coverImageName {
                 if let coverURL = CoverImageManager.shared.getURL(for: coverName), fm.fileExists(atPath: coverURL.path)
@@ -117,6 +123,12 @@ class BackupManager {
             }
             if let lastPosAt = entry.lastPositionUpdatedAt {
                 item["lastPositionUpdatedAt"] = lastPosAt.timeIntervalSince1970
+            }
+            if let finishedAt = entry.finishedAt {
+                item["finishedAt"] = finishedAt.timeIntervalSince1970
+            }
+            if let finishedUpdatedAt = entry.finishedUpdatedAt {
+                item["finishedUpdatedAt"] = finishedUpdatedAt.timeIntervalSince1970
             }
             // The audio the position belongs to.
             item["audioHash"] = Self.audioIdentity(of: entry) ?? Self.unknownAudio
@@ -329,6 +341,10 @@ class BackupManager {
         entry.lastPositionUpdatedAt = positionDate
     }
 
+    private static func date(_ value: Any?) -> Date? {
+        (value as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
+    }
+
     /// Saved in a backup for an entry whose audio file has no hash yet.
     private static let unknownAudio = "unknown"
 
@@ -481,6 +497,8 @@ class BackupManager {
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
             }
+            folderMap[id]?.mergeContinuousPlayback(
+                item["continuousPlayback"] as? Bool, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
         }
 
         // 2. Process Entries
@@ -572,6 +590,15 @@ class BackupManager {
                 modelContext.insert(newEntry)
                 entryMap[id] = newEntry
             }
+        }
+
+        // Dated fields merge by their own date, whether or not the entry itself was restored.
+        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
+            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
+                isNewestRecord(index, of: id)
+            else { continue }
+            entryMap[id]?.mergeFinished(
+                at: Self.date(item["finishedAt"]), updatedAt: Self.date(item["finishedUpdatedAt"]))
         }
 
         // 3. Process Notes

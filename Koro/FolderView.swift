@@ -20,7 +20,7 @@ struct FolderView: View {
     @State private var isImporting = false
 
     var sortedEntries: [Entry] {
-        folder.entries.sorted(by: { $0.sortOrder < $1.sortOrder })
+        folder.entries.inLibraryOrder()
     }
 
     let columns = [
