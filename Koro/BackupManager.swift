@@ -115,6 +115,11 @@ class BackupManager {
             if let lastPos = entry.lastPosition {
                 item["lastPosition"] = lastPos
             }
+            if let lastPosAt = entry.lastPositionUpdatedAt {
+                item["lastPositionUpdatedAt"] = lastPosAt.timeIntervalSince1970
+            }
+            // The audio the position belongs to.
+            item["audioHash"] = Self.audioIdentity(of: entry) ?? Self.unknownAudio
 
             let textName = "\(entry.id.uuidString).txt"
             files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
@@ -297,6 +302,51 @@ class BackupManager {
         return loaded
     }
 
+    /// Applies the backup's position when it is newer than the local one, as sync does: by the position's own
+    /// date, whether or not the entry itself is restored. Seconds apply only to the audio they were measured
+    /// in: `audioFromBackup` says the entry's audio came from this backup; otherwise the backup's audio hash
+    /// must match the local one. A backup without a position keeps the local one, except that a cleared
+    /// position (a date without seconds, left when sync replaced the audio) carries its date to an entry
+    /// without a position, so an older position cannot come back by sync.
+    /// Backups made before positions carried a date count theirs as of the entry's date, and only when the
+    /// entry itself is newer than the local one, as restores did before; they carry no audio hash either.
+    private static func mergeRestoredPosition(
+        from item: [String: Any], recordUpdatedAt: Date, recordIsNewer: Bool, audioFromBackup: Bool,
+        into entry: Entry
+    ) {
+        let savedDate = (item["lastPositionUpdatedAt"] as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
+        guard audioFromBackup || sameAudio(item, entry) else { return }
+        guard let position = item["lastPosition"] as? TimeInterval else {
+            if let savedDate, entry.lastPosition == nil, savedDate > (entry.lastPositionUpdatedAt ?? .distantPast) {
+                entry.lastPositionUpdatedAt = savedDate
+            }
+            return
+        }
+        guard let positionDate = savedDate ?? (recordIsNewer ? recordUpdatedAt : nil),
+            positionDate > (entry.lastPositionUpdatedAt ?? .distantPast)
+        else { return }
+        entry.lastPosition = position
+        entry.lastPositionUpdatedAt = positionDate
+    }
+
+    /// Saved in a backup for an entry whose audio file has no hash yet.
+    private static let unknownAudio = "unknown"
+
+    /// The audio an entry's position belongs to: its hash, an empty string without audio, or nil when the
+    /// entry has an audio file whose hash is not known yet.
+    private static func audioIdentity(of entry: Entry) -> String? {
+        if let hash = entry.audioHash { return hash }
+        return entry.audioFileURL == nil ? "" : nil
+    }
+
+    /// Whether the backup's position was measured in the entry's audio. Backups made before audio identity was
+    /// saved count as the same audio, as restores did before; an unknown identity on either side does not.
+    private static func sameAudio(_ item: [String: Any], _ entry: Entry) -> Bool {
+        guard let saved = item["audioHash"] as? String else { return true }
+        guard saved != unknownAudio, let local = audioIdentity(of: entry) else { return false }
+        return saved == local
+    }
+
     @concurrent
     private nonisolated static func removeItems(_ urls: [URL]) async {
         for url in urls {
@@ -441,16 +491,24 @@ class BackupManager {
                 let updatedAtTime = item["updatedAt"] as? TimeInterval
             else { continue }
 
+            let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
+
             // Loaded only for entries the backup updates. One that was newer here when they were loaded
-            // stays as it is, even if a sync deleted it meanwhile; its text was not read.
-            guard let assets = loadedAssets.removeValue(forKey: id) else { continue }
+            // stays as it is, even if a sync deleted it meanwhile; its text was not read. Its position
+            // still merges, because positions have their own date.
+            guard let assets = loadedAssets.removeValue(forKey: id) else {
+                if let existing = entryMap[id] {
+                    Self.mergeRestoredPosition(
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, audioFromBackup: false,
+                        into: existing)
+                }
+                continue
+            }
             let body = assets.body
 
-            let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
             let createdAt = Date(timeIntervalSince1970: item["createdAt"] as? TimeInterval ?? updatedAtTime)
             let folderIdString = item["folderId"] as? String ?? ""
             let folderId = UUID(uuidString: folderIdString)
-            let lastPosition = item["lastPosition"] as? TimeInterval
             let sortOrder = item["sortOrder"] as? Int ?? 0
 
             let targetFolder = folderId.flatMap { folderMap[$0] }
@@ -480,20 +538,37 @@ class BackupManager {
                     existing.bodyHash = FileHashing.sha256(string: body)
                     existing.updatedAt = updatedAt
                     existing.folder = targetFolder
-                    existing.lastPosition = lastPosition
                     existing.sortOrder = sortOrder
+                    let replacesAudio = assets.audio.map { $0.hash == nil || $0.hash != existing.audioHash } ?? false
                     applyAssets(existing)
-                } else if let audio = assets.audio {
+                    if replacesAudio {
+                        // The local position was measured in the audio just replaced, as when sync installs audio.
+                        existing.lastPosition = nil
+                        existing.lastPositionUpdatedAt = nil
+                    }
+                    Self.mergeRestoredPosition(
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
+                        audioFromBackup: assets.audio != nil,
+                        into: existing)
+                    if replacesAudio, existing.lastPositionUpdatedAt == nil {
+                        existing.lastPositionUpdatedAt = .now
+                    }
+                } else {
                     // A sync made it newer while the files were loading.
-                    unusedAudio.append(audio.url)
+                    if let audio = assets.audio { unusedAudio.append(audio.url) }
+                    Self.mergeRestoredPosition(
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, audioFromBackup: false,
+                        into: existing)
                 }
             } else {
                 let newEntry = Entry(
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder,
                     folder: targetFolder)
                 newEntry.bodyHash = FileHashing.sha256(string: body)
-                newEntry.lastPosition = lastPosition
                 applyAssets(newEntry)
+                Self.mergeRestoredPosition(
+                    from: item, recordUpdatedAt: updatedAt, recordIsNewer: true, audioFromBackup: assets.audio != nil,
+                    into: newEntry)
                 modelContext.insert(newEntry)
                 entryMap[id] = newEntry
             }
