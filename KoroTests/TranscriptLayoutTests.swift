@@ -30,6 +30,33 @@
     }
 
     @Test @MainActor
+    func wordHighlightKeepsItsHeightWhenLineSpacingDoubles() throws {
+        let view = TranscriptTextView.TranscriptView(usingTextLayoutManager: true)
+        view.frame = CGRect(x: 0, y: 0, width: 450, height: 350)
+        let manager = try #require(view.textLayoutManager)
+        let storage = try #require(view.textStorage)
+        let text = "📚 **Café**\nresemble the waves"
+        let range = (MarkdownTextHelper.cleanText(from: text) as NSString).range(of: "resemble")
+        var heights: [CGFloat] = []
+        for spacing in [1.0, 2.0] {
+            storage.setAttributedString(
+                MarkdownTextHelper.attributedString(
+                    from: text, fontSize: 26, fontDesign: .serif, lineSpacing: spacing, textOpacity: 1))
+            let word = try #require(manager.textRange(for: range))
+            manager.ensureLayoutThrough(word)
+            let segment = try #require(manager.firstSegmentRect(for: word))
+            let path = try #require(manager.highlightPath(for: range, origin: .zero))
+            let box = path.boundingBoxOfPath
+            heights.append(box.height)
+            #expect(box.minX < segment.minX && box.maxX > segment.maxX)
+            #expect(abs(box.maxY - segment.maxY) < 3)
+            #expect(!path.contains(box.origin))
+            #expect(manager.firstSegmentRect(for: word) == segment)
+        }
+        #expect(abs(heights[0] - heights[1]) < 0.01)
+    }
+
+    @Test @MainActor
     func revealingADistantWordScrollsWithoutSwitchingTextEngines() throws {
         let scroll = TranscriptTextView.TranscriptScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
         let view = TranscriptTextView.TranscriptView(usingTextLayoutManager: true)

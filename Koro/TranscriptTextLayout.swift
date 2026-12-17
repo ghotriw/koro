@@ -74,3 +74,31 @@ extension NSTextLayoutManager {
         }
     }
 }
+
+@MainActor
+extension NSTextLayoutManager {
+    /// The baseline is relative to each segment. Its offset includes the extra line spacing.
+    func highlightPath(for range: NSRange, origin: CGPoint) -> CGPath? {
+        guard let storage = (textContentManager as? NSTextContentStorage)?.textStorage,
+            range.fits(in: storage.length),
+            let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? ReaderFont,
+            let word = textRange(for: range)
+        else { return nil }
+
+        let path = CGMutablePath()
+        let size = font.pointSize
+        let above = font.capHeight + size * 0.13
+        let below = max(-font.descender, size * 0.2) + size * 0.04
+        let padding = size * 0.1
+        let radius = size * 0.16
+        enumerateTextSegments(in: word, type: .standard) { _, segment, baseline, _ in
+            guard !segment.isEmpty else { return true }
+            let rect = CGRect(
+                x: origin.x + segment.minX - padding, y: origin.y + segment.minY + baseline - above,
+                width: segment.width + 2 * padding, height: above + below)
+            path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
+            return true
+        }
+        return path.isEmpty ? nil : path
+    }
+}

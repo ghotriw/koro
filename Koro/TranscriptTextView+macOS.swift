@@ -71,6 +71,7 @@
                     scroll.reveal(range, in: view, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
+            view.refreshHighlight()
         }
 
         // SwiftUI may restore the word before AppKit has sized the document to the clip view.
@@ -96,7 +97,7 @@
                 return contentView.constrainBoundsRect(bounds).origin
             }
 
-            func reveal(_ range: NSRange, in view: NSTextView, animated: Bool) {
+            func reveal(_ range: NSRange, in view: TranscriptView, animated: Bool) {
                 guard let manager = view.textLayoutManager, let word = manager.textRange(for: range) else { return }
                 manager.ensureLayoutThrough(word)
                 if !animated { manager.textViewportLayoutController.layoutViewport() }
@@ -121,6 +122,7 @@
                     if !animated, window != nil {
                         correction = manager.settleReveal(of: word) { [weak self, weak view] rect in
                             guard let self, let view, view.window != nil else { return false }
+                            defer { view.refreshHighlight() }
                             let next = self.revealOrigin(for: rect, in: view)
                             guard abs(next.y - self.contentView.bounds.minY) > 0.5 else { return false }
                             view.scroll(next)
@@ -162,6 +164,37 @@
 
         final class TranscriptView: NSTextView {
             weak var renderer: Renderer?
+            private(set) var highlight: CGPath?
+            private var highlightColor: HighlightColor?
+
+            func refreshHighlight() {
+                let path = renderer?.highlightedRange.flatMap {
+                    textLayoutManager?.highlightPath(for: $0, origin: textContainerOrigin)
+                }
+                let color = renderer?.parent.highlightColor
+                guard path != highlight || color != highlightColor else { return }
+                if let highlight { setNeedsDisplay(highlight.boundingBoxOfPath) }
+                highlight = path
+                highlightColor = color
+                if let path { setNeedsDisplay(path.boundingBoxOfPath) }
+            }
+
+            override func layout() {
+                super.layout()
+                refreshHighlight()
+            }
+
+            override func draw(_ dirtyRect: NSRect) {
+                if let highlight, let highlightColor, let context = NSGraphicsContext.current?.cgContext {
+                    context.saveGState()
+                    context.setFillColor(highlightColor.uiColor.withAlphaComponent(0.4).cgColor)
+                    context.addPath(highlight)
+                    context.fillPath()
+                    context.restoreGState()
+                }
+                super.draw(dirtyRect)
+            }
+
             private var pendingClick: Task<Void, Never>?
 
             @objc func liveScroll(_ notification: Notification) {

@@ -4,6 +4,29 @@
 
     // SwiftUI can supply the restored word before the first usable layout.
     final class ReaderTextView: UITextView {
+        private lazy var wordLayer: CAShapeLayer = {
+            let shape = CAShapeLayer()
+            layer.insertSublayer(shape, at: 0)
+            return shape
+        }()
+        var highlightedRange: NSRange?
+        var highlightColor: HighlightColor = .yellow
+
+        func refreshHighlight() {
+            let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+            let path = highlightedRange.flatMap { textLayoutManager?.highlightPath(for: $0, origin: origin) }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            wordLayer.fillColor =
+                highlightColor.uiColor.resolvedColor(with: traitCollection).withAlphaComponent(0.4).cgColor
+            if let rect = path?.boundingBox {
+                wordLayer.bounds = rect
+                wordLayer.position = CGPoint(x: rect.midX, y: rect.midY)
+            }
+            wordLayer.path = path
+            CATransaction.commit()
+        }
+
         var correction: Task<Void, Never>?
         var pendingReveal: (() -> Void)?
 
@@ -15,6 +38,7 @@
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            defer { refreshHighlight() }
             guard window != nil, !bounds.isEmpty, contentSize.height > 0,
                 let reveal = pendingReveal
             else { return }
@@ -93,6 +117,9 @@
                     scrollToRange(range, in: uiView, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
+            uiView.highlightedRange = context.coordinator.highlightedRange
+            uiView.highlightColor = highlightColor
+            uiView.refreshHighlight()
         }
 
         private func scrollToRange(_ range: NSRange, in textView: ReaderTextView, animated: Bool) {
@@ -106,6 +133,7 @@
                     guard let textView, textView.window != nil, !textView.isDragging, !textView.isDecelerating else {
                         return false
                     }
+                    defer { textView.refreshHighlight() }
                     let next = textView.revealOffset(for: rect)
                     guard abs(next - textView.contentOffset.y) > 0.5 else { return false }
                     textView.setContentOffset(CGPoint(x: 0, y: next), animated: false)

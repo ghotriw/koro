@@ -65,6 +65,7 @@ struct TranscriptTextView {
         var parent: TranscriptTextView
         var lastUserInteraction = Date.distantPast
         var isInteracting = false
+        var highlightedRange: NSRange?
         var hasRendered = false
         // setupPlayer can supply the restored word after the first render.
         var hasRevealedWord = false
@@ -136,13 +137,8 @@ struct TranscriptTextView {
         let navigateToNote = previous.noteNavigationID != noteNavigationID
         let updateHighlight = rebuild || previous.activeRange != activeRange || colorChanged
         guard updateHighlight || navigateToNote else { return }
-        if updateHighlight, !rebuild, let old = previous.activeRange, old.fits(in: storage.length) {
-            storage.removeAttribute(.backgroundColor, range: old)
-        }
-        guard let range = activeRange, range.fits(in: storage.length) else { return }
-        if updateHighlight {
-            storage.addAttribute(.backgroundColor, value: highlightColor.uiColor.withAlphaComponent(0.4), range: range)
-        }
+        coordinator.highlightedRange = activeRange.flatMap { $0.fits(in: storage.length) ? $0 : nil }
+        guard let range = coordinator.highlightedRange else { return }
 
         // Selections and manual scrolling pause only automatic playback following.
         let canFollow =
@@ -156,7 +152,7 @@ struct TranscriptTextView {
 }
 
 extension NSRange {
-    fileprivate func fits(in count: Int) -> Bool {
+    func fits(in count: Int) -> Bool {
         location >= 0 && location <= count && length > 0 && length <= count - location
     }
 }

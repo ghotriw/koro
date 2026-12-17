@@ -38,10 +38,10 @@ private func transcript() -> TranscriptTextView {
     view.noteRanges = [second]
     view.activeRange = second
     view.render(in: storage, coordinator: renderer) { _ in }
-    for key in [NSAttributedString.Key.underlineStyle, .backgroundColor] {
-        #expect(storage.attribute(key, at: first.location, effectiveRange: nil) == nil)
-        #expect(storage.attribute(key, at: second.location, effectiveRange: nil) != nil)
-    }
+    #expect(storage.attribute(.underlineStyle, at: first.location, effectiveRange: nil) == nil)
+    #expect(storage.attribute(.underlineStyle, at: second.location, effectiveRange: nil) != nil)
+    #expect(renderer.highlightedRange == second)
+    #expect(storage.attribute(.backgroundColor, at: second.location, effectiveRange: nil) == nil)
 }
 
 @Test func manualScrollingPausesFollowingButKeepsHighlighting() {
@@ -52,7 +52,7 @@ private func transcript() -> TranscriptTextView {
     func update(_ location: Int) {
         view.activeRange = NSRange(location: location, length: 1)
         view.render(in: storage, coordinator: renderer) { revealed.append($0) }
-        #expect(storage.attribute(.backgroundColor, at: location, effectiveRange: nil) != nil)
+        #expect(renderer.highlightedRange == view.activeRange)
     }
     renderer.isInteracting = true
     update(8)
@@ -145,9 +145,14 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(view.visibleRect.minY > 0)
+        let transcriptView = try #require(view as? TranscriptTextView.TranscriptView)
+        let renderer = try #require(transcriptView.renderer)
+        #expect(renderer.highlightedRange == target)
+        #expect(transcriptView.highlight != nil)
         host.rootView.activeRange = nil
         host.layoutSubtreeIfNeeded()
-        #expect(view.textStorage?.attribute(.backgroundColor, at: target.location, effectiveRange: nil) == nil)
+        #expect(renderer.highlightedRange == nil)
+        #expect(transcriptView.highlight == nil)
         // The scroll animation lasts 0.6 s; a busy machine can take longer to draw its last frame.
         for _ in 0..<300 {
             if abs(linePosition() - view.visibleRect.height / 3) < 1 { break }
