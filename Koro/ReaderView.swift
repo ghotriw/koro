@@ -306,30 +306,32 @@ struct ReaderView: View {
     // MARK: - Transcript
 
     private var transcript: some View {
-        TranscriptTextView(
-            text: entry.body,
-            activeRange: viewModel.activeRange,
-            noteNavigationID: noteNavigationID,
-            fontSize: fontSize,
-            lineSpacing: lineSpacing,
-            fontDesign: activeFont, fontWeight: readerWeight,
-            textOpacity: textOpacity,
-            highlightColor: highlightColor,
-            highlightedTextOpacity: highlightedTextOpacity,
-            invertHighlightedText: invertHighlightedText,
-            noteNavigationRange: noteNavigationRange,
-            noteRanges: notes.compactMap(\.range),
-            onWordTapped: viewModel.seekToWord,
-            onAddNote: addNote,
-            onPlaybackKey: { key in
-                switch key {
-                case .togglePlayback: viewModel.togglePlayback()
-                case .skipBackward: viewModel.skip(by: -Double(skipSeconds))
-                case .skipForward: viewModel.skip(by: Double(skipSeconds))
-                }
-            },
-            handlesPlaybackKeys: hasAudio
-        )
+        PlaybackTimeScope {
+            TranscriptTextView(
+                text: entry.body,
+                activeRange: viewModel.activeRange,
+                noteNavigationID: noteNavigationID,
+                fontSize: fontSize,
+                lineSpacing: lineSpacing,
+                fontDesign: activeFont, fontWeight: readerWeight,
+                textOpacity: textOpacity,
+                highlightColor: highlightColor,
+                highlightedTextOpacity: highlightedTextOpacity,
+                invertHighlightedText: invertHighlightedText,
+                noteNavigationRange: noteNavigationRange,
+                noteRanges: notes.compactMap(\.range),
+                onWordTapped: viewModel.seekToWord,
+                onAddNote: addNote,
+                onPlaybackKey: { key in
+                    switch key {
+                    case .togglePlayback: viewModel.togglePlayback()
+                    case .skipBackward: viewModel.skip(by: -Double(skipSeconds))
+                    case .skipForward: viewModel.skip(by: Double(skipSeconds))
+                    }
+                },
+                handlesPlaybackKeys: hasAudio
+            )
+        }
     }
 
     private func navigateToNote(_ range: NSRange) {
@@ -391,21 +393,23 @@ struct ReaderView: View {
 
                     Spacer(minLength: 0)
 
-                    Button {
-                        showsRemainingTime.toggle()
-                    } label: {
-                        Text(timerText)
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                            .padding(.horizontal, 6)
-                            .frame(width: 76, height: 44)
-                            .contentShape(Capsule())
+                    PlaybackTimeScope {
+                        Button {
+                            showsRemainingTime.toggle()
+                        } label: {
+                            Text(timerText)
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .padding(.horizontal, 6)
+                                .frame(width: 76, height: 44)
+                                .contentShape(Capsule())
+                        }
+                        .glassEffect(in: Capsule())
+                        .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Elapsed time")
+                        .accessibilityValue(Text(timerText))
                     }
-                    .glassEffect(in: Capsule())
-                    .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Elapsed time")
-                    .accessibilityValue(Text(timerText))
                 }
                 .padding(.horizontal, 16)
             }
@@ -783,6 +787,14 @@ struct SettingsView: View {
             #endif
         }
     }
+}
+
+/// Keeps reads of the playback time, which changes many times a second, out of `ReaderView.body`:
+/// re-evaluating that rebuilds the toolbar menu and the open sheets, which then miss taps.
+private struct PlaybackTimeScope<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
 }
 
 struct PlayerSettingsView: View {
