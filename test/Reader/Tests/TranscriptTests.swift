@@ -243,3 +243,41 @@ func markdownWeightPreservesRenderedTextAndItalic(_ weight: ReaderFontWeight) th
         }
     }
 }
+
+@Test func highlightedTextStyleChangesWithoutScrollingOrChangingMarkdown() throws {
+    let view = NSTextView(usingTextLayoutManager: true)
+    let storage = try #require(view.textStorage)
+    let manager = try #require(view.textLayoutManager)
+    var model = transcript()
+    let renderer = TranscriptTextView.Renderer(model)
+    let first = NSRange(location: 8, length: 6)
+    var reveals = 0
+    func render(_ scheme: ColorScheme) {
+        model.render(in: storage, coordinator: renderer, layoutManager: manager, scheme: scheme) { _ in reveals += 1 }
+    }
+    func ink(_ range: NSRange) -> NSColor? {
+        storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor
+    }
+    render(.dark)
+    let original = NSAttributedString(attributedString: storage)
+    model.activeRange = first
+    render(.dark)
+    #expect(ink(first) == .white)
+    model.highlightedTextOpacity = 0.6
+    render(.dark)
+    #expect(ink(first) == NSColor.white.withAlphaComponent(0.6))
+    model.invertHighlightedText = true
+    render(.dark)
+    #expect(ink(first) == NSColor.black.withAlphaComponent(0.6))
+    render(.light)
+    #expect(ink(first) == NSColor.white.withAlphaComponent(0.6))
+    #expect(reveals == 1)
+    let second = NSRange(location: 15, length: 4)
+    model.activeRange = second
+    render(.light)
+    #expect(ink(first) == original.attribute(.foregroundColor, at: first.location, effectiveRange: nil) as? NSColor)
+    #expect(ink(second) == NSColor.white.withAlphaComponent(0.6))
+    model.activeRange = nil
+    render(.light)
+    #expect(storage.isEqual(to: original))
+}

@@ -1,5 +1,6 @@
 #if os(macOS)
     import AppKit
+    import SwiftUI
     import Testing
 
     @testable import Koro
@@ -127,5 +128,64 @@
         let visible = scroll.contentView.bounds
         let y = rect.minY + view.textContainerOrigin.y - visible.minY
         #expect(abs(y - visible.height / 3) < 1)
+    }
+
+    @Test @MainActor
+    func paintedTextColorFollowsPlaybackWithoutScrolling() async throws {
+        let text = "name\nnatives"
+        let frame = CGRect(x: 0, y: 0, width: 380, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = .black
+        let host = NSHostingView(
+            rootView: TranscriptTextView(
+                text: text, activeRange: (text as NSString).range(of: "name"), fontSize: 32,
+                lineSpacing: 2, fontDesign: .serif, textOpacity: 0.4, highlightColor: .blue, onWordTapped: { _ in }))
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+
+        // Inspect the composited glyphs. Reading rendering attributes alone misses stale layer contents.
+        func brightRows() async throws -> [Int] {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            let layer = try #require(host.layer)
+            let bitmap = try #require(
+                CGContext(
+                    data: nil, width: 380, height: 200, bitsPerComponent: 8,
+                    bytesPerRow: 380 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.setFillColor(NSColor.black.cgColor)
+            bitmap.fill(frame)
+            bitmap.translateBy(x: 0, y: frame.height)
+            bitmap.scaleBy(x: 1, y: -1)
+            layer.render(in: bitmap)
+            let pixels = try #require(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            return (0..<200).filter { y in
+                (20..<180).contains { x in pixels[(y * 380 + x) * 4] > 220 }
+            }
+        }
+        let first = try await brightRows()
+        let lastRow = try #require(first.last)
+        host.rootView.activeRange = (text as NSString).range(of: "natives")
+        let second = try await brightRows()
+        let nextRow = try #require(second.first)
+        #expect(lastRow < nextRow)
+        host.rootView.highlightedTextOpacity = 0.45
+        let dimmed = try await brightRows()
+        #expect(dimmed.isEmpty)
+        host.rootView.highlightedTextOpacity = 1
+        host.rootView.invertHighlightedText = true
+        let inverted = try await brightRows()
+        #expect(inverted.isEmpty)
+        host.rootView.invertHighlightedText = false
+        let restored = try await brightRows()
+        #expect(restored == second)
+        host.rootView.activeRange = nil
+        let cleared = try await brightRows()
+        #expect(cleared.isEmpty)
     }
 #endif

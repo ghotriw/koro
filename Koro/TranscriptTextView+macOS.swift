@@ -61,6 +61,7 @@
             render(
                 in: storage,
                 coordinator: context.coordinator,
+                layoutManager: view.textLayoutManager, scheme: context.environment.colorScheme,
                 allowsPlaybackFollowing: view.selectedRange().length == 0
             ) { range in
                 if initialLayout || scroll.window == nil || scroll.contentView.bounds.isEmpty {

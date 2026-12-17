@@ -82,6 +82,8 @@ struct ReaderView: View {
     private var readerBackground: Color {
         ReaderBackground.color(for: readerScheme, softness: backgroundSoftness)
     }
+    @AppStorage("readerHighlightedTextOpacity") private var highlightedTextOpacity = 1.0
+    @AppStorage("readerInvertHighlightedText") private var invertHighlightedText = false
     @AppStorage("readerHighlightColor") private var highlightColor: HighlightColor = .yellow
     private enum ReaderSheet: Identifiable {
         case settings, generation
@@ -203,7 +205,8 @@ struct ReaderView: View {
                         fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign,
                         readerWeight: $readerWeight, unavailableFont: unavailableFont,
                         appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
-                        highlightColor: $highlightColor)
+                        highlightColor: $highlightColor, highlightedTextOpacity: $highlightedTextOpacity,
+                        invertHighlightedText: $invertHighlightedText)
                 case .generation:
                     generationSheet
                 }
@@ -330,6 +333,8 @@ struct ReaderView: View {
             fontDesign: activeFont, fontWeight: readerWeight,
             textOpacity: textOpacity,
             highlightColor: highlightColor,
+            highlightedTextOpacity: highlightedTextOpacity,
+            invertHighlightedText: invertHighlightedText,
             noteRanges: notes.compactMap(\.range),
             onWordTapped: viewModel.seekToWord,
             onAddNote: addNote,
@@ -650,6 +655,8 @@ struct SettingsView: View {
     @Binding var backgroundSoftness: Double
     @Binding var textOpacity: Double
     @Binding var highlightColor: HighlightColor
+    @Binding var highlightedTextOpacity: Double
+    @Binding var invertHighlightedText: Bool
 
     private var fontSizeSlider: some View {
         HStack {
@@ -720,12 +727,16 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                }
 
+                Section("Highlighted Word") {
                     Picker("Highlight Color", selection: $highlightColor) {
                         ForEach(HighlightColor.allCases) { color in
                             Text(color.rawValue).tag(color)
                         }
                     }
+                    percentageSlider("Word Opacity", value: $highlightedTextOpacity, minimum: 0.3)
+                    Toggle("Invert Text Color", isOn: $invertHighlightedText)
                 }
 
                 Section("Contrast") {

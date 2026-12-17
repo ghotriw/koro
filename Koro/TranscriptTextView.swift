@@ -37,6 +37,8 @@ struct TranscriptTextView {
     var fontWeight: ReaderFontWeight = .regular
     let textOpacity: Double
     let highlightColor: HighlightColor
+    var highlightedTextOpacity = 1.0
+    var invertHighlightedText = false
     /// Ranges of saved notes, drawn underlined.
     var noteRanges: [NSRange] = []
     var onWordTapped: (NSRange) -> Void
@@ -66,6 +68,10 @@ struct TranscriptTextView {
         var lastUserInteraction = Date.distantPast
         var isInteracting = false
         var highlightedRange: NSRange?
+        var highlightScheme: ColorScheme?
+        #if os(macOS)
+            var baseTextColor: NSColor?
+        #endif
         var hasRendered = false
         // setupPlayer can supply the restored word after the first render.
         var hasRevealedWord = false
@@ -79,6 +85,8 @@ struct TranscriptTextView {
     func render(
         in storage: NSTextStorage,
         coordinator: Renderer,
+        layoutManager: NSTextLayoutManager? = nil,
+        scheme: ColorScheme = .light,
         allowsPlaybackFollowing: Bool = true,
         reveal: (NSRange) -> Void
     ) {
@@ -136,9 +144,45 @@ struct TranscriptTextView {
 
         let navigateToNote = previous.noteNavigationID != noteNavigationID
         let updateHighlight = rebuild || previous.activeRange != activeRange || colorChanged
-        guard updateHighlight || navigateToNote else { return }
-        coordinator.highlightedRange = activeRange.flatMap { $0.fits(in: storage.length) ? $0 : nil }
-        guard let range = coordinator.highlightedRange else { return }
+        let styleChanged =
+            previous.highlightedTextOpacity != highlightedTextOpacity
+            || previous.invertHighlightedText != invertHighlightedText || coordinator.highlightScheme != scheme
+        if updateHighlight || styleChanged || previous.noteRanges != noteRanges {
+            let next = activeRange.flatMap { $0.fits(in: storage.length) ? $0 : nil }
+            let old = coordinator.highlightedRange
+            let white = (scheme == .dark) != invertHighlightedText
+            let ink: ReaderColor = white ? .white : .black
+            let foreground = ink.withAlphaComponent(highlightedTextOpacity)
+            #if os(macOS)
+                // AppKit can keep displaying the initial rendering override. Only edit the
+                // two word ranges, preserving the dynamic base color and Markdown attributes.
+                if rebuild {
+                    coordinator.baseTextColor =
+                        storage.length > 0
+                        ? storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor : nil
+                } else if let old, old != next, old.fits(in: storage.length), let base = coordinator.baseTextColor {
+                    storage.addAttribute(.foregroundColor, value: base, range: old)
+                }
+                if let next, rebuild || old != next || styleChanged {
+                    storage.addAttribute(.foregroundColor, value: foreground, range: next)
+                }
+            #else
+                if let manager = layoutManager {
+                    if let old, old != next, old.fits(in: storage.length), let word = manager.textRange(for: old) {
+                        manager.removeRenderingAttribute(.foregroundColor, for: word)
+                    }
+                    if let next, let word = manager.textRange(for: next) {
+                        manager.addRenderingAttribute(.foregroundColor, value: foreground, for: word)
+                    }
+                    if old != nil || next != nil {
+                        manager.textViewportLayoutController.layoutViewport()
+                    }
+                }
+            #endif
+            coordinator.highlightScheme = scheme
+            coordinator.highlightedRange = next
+        }
+        guard updateHighlight || navigateToNote, let range = coordinator.highlightedRange else { return }
 
         // Selections and manual scrolling pause only automatic playback following.
         let canFollow =

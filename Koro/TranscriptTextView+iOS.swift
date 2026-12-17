@@ -103,6 +103,7 @@
             render(
                 in: uiView.textStorage,
                 coordinator: context.coordinator,
+                layoutManager: uiView.textLayoutManager, scheme: context.environment.colorScheme,
                 allowsPlaybackFollowing: uiView.selectedRange.length == 0 && !uiView.isDragging
                     && !uiView.isDecelerating
             ) { range in
