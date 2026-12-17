@@ -55,6 +55,7 @@ struct ReaderView: View {
     /// `startRange` applies to the first appearance only; later ones keep the listener's position.
     @State private var didApplyStartRange = false
     @State private var noteNavigationID = 0
+    @State private var noteNavigationRange: NSRange?
     @State private var toast: ToastMessage?
 
     init(entry: Entry, startRange: NSRange? = nil) {
@@ -114,216 +115,213 @@ struct ReaderView: View {
     private var hasAudio: Bool { entry.audioFileURL != nil }
 
     var body: some View {
-        Group {
-            if hasAudio {
-                readyContent
-            } else {
-                emptyContent
-            }
-        }
-        #if os(macOS)
-            // Keep the page color below the native title bar, which follows the window.
-            .background(readerBackground, ignoresSafeAreaEdges: [])
-            .clipped()
-        #else
-            .background(readerBackground)
-        #endif
-        .environment(\.colorScheme, readerScheme)
-        #if os(iOS)
-            .ignoresSafeArea(edges: hasAudio ? .all : [])
-        #endif
-        .navigationTitle(entry.title)
-        .inlineTitle()
-        #if os(macOS)
-            .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
-            .toolbarBackground(.visible, for: .windowToolbar)
-        #endif
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: { showingNotes = true }) {
-                    Label("Notes", systemImage: "note.text")
-                }
-
-                Menu {
-                    Button(action: { readerSheet = .settings }) {
-                        Label("Reader Settings", systemImage: "textformat.size")
+        transcript
+            #if os(macOS)
+                // Keep the page color below the native title bar, which follows the window.
+                .background(readerBackground, ignoresSafeAreaEdges: [])
+                .clipped()
+            #else
+                .background(readerBackground)
+            #endif
+            .environment(\.colorScheme, readerScheme)
+            #if os(iOS)
+                .ignoresSafeArea()
+            #endif
+            .navigationTitle(entry.title)
+            .inlineTitle()
+            #if os(macOS)
+                .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+                .toolbarBackground(.visible, for: .windowToolbar)
+            #endif
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(action: { showingNotes = true }) {
+                        Label("Notes", systemImage: "note.text")
                     }
 
-                    Button {
-                        showingEditSheet = true
+                    Menu {
+                        Button(action: { readerSheet = .settings }) {
+                            Label("Reader Settings", systemImage: "textformat.size")
+                        }
+
+                        Button {
+                            showingEditSheet = true
+                        } label: {
+                            Label("Edit Text", systemImage: "pencil")
+                        }
+
+                        if hasAudio {
+                            Button {
+                                readerSheet = .generation
+                            } label: {
+                                Label("Regenerate Audio", systemImage: "arrow.clockwise")
+                            }
+                            .disabled(ttsService.isGenerating)
+
+                            Button {
+                                exportData()
+                            } label: {
+                                Label("Share…", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(isExporting)
+                        }
                     } label: {
-                        Label("Edit Text", systemImage: "pencil")
+                        Label("More", systemImage: "ellipsis")
                     }
-
-                    if hasAudio {
-                        Button {
-                            readerSheet = .generation
-                        } label: {
-                            Label("Regenerate Audio", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(ttsService.isGenerating)
-
-                        Button {
-                            exportData()
-                        } label: {
-                            Label("Share…", systemImage: "square.and.arrow.up")
-                        }
-                        .disabled(isExporting)
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
                 }
-            }
 
-        }
-        // The empty state shows errors inline; with audio there is no room for them, so regeneration and
-        // export failures would otherwise go unnoticed while the old audio stays in place.
-        .alert(
-            "Error",
-            isPresented: Binding(
-                get: { hasAudio && errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
-        }
-        .task(id: fontDesign) {
-            let requested = fontDesign
-            unavailableFont = nil
-            let available = await requested.prepare()
-            guard !Task.isCancelled else { return }
-            activeFont = available ? requested : .standard
-            unavailableFont = available ? nil : requested
-        }
-        .sheet(item: $readerSheet) { sheet in
-            Group {
-                switch sheet {
-                case .settings:
-                    SettingsView(
-                        fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign,
-                        readerWeight: $readerWeight, unavailableFont: unavailableFont,
-                        appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
-                        highlightColor: $highlightColor, highlightedTextOpacity: $highlightedTextOpacity,
-                        invertHighlightedText: $invertHighlightedText)
-                case .generation:
-                    generationSheet
-                }
             }
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingNotes) {
-            NavigationStack {
-                NotesView(
-                    entry: entry,
-                    canSelect: { note in
-                        note.range.map(viewModel.canSeek(to:)) ?? false
-                    },
-                    onSelect: { note in
-                        if let range = note.range {
-                            navigateToNote(range)
-                        }
-                    }
+            .alert(
+                "Error",
+                isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
                 )
-                #if os(macOS)
-                    .frame(width: 480, height: 320)
-                #endif
+            ) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
             }
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingEditSheet) {
-            NavigationStack {
-                EntryEditView(entry: entry)
+            .task(id: fontDesign) {
+                let requested = fontDesign
+                unavailableFont = nil
+                let available = await requested.prepare()
+                guard !Task.isCancelled else { return }
+                activeFont = available ? requested : .standard
+                unavailableFont = available ? nil : requested
             }
-        }
-        .sheet(isPresented: $showingAlignmentSheet) {
-            NavigationStack {
-                BookCreationView(aligning: entry)
+            .sheet(item: $readerSheet) { sheet in
+                Group {
+                    switch sheet {
+                    case .settings:
+                        SettingsView(
+                            fontSize: $fontSize, lineSpacing: $lineSpacing, fontDesign: $fontDesign,
+                            readerWeight: $readerWeight, unavailableFont: unavailableFont,
+                            appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
+                            highlightColor: $highlightColor, highlightedTextOpacity: $highlightedTextOpacity,
+                            invertHighlightedText: $invertHighlightedText)
+                    case .generation:
+                        generationSheet
+                    }
+                }
+                .presentationDetents([.medium, .large])
             }
-        }
-        .sheet(isPresented: $isSharing) {
-            ShareSheet(activityItems: exportItems)
-        }
-        .sheet(isPresented: $showingPlayerSettings) {
-            PlayerSettingsView(playbackRate: $playbackRate, skipSeconds: $skipSeconds)
-                .presentationDetents([.medium])
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let toast {
-                    Text(toast.text)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .glassEffect(in: Capsule())
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .task(id: toast) {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation { self.toast = nil }
+            .sheet(isPresented: $showingNotes) {
+                NavigationStack {
+                    NotesView(
+                        entry: entry,
+                        canSelect: { note in
+                            note.range.map { !hasAudio || viewModel.canSeek(to: $0) } ?? false
+                        },
+                        onSelect: { note in
+                            if let range = note.range {
+                                navigateToNote(range)
+                            }
                         }
+                    )
+                    #if os(macOS)
+                        .frame(width: 480, height: 320)
+                    #endif
                 }
-                if ttsService.isGenerating {
-                    SpeechProgress()
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .padding(.horizontal, 16)
-                }
-                if hasAudio {
-                    playerBar
-                        #if os(iOS)
-                            .environment(\.colorScheme, readerScheme)
-                        #endif
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showingEditSheet) {
+                NavigationStack {
+                    EntryEditView(entry: entry)
                 }
             }
-            .padding(.bottom, hasAudio ? 0 : 8)
-            .animation(.spring(duration: 0.3), value: toast)
-        }
-        .onAppear {
-            if hasAudio {
+            .sheet(isPresented: $showingAlignmentSheet) {
+                NavigationStack {
+                    BookCreationView(aligning: entry)
+                }
+            }
+            .sheet(isPresented: $isSharing) {
+                ShareSheet(activityItems: exportItems)
+            }
+            .sheet(isPresented: $showingPlayerSettings) {
+                PlayerSettingsView(playbackRate: $playbackRate, skipSeconds: $skipSeconds)
+                    .presentationDetents([.medium])
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    if let toast {
+                        Text(toast.text)
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .glassEffect(in: Capsule())
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .task(id: toast) {
+                                try? await Task.sleep(for: .seconds(1.5))
+                                withAnimation { self.toast = nil }
+                            }
+                    }
+                    if ttsService.isGenerating {
+                        SpeechProgress()
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .padding(.horizontal, 16)
+                    }
+                    if hasAudio {
+                        playerBar
+                            #if os(iOS)
+                                .environment(\.colorScheme, readerScheme)
+                            #endif
+                    } else {
+                        addAudioButton
+                            #if os(iOS)
+                                .environment(\.colorScheme, readerScheme)
+                            #endif
+                    }
+                }
+                .padding(.bottom, hasAudio ? 0 : 8)
+                .animation(.spring(duration: 0.3), value: toast)
+            }
+            .onAppear {
                 let openAtNote = startRange != nil && !didApplyStartRange
-                viewModel.setupPlayer(restorePosition: !openAtNote)
+                if hasAudio {
+                    viewModel.setupPlayer(restorePosition: !openAtNote)
+                }
                 if openAtNote, let startRange {
                     navigateToNote(startRange)
                 }
                 didApplyStartRange = true
+                viewModel.playbackRate = Float(playbackRate)
             }
-            viewModel.playbackRate = Float(playbackRate)
-        }
-        .onChange(of: playbackRate) { _, newValue in
-            viewModel.playbackRate = Float(newValue)
-        }
-        .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) {
-            old, new in
-            if entry.preservesAudioOnEdit, old.url == new.url, old.audioHash == new.audioHash {
-                viewModel.loadTokens()
-            } else {
-                viewModel.audioDidChange()
+            .onChange(of: playbackRate) { _, newValue in
+                viewModel.playbackRate = Float(newValue)
             }
-        }
-        .onDisappear {
-            if hasAudio {
-                entry.lastPosition = viewModel.currentTime
-                entry.lastPositionUpdatedAt = .now
-            }
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background, hasAudio {
-                entry.lastPosition = viewModel.currentTime
-                entry.lastPositionUpdatedAt = .now
-            }
-            #if os(iOS)
-                if newPhase == .active {
-                    viewModel.sceneDidBecomeActive()
+            .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) {
+                old, new in
+                if entry.preservesAudioOnEdit, old.url == new.url, old.audioHash == new.audioHash {
+                    viewModel.loadTokens()
+                } else {
+                    viewModel.audioDidChange()
                 }
-            #endif
-        }
+            }
+            .onDisappear {
+                if hasAudio {
+                    entry.lastPosition = viewModel.currentTime
+                    entry.lastPositionUpdatedAt = .now
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .background, hasAudio {
+                    entry.lastPosition = viewModel.currentTime
+                    entry.lastPositionUpdatedAt = .now
+                }
+                #if os(iOS)
+                    if newPhase == .active {
+                        viewModel.sceneDidBecomeActive()
+                    }
+                #endif
+            }
     }
 
-    // MARK: - Ready (text + player)
+    // MARK: - Transcript
 
-    private var readyContent: some View {
+    private var transcript: some View {
         TranscriptTextView(
             text: entry.body,
             activeRange: viewModel.activeRange,
@@ -335,6 +333,7 @@ struct ReaderView: View {
             highlightColor: highlightColor,
             highlightedTextOpacity: highlightedTextOpacity,
             invertHighlightedText: invertHighlightedText,
+            noteNavigationRange: noteNavigationRange,
             noteRanges: notes.compactMap(\.range),
             onWordTapped: viewModel.seekToWord,
             onAddNote: addNote,
@@ -344,13 +343,15 @@ struct ReaderView: View {
                 case .skipBackward: viewModel.skip(by: -Double(skipSeconds))
                 case .skipForward: viewModel.skip(by: Double(skipSeconds))
                 }
-            }
+            },
+            handlesPlaybackKeys: hasAudio
         )
     }
 
     private func navigateToNote(_ range: NSRange) {
         viewModel.seek(to: range, autoplay: false)
         // A paused reader can navigate to the same word more than once.
+        noteNavigationRange = range
         noteNavigationID += 1
     }
 
@@ -438,61 +439,38 @@ struct ReaderView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - Empty / Generating
-
-    private var emptyContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ScrollView {
-                Text(LocalizedStringKey(entry.body))
-                    .font(.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding()
+    /// Stands in for the player bar until the entry has audio. Stays while another entry is being
+    /// generated: alignment doesn't depend on speech generation.
+    private var addAudioButton: some View {
+        Menu {
+            Button {
+                readerSheet = .generation
+            } label: {
+                Label("Generate Audio…", systemImage: "waveform.badge.plus")
             }
-            .background(Color.secondary.opacity(0.05))
-            .cornerRadius(12)
+            .disabled(ttsService.isGenerating)
 
-            if !ttsService.isGenerating {
-                HStack {
-                    Spacer()
-                    Button {
-                        readerSheet = .generation
-                    } label: {
-                        Label("Generate Audio", systemImage: "waveform.badge.plus")
-                    }
-                    Button {
-                        showingAlignmentSheet = true
-                    } label: {
-                        Label("Align", systemImage: "waveform")
-                    }
-                    Spacer()
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .disabled(entry.body.isEmpty)
+            Button {
+                showingAlignmentSheet = true
+            } label: {
+                Label("Align with Audio File…", systemImage: "waveform")
             }
-
-            if let error = errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundColor(.red)
-                    .font(.caption)
-                    .textSelection(.enabled)
-            }
-
-            if isExporting {
-                HStack {
-                    ProgressView().padding(.trailing, 8)
-                    Text("Preparing archive…")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(Color.secondary.opacity(0.1))
-                .cornerRadius(12)
-            }
+            // Generation would overwrite the alignment of the entry it is working on.
+            .disabled(ttsService.generatingEntryID == entry.id)
+        } label: {
+            Image(systemName: "waveform.badge.plus")
+                .font(.title2)
+                .frame(width: 52, height: 52)
+                .contentShape(Circle())
         }
-        .padding()
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .glassEffect(in: Circle())
+        .fixedSize()
+        .disabled(entry.body.isEmpty)
+        .accessibilityLabel("Add Audio")
+        .help("Add Audio")
     }
 
     // MARK: - Generation sheet

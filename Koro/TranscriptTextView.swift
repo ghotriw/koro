@@ -39,6 +39,8 @@ struct TranscriptTextView {
     let highlightColor: HighlightColor
     var highlightedTextOpacity = 1.0
     var invertHighlightedText = false
+    /// The note last navigated to: revealed when there is no spoken word to show instead.
+    var noteNavigationRange: NSRange?
     /// Ranges of saved notes, drawn underlined.
     var noteRanges: [NSRange] = []
     var onWordTapped: (NSRange) -> Void
@@ -46,6 +48,8 @@ struct TranscriptTextView {
     var onAddNote: (NSRange, String) -> Void = { _, _ in }
     /// Playback keys pressed while the transcript has keyboard focus (macOS).
     var onPlaybackKey: (PlaybackKey) -> Void = { _ in }
+    /// Without audio those keys keep their usual meaning in the text view.
+    var handlesPlaybackKeys = true
 
     enum PlaybackKey {
         case togglePlayback, skipBackward, skipForward
@@ -96,6 +100,10 @@ struct TranscriptTextView {
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
             || previous.textOpacity != textOpacity || previous.text != text
         if previous.text != text { coordinator.hasRevealedWord = false }
+        // A note opened before the first render has no ID change to announce it.
+        let navigateToNote =
+            previous.noteNavigationID != noteNavigationID
+            || (!coordinator.hasRendered && noteNavigationRange != nil)
         coordinator.parent = self
         coordinator.hasRendered = true
 
@@ -142,7 +150,6 @@ struct TranscriptTextView {
             }
         }
 
-        let navigateToNote = previous.noteNavigationID != noteNavigationID
         let updateHighlight = rebuild || previous.activeRange != activeRange || colorChanged
         let styleChanged =
             previous.highlightedTextOpacity != highlightedTextOpacity
@@ -182,7 +189,8 @@ struct TranscriptTextView {
             coordinator.highlightScheme = scheme
             coordinator.highlightedRange = next
         }
-        guard updateHighlight || navigateToNote, let range = coordinator.highlightedRange else { return }
+        let noteTarget = navigateToNote ? noteNavigationRange.flatMap { $0.fits(in: storage.length) ? $0 : nil } : nil
+        guard updateHighlight || navigateToNote, let range = coordinator.highlightedRange ?? noteTarget else { return }
 
         // Selections and manual scrolling pause only automatic playback following.
         let canFollow =

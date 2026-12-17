@@ -47,6 +47,8 @@ final class TTSService: ObservableObject {
     @Published private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
+    /// The entry being generated, while `isGenerating`.
+    @Published private(set) var generatingEntryID: UUID?
     @Published var isReady = false
     @Published var progress: Float = 0.0
     @Published var estimatedTimeRemaining: TimeInterval? = nil
@@ -346,6 +348,7 @@ final class TTSService: ObservableObject {
     func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
         unloadTask?.cancel()
         isGenerating = true
+        generatingEntryID = entry.id
         progress = 0.0
         estimatedTimeRemaining = nil
 
@@ -367,6 +370,7 @@ final class TTSService: ObservableObject {
 
         defer {
             isGenerating = false
+            generatingEntryID = nil
             estimatedTimeRemaining = nil
             scheduleUnload()
             #if os(iOS)

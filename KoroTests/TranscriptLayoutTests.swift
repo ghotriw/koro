@@ -188,4 +188,28 @@
         let cleared = try await brightRows()
         #expect(cleared.isEmpty)
     }
+
+    @Test @MainActor
+    func notesAreRevealedWithoutASpokenWord() {
+        let text = "📚 **Café**\nresemble the waves"
+        let clean = MarkdownTextHelper.cleanText(from: text) as NSString
+        let first = clean.range(of: "resemble")
+        let second = clean.range(of: "waves")
+        var view = TranscriptTextView(
+            text: text, activeRange: nil, noteNavigationID: 1, fontSize: 18, lineSpacing: 1.5,
+            fontDesign: .standard, fontWeight: .regular, textOpacity: 1, highlightColor: .yellow,
+            onWordTapped: { _ in })
+        view.noteNavigationRange = first
+        let coordinator = TranscriptTextView.Renderer(view)
+        let storage = NSTextStorage()
+        var revealed: [NSRange] = []
+
+        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
+        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
+        view.noteNavigationID = 2
+        view.noteNavigationRange = second
+        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
+
+        #expect(revealed == [first, second])
+    }
 #endif

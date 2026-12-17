@@ -12,9 +12,9 @@ struct NotesView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let entry: Entry?
-    /// Per-entry mode: called when a note is tapped (the reader seeks to it).
+    /// Per-entry mode: called when a note is tapped (the reader goes to it).
     private let onSelect: ((Note) -> Void)?
-    /// Per-entry mode: whether a tap on the note can do anything (the reader can seek to it).
+    /// Per-entry mode: whether a tap on the note can do anything (the reader can go to it).
     private let canSelect: ((Note) -> Bool)?
 
     @Query private var notes: [Note]
@@ -193,7 +193,8 @@ struct NotesView: View {
 
     // MARK: - Actions
 
-    /// In the reader's sheet a tap seeks audio, which needs generated audio and a quote still in the text.
+    /// In the reader's sheet a tap goes to the quote, which must still be in the text. With audio it also
+    /// seeks there, so the quote needs a spoken word.
     /// Otherwise the tap is ignored (rather than closing the sheet with nothing happening).
     /// The global screen opens the entry if it exists locally.
     private func canOpen(_ note: Note) -> Bool {

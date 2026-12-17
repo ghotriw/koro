@@ -248,6 +248,8 @@ class PlaybackViewModel: ObservableObject {
     }
 
     func togglePlayback() {
+        // No audio yet, or its file is missing.
+        guard player != nil else { return }
         if isPlaying {
             player?.pause()
         } else {

@@ -227,7 +227,8 @@
             }
 
             private func playbackKey(for event: NSEvent) -> PlaybackKey? {
-                guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+                guard renderer?.parent.handlesPlaybackKeys == true,
+                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
                 else { return nil }
                 switch event.specialKey {
                 case .leftArrow: return .skipBackward
