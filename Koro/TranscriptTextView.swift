@@ -66,6 +66,8 @@ struct TranscriptTextView {
         var lastUserInteraction = Date.distantPast
         var isInteracting = false
         var hasRendered = false
+        // setupPlayer can supply the restored word after the first render.
+        var hasRevealedWord = false
 
         init(_ parent: TranscriptTextView) {
             self.parent = parent
@@ -84,6 +86,7 @@ struct TranscriptTextView {
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
             || previous.textOpacity != textOpacity || previous.text != text
+        if previous.text != text { coordinator.hasRevealedWord = false }
         coordinator.parent = self
         coordinator.hasRendered = true
 
@@ -147,6 +150,7 @@ struct TranscriptTextView {
             && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
         if navigateToNote || canFollow {
             reveal(range)
+            coordinator.hasRevealedWord = true
         }
     }
 }

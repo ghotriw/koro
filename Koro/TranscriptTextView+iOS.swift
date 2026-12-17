@@ -4,7 +4,14 @@
 
     // SwiftUI can supply the restored word before the first usable layout.
     final class ReaderTextView: UITextView {
+        var correction: Task<Void, Never>?
         var pendingReveal: (() -> Void)?
+
+        func revealOffset(for rect: CGRect) -> CGFloat {
+            let target = rect.minY + textContainerInset.top - bounds.height / 3
+            let maximum = contentSize.height - bounds.height + adjustedContentInset.bottom
+            return max(-adjustedContentInset.top, min(target, maximum))
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -46,7 +53,12 @@
             textView.addGestureRecognizer(tapGesture)
 
             // Passive observer: reports finger down/up without affecting other gestures.
-            let touchObserver = TouchObserverGestureRecognizer { [weak coordinator = context.coordinator] isDown in
+            let touchObserver = TouchObserverGestureRecognizer {
+                [weak coordinator = context.coordinator, weak textView] isDown in
+                if isDown {
+                    textView?.correction?.cancel()
+                    textView?.pendingReveal = nil
+                }
                 guard let coordinator else { return }
                 coordinator.isInteracting = isDown
                 coordinator.lastUserInteraction = Date()
@@ -59,7 +71,9 @@
 
         func updateUIView(_ uiView: ReaderTextView, context: Context) {
             let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
-            if initialLayout || context.coordinator.parent.activeRange != activeRange {
+            let navigating = context.coordinator.parent.noteNavigationID != noteNavigationID
+            if initialLayout || navigating || context.coordinator.parent.activeRange != activeRange {
+                uiView.correction?.cancel()
                 uiView.pendingReveal = nil
             }
             render(
@@ -76,56 +90,27 @@
                     uiView.setNeedsLayout()
                 } else {
                     uiView.pendingReveal = nil
-                    scrollToRange(range, in: uiView, animated: true)
+                    scrollToRange(range, in: uiView, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
         }
 
-        private func scrollToRange(_ range: NSRange, in textView: UITextView, animated: Bool) {
-            guard let layoutManager = textView.textLayoutManager,
-                let textContentManager = layoutManager.textContentManager
-            else { return }
-
-            guard
-                let start = textContentManager.location(
-                    textContentManager.documentRange.location, offsetBy: range.location),
-                let end = textContentManager.location(start, offsetBy: range.length),
-                let textRange = NSTextRange(location: start, end: end)
-            else { return }
-
-            // CRITICAL FIX: Ensure layout is computed from the beginning to the current word.
-            // TextKit 2 uses estimated heights for fragments that haven't been laid out yet.
-            // Custom lineSpacing (lineHeightMultiple) often causes these estimates to be wrong,
-            // leading to accumulated drift as we move further into a large text.
-            if let headRange = NSTextRange(location: textContentManager.documentRange.location, end: end) {
-                layoutManager.ensureLayout(for: headRange)
-            }
-
-            var wordRect = CGRect.null
-
-            // Find the precise rect of the word segment
-            layoutManager.enumerateTextSegments(in: textRange, type: .standard, options: []) { range, rect, _, _ in
-                wordRect = rect
-                return false  // We just need the first segment of the word
-            }
-
-            guard !wordRect.isNull else { return }
-
-            // Calculate target offset:
-            // wordRect.origin.y is relative to the text layout
-            // We add textContainerInset.top because contentOffset starts from the top of the view
-            let wordYInTextView = wordRect.origin.y + textView.textContainerInset.top
-            let targetY = wordYInTextView - (textView.bounds.height / 3.0)
-
-            // Clamp the scroll to prevent bounce-back issues at the very top.
-            // We use adjustedContentInset because contentInsetAdjustmentBehavior is .always,
-            // which accounts for the safe area (navigation bar, etc.)
-            let minOffset = -textView.adjustedContentInset.top
-            let maxOffset = textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom
-            let clampedY = max(minOffset, min(targetY, maxOffset))
-
+        private func scrollToRange(_ range: NSRange, in textView: ReaderTextView, animated: Bool) {
+            guard let manager = textView.textLayoutManager, let word = manager.textRange(for: range) else { return }
+            manager.ensureLayoutThrough(word)
+            guard let wordRect = manager.firstSegmentRect(for: word) else { return }
+            let clampedY = textView.revealOffset(for: wordRect)
             guard animated else {
                 textView.setContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
+                textView.correction = manager.settleReveal(of: word) { [weak textView] rect in
+                    guard let textView, textView.window != nil, !textView.isDragging, !textView.isDecelerating else {
+                        return false
+                    }
+                    let next = textView.revealOffset(for: rect)
+                    guard abs(next - textView.contentOffset.y) > 0.5 else { return false }
+                    textView.setContentOffset(CGPoint(x: 0, y: next), animated: false)
+                    return true
+                }
                 return
             }
             UIView.animate(
@@ -149,37 +134,13 @@
 
                 let point = gesture.location(in: textView)
 
-                // Final Pure TextKit 2 hit-testing implementation
-                guard let layoutManager = textView.textLayoutManager,
-                    let textContentManager = layoutManager.textContentManager
-                else { return }
-
-                // 1. Adjust point for container insets
                 let adjustedPoint = CGPoint(
                     x: point.x - textView.textContainerInset.left,
                     y: point.y - textView.textContainerInset.top)
-
-                // 2. Use the documented TextKit 2 API for semantic word selection
-                let navigation = layoutManager.textSelectionNavigation
-                guard
-                    let selection = navigation.textSelection(
-                        for: .word,
-                        enclosing: adjustedPoint,
-                        inContainerAt: textContentManager.documentRange.location),
-                    let textRange = selection.textRanges.first
-                else {
-                    return
-                }
-
-                // 3. Convert NSTextRange to NSRange
-                let startOffset = textContentManager.offset(
-                    from: textContentManager.documentRange.location, to: textRange.location)
-                let endOffset = textContentManager.offset(
-                    from: textContentManager.documentRange.location, to: textRange.endLocation)
-                let nsRange = NSRange(location: startOffset, length: endOffset - startOffset)
+                guard let range = textView.textLayoutManager?.wordRange(at: adjustedPoint) else { return }
 
                 lastUserInteraction = Date()
-                parent.onWordTapped(nsRange)
+                parent.onWordTapped(range)
             }
 
             // Selection menu: add "Add to Notes" alongside the system actions (Copy, Look Up, Translate, …).

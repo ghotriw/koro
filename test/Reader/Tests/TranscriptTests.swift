@@ -111,7 +111,7 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         of: "світ", options: atEnd ? .backwards : [],
         range: NSRange(location: plain.length / 2, length: plain.length / 2))
     let transcript = TranscriptTextView(
-        text: text, activeRange: scenario == .playbackGap ? nil : target,
+        text: text, activeRange: scenario == .playbackGap ? plain.range(of: "світ") : target,
         fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
         textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }
     )
@@ -131,13 +131,11 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
     }
 
     let view = try #require(findTextView(in: host))
-    let layout = try #require(view.layoutManager)
-    let container = try #require(view.textContainer)
-    let glyphs = layout.glyphRange(forCharacterRange: target, actualCharacterRange: nil)
-    let origin = view.textContainerOrigin
+    let layout = try #require(view.textLayoutManager)
+    let wordRange = try #require(layout.textRange(for: target))
     func linePosition() -> CGFloat {
-        let line = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
-        return line.minY + origin.y - view.visibleRect.minY
+        let line = layout.firstSegmentRect(for: wordRange) ?? .null
+        return line.minY + view.textContainerOrigin.y - view.visibleRect.minY
     }
     if scenario == .playbackGap {
         host.rootView.activeRange = target
@@ -156,7 +154,8 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
             try await Task.sleep(for: .milliseconds(10))
         }
     }
-    let word = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
+    let origin = view.textContainerOrigin
+    let word = try #require(layout.firstSegmentRect(for: wordRange)).offsetBy(dx: origin.x, dy: origin.y)
     #expect(view.visibleRect.contains(word))
     if !atEnd {
         #expect(abs(linePosition() - view.visibleRect.height / 3) < 1)

@@ -10,8 +10,7 @@
             scroll.hasVerticalScroller = true
             scroll.drawsBackground = false
 
-            // Use the same layout manager for glyph hit testing and scrolling.
-            let view = TranscriptView(usingTextLayoutManager: false)
+            let view = TranscriptView(usingTextLayoutManager: true)
             view.renderer = context.coordinator
             view.usesAdaptiveColorMappingForDarkAppearance = false
             view.isEditable = false
@@ -54,6 +53,7 @@
             let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
             if initialLayout || context.coordinator.parent.activeRange != activeRange {
                 scroll.pendingReveal = nil
+                scroll.correction?.cancel()
             }
             // Silence between words clears the highlight while the line is still scrolling.
             if initialLayout { scroll.stopFollowing() }
@@ -68,43 +68,48 @@
                     scroll.needsLayout = true
                 } else {
                     scroll.pendingReveal = nil
-                    scroll.reveal(range, in: view, animated: !navigating)
+                    scroll.reveal(range, in: view, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
         }
 
         // SwiftUI may restore the word before AppKit has sized the document to the clip view.
-        private final class TranscriptScrollView: NSScrollView {
+        final class TranscriptScrollView: NSScrollView {
             var pendingReveal: NSRange?
 
+            var correction: Task<Void, Never>?
             private var animation: Task<Void, Never>?
             private var targetY: CGFloat?
 
             func stopFollowing() {
+                correction?.cancel()
+                correction = nil
                 animation?.cancel()
                 animation = nil
                 targetY = nil
                 pendingReveal = nil
             }
 
-            func reveal(_ range: NSRange, in view: NSTextView, animated: Bool) {
-                guard let manager = view.layoutManager else { return }
-                manager.ensureLayout(forCharacterRange: range)
-                let glyph = manager.glyphIndexForCharacter(at: range.location)
-                let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            private func revealOrigin(for rect: CGRect, in view: NSTextView) -> CGPoint {
                 var bounds = contentView.bounds
-                // Lazy layout may only have sized the document up to the active line.
-                if line.maxY + bounds.height > view.bounds.height, let container = view.textContainer {
-                    manager.ensureLayout(
-                        forBoundingRect: NSRect(
-                            x: 0, y: line.minY, width: bounds.width,
-                            height: bounds.height), in: container)
+                bounds.origin.y = view.textContainerOrigin.y + rect.minY - bounds.height / 3
+                return contentView.constrainBoundsRect(bounds).origin
+            }
+
+            func reveal(_ range: NSRange, in view: NSTextView, animated: Bool) {
+                guard let manager = view.textLayoutManager, let word = manager.textRange(for: range) else { return }
+                manager.ensureLayoutThrough(word)
+                if !animated { manager.textViewportLayoutController.layoutViewport() }
+                guard let line = manager.firstSegmentRect(for: word) else { return }
+                let bounds = contentView.bounds
+                if line.maxY + bounds.height > view.bounds.height {
+                    manager.ensureLayout(for: CGRect(x: 0, y: line.minY, width: bounds.width, height: bounds.height))
+                    // AppKit updates the document height separately from TextKit layout.
+                    view.layoutSubtreeIfNeeded()
                 }
                 let start = bounds.minY
-                bounds.origin.y = min(
-                    view.bounds.maxY - bounds.height,
-                    view.textContainerOrigin.y + line.minY - bounds.height / 3)
-                let end = contentView.constrainBoundsRect(bounds).minY
+                let destination = revealOrigin(for: line, in: view)
+                let end = destination.y
 
                 // Subsequent words on the same line must not restart the animation.
                 if animated && targetY == end { return }
@@ -112,7 +117,16 @@
                 guard animated, abs(end - start) > 0.5,
                     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 else {
-                    view.scroll(bounds.origin)
+                    view.scroll(destination)
+                    if !animated, window != nil {
+                        correction = manager.settleReveal(of: word) { [weak self, weak view] rect in
+                            guard let self, let view, view.window != nil else { return false }
+                            let next = self.revealOrigin(for: rect, in: view)
+                            guard abs(next.y - self.contentView.bounds.minY) > 0.5 else { return false }
+                            view.scroll(next)
+                            return true
+                        }
+                    }
                     return
                 }
 
@@ -146,7 +160,7 @@
             }
         }
 
-        private final class TranscriptView: NSTextView {
+        final class TranscriptView: NSTextView {
             weak var renderer: Renderer?
             private var pendingClick: Task<Void, Never>?
 
@@ -211,25 +225,9 @@
                 }
             }
 
-            private func word(at point: NSPoint) -> NSRange? {
-                guard let layoutManager, let textContainer else { return nil }
+            func word(at point: NSPoint) -> NSRange? {
                 let origin = textContainerOrigin
-                let location = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
-                let glyph = layoutManager.glyphIndex(for: location, in: textContainer)
-                // glyphIndex returns the nearest glyph even in the empty margin.
-                guard glyph < layoutManager.numberOfGlyphs,
-                    layoutManager.boundingRect(
-                        forGlyphRange: NSRange(location: glyph, length: 1),
-                        in: textContainer
-                    ).contains(location)
-                else { return nil }
-                let index = layoutManager.characterIndexForGlyph(at: glyph)
-                let range = selectionRange(
-                    forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
-                guard NSLocationInRange(index, range),
-                    (string as NSString).rangeOfCharacter(from: .alphanumerics, range: range).location != NSNotFound
-                else { return nil }
-                return range
+                return textLayoutManager?.wordRange(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
             }
 
             override func menu(for event: NSEvent) -> NSMenu? {
