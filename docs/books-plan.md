@@ -220,16 +220,20 @@ Phase 0 does not block phases 1 or 2. Its results are needed by Phase 3 (positio
 
 Time-boxed. Measurements gather data; they have no pass thresholds.
 
-- [ ] On a physical iPhone, with the app active, measure for Kokoro and Phonon: time to first sound, generation speed against playback speed, memory on a long chapter, audio size per hour.
-- [ ] Open a very long chapter in the reader and check load time and scrolling.
+Measurements are in [experiments/books/MEASUREMENTS.md](../experiments/books/MEASUREMENTS.md).
+
+- [x] On an iPhone 14 Pro, with the app active: a 27-minute chapter generates in about 1 minute with Kokoro and with Phonon (about 27× playback speed), and takes about 29 MB per hour of audio. Peak memory does not depend on chapter length, because text is generated in chunks; throttling is known from earlier engine work.
+- [x] A chapter of this length reads well in the reader.
 - [ ] Open a book of 200–300 ordinary chapters with text, structure and word timings: book screen, chapter list, progress, sync manifest. Decide on `.externalStorage`.
-- [ ] From the measurements, decide whether chapters need technical audio segments. A single-chapter book or one without contents is the hard case.
-- [ ] Set the targets that Phase 4 must meet, per engine: time to first sound and the longest wait between chapters.
+- [ ] Generate and open one huge chapter, many times longer than an ordinary one, then decide whether such chapters need technical audio segments. Ordinary chapters do not.
+- [ ] Temporary disk space during generation.
 - [ ] Settle the position model and the audio policy above.
 
-Save the measurements in `experiments/books/`, as `experiments/swift-espeak-dtw/BENCHMARKS.md` does. Include one run of about 20 minutes per engine, to see speed after the phone warms up, and temporary disk space.
+Out of scope: an earlier first sound. Today a chapter is generated whole before playback; changing that is a separate task.
 
-Done when: the measurements and Phase 4 targets are saved and the decisions are in the log.
+Phase 4 targets, from these results: no wait between chapters while the app is active; a chapter without audio waits about as long as today's generation of that chapter, with progress shown.
+
+Done when: the remaining measurements are saved and the decisions are in the log.
 
 ### Phase 1: Continuous playback in folders
 
@@ -354,3 +358,4 @@ Phase 1 chooses one rule for all new fields: either a separate hash for the new 
 - 2026-12-17: after review: structure from first import, text position, MVP boundary, spine order, phase dependencies.
 - 2026-12-17: playback wins over reading for resume; imported books are structurally read-only; `speechInputHash` moves to Phase 4.
 - 2026-12-17: after second review: no background generation in the MVP; rules for combining text and audio positions; local audio states (available, missing, evicted); per-data backup policy; new-field convergence chosen in Phase 1; many-chapter performance measured in Phase 0; Phase 4 targets come from Phase 0.
+- 2026-12-17: first Phase 0 measurement on iPhone 14 Pro: about 27× playback speed for both engines, about 29 MB per hour; ordinary chapters need no technical audio segments; an earlier first sound is out of scope.

@@ -82,10 +82,10 @@ Desirable:
 
 ## Speech and storage
 
-- Time to first sound; generation speed against playback speed, on a physical iPhone, with the app active.
+- Generation speed against playback speed, on a physical iPhone, with the app active (baseline: about 27× on iPhone 14 Pro).
 - The app goes to the background during generation: no crash, and the queue resumes on return.
 - Queue resumes after a relaunch or interruption.
-- Audio size per hour and temporary space during generation.
+- Temporary space during generation.
 - Low space during generation.
 
 ## Sync and backup
