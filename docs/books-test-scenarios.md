@@ -2,49 +2,100 @@
 
 Detailed checks for [books-plan.md](books-plan.md). Add a scenario when a bug or a real book reveals a new case.
 
+Phase 0 measurements have no pass thresholds. Speech and reader checks from Phase 4 on use the targets Phase 0 sets.
+
 ## Control books
 
-Keep a list of real books used for checks (not committed): short and long fiction, one with nested contents, one technical, one without contents, one with a single huge chapter.
+Keep a list of real books used for checks (not committed): short and long fiction, one with nested contents, one technical, one without contents, one with a single huge chapter, one with 200–300 chapters.
+
+## Migration and compatibility
+
+Required:
+
+- Migrate a copy of a real library: current release → Phase 1, Phase 1 → Phase 3, and current release → Phase 3 directly. Entries, notes, positions and audio are unchanged.
+- An older version of the app receives a book by sync and by backup restore: every chapter opens as readable text.
+- An older peer edits a book: book fields survive.
+- An older peer reorders or removes chapters: the chapter list still works.
+- A (new) → B (old) → C (new), then C syncs with A: the book is fully restored on C. The same for `continuousPlayback` and `finishedAt` on a plain folder.
+- A cleared value (author, progress, `finishedAt`) stays cleared after sync.
 
 ## Import
 
+Required:
+
 - No text lost or duplicated compared with the spine.
 - Chapter order and titles; preface, dedication and afterword present.
+- Markdown-like characters in the book (`*`, `_`, `[`, `` ` ``, `\`) appear as written and are not formatted.
+- UTF-16 ranges stay correct with emoji, surrogate pairs, combining characters and right-to-left text.
+- An archive with paths that leave the extraction folder is refused. An archive that unpacks beyond the size limit is refused.
 - Cancel, write error and low space leave no partial book.
-- DRM book is refused with a reason; a book with only encrypted fonts imports.
+- A DRM book is refused with a reason; a book with only encrypted fonts imports.
+
+Desirable:
+
 - Import time and peak memory.
+
+## Library
+
+Required:
+
+- Deleting a book removes its entries, notes, audio and source file.
+- Notes in a book chapter survive relaunch, sync and backup restore.
+
+Desirable:
+
+- Turn a folder into a book and back: entries, order, positions and audio are unchanged.
+- A book with 200–300 chapters: book screen, chapter list and progress open quickly.
 
 ## Reader and position
 
-- Time to open the longest chapter; scrolling stays smooth.
+Required:
+
 - Position restored after killing the app, with audio, without audio, after deleting and regenerating audio, and after changing voice or speed.
 - Reopening or rewinding a finished chapter keeps it finished.
 - Listen to one chapter, read another, let playback advance, kill the app: "Resume" opens the playing chapter.
 - Different audio for the same chapter on two devices: the place carries over by text, not by seconds.
+- An older peer listens further in a chapter with the same audio: the new device opens at the newer place.
+- An older peer listens further with different audio: the new device keeps its text position and does not jump to the seconds.
+- A position derived during sync does not beat a newer position from a third device.
 - Mismatched structure, stale timings or damaged contents: the chapter still opens.
+
+Desirable:
+
+- Time to open the longest chapter; scrolling stays smooth.
+- The same checks in the macOS reader.
 
 ## Playback
 
-- Chapter transition on a locked iPhone.
-- Next chapter still generating, failed, or missing.
+Required:
+
+- Chapter transition on a locked iPhone when the next chapter's audio exists.
+- Next chapter still generating, failed, or missing: playback waits and says so; a book never skips silently.
 - Opening another chapter or book during playback.
 - Audio removed or chapters reordered during playback.
 - Last chapter ends.
 
+Desirable:
+
+- Previous and next from the lock screen and Control Center.
+- Phone call or other interruption during playback; headphones disconnected.
+
 ## Speech and storage
 
-- Time to first sound; generation speed against playback speed, on a physical iPhone.
+- Time to first sound; generation speed against playback speed, on a physical iPhone, with the app active.
+- The app goes to the background during generation: no crash, and the queue resumes on return.
 - Queue resumes after a relaunch or interruption.
 - Audio size per hour and temporary space during generation.
 - Low space during generation.
 
 ## Sync and backup
 
+Required:
+
 - Two devices, both reading the same book.
 - Generate on Mac, listen on iPhone.
 - Free audio on iPhone, then sync: Mac keeps its audio and iPhone does not fetch it again.
-- Older peer edits a book: book fields survive.
-- Older peer reorders or removes chapters: the chapter list still works.
-- A (new) → B (old) → C (new), then C syncs with A: the book is fully restored on C.
-- Cleared value (author, progress) stays cleared after sync.
+- Free audio on iPhone, then rename the entry on Mac so its version changes: iPhone does not fetch the audio, Mac does not lose it.
+- Free audio on iPhone, then a third device that has no audio syncs only with iPhone: it shows the audio as unavailable and does not wait for it.
 - Restore a backup over a newer and an older library.
+- Restore a backup made without generated audio: chapters open as text, audio shows as missing and can be fetched or generated.

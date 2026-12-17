@@ -23,10 +23,10 @@ Read and listen to whole books in Koro. EPUB is the first import format; more fo
 - Read it, with the position saved.
 - Start listening from a chosen place.
 - Move to the next chapter automatically.
-- Generate the following chapters ahead.
+- Generate the following chapters ahead while the app is active.
 - Continue on another device, including listening on iPhone to a book generated on Mac.
 
-After the MVP: images, tables, footnotes, full typography, re-conversion, other formats.
+After the MVP: background generation, images, tables, footnotes, full typography, re-conversion, other formats.
 
 Non-goals for now: DRM-protected books, publisher-accurate layout, rendering the source file directly, editing books.
 
@@ -39,6 +39,7 @@ Non-goals for now: DRM-protected books, publisher-accurate layout, rendering the
 5. **The position in a book is a text position.** Audio time is an optimization on top of it.
 6. **Continuing to the next entry is a folder setting**, on by default for books and off for other folders.
 7. **Keep the source file** and record the converter version. Automatic re-conversion comes after the MVP.
+8. **No background generation in the MVP.** Generation runs while the app is active. On a locked iPhone, playback stops at a chapter that is not generated yet and shows that it is waiting.
 
 ## Invariants
 
@@ -50,6 +51,7 @@ Breaking any of these loses user data or desynchronizes highlighting.
 - An older version of the app must still show a synced or restored chapter as readable text.
 - Characters from a source book that look like Markdown (`*`, `_`, `[`, `` ` ``, `\`) are escaped on import.
 - Freeing space on one device never removes audio on another.
+- A derived or converted value keeps the date of the user action it came from, never the time of the sync or calculation.
 - Derived data never prevents opening a chapter. If structure does not match `renderedTextHash`, or a range is invalid, show the inline Markdown. Stale word timings turn highlighting off. Damaged or missing contents fall back to the plain chapter list.
 - Test migrations and restores on a copy of a real library.
 
@@ -74,16 +76,33 @@ Names are proposals.
 |---|---|
 | `structure` | encoded ranges, see below |
 | `sourceRefs` | source href and fragment ranges; one chapter may have several |
-| `textOffset` | current reading position, with its own update date |
+| `renderedTextLength` | UTF-16 length of the rendered body, for book progress without parsing every chapter |
+| `textOffset`, `textOffsetUpdatedAt` | current reading position and when the user set it |
 | `lastPositionAudioHash` | which audio `lastPosition` belongs to |
 | `finishedAt` | the chapter was played or read to the end |
+| `localAudioState` | local only, never synced: see "Audio on each device" |
+
+Whether `structure` and `tokens` need `.externalStorage` is decided from the Phase 0 measurements.
 
 ### Position and progress
 
-- `textOffset` is the main position. `lastPosition` (seconds) is used only when `lastPositionAudioHash` matches the current audio; if it differs or is missing (an older peer), then the time is found from the word timings nearest to `textOffset`.
+`textOffset` is the main position. `lastPosition` (seconds) and its existing `lastPositionUpdatedAt` remain, because older peers keep sending them. The newer of the two positions wins:
+
+| Situation | Result |
+|---|---|
+| Text position is newer | Use it. Seconds are found from the word timings nearest to `textOffset`. |
+| Seconds are newer, their audio matches the local audio | Derive `textOffset` from the word timings. |
+| Seconds are newer, their audio differs or is unknown | Keep the text position. Never apply seconds to other audio. |
+| Only seconds exist (an entry from before books) | Keep the current behavior when the audio matches. |
+| Seconds are newer, but there are no word timings | Keep both values. Derive the text position once timings arrive. |
+
+"Audio matches" means `lastPositionAudioHash` equals the local `audioHash`. A record from an older peer has no `lastPositionAudioHash`; its `audioHash` is used instead when it matches the local one.
+
+A derived position takes the date of the position it came from, so a derivation never beats a newer position from another device.
+
 - Without audio, the chapter opens as text at that place.
 - Opening or rewinding a finished chapter does not clear `finishedAt`. Only an explicit action does.
-- Book progress is weighted by rendered text length, not by chapter count.
+- Book progress is weighted by `renderedTextLength`, not by chapter count.
 - A furthest-reached position is deferred.
 
 ### Reading and listening at once
@@ -131,16 +150,39 @@ The same visible text can need new audio, for example when headings gain pauses 
 
 ## Data policy
 
-| Data | Policy |
-|---|---|
-| Text, structure, contents | permanent, synced |
-| Notes, position | permanent, synced |
-| Source file | kept for recovery and re-conversion; syncing it is an open question |
-| Imported audiobook | user data, synced |
-| Generated audio | reproducible; can be transferred between devices and freed locally |
-| Word timings | tied to one version of the audio and text |
+| Data | Sync | Backup |
+|---|---|---|
+| Text, structure, contents | always | always |
+| Notes, position | always | always |
+| Source file | open question | always |
+| Imported audiobook | always | always |
+| Generated audio | transferable; freed per device | the user chooses |
+| Word timings | with their audio | with their audio |
+| Temporary generation files | never | never |
 
-Proposal for Phase 0: freeing space is local state. It does not bump the entry version or send a tombstone, and the audio is not fetched again unless the user asks.
+Existing entries keep their current backup behavior.
+
+### Audio on each device
+
+Two things are kept apart:
+
+- **Which audio the chapter has** (`audioHash`, `fileSize`). Synced; freeing space does not change it.
+- **Whether this device has the file** (`localAudioState`). Local only, never sent in the manifest.
+
+| `localAudioState` | Meaning | Fetched from peers |
+|---|---|---|
+| available | the file is on this device | — |
+| missing | the file should be here but is not (not yet received, lost, restored without audio) | yes |
+| evicted | the user freed the space | only when the user asks |
+
+Rules:
+
+- Freeing space sets `evicted`. It does not bump the entry version, change `audioHash` or send a tombstone.
+- A device never offers audio it does not have. A peer that needs the file and gets it from no one keeps the chapter readable as text and shows the audio as unavailable, instead of waiting.
+- An entry update from a peer never deletes or fetches audio on an `evicted` device unless `audioHash` changed. If it changed, the old file is gone anyway and the state stays `evicted`.
+- Restoring a backup without generated audio sets `missing` for those chapters; their text and position stay.
+
+Today `SyncEngine.stageOrApplyUpdate` fetches audio whenever hashes disagree and deletes local audio when an edited record has no hash and no size. Both paths must learn the states above before freeing space ships.
 
 ## Import architecture
 
@@ -172,20 +214,22 @@ Phase 1 (continuous playback) ─┐
 Phase 2 (book import) ─────────┴→ Phase 3 (books in library) → Phase 4 (speech) → 5 → 6
 ```
 
-Phase 0 does not block phases 1 or 2. Its results are needed by Phase 3 (position, audio policy) and Phase 4 (measurements).
+Phase 0 does not block phases 1 or 2. Its results are needed by Phase 3 (position, audio policy, storage) and Phase 4 (measurements and targets).
 
 ### Phase 0: Risks and design
 
-Time-boxed.
+Time-boxed. Measurements gather data; they have no pass thresholds.
 
-- [ ] On a physical iPhone, measure for Kokoro and Phonon: time to first sound, generation speed against playback speed, memory on a long chapter, audio size per hour.
+- [ ] On a physical iPhone, with the app active, measure for Kokoro and Phonon: time to first sound, generation speed against playback speed, memory on a long chapter, audio size per hour.
 - [ ] Open a very long chapter in the reader and check load time and scrolling.
+- [ ] Open a book of 200–300 ordinary chapters with text, structure and word timings: book screen, chapter list, progress, sync manifest. Decide on `.externalStorage`.
 - [ ] From the measurements, decide whether chapters need technical audio segments. A single-chapter book or one without contents is the hard case.
+- [ ] Set the targets that Phase 4 must meet, per engine: time to first sound and the longest wait between chapters.
 - [ ] Settle the position model and the audio policy above.
 
 Save the measurements in `experiments/books/`, as `experiments/swift-espeak-dtw/BENCHMARKS.md` does. Include one run of about 20 minutes per engine, to see speed after the phone warms up, and temporary disk space.
 
-Done when: the measurements are saved and the decisions are in the log.
+Done when: the measurements and Phase 4 targets are saved and the decisions are in the log.
 
 ### Phase 1: Continuous playback in folders
 
@@ -199,9 +243,10 @@ Useful on its own for existing folders, such as podcasts.
 - [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted.
 - [ ] Save the position during playback, not only on leaving the reader or going to the background.
 - [ ] Previous and next in the app and in system playback controls.
-- [ ] Sync and backup for the new fields.
+- [ ] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
+- [ ] Sync and backup for the new fields. Test the migration on a copy of a real library.
 
-Done when: a folder plays through on a locked iPhone, and resumes correctly after the app is killed.
+Done when: a folder plays through on a locked iPhone when its audio exists, and resumes correctly after the app is killed.
 
 ### Phase 2: Book import
 
@@ -217,11 +262,12 @@ Done when: on the control books, no text is lost or duplicated compared with the
 - [ ] New `Folder` and `Entry` fields.
 - [ ] Import flow with progress, cancel and clear errors; atomic; keeps the source file.
 - [ ] Book screen: cover, author, contents, resume, progress.
-- [ ] Text position: saved while reading, restored with and without audio.
+- [ ] Text position: saved while reading, restored with and without audio, merged with seconds from older peers as in "Position and progress".
 - [ ] Turn an existing folder into a book and back.
 - [ ] Protect imported books from structural edits; fall back to the chapter list when contents are unusable.
-- [ ] Make book fields converge after sync through an older peer, even when folder and entry versions match.
+- [ ] Apply the Phase 1 convergence rule to book fields, including when folder and entry versions match.
 - [ ] Sync and backup; deleting a book removes its source file.
+- [ ] Test migrations from the current release and from Phase 1, on a copy of a real library.
 
 Done when: a book can be read across weeks and two devices without losing the position.
 
@@ -232,13 +278,15 @@ The largest risk. Design it separately, using the Phase 0 results.
 - [ ] Persistent queue that survives relaunch and retries only what failed.
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
 - [ ] Start listening from a chosen place, generating it if needed.
-- [ ] Generate ahead of the listening position, not the whole book.
-- [ ] Decide what runs in the background on iOS.
+- [ ] Generate ahead of the listening position, not the whole book, while the app is active.
+- [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space.
+- [ ] `localAudioState` and the sync changes in "Audio on each device".
 - [ ] Storage view and freeing audio locally; transfer of generated audio between devices.
+- [ ] Backup option for generated audio.
 - [ ] Check audio file naming. `TTSService` names files after `persistentModelID.hashValue`, which appears to differ between launches and may leave orphaned files.
 
-Done when: listening on an iPhone moves through chapters without waiting, or the wait is shown clearly, and a book generated on Mac plays on iPhone.
+Done when: with the app active, listening on an iPhone meets the Phase 0 targets for each engine, and a book generated on Mac plays on iPhone.
 
 ### Phase 5: Presentation and pronunciation
 
@@ -256,17 +304,37 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 - [ ] More importers (candidates: FB2, HTML articles, long plain text, DOCX).
 - [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
 
+### Later: background generation
+
+Not scheduled. Today the hybrid Metal generator is already disabled when the app is not active (`TTSService.appIsActive`, `KokoroPipeline.hybridGenerator`), but other models still load with `.cpuAndGPU`. Candidates: CPU and Neural Engine only in the background, or `BGContinuedProcessingTask` with background GPU access (iOS 26).
+
+Measure for each engine before designing:
+
+| Scenario | Kokoro | Phonon |
+|---|---|---|
+| App active | | |
+| Playing and generating at once | | |
+| Screen locked during playback | | |
+| Locked in the middle of a generation | | |
+| Two hours of background playback while following chapters generate | | |
+| Returning to the foreground | | |
+
 ## Sync and backup
 
 The existing mechanism stays. Each kind of data gets its own conflict rule.
 
 - Content and metadata follow `version` and `updatedAt`, as now.
-- Position merges by its own date, as `lastPosition` does, and never bumps the book or entry version.
+- Position merges by its own date, as `lastPosition` does, and never bumps the book or entry version. Text and audio positions combine as in "Position and progress".
 - Structure and contents travel with a hash, as tokens do.
-- Audio availability is per device.
+- Audio availability is per device; see "Audio on each device".
 - Manifest fields are optional. `SyncEngine.applyFolderRecord` and `applyEntryMetadata` keep local values when a key is absent.
-- Known gap: a new device that receives a book through an older peer gets a plain folder with the same version, so it never converges with the original. Fixed in Phase 3: either a separate hash for book metadata, or filling absent fields from the peer that has them. Values cleared on purpose must not come back.
 - Backup items are dictionaries, so new keys are additive.
+
+### New fields through an older peer
+
+A new device that receives a record through an older peer gets it without the new fields, at the same version, so it never converges with the original. This affects `continuousPlayback` and `finishedAt` in Phase 1 and every book field in Phase 3.
+
+Phase 1 chooses one rule for all new fields: either a separate hash for the new fields, or filling absent fields from a peer that has them. Values cleared on purpose must not come back.
 
 ### Existing bug, to fix independently of books
 
@@ -275,7 +343,7 @@ The existing mechanism stays. Each kind of data gets its own conflict rule.
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.
-- Read-only books, or can a chapter's text be edited to fix conversion errors?
+- Imported books are structurally read-only. Can a chapter's text still be edited to fix conversion errors?
 - XHTML parsing: `XMLParser` alone, or add a tolerant HTML parser for broken books?
 - One voice per book, or the global setting?
 - Sync source files between devices?
@@ -285,3 +353,4 @@ The existing mechanism stays. Each kind of data gets its own conflict rule.
 - 2026-12-17: initial decisions (convert on import, folder as book).
 - 2026-12-17: after review: structure from first import, text position, MVP boundary, spine order, phase dependencies.
 - 2026-12-17: playback wins over reading for resume; imported books are structurally read-only; `speechInputHash` moves to Phase 4.
+- 2026-12-17: after second review: no background generation in the MVP; rules for combining text and audio positions; local audio states (available, missing, evicted); per-data backup policy; new-field convergence chosen in Phase 1; many-chapter performance measured in Phase 0; Phase 4 targets come from Phase 0.
