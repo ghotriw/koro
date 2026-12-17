@@ -92,6 +92,7 @@ enum DeletionService {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
+        AudioLibrary.supersede(entry.id)
         if let audioURL = entry.audioFileURL {
             let resolved = docs.appendingPathComponent(audioURL.lastPathComponent)
             try? fm.removeItem(at: resolved)

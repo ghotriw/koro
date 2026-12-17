@@ -95,7 +95,6 @@ final class AlignmentBookCreationService: ObservableObject {
             }
             // Keep unrelated pending changes safe if saving the alignment fails.
             try modelContext.save()
-            try FileManager.default.moveItem(at: artifact.audioURL, to: storedAudioURL)
             let entry: Entry
             switch target {
             case .new(let folder):
@@ -111,15 +110,18 @@ final class AlignmentBookCreationService: ObservableObject {
                     NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
                 }
             }
-            entry.audioFileURL = storedAudioURL
-            entry.importedAudio = true
-            entry.tokens = artifact.tokens
-            entry.audioHash = artifact.audioHash
-            entry.bodyHash = FileHashing.sha256(string: artifact.body)
-            entry.fileSize = artifact.fileSize
-            entry.markAsUpdated()
             do {
-                try modelContext.save()
+                try AudioLibrary.install(
+                    artifact.audioURL, as: storedAudioURL, in: entry, tokens: artifact.tokens,
+                    hash: artifact.audioHash,
+                    update: { entry in
+                        entry.importedAudio = true
+                        entry.bodyHash = FileHashing.sha256(string: artifact.body)
+                        entry.lastPosition = nil
+                        entry.lastPositionUpdatedAt = .now
+                        entry.markAsUpdated()
+                    },
+                    commit: { try modelContext.save() })
             } catch {
                 modelContext.rollback()
                 try? FileManager.default.removeItem(at: storedAudioURL)

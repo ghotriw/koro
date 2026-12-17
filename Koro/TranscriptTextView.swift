@@ -77,7 +77,7 @@ struct TranscriptTextView {
             var baseTextColor: NSColor?
         #endif
         var hasRendered = false
-        // setupPlayer can supply the restored word after the first render.
+        // The session can supply the restored word after the first render.
         var hasRevealedWord = false
 
         init(_ parent: TranscriptTextView) {

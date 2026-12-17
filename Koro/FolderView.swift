@@ -254,8 +254,13 @@ struct FolderView: View {
                 }
 
                 // 4. Read text
-                let textURL = contentDir.appendingPathComponent(textFile)
+                let textURL = try ImportArchive.file(textFile, in: contentDir)
                 let body = try String(contentsOf: textURL, encoding: .utf8)
+
+                for name in ["tokens_filename", "audio_filename"].compactMap({ manifest?[$0] as? String })
+                where !name.isEmpty {
+                    _ = try ImportArchive.file(name, in: contentDir)
+                }
 
                 // 5. Create Entry
                 let maxOrder = folder.entries.map { $0.sortOrder }.max() ?? -1
@@ -265,7 +270,7 @@ struct FolderView: View {
 
                 // 6. Handle Tokens
                 if let tokensFile = manifest?["tokens_filename"] as? String, !tokensFile.isEmpty {
-                    let tokensURL = contentDir.appendingPathComponent(tokensFile)
+                    let tokensURL = try ImportArchive.file(tokensFile, in: contentDir)
                     if fm.fileExists(atPath: tokensURL.path) {
                         newEntry.tokens = try Data(contentsOf: tokensURL)
                     }
@@ -273,7 +278,7 @@ struct FolderView: View {
 
                 // 7. Handle Audio
                 if let audioFile = manifest?["audio_filename"] as? String, !audioFile.isEmpty {
-                    let audioURL = contentDir.appendingPathComponent(audioFile)
+                    let audioURL = try ImportArchive.file(audioFile, in: contentDir)
                     if fm.fileExists(atPath: audioURL.path) {
                         let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
                         // Use UUID for filename to avoid collisions and be consistent with TTSService
@@ -281,12 +286,10 @@ struct FolderView: View {
                         let uniqueName = "\(UUID().uuidString).\(ext)"
                         let destinationURL = docsURL.appendingPathComponent(uniqueName)
 
-                        try fm.copyItem(at: audioURL, to: destinationURL)
-                        newEntry.audioFileURL = destinationURL
-                        newEntry.audioHash = try? FileHashing.sha256(url: destinationURL)
-                        if let attrs = try? fm.attributesOfItem(atPath: destinationURL.path) {
-                            newEntry.fileSize = attrs[.size] as? Int64
-                        }
+                        try AudioLibrary.install(
+                            audioURL, as: destinationURL, in: newEntry, tokens: newEntry.tokens,
+                            hash: try FileHashing.sha256(url: audioURL)
+                        ) { _ in }
                     }
                 }
 

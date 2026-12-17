@@ -33,16 +33,10 @@ private enum ReaderBackground {
     }
 }
 
-/// Token-only sync can change ranges without changing the recording or encoded size.
-private struct AudioIdentity: Equatable {
-    let url: URL?
-    let tokens: Data?
-    let audioHash: String?
-}
-
 struct ReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @Environment(PlaybackSession.self) private var session
     @Bindable var entry: Entry
     @StateObject private var viewModel: PlaybackViewModel
     @ObservedObject private var ttsService = TTSService.shared
@@ -280,40 +274,30 @@ struct ReaderView: View {
             }
             .onAppear {
                 let openAtNote = startRange != nil && !didApplyStartRange
-                if hasAudio {
-                    viewModel.setupPlayer(restorePosition: !openAtNote)
-                }
+                session.rate = Float(playbackRate)
+                viewModel.attach(to: session, restorePosition: !openAtNote)
                 if openAtNote, let startRange {
                     navigateToNote(startRange)
                 }
                 didApplyStartRange = true
-                viewModel.playbackRate = Float(playbackRate)
             }
             .onChange(of: playbackRate) { _, newValue in
-                viewModel.playbackRate = Float(newValue)
+                session.rate = Float(newValue)
             }
-            .onChange(of: AudioIdentity(url: entry.audioFileURL, tokens: entry.tokens, audioHash: entry.audioHash)) {
-                old, new in
-                if entry.preservesAudioOnEdit, old.url == new.url, old.audioHash == new.audioHash {
-                    viewModel.loadTokens()
-                } else {
-                    viewModel.audioDidChange()
-                }
+            // The session follows the audio itself; only the timings are the reader's own.
+            .onChange(of: entry.tokens) {
+                viewModel.loadTokens()
             }
             .onDisappear {
-                if hasAudio {
-                    entry.lastPosition = viewModel.currentTime
-                    entry.lastPositionUpdatedAt = .now
-                }
+                session.savePosition()
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background, hasAudio {
-                    entry.lastPosition = viewModel.currentTime
-                    entry.lastPositionUpdatedAt = .now
+                if newPhase == .background {
+                    session.savePosition()
                 }
                 #if os(iOS)
                     if newPhase == .active {
-                        viewModel.sceneDidBecomeActive()
+                        session.sceneDidBecomeActive()
                     }
                 #endif
             }
@@ -349,7 +333,7 @@ struct ReaderView: View {
     }
 
     private func navigateToNote(_ range: NSRange) {
-        viewModel.seek(to: range, autoplay: false)
+        viewModel.show(range)
         // A paused reader can navigate to the same word more than once.
         noteNavigationRange = range
         noteNavigationID += 1

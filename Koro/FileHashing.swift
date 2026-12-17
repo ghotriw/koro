@@ -42,6 +42,8 @@ enum FileHashing {
         struct EntrySnapshot {
             let objectID: ObjectIdentifier
             let resolvedURL: URL
+            let entryID: UUID
+            let revision: Int
         }
         struct FolderSnapshot {
             let objectID: ObjectIdentifier
@@ -57,7 +59,9 @@ enum FileHashing {
             guard e.audioHash == nil, let url = e.audioFileURL else { return nil }
             let resolved = docs.appendingPathComponent(url.lastPathComponent)
             guard fm.fileExists(atPath: resolved.path) else { return nil }
-            return EntrySnapshot(objectID: ObjectIdentifier(e), resolvedURL: resolved)
+            return EntrySnapshot(
+                objectID: ObjectIdentifier(e), resolvedURL: resolved, entryID: e.id,
+                revision: AudioLibrary.revision(of: e.id))
         }
 
         let folderSnapshots: [FolderSnapshot] = folders.compactMap { f in
@@ -73,12 +77,12 @@ enum FileHashing {
 
         Task { @MainActor in
             let (finalEntryResults, finalFolderResults) = await Task.detached(priority: .background) {
-                var entryResults: [(ObjectIdentifier, String, Int64)] = []
+                var entryResults: [(EntrySnapshot, String, Int64)] = []
                 for snap in entrySnapshots {
                     guard let hash = try? FileHashing.sha256(url: snap.resolvedURL) else { continue }
                     let size =
                         (try? FileManager.default.attributesOfItem(atPath: snap.resolvedURL.path)[.size] as? Int64) ?? 0
-                    entryResults.append((snap.objectID, hash, size))
+                    entryResults.append((snap, hash, size))
                 }
 
                 var folderResults: [(ObjectIdentifier, String)] = []
@@ -89,9 +93,12 @@ enum FileHashing {
                 return (entryResults, folderResults)
             }.value
 
-            for (oid, hash, size) in finalEntryResults {
-                entryByID[oid]?.audioHash = hash
-                entryByID[oid]?.fileSize = size
+            for (snap, hash, size) in finalEntryResults {
+                // The audio may have been replaced, or the entry deleted, while hashing.
+                guard AudioLibrary.revision(of: snap.entryID) == snap.revision, let entry = entryByID[snap.objectID]
+                else { continue }
+                entry.audioHash = hash
+                entry.fileSize = size
             }
             for (oid, hash) in finalFolderResults {
                 folderByID[oid]?.coverHash = hash

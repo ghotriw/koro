@@ -3,7 +3,7 @@ import NowPlaying
 import Observation
 
 /// What the system's Now Playing surfaces (Lock Screen, Control Center, the Mac menu bar,
-/// headphone buttons) show and control for one reader. `PlaybackViewModel` sets `content` and
+/// headphone buttons) show and control. `PlaybackSession` sets `content` and
 /// `playbackSnapshot` at playback events; a `MediaSession` observes them and keeps the system in sync.
 @Observable
 final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {
@@ -11,7 +11,7 @@ final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {
     var content: (any MediaContentRepresentable)?
     var playbackSnapshot: MediaPlaybackSnapshot?
 
-    @ObservationIgnored weak var owner: PlaybackViewModel?
+    @ObservationIgnored weak var owner: PlaybackSession?
 
     var commands: [MediaCommand] {
         [
@@ -20,7 +20,7 @@ final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {
             .togglePlayPause { [weak self] in self?.owner?.togglePlayback() },
             .skipForward(preferredIntervals: [10]) { [weak self] interval in self?.owner?.skip(by: interval) },
             .skipBackward(preferredIntervals: [10]) { [weak self] interval in self?.owner?.skip(by: -interval) },
-            .seekToPosition { [weak self] time in self?.owner?.seek(toTime: time) },
+            .seekToPosition { [weak self] time in self?.owner?.seek(to: time) },
         ]
     }
 }

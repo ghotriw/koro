@@ -15,7 +15,17 @@ struct KoroApp: App {
         @UIApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
     #endif
 
+    private let container: ModelContainer
+    private let playback: PlaybackSession
+
     init() {
+        do {
+            container = try ModelContainer(for: Folder.self, Entry.self, Tombstone.self, Note.self)
+        } catch {
+            fatalError("Failed to open the library: \(error)")
+        }
+        playback = PlaybackSession(context: container.mainContext)
+
         // Picks up model downloads the system kept running.
         _ = ModelStore.shared
 
@@ -41,7 +51,8 @@ struct KoroApp: App {
                     .frame(minWidth: 620, minHeight: 480)
                     .formStyle(.grouped)
                 #endif
+                .environment(playback)
         }
-        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self])
+        .modelContainer(container)
     }
 }

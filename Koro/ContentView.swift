@@ -37,6 +37,10 @@ struct ContentView: View {
 }
 
 #Preview {
+    let container = try! ModelContainer(
+        for: Folder.self, Entry.self, Tombstone.self, Note.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     ContentView()
-        .modelContainer(for: [Folder.self, Entry.self, Tombstone.self, Note.self], inMemory: true)
+        .environment(PlaybackSession(context: container.mainContext))
+        .modelContainer(container)
 }

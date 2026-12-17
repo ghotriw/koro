@@ -80,14 +80,8 @@ struct EntryEditView: View {
     }
 
     private func invalidateAudio(for entry: Entry) {
-        if let oldURL = entry.audioFileURL {
-            let fm = FileManager.default
-            let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let resolved = docs.appendingPathComponent(oldURL.lastPathComponent)
-            try? fm.removeItem(at: resolved)
-        }
+        AudioLibrary.removeAudio(from: entry)
         entry.tokens = nil
-        entry.audioFileURL = nil
         entry.audioHash = nil
         entry.fileSize = nil
         entry.lastPosition = nil

@@ -490,25 +490,6 @@ enum SyncEngine {
         pendingEntryResources.removeValue(forKey: entryId)
     }
 
-    /// Moves staged audio into `Documents/<id>.m4a`, replacing the old file. Returns nil if the move fails.
-    private static func installAudio(staged: URL, entryId: UUID) -> URL? {
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dest = docs.appendingPathComponent("\(entryId.uuidString).m4a")
-        do {
-            if fm.fileExists(atPath: dest.path) {
-                // Atomic: on failure the original stays in place.
-                _ = try fm.replaceItemAt(dest, withItemAt: staged)
-            } else {
-                try fm.moveItem(at: staged, to: dest)
-            }
-            return dest
-        } catch {
-            syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")
-            return nil
-        }
-    }
-
     private static func stageOrApplyUpdate(
         _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], peerUUID: UUID
     ) {
@@ -939,119 +920,124 @@ enum SyncEngine {
             return
         }
         syncLog(.completed, "SyncEngine: Entry \(entryId) resources complete, flushing to DB")
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let r = pending.record
 
         // Update path: resolve the local entry first. If it was deleted locally meanwhile, bail out
         // before any file is installed (otherwise Documents/<id>.m4a would be left orphaned).
-        var existingEntry: Entry?
-        if !pending.isInsert {
-            let desc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
-            guard let found = try? context.fetch(desc).first else {
-                discardPending(entryId: entryId)
-                checkCompletion(for: fromPeerUUID, manager: manager)
-                return
-            }
-            existingEntry = found
+        // An insert whose entry appeared meanwhile (a backup restore) would overwrite it; the next merge
+        // compares the two as usual.
+        let desc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
+        let existingEntry = try? context.fetch(desc).first
+        guard pending.isInsert == (existingEntry == nil) else {
+            discardPending(entryId: entryId)
+            checkCompletion(for: fromPeerUUID, manager: manager)
+            return
         }
 
-        // All-or-nothing: install the audio BEFORE touching the DB. If it fails, leave the entry
+        // All-or-nothing: audio is installed before the DB is touched. If that fails, leave the entry
         // (and its version) untouched so the next merge sees "remote newer"/"new remote" and retries.
-        var installedAudioURL: URL?
+        var staged: (file: URL, destination: URL, hash: String)?
         if pending.needsAudio {
-            guard let staged = pending.audioLocalURL,
-                let url = installAudio(staged: staged, entryId: entryId)
-            else {
-                syncLog(
-                    .warning, "SyncEngine: Entry \(entryId) skipped — audio install failed, will retry on next sync")
+            guard let file = pending.audioLocalURL else {
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
                 return
             }
-            installedAudioURL = url
+            // Hashing blocks the main actor, so a new entry takes the sender's hash; replaced audio is
+            // hashed, since a peer may still be sending the hash of its previous audio.
+            guard let hash = pending.isInsert ? r.audioHash : (try? FileHashing.sha256(url: file)) ?? r.audioHash
+            else {
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
+            staged = (file, docs.appendingPathComponent("\(entryId.uuidString).m4a"), hash)
         }
 
+        let entry: Entry
+        let apply: (Entry) -> Void
         if pending.isInsert {
-            // Resurrection: delete any local tombstone for this id
-            let tDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == entryId })
-            if let t = try? context.fetch(tDesc).first {
-                context.delete(t)
-            }
-
-            let folder: Folder? = {
-                guard let fid = r.folderId else { return nil }
-                let fDesc = FetchDescriptor<Folder>(predicate: #Predicate { $0.id == fid })
-                return try? context.fetch(fDesc).first
-            }()
-
-            let entry = Entry(
+            entry = Entry(
                 id: r.id,
                 title: r.title,
                 body: pending.bodyText,
                 createdAt: r.createdAt,
                 updatedAt: r.updatedAt,
-                sortOrder: r.sortOrder,
-                folder: folder
+                sortOrder: r.sortOrder
             )
-            entry.version = r.version
-            entry.observedVersion = max(r.observedVersion, r.version)
-            entry.audioHash = r.audioHash
-            entry.importedAudio = r.importedAudio
-            entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
-            entry.fileSize = r.fileSize
-            entry.lastPosition = r.lastPosition
-            entry.lastPositionUpdatedAt = r.lastPositionUpdatedAt
-            entry.finishedAt = r.finishedAt
-            entry.finishedUpdatedAt = r.finishedUpdatedAt
+            apply = { entry in
+                // Resurrection: delete any local tombstone for this id
+                let tDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == entryId })
+                if let t = try? context.fetch(tDesc).first {
+                    context.delete(t)
+                }
 
-            if let audioURL = installedAudioURL {
-                entry.audioFileURL = audioURL
-            }
-            entry.tokens = pending.tokensData
-            context.insert(entry)
-            applyDeferredNotes(pending.notes, context: context)
-            NoteAnchoring.reanchorNotes(of: entry, in: context)
-
-        } else {
-            guard let entry = existingEntry else { return }
-            // Resolve folder map fresh
-            let folders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
-            let folderMap = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
-            applyEntryMetadata(r, to: entry, localFolderMap: folderMap)
-
-            if pending.needsBody {
-                entry.body = pending.bodyText
+                entry.folder = r.folderId.flatMap { fid in
+                    let fDesc = FetchDescriptor<Folder>(predicate: #Predicate { $0.id == fid })
+                    return try? context.fetch(fDesc).first
+                }
+                entry.version = r.version
+                entry.observedVersion = max(r.observedVersion, r.version)
+                entry.audioHash = r.audioHash
+                entry.importedAudio = r.importedAudio
                 entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
+                entry.fileSize = r.fileSize
+                entry.lastPosition = r.lastPosition
+                entry.lastPositionUpdatedAt = r.lastPositionUpdatedAt
+                entry.finishedAt = r.finishedAt
+                entry.finishedUpdatedAt = r.finishedUpdatedAt
+                entry.tokens = pending.tokensData
+                context.insert(entry)
+                applyDeferredNotes(pending.notes, context: context)
+                NoteAnchoring.reanchorNotes(of: entry, in: context)
             }
-            if pending.needsTokens { entry.tokens = pending.tokensData }
-            if pending.removesAudio, let oldURL = entry.audioFileURL {
-                syncLog(
-                    .audioDropped, "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
-                try? fm.removeItem(at: docs.appendingPathComponent(oldURL.lastPathComponent))
-                entry.audioFileURL = nil
-                entry.audioHash = nil
-                entry.fileSize = nil
-                entry.lastPosition = nil
-            }
-            // Peer notes point into the new body; notes created only here still point into the old one.
-            applyDeferredNotes(pending.notes, context: context)
-            NoteAnchoring.reanchorNotes(of: entry, in: context)
-            if let audioURL = installedAudioURL {
-                // Delete old audio file if it differs
-                if let oldURL = entry.audioFileURL, oldURL.lastPathComponent != audioURL.lastPathComponent {
-                    let resolved = docs.appendingPathComponent(oldURL.lastPathComponent)
-                    try? fm.removeItem(at: resolved)
+        } else {
+            guard let existingEntry else { return }
+            entry = existingEntry
+            apply = { entry in
+                // Resolve folder map fresh
+                let folders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
+                let folderMap = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+                applyEntryMetadata(r, to: entry, localFolderMap: folderMap)
+
+                if pending.needsBody {
+                    entry.body = pending.bodyText
+                    entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 }
-                entry.audioFileURL = audioURL
-                entry.audioHash = (try? FileHashing.sha256(url: audioURL)) ?? r.audioHash
-                if let attrs = try? fm.attributesOfItem(atPath: audioURL.path) {
-                    entry.fileSize = attrs[.size] as? Int64
+                if pending.needsTokens { entry.tokens = pending.tokensData }
+                if pending.removesAudio {
+                    syncLog(
+                        .audioDropped,
+                        "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
+                    AudioLibrary.removeAudio(from: entry)
                 }
-                // Stale position invalid for new audio (plan §4 step 4)
-                entry.lastPosition = nil
-                entry.lastPositionUpdatedAt = .now
+                // Peer notes point into the new body; notes created only here still point into the old one.
+                applyDeferredNotes(pending.notes, context: context)
+                NoteAnchoring.reanchorNotes(of: entry, in: context)
+                if pending.needsAudio {
+                    // Stale position invalid for new audio (plan §4 step 4)
+                    entry.lastPosition = nil
+                    entry.lastPositionUpdatedAt = .now
+                }
             }
+        }
+
+        if let staged {
+            do {
+                try AudioLibrary.install(
+                    staged.file, as: staged.destination, in: entry,
+                    tokens: pending.isInsert || pending.needsTokens ? pending.tokensData : entry.tokens,
+                    hash: staged.hash, update: apply)
+            } catch {
+                syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")
+                syncLog(.warning, "SyncEngine: Entry \(entryId) skipped — will retry on next sync")
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
+        } else {
+            apply(entry)
         }
 
         try? context.save()

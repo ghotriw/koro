@@ -105,6 +105,53 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         #expect(entry.finishedAt == earlier)
         #expect(entry.finishedUpdatedAt == later)
     }
+
+    /// Hashing a long recording would block the main actor; a new entry takes the sender's hash.
+    @Test func insertedAudioKeepsTheHashFromTheManifest() throws {
+        let remote = try Library(continuous: nil, finishedAt: nil, updatedAt: nil)
+        remote.entry.audioHash = "manifest-hash"
+        try remote.context.save()
+        let context = try emptyContext()
+        let peer = UUID()
+        SyncEngine.merge(
+            remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+
+        for (kind, text) in [("body", remote.entry.body), ("audio", "audio")] {
+            let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try Data(text.utf8).write(to: url)
+            SyncEngine.handleReceivedResource(
+                name: "\(kind):\(remote.entry.id.uuidString)", at: url, fromPeerUUID: peer, context: context,
+                manager: P2PManager.shared)
+        }
+
+        let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
+        defer { AudioLibrary.removeAudio(from: entry) }
+        #expect(entry.audioHash == "manifest-hash")
+    }
+
+    /// A restore may bring the entry while its resources are still arriving from a peer.
+    @Test func entryThatAppearedDuringTheTransferIsNotOverwritten() throws {
+        let remote = try Library(continuous: nil, finishedAt: earlier, updatedAt: earlier)
+        let context = try emptyContext()
+        let peer = UUID()
+        SyncEngine.merge(
+            remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+
+        let restored = Entry(id: remote.entry.id, title: "Restored", body: "restored body")
+        restored.finishedAt = later
+        restored.finishedUpdatedAt = later
+        context.insert(restored)
+        try context.save()
+        let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data(remote.entry.body.utf8).write(to: body)
+        SyncEngine.handleReceivedResource(
+            name: "body:\(remote.entry.id.uuidString)", at: body, fromPeerUUID: peer, context: context,
+            manager: P2PManager.shared)
+
+        let entries = try context.fetch(FetchDescriptor<Entry>())
+        #expect(entries.map(\.title) == ["Restored"])
+        #expect(entries.first?.finishedAt == later)
+    }
 }
 
 @MainActor

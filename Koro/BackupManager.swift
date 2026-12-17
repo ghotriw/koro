@@ -250,7 +250,7 @@ class BackupManager {
 
     private nonisolated struct ImportedAudio: Sendable {
         let url: URL
-        let hash: String?
+        let hash: String
         let size: Int64?
     }
 
@@ -290,6 +290,7 @@ class BackupManager {
         let fm = FileManager.default
         let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         var loaded: [UUID: LoadedAssets] = [:]
+        var copied: [URL] = []
         do {
             for (id, assets) in archived {
                 guard let body = try? String(contentsOf: assets.text, encoding: .utf8) else { continue }
@@ -297,16 +298,17 @@ class BackupManager {
                 if let source = assets.audio {
                     let destURL = documentsURL.appendingPathComponent("\(UUID().uuidString).\(source.pathExtension)")
                     try fm.copyItem(at: source, to: destURL)
+                    copied.append(destURL)
                     audio = ImportedAudio(
                         url: destURL,
-                        hash: try? FileHashing.sha256(url: destURL),
+                        hash: try FileHashing.sha256(url: destURL),
                         size: (try? fm.attributesOfItem(atPath: destURL.path))?[.size] as? Int64)
                 }
                 loaded[id] = LoadedAssets(
                     body: body, tokens: assets.tokens.flatMap { try? Data(contentsOf: $0) }, audio: audio)
             }
         } catch {
-            for url in loaded.values.compactMap(\.audio?.url) {
+            for url in copied {
                 try? fm.removeItem(at: url)
             }
             throw error
@@ -395,6 +397,18 @@ class BackupManager {
         }
         let fm = FileManager.default
 
+        // A crafted archive is rejected whole, before anything is read from it or changed.
+        let namedFiles = [
+            ("text_filename", "texts"), ("tokens_filename", "tokens"), ("audio_filename", "audio"),
+            ("coverImageName", "covers"),
+        ]
+        for item in manifestItems {
+            for (key, folder) in namedFiles {
+                guard let name = item[key] as? String else { continue }
+                _ = try ImportArchive.file(name, in: contentDir, folder: folder)
+            }
+        }
+
         // Load only what the backup will update: entries missing here, or older here than in the backup.
         // A hand-edited archive may list an entry twice: only its newest record is restored, with its own files.
         var newestRecord: [UUID: (index: Int, updatedAt: TimeInterval)] = [:]
@@ -429,8 +443,6 @@ class BackupManager {
                 audio: audio.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil })
         }
         loadedAssets = try await Self.loadAssets(archived)
-
-        let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
         let folderDescriptor = FetchDescriptor<Folder>()
         let existingFolders = try modelContext.fetch(folderDescriptor)
@@ -531,45 +543,47 @@ class BackupManager {
 
             let targetFolder = folderId.flatMap { folderMap[$0] }
 
-            let applyAssets: (Entry) -> Void = { entry in
-                if item["tokens_filename"] is String {
-                    entry.tokens = assets.tokens
+            /// Runs `update` and gives the entry the backup's tokens and audio.
+            func applyAssets(to entry: Entry, update: (Entry) -> Void) throws {
+                let tokens = item["tokens_filename"] is String ? assets.tokens : entry.tokens
+                // Installed even when the stored hashes match: they don't prove what the local file holds.
+                guard let audio = assets.audio else {
+                    entry.tokens = tokens
+                    update(entry)
+                    return
                 }
-
-                if let audio = assets.audio {
-                    // Clean old audio if needed
-                    if let oldAudio = entry.audioFileURL {
-                        replacedAudio.append(documentsURL.appendingPathComponent(oldAudio.lastPathComponent))
-                    }
-                    entry.audioFileURL = audio.url
+                try AudioLibrary.install(
+                    audio.url, as: audio.url, in: entry, tokens: tokens, hash: audio.hash,
+                    discard: { replacedAudio.append($0) }
+                ) { entry in
                     entry.importedAudio = item["imported_audio"] as? Bool
-                    entry.audioHash = audio.hash
-                    entry.fileSize = audio.size
+                    update(entry)
                 }
             }
 
             if let existing = entryMap[id] {
                 if updatedAt > existing.updatedAt {
                     if existing.body != body { entriesToReanchor.insert(existing.id) }
-                    existing.title = title
-                    existing.body = body
-                    existing.bodyHash = FileHashing.sha256(string: body)
-                    existing.updatedAt = updatedAt
-                    existing.folder = targetFolder
-                    existing.sortOrder = sortOrder
-                    let replacesAudio = assets.audio.map { $0.hash == nil || $0.hash != existing.audioHash } ?? false
-                    applyAssets(existing)
-                    if replacesAudio {
-                        // The local position was measured in the audio just replaced, as when sync installs audio.
-                        existing.lastPosition = nil
-                        existing.lastPositionUpdatedAt = nil
-                    }
-                    Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
-                        audioFromBackup: assets.audio != nil,
-                        into: existing)
-                    if replacesAudio, existing.lastPositionUpdatedAt == nil {
-                        existing.lastPositionUpdatedAt = .now
+                    let replacesAudio = assets.audio.map { $0.hash != existing.audioHash } ?? false
+                    try applyAssets(to: existing) { existing in
+                        existing.title = title
+                        existing.body = body
+                        existing.bodyHash = FileHashing.sha256(string: body)
+                        existing.updatedAt = updatedAt
+                        existing.folder = targetFolder
+                        existing.sortOrder = sortOrder
+                        if replacesAudio {
+                            // The local position was measured in the audio just replaced, as when sync installs audio.
+                            existing.lastPosition = nil
+                            existing.lastPositionUpdatedAt = nil
+                        }
+                        Self.mergeRestoredPosition(
+                            from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
+                            audioFromBackup: assets.audio != nil,
+                            into: existing)
+                        if replacesAudio, existing.lastPositionUpdatedAt == nil {
+                            existing.lastPositionUpdatedAt = .now
+                        }
                     }
                 } else {
                     // A sync made it newer while the files were loading.
@@ -580,14 +594,15 @@ class BackupManager {
                 }
             } else {
                 let newEntry = Entry(
-                    id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder,
-                    folder: targetFolder)
-                newEntry.bodyHash = FileHashing.sha256(string: body)
-                applyAssets(newEntry)
-                Self.mergeRestoredPosition(
-                    from: item, recordUpdatedAt: updatedAt, recordIsNewer: true, audioFromBackup: assets.audio != nil,
-                    into: newEntry)
-                modelContext.insert(newEntry)
+                    id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
+                try applyAssets(to: newEntry) { newEntry in
+                    newEntry.folder = targetFolder
+                    newEntry.bodyHash = FileHashing.sha256(string: body)
+                    Self.mergeRestoredPosition(
+                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
+                        audioFromBackup: assets.audio != nil, into: newEntry)
+                    modelContext.insert(newEntry)
+                }
                 entryMap[id] = newEntry
             }
         }

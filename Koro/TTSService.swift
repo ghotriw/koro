@@ -449,32 +449,21 @@ final class TTSService: ObservableObject {
         try await convertToM4A(inputURL: tempAudioURL, outputURL: stagedAudioURL)
         let encodedTokens = try JSONEncoder().encode(allWordTokens)
 
+        let audioHash = try await Task.detached(priority: .utility) {
+            try FileHashing.sha256(url: stagedAudioURL)
+        }.value
+
         // Publish only after all cancellable work has succeeded.
         try Task.checkCancellation()
-        if fileManager.fileExists(atPath: finalAudioURL.path) {
-            _ = try fileManager.replaceItemAt(finalAudioURL, withItemAt: stagedAudioURL)
-        } else {
-            try fileManager.moveItem(at: stagedAudioURL, to: finalAudioURL)
-        }
-
-        entry.audioFileURL = finalAudioURL
-        entry.importedAudio = false
-        entry.tokens = encodedTokens
-        // Sync metadata. fileSize and bodyHash are cheap; audioHash is computed off-main.
-        if let attrs = try? fileManager.attributesOfItem(atPath: finalAudioURL.path) {
-            entry.fileSize = attrs[.size] as? Int64
-        }
-        entry.bodyHash = FileHashing.sha256(string: entry.body)
-        entry.markAsUpdated()
-
-        // Audio SHA-256 streams a large file — push to background to avoid blocking UI
-        Task { @MainActor in
-            let hash = await Task.detached(priority: .utility) {
-                try? FileHashing.sha256(url: finalAudioURL)
-            }.value
-            if let hash, entry.audioFileURL == finalAudioURL {
-                entry.audioHash = hash
-            }
+        try AudioLibrary.install(
+            stagedAudioURL, as: finalAudioURL, in: entry, tokens: encodedTokens, hash: audioHash
+        ) { entry in
+            entry.importedAudio = false
+            entry.bodyHash = FileHashing.sha256(string: entry.body)
+            // Positions in the previous audio don't map onto this one.
+            entry.lastPosition = nil
+            entry.lastPositionUpdatedAt = .now
+            entry.markAsUpdated()
         }
 
         progress = 1.0

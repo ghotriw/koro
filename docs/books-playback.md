@@ -71,33 +71,33 @@ withdraws it when it becomes idle.
 
 ### Installing audio
 
-Hashes change without the audio changing (the delayed hash after generation, backfill at launch), and the audio
-changes without the file name or, for a while, the hash changing (regeneration). So neither is a signal that the
-audio was replaced.
+Hashes change without the audio changing (backfill at launch), and the audio changes without the file name
+changing (regeneration). So neither is a signal that the audio was replaced.
 
-Instead, one function installs audio for every source — generation, sync and backup restore — and is the only
-place that replaces or removes an entry's audio file. It:
+Instead, one function installs audio for every source — generation, sync, backup restore, alignment and ZIP
+import — and `AudioLibrary` is the only place that replaces an entry's audio file or removes it from a living
+entry (a text edit or sync; deleting the entry removes its file separately). Installing:
 
 - replaces the file and sets the tokens;
-- sets `audioHash` to nil and `fileSize` to the new size, until the hash is computed, as sync already expects;
+- sets `audioHash` and `fileSize` of the new file. The caller knows the hash before installing: a manifest with
+  audio but no hash makes a new peer take the entry without its audio and never ask again;
 - applies the position the caller chooses (below);
 - increments the entry's install revision, then posts an "audio installed" or "audio removed" event with the
-  entry's id, after the position is final.
+  entry's id, after the position is final and, for a caller that rolls back on failure, after its save.
 
 The caller chooses the position, because the right one depends on where the audio comes from:
 
 | Source | Position |
 |---|---|
 | Regeneration | cleared; `lastPositionUpdatedAt` set to now |
-| Sync replaces existing audio | cleared; `lastPositionUpdatedAt` set to now (as `SyncEngine.swift:1045-1047` does) |
-| Sync inserts a new entry | the sender's position and date (as `SyncEngine.swift:999-1000` does) |
+| Sync replaces existing audio | cleared; `lastPositionUpdatedAt` set to now |
+| Sync inserts a new entry | the sender's position and date |
 | Restore replaces audio | the backup's position and date, merged as `BackupManager` does now; no "now" date that would make the backup's position lose |
-| Restore installs identical audio | unchanged; the existing merge by date applies |
+| Restore installs identical audio (by stored hash; the file is replaced anyway) | unchanged; the existing merge by date applies |
 
-The hash computed after installation is written only if the entry's install revision still matches the one it
-started with. Revisions are in memory, per entry id, so they cover entries that are not playing: a hash of audio A
-finishing after audio B replaced it under the same file name is dropped. `FileHashing.backfillHashes` follows the
-same check.
+The revision covers work that reads an entry's current audio. `FileHashing.backfillHashes` writes a hash only
+if the revision still matches the one it started with, so a hash of earlier audio is dropped. Revisions are in
+memory, per entry id, so they cover entries that are not playing.
 
 ### Noticing changes
 
@@ -106,14 +106,14 @@ The session cannot rely on the reader's `.onChange`, because no reader may be op
 | Change | How it is noticed | Result |
 |---|---|---|
 | The entry is deleted (UI, sync, folder deletion) | after each save of the main context, the entry no longer resolves or `isDeleted` | stop; idle |
-| Audio installed (generation, sync, restore) | the "audio installed" event | load the new audio from the start; keep `playWhenReady` |
+| Audio installed (generation, sync, restore) | the "audio installed" event | load the new audio at the position installed with it; keep `playWhenReady` |
 | Audio removed (text edit, sync) | the "audio removed" event | failed: "audio removed" |
 | Tokens changed, same audio (sync of timings only) | Observation on the entry's `tokens` | reload tokens only; playback continues |
 | `audioHash` filled in or backfilled | nothing to do | — |
 | Audio appears for the entry the session waits for | the "audio installed" event for that entry | preparing; plays only if `playWhenReady` |
 | Generation of the awaited entry fails | `TTSService` ends without audio for it | failed, with the reason |
 
-Readers use the same events instead of comparing `AudioIdentity`.
+Readers no longer compare the audio identity: they follow the session and only watch the entry's `tokens`.
 
 ### Load generations
 
@@ -130,7 +130,9 @@ B changes nothing.
 - for the session's entry: the session's time, turned into a highlight;
 - for another entry: the highlight at the entry's saved position, with no player.
 
-Play, seek or a word tap in a reader of another entry calls `session.play(entryID:at:)`.
+Play or a word tap in a reader of another entry calls `session.play(entryID:at:)`. A skip or a jump to a note
+there only moves where that Play starts. Opening a reader does not take the session from an entry the user has
+played, even a paused one, so the system controls stay with it.
 
 ### Mini-player
 
@@ -313,6 +315,7 @@ Each step builds, passes tests and keeps the app usable.
    generation, sync and restore. Then move the player, audio session and Now Playing out of `PlaybackViewModel`,
    with load generations, change observation and `playWhenReady`. Leaving the reader still
    pauses, so the change is a refactor. Remove the multi-reader Now Playing code.
+   Done 2026-12-17; seeking, highlighting, interruptions and Lock Screen controls are not yet checked on a device.
 3. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules.
 4. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
    marks, "Mark as unfinished".
