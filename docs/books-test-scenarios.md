@@ -41,11 +41,11 @@ Required:
 
 - Deleting a book removes its entries, notes, audio and source file.
 - Notes in a book chapter survive relaunch, sync and backup restore.
+- A book with 200–300 chapters, some of them with audio (for example *Les Misérables*): book screen, chapter list and progress open quickly, and a sync with no changes finishes quickly.
 
 Desirable:
 
 - Turn a folder into a book and back: entries, order, positions and audio are unchanged.
-- A book with 200–300 chapters: book screen, chapter list and progress open quickly.
 
 ## Reader and position
 

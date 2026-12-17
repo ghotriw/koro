@@ -20,20 +20,42 @@ playback).
 The run already includes the thermal throttling known from earlier engine work; a longer run is not expected to
 change the conclusion.
 
+## One huge chapter
+
+2026-12-17, iPhone 14 Pro, app active. Episode 15 ("Circe") of Joyce's *Ulysses*, an exceptionally long chapter;
+ordinary novel chapters are several times shorter.
+
+| | Value |
+|---|---|
+| Text | 38,058 words, 230,630 UTF-16 code units (232 KB) |
+| Audio | 4:14:02, AAC 64 kbit/s, 124 MB |
+| Word timings | 47,431 tokens covering the whole text and duration; no overlaps; largest gap 0.57 s; 4.4 MB of JSON |
+| Generation time | about 12:15 with Kokoro, timed by hand; the last minute is spent at 99 % |
+| Speed | about 21× playback overall, about 23× for synthesis alone |
+| Temporary space | about 1.46 GB, computed: synthesis writes 32-bit float PCM to `speech.caf` (about 350 MB per hour of audio) before the M4A exists |
+| Reader | opens and scrolls without visible slowdown |
+
+The minute at 99 % is `TTSService.convertToM4A`, which encodes the whole CAF to AAC after synthesis. Progress
+stops at 0.99 until it finishes.
+
 ## Conclusions
 
 - A 10-hour book takes about 300 MB of generated audio.
 - Generating the next chapter while the current one plays leaves a large margin: no wait between chapters while
   the app is active.
-- A 27-minute chapter works as one audio file with one token array. Technical audio segments are not needed for
-  ordinary chapters.
+- A chapter works as one audio file with one token array, even at four hours. Technical audio segments are not
+  needed for correctness or for the reader.
+- The costs of a huge chapter without segments: starting it waits for the whole chapter (12 minutes for "Circe"),
+  and generation needs free space of about 12× the final audio size for the temporary CAF.
+- Speed falls from about 27× on a short chapter to about 21× on a four-hour one, consistent with throttling.
 - Starting a chapter that has no audio yet waits for the whole chapter, about 1 minute per 27 minutes of audio.
   Streaming the first sound earlier is a separate task, not part of book support.
 - Peak memory does not grow with chapter length, because the text is generated in chunks.
 - The reader handles this chapter in daily use.
 
-## Not measured yet
+- Word timings take about 1.1 MB of JSON per hour of audio in both chapters.
 
-- A book of 200–300 chapters: book screen, chapter list, progress, sync manifest.
-- One huge chapter, many times longer than this one: generation as one file and reader load time.
-- Temporary disk space during generation.
+## Not measured
+
+A book of 200–300 chapters is checked in Phase 3, after import can create one. The plan's storage rules address
+the expected cost instead.
