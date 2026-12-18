@@ -1,6 +1,6 @@
 # Book support plan
 
-Status: **Phase 0 done** (2026-12-17). **Phase 2 done** in `Packages/BookImport` (2026-12-18). Phase 1 is in progress. Data model accepted 2026-12-18.
+Status: **Phase 0 done** (2026-12-17). **Phase 1 done** and **Phase 2 done** in `Packages/BookImport` (2026-12-18). Data model accepted 2026-12-18. Phase 3 is next: [books-library.md](books-library.md).
 
 ## How to use this document
 
@@ -282,8 +282,8 @@ Useful on its own for existing folders, such as podcasts.
 Design: [books-playback.md](books-playback.md).
 
 - [x] Move playback ownership out of the reader screen. `PlaybackViewModel` is bound to one `Entry` and pauses when released. Built: one `PlaybackSession` owns the player, audio session and system controls (step 2), and leaving the reader no longer pauses it, with a mini-player and resume after a relaunch (step 4). Checked on Mac and on a locked iPhone (2026-12-18).
-- [ ] Apply the "Reading and listening at once" rules. Partly done (step 4): another entry's reader shows its own position and does not take the session, and playback keeps the position of the playing entry; `lastEntryID` comes with Phase 3.
-- [ ] Define session states: idle, preparing, playing, paused, waiting for generation, failed, finished. Partly done: idle, preparing, ready, failed and finished (step 5, built, not checked on a device), with `playWhenReady` for playing and paused. Waiting is not built: the collection policy never waits, so Phase 3 adds it with books.
+- [x] Apply the "Reading and listening at once" rules. Done for entries (step 4): another entry's reader shows its own position and does not take the session, and playback keeps the position of the playing entry. `lastEntryID` moved to Phase 3 ([books-library.md](books-library.md#carried-over-from-phase-1)).
+- [x] Define session states: idle, preparing, playing, paused, waiting for generation, failed, finished. Built: idle, preparing, ready, failed and finished (step 5), with `playWhenReady` for playing and paused. Waiting moved to Phase 3 ([books-library.md](books-library.md#carried-over-from-phase-1)): the collection policy never waits.
 - [x] Advance by `sortOrder`. A collection may skip entries without audio; a book never skips silently. Built (step 5): the shared order and a pure next-entry function with both policies; the session uses the collection one. Checked on Mac and on a locked iPhone (2026-12-18). Not verified: the book policy is tested as a function only and is wired to the session in Phase 3.
 - [x] Define what happens when the user opens another entry or folder, audio is removed, the order changes, or the last entry ends. The reader must not jump away while the user is reading elsewhere. Defined in [books-playback.md](books-playback.md); audio replaced or removed is built (step 2), opening another entry or folder is built (step 4, checked on Mac), the rest is built in step 5 (reordering during playback, the last entry, entries that do not load). Checked on Mac and on a locked iPhone (2026-12-18). Not verified on a device: entries whose audio does not load, which unit tests cover.
 - [x] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted. Partly done: the fields with their dates, sync and backup (step 1); the toggle in the folder's properties, check marks, "Mark as unfinished" and setting `finishedAt` with the position at the end (step 5). Checked on Mac and on a locked iPhone (2026-12-18).
@@ -310,6 +310,8 @@ Done when: on the control books, no text is lost or duplicated compared with the
 
 ### Phase 3: Books in the library
 
+Design and steps: [books-library.md](books-library.md).
+
 - [ ] New `Folder` and `Entry` fields not already added in Phase 1, with an explicit content kind.
 - [ ] Move the reader, notes, position and speech input onto `TextProjection` (today `ReaderView`, `NoteAnchoring`, `TTSService` and `displayedText` read `body` directly).
 - [ ] Reader builds book chapters from the document; tapping a note reference shows the note in a read-only sheet, including a note in another chapter. Ordinary internal links are not followed.
@@ -326,6 +328,9 @@ Done when: on the control books, no text is lost or duplicated compared with the
 - [ ] Store `tokensHash` and use it in the sync manifest.
 - [ ] The chapter content model: the document and the word timings, moved out of `Entry` through a to-one relationship. Lists, the book screen, progress and the sync manifest never touch it.
 - [ ] The sync handshake declares the protocol, document schema and projection versions; the backup header declares the backup format, document schema and projection versions. Any mismatch refuses the whole sync or restore with a message. The importer version is informational.
+- [ ] From Phase 1: `lastEntryID` and `lastEntryUpdatedAt`, updated by playback, and by reading only when nothing plays.
+- [ ] From Phase 1: the `waiting` session state, and the session passes the `book` policy (`NextEntry.choose`, already tested as a function) for books.
+- [ ] From Phase 1: check on devices that the place survives regeneration from the middle of an entry, here and on a second device after sync (step 2 of [books-library.md](books-library.md)).
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
 
@@ -405,7 +410,6 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.
-- XHTML parsing: `XMLParser` alone, or add a tolerant HTML parser for broken books? The importer uses `XMLParser` alone and expands the XHTML 1.0 named entities itself; any other document that does not parse fails the import with its path. Decide on real books.
 - One voice per book, or the global setting?
 - Sync source files between devices? Not in the MVP; decide with re-conversion.
 
@@ -448,3 +452,8 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
   - A document that does not parse fails the import with its path; a damaged contents file does not. The XHTML 1.0 named entities are expanded before parsing, and the DOCTYPE stays as written.
   - `BookDocument` carries temporary chapter and resource IDs, resources with their bytes, source references and a source descriptor; an import also returns a report of losses.
 - 2026-12-18: chapter documents live in a SwiftData model of their own, reached from the entry through a to-one relationship; inline `Data` and `.externalStorage` load every document with a list, files per chapter need their own sync and atomicity code. Word timings move into the same model in Phase 3. Phase 2 is done.
+- 2026-12-18: Phase 1 closed. `lastEntryID`, the `waiting` state and the book policy in the session depend on books and move to Phase 3. The regeneration part of its "done when" rests on the position model checks of step 3 (regeneration and realignment on an iPhone); regeneration followed by sync to a second device is not recorded as checked, so that check is an open Phase 3 item.
+- 2026-12-18: XHTML parsing settled: `XMLParser` alone. It read all 42 control and Project Gutenberg books once the importer expanded named entities itself; a tolerant HTML parser is added only if a real book needs it.
+- 2026-12-18: Phase 3 order and decisions drafted in [books-library.md](books-library.md): a projection for every entry before books reach the reader, word timings and documents in one content model, book data in a model of its own, resources as files named by hash.
+- 2026-12-18: after review of the Phase 3 draft: the store is recreated explicitly after a warning, with no migration and no restore of older backups; step 1 adds every Phase 3 field so one recreation is likely, not guaranteed. Until books sync and back up (step 5) they are left out of both, with a message, and each format version is raised by every incompatible change. A test book with prepared audio checks book playback without Phase 4. Structural protection follows the imported manifest, not `Folder.kind`.
+- 2026-12-18: Phase 3 design accepted ([books-library.md](books-library.md)) after a second review: a failed rename after a successful import save keeps the staging files and retries at launch; projection block ranges may nest along the block tree but never overlap partly; the test book carries audio for three chapters and lives outside both targets, bundled in Debug only; returning to the previous build needs a backup that build made before updating.
