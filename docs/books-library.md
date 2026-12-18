@@ -239,8 +239,10 @@ shows the message above on the Mac's sync screen (checked 2026-12-18).
 
 Not verified, and left for later steps or for a device:
 
-- Everything in the check above on two devices, including the store recreation on a real library from the previous
-  build, and refusal of a peer and a backup of the previous build.
+- Checked on devices (2026-12-18): the store recreation on the Mac's real library from the previous build; the
+  refusal of an iPhone on the previous build, with the message on the Mac; the refusal of a backup of the previous
+  build ("The backup format differs: this backup uses version 1, this version of Koro uses version 2. Nothing was
+  changed."); a backup made by the new build and its restore; sync between a Mac and an iPhone on the new build.
 - The identity fields are only stored, synced and backed up; nothing sets or compares them until step 2, which
   also replaces the `bodyHash` comparison of positions. Offsets and timings computed locally have an unknown
   (nil) identity until then.
