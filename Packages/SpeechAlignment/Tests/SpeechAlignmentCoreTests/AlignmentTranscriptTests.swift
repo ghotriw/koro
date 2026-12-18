@@ -49,3 +49,16 @@ import Testing
     #expect(try AlignmentTranscript.headerTitle(in: prefix + body) == nil)
     #expect(try AlignmentTranscript.headerTitle(in: "{title: \"Pasted\"}") == "Pasted")
 }
+
+@Test func renderedTextRangesAreUTF16CoordinatesOfTheTextItself() throws {
+    let text = "Привіт, **світе** 😀 hobbit-hole!\n\nДруга."
+    let transcript = try AlignmentTranscript.prepare(renderedText: text)
+    #expect(transcript.displayText == text)
+    #expect(transcript.displayMarkdown == text)
+    let ns = text as NSString
+    #expect(
+        transcript.displayWordRanges.map { ns.substring(with: $0) } == [
+            "Привіт", "світе", "hobbit", "hole", "Друга",
+        ])
+    #expect(transcript.speechWordToDisplayWord.count == 5)
+}

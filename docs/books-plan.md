@@ -370,6 +370,8 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 - [ ] Re-conversion that carries over notes and positions, including split or merged chapters. Needs its own design.
 - [ ] More importers (candidates: FB2, HTML articles, long plain text, DOCX).
 - [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
+  - Done: aligning one chapter to an audio file (`Align with Audio File…`). The transcript is the chapter's main-flow text, so word ranges are its UTF-16 coordinates; the text is never replaced. Audio installs with the text identity. Not checked on a device: seeking and word highlighting after alignment.
+  - Left: whole-book alignment of one audiobook across chapters, EPUB 3 media overlays.
 
 ### Later: background generation
 

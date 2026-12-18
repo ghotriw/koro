@@ -158,6 +158,32 @@ public struct AlignmentTranscript: Sendable {
             speechWordToDisplayWord: speechWordMap)
     }
 
+    /// A transcript of text that is already what the reader shows (a book chapter's main flow): no header
+    /// directives, no Markdown and no unspoken blocks, so every word is spoken and `displayWordRanges` are
+    /// UTF-16 ranges in `text` itself.
+    public static func prepare(renderedText text: String) throws -> AlignmentTranscript {
+        var ranges = [NSRange]()
+        var speechWordMap = [Int]()
+        for word in words(text) {
+            if ranges.count.isMultiple(of: 256) { try Task.checkCancellation() }
+            let index = ranges.count
+            ranges.append(word.range)
+            let spokenParts = words(normalizeForSpeech(word.text))
+            guard !spokenParts.isEmpty else {
+                throw AlignmentError.invalidInput("A displayed word normalized to no speech words")
+            }
+            speechWordMap.append(contentsOf: repeatElement(index, count: spokenParts.count))
+        }
+        // Whole, as `prepare(markdown:)` does per segment, so paragraph breaks reach the synthesizer.
+        let speechText = normalizeForSpeech(text)
+        guard words(speechText).count == speechWordMap.count else {
+            throw AlignmentError.invalidInput("Could not map every spoken word to the displayed text")
+        }
+        return AlignmentTranscript(
+            title: nil, skipSeconds: 0, ignoreRanges: [], displayMarkdown: text, displayText: text,
+            speechText: speechText, displayWordRanges: ranges, speechWordToDisplayWord: speechWordMap)
+    }
+
     private init(
         title: String?, skipSeconds: Double, ignoreRanges: [AlignmentTimeRange],
         displayMarkdown: String,

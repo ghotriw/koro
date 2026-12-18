@@ -24,8 +24,14 @@ struct BookCreationView: View {
     init(aligning entry: Entry) {
         target = .existing(entry)
         _mode = State(initialValue: .alignment)
-        _markdown = State(initialValue: entry.body)
+        // A chapter's text is its document: it is aligned as it is and never shown or replaced here.
+        _markdown = State(initialValue: entry.contentKind == .document ? "" : entry.body)
         onCreated = { _ in }
+    }
+
+    private var aligningChapter: Bool {
+        if case .existing(let entry) = target { return entry.contentKind == .document }
+        return false
     }
 
     private var aligningExisting: Bool {
@@ -74,7 +80,7 @@ struct BookCreationView: View {
 
     private var canCreate: Bool {
         guard !busy, aligningExisting || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            markdown.contains(where: { !$0.isWhitespace })
+            aligningChapter || markdown.contains(where: { !$0.isWhitespace })
         else { return false }
         switch mode {
         case .speech: return speech.canGenerate(voice: voice)

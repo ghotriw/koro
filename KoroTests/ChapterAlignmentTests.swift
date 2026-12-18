@@ -1,0 +1,138 @@
+import BookImport
+import Foundation
+import SpeechAlignmentCore
+import SwiftData
+import Testing
+
+@testable import Koro
+
+/// Aligning a chapter to an audio file: its transcript is the chapter's own text, and the audio installs with that
+/// text's identity. The alignment itself (eSpeak and DTW) is covered in the SpeechAlignment package.
+@MainActor
+private struct Chapter {
+    let context: ModelContext
+    let storage = BookStorage(
+        root: FileManager.default.temporaryDirectory.appending(path: "Books-\(UUID().uuidString)"))
+    let entry: Entry
+
+    init(_ text: String) async throws {
+        context = try bookContext()
+        var epub = TestEPUB()
+        epub.chapter("one.xhtml", text)
+        let url = try epub.write()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let outcome = try await BookImportService.importBook(from: url, into: context, storage: storage)
+        let id = outcome.folderID
+        let folder = try #require(
+            try context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id })).first)
+        entry = try #require(folder.entries.first)
+    }
+
+    func cleanUp() { try? FileManager.default.removeItem(at: storage.root) }
+
+    /// A token per word of the chapter text, a second each, as alignment would produce.
+    func tokens() throws -> Data {
+        let transcript = try AlignmentTranscript.prepare(renderedText: entry.projection.text)
+        let text = entry.projection.text as NSString
+        return try JSONEncoder().encode(
+            transcript.displayWordRanges.enumerated().map { index, range in
+                WordToken(
+                    word: text.substring(with: range), nsRange: range, startTime: Double(index),
+                    endTime: Double(index + 1))
+            })
+    }
+
+    func install(_ audio: String, hash: String, at destination: URL) throws {
+        let staged = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
+        try Data(audio.utf8).write(to: staged)
+        try AudioLibrary.install(
+            staged, as: destination, in: entry, tokens: try tokens(), timingsIdentity: entry.projection.identity,
+            hash: hash
+        ) { _ in }
+    }
+}
+
+@MainActor
+@Suite struct ChapterAlignmentTests {
+    @Test func chapterWordRangesAreUTF16CoordinatesOfTheChapterText() async throws {
+        let chapter = try await Chapter("<p>Привіт, **світе** 😀 world!</p><p>Друга частина.</p>")
+        defer { chapter.cleanUp() }
+        let text = chapter.entry.projection.text
+        let ns = text as NSString
+        let transcript = try AlignmentTranscript.prepare(renderedText: text)
+
+        #expect(transcript.displayText == text)
+        // Literal asterisks are text in a chapter, not Markdown.
+        let words = transcript.displayWordRanges.map { ns.substring(with: $0) }
+        #expect(words == ["Привіт", "світе", "world", "Друга", "частина"])
+        #expect(transcript.speechWordToDisplayWord == [0, 1, 2, 3, 4])
+        // The emoji is two UTF-16 units: "world" starts after it, at 21, not at 20.
+        #expect(transcript.displayWordRanges[2] == NSRange(location: 21, length: 5))
+        #expect(transcript.displayWordRanges[3] == ns.range(of: "Друга"))
+        #expect(transcript.displayWordRanges[4] == ns.range(of: "частина"))
+    }
+
+    @Test func aChapterIsPreparedFromItsTextAndNeverAsksToReplaceIt() async throws {
+        let chapter = try await Chapter("<p>Hello 😀 world.</p>")
+        defer { chapter.cleanUp() }
+        let projection = chapter.entry.projection
+
+        // preserveText would refuse Markdown that changes; a chapter has none to change.
+        let prepared = try AlignmentBookCreationService.prepareText(
+            markdown: "", chapter: projection, preserveText: true)
+
+        #expect(prepared.body == nil)
+        #expect(prepared.projection == projection)
+        #expect(prepared.transcript.displayText == projection.text)
+    }
+
+    @Test func markdownThatWouldChangeStillAsksToBeReplaced() throws {
+        let markdown = "{title: \"T\"}\n\nHello **world**."
+        #expect(throws: AlignmentBookCreationService.TextReplacementRequired.self) {
+            try AlignmentBookCreationService.prepareText(markdown: markdown, chapter: nil, preserveText: true)
+        }
+        let prepared = try AlignmentBookCreationService.prepareText(
+            markdown: markdown, chapter: nil, preserveText: false)
+        #expect(prepared.body == "Hello **world**.")
+        #expect(prepared.projection.text == prepared.transcript.displayText)
+    }
+
+    @Test func aChapterThatChangedDuringAlignmentIsRefused() async throws {
+        let chapter = try await Chapter("<p>One two three.</p>")
+        defer { chapter.cleanUp() }
+        let entry = chapter.entry
+
+        try AlignmentBookCreationService.requireUnchanged(
+            entry, markdown: "", chapter: entry.projection, in: chapter.context)
+
+        // Timings made for another text of the chapter.
+        let stale = TextProjection.plain("One two four.")
+        #expect(throws: AlignmentError.self) {
+            try AlignmentBookCreationService.requireUnchanged(
+                entry, markdown: "", chapter: stale, in: chapter.context)
+        }
+        // Audio that arrived meanwhile is not overwritten either.
+        entry.audioFileURL = URL.temporaryDirectory.appending(path: "x.m4a")
+        #expect(throws: AlignmentError.self) {
+            try AlignmentBookCreationService.requireUnchanged(
+                entry, markdown: "", chapter: entry.projection, in: chapter.context)
+        }
+    }
+
+    @Test func installingAlignedAudioMakesTheChapterTimingsCurrentWithoutTouchingItsBody() async throws {
+        let chapter = try await Chapter("<p>One two three.</p>")
+        defer { chapter.cleanUp() }
+        let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let entry = chapter.entry
+
+        try chapter.install("a", hash: "A", at: destination)
+
+        #expect(entry.body.isEmpty)
+        #expect(entry.contentKind == .document)
+        #expect(entry.timingsAreCurrent)
+        #expect(entry.tokensTextHash == entry.projection.textHash)
+        #expect(entry.tokensAudioHash == "A")
+        #expect(entry.words.count == 3)
+    }
+}

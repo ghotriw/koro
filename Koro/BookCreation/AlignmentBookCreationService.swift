@@ -63,9 +63,14 @@ final class AlignmentBookCreationService: ObservableObject {
         case .new: preserveText = false
         case .existing: preserveText = !replaceText
         }
+        // A chapter's text lives in its document and is never replaced: align to the projection read now. If the
+        // chapter changes meanwhile, the check below refuses the result.
+        var chapter: TextProjection?
+        if case .existing(let entry) = target, entry.contentKind == .document { chapter = entry.projection }
+        let chapterProjection = chapter
         let worker = Task.detached(priority: .userInitiated) {
             try await Self.buildArtifact(
-                audioURL: audioURL, markdown: markdown, title: title,
+                audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title,
                 tempo: tempo, preserveText: preserveText, cancellation: cancellation,
                 progress: progressHandler)
         }
@@ -88,11 +93,7 @@ final class AlignmentBookCreationService: ObservableObject {
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let storedAudioURL = documents.appendingPathComponent("\(UUID().uuidString).m4a")
             if case .existing(let entry) = target {
-                guard entry.modelContext === modelContext, !entry.isDeleted,
-                    entry.body.utf8.elementsEqual(markdown.utf8), entry.audioFileURL == nil
-                else {
-                    throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
-                }
+                try Self.requireUnchanged(entry, markdown: markdown, chapter: chapter, in: modelContext)
             }
             // Keep unrelated pending changes safe if saving the alignment fails.
             try modelContext.save()
@@ -101,7 +102,7 @@ final class AlignmentBookCreationService: ObservableObject {
             case .new(let folder):
                 let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
                 entry = Entry(
-                    title: artifact.title, body: artifact.body,
+                    title: artifact.title, body: artifact.body ?? "",
                     sortOrder: nextOrder, folder: folder)
                 modelContext.insert(entry)
             case .existing(let existing):
@@ -113,8 +114,8 @@ final class AlignmentBookCreationService: ObservableObject {
                     timingsIdentity: artifact.textIdentity, hash: artifact.audioHash,
                     update: { entry in
                         // Here, so that the place in the old text is settled against the old audio first.
-                        if !entry.body.utf8.elementsEqual(artifact.body.utf8) {
-                            entry.replaceBody(artifact.body)
+                        if let body = artifact.body, !entry.body.utf8.elementsEqual(body.utf8) {
+                            entry.replaceBody(body)
                             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
                         }
                         entry.importedAudio = true
@@ -162,8 +163,58 @@ final class AlignmentBookCreationService: ObservableObject {
         (stage, progress) = next
     }
 
+    /// The text an alignment runs on and what it stores of it.
+    struct PreparedText {
+        let transcript: AlignmentTranscript
+        /// The projection the timings are aligned to.
+        let projection: TextProjection
+        /// The Markdown to store; nil for a chapter, whose text is never replaced.
+        let body: String?
+    }
+
+    /// Prepares the transcript of a chapter's text, or of Markdown. Throws `TextReplacementRequired` when stored
+    /// Markdown would change and `preserveText` is set.
+    nonisolated static func prepareText(markdown: String, chapter: TextProjection?, preserveText: Bool) throws
+        -> PreparedText
+    {
+        let transcript: AlignmentTranscript
+        let projection: TextProjection
+        if let chapter {
+            // The chapter's own text is the transcript, so word ranges are coordinates in it.
+            transcript = try AlignmentTranscript.prepare(renderedText: chapter.text)
+            projection = chapter
+        } else {
+            transcript = try AlignmentTranscript.prepare(markdown: markdown)
+            projection = MarkdownProjection.make(body: transcript.displayMarkdown)
+        }
+        guard !transcript.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AlignmentError.invalidInput("The selected text contains no spoken words")
+        }
+        guard projection.text == transcript.displayText else {
+            throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
+        }
+        if chapter == nil, preserveText, !transcript.displayMarkdown.utf8.elementsEqual(markdown.utf8) {
+            throw TextReplacementRequired()
+        }
+        return PreparedText(
+            transcript: transcript, projection: projection, body: chapter == nil ? transcript.displayMarkdown : nil)
+    }
+
+    /// The entry must still be the one that was aligned: same store, same text, still without audio.
+    static func requireUnchanged(
+        _ entry: Entry, markdown: String, chapter: TextProjection?, in modelContext: ModelContext
+    ) throws {
+        let unchanged =
+            if let chapter { entry.projection.identity == chapter.identity } else {
+                entry.body.utf8.elementsEqual(markdown.utf8)
+            }
+        guard entry.modelContext === modelContext, !entry.isDeleted, unchanged, entry.audioFileURL == nil else {
+            throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
+        }
+    }
+
     private nonisolated static func buildArtifact(
-        audioURL: URL, markdown: String, title: String,
+        audioURL: URL, markdown: String, chapter: TextProjection?, title: String,
         tempo: Double, preserveText: Bool, cancellation: AlignmentCancellationToken,
         progress: @escaping @Sendable (BookProgress) -> Void
     ) async throws -> AlignmentBookArtifact {
@@ -171,18 +222,9 @@ final class AlignmentBookCreationService: ObservableObject {
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
             throw AlignmentError.invalidInput("Playback tempo must be between 0.5 and 2.0")
         }
-        let transcript = try AlignmentTranscript.prepare(markdown: markdown)
-        guard !transcript.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AlignmentError.invalidInput("The selected text contains no spoken words")
-        }
-        let projection = MarkdownProjection.make(body: transcript.displayMarkdown)
-        guard projection.text == transcript.displayText else {
-            throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
-        }
-
-        if preserveText && !transcript.displayMarkdown.utf8.elementsEqual(markdown.utf8) {
-            throw TextReplacementRequired()
-        }
+        let text = try prepareText(markdown: markdown, chapter: chapter, preserveText: preserveText)
+        let transcript = text.transcript
+        let projection = text.projection
 
         let workingDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("KoroAlignment-\(UUID().uuidString)", isDirectory: true)
@@ -211,7 +253,7 @@ final class AlignmentBookCreationService: ObservableObject {
             return AlignmentBookArtifact(
                 workingDirectory: workingDirectory,
                 audioURL: finalAudioURL,
-                body: transcript.displayMarkdown,
+                body: text.body,
                 title: bookTitle,
                 tokens: tokenData,
                 textIdentity: projection.identity,
@@ -228,7 +270,8 @@ final class AlignmentBookCreationService: ObservableObject {
 private struct AlignmentBookArtifact: Sendable {
     let workingDirectory: URL
     let audioURL: URL
-    let body: String
+    /// Nil for a chapter: its text is never replaced.
+    let body: String?
     let title: String
     let tokens: Data
     /// The identity of the text the timings were aligned to.
