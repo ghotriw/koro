@@ -1,3 +1,4 @@
+import BookImport
 import Combine
 import Foundation
 import SpeechAlignmentCore
@@ -109,7 +110,7 @@ final class AlignmentBookCreationService: ObservableObject {
             do {
                 try AudioLibrary.install(
                     artifact.audioURL, as: storedAudioURL, in: entry, tokens: artifact.tokens,
-                    hash: artifact.audioHash,
+                    timingsIdentity: artifact.textIdentity, hash: artifact.audioHash,
                     update: { entry in
                         // Here, so that the place in the old text is settled against the old audio first.
                         if !entry.body.utf8.elementsEqual(artifact.body.utf8) {
@@ -117,7 +118,7 @@ final class AlignmentBookCreationService: ObservableObject {
                             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
                         }
                         entry.importedAudio = true
-                        entry.bodyHash = FileHashing.sha256(string: artifact.body)
+                        entry.recordBodyIdentity()
                         entry.markAsUpdated()
                     },
                     commit: { try modelContext.save() })
@@ -174,7 +175,8 @@ final class AlignmentBookCreationService: ObservableObject {
         guard !transcript.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AlignmentError.invalidInput("The selected text contains no spoken words")
         }
-        guard MarkdownTextHelper.cleanText(from: transcript.displayMarkdown) == transcript.displayText else {
+        let projection = MarkdownProjection.make(body: transcript.displayMarkdown)
+        guard projection.text == transcript.displayText else {
             throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
         }
 
@@ -212,6 +214,7 @@ final class AlignmentBookCreationService: ObservableObject {
                 body: transcript.displayMarkdown,
                 title: bookTitle,
                 tokens: tokenData,
+                textIdentity: projection.identity,
                 audioHash: hash,
                 fileSize: attributes[.size] as? Int64
             )
@@ -228,6 +231,8 @@ private struct AlignmentBookArtifact: Sendable {
     let body: String
     let title: String
     let tokens: Data
+    /// The identity of the text the timings were aligned to.
+    let textIdentity: TextIdentity
     let audioHash: String
     let fileSize: Int64?
 }

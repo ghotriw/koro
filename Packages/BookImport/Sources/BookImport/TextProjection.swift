@@ -38,6 +38,13 @@ public struct BlockRange: Equatable, Sendable {
     public var kind: BlockKind
     public var range: UTF16Range
     public var anchor: AnchorID?
+
+    public init(path: NodePath, kind: BlockKind, range: UTF16Range, anchor: AnchorID? = nil) {
+        self.path = path
+        self.kind = kind
+        self.range = range
+        self.anchor = anchor
+    }
 }
 
 public enum InlineKind: String, Sendable {
@@ -56,6 +63,13 @@ public struct InlineRange: Equatable, Sendable {
     public var range: UTF16Range
     /// The marks of a text run; empty for every other kind.
     public var marks: Set<Mark>
+
+    public init(path: NodePath, kind: InlineKind, range: UTF16Range, marks: Set<Mark> = []) {
+        self.path = path
+        self.kind = kind
+        self.range = range
+        self.marks = marks
+    }
 }
 
 /// The text of one scope with every range in it, produced by one traversal so they cannot diverge.
@@ -78,6 +92,86 @@ public struct TextProjection: Equatable, Sendable {
 
     public enum ProjectionError: Error, Equatable, Sendable {
         case missingNote(String)
+        /// A block, inline or anchor lies outside the text.
+        case rangeOutOfBounds
+        /// A boundary falls inside a surrogate pair.
+        case rangeSplitsScalar
+        /// Two blocks that are not ancestor and descendant share text.
+        case blocksOverlap
+        /// A block's range is not inside its container's.
+        case blockOutsideContainer
+    }
+
+    /// A projection from a text and its ranges, for content that is not a `ChapterDocument` (a Markdown entry).
+    /// The initializer computes `textHash` itself and checks every range, so a caller cannot supply a hash or
+    /// an invalid coordinate. Block ranges follow the block tree, as the document projection builds them: a
+    /// container may contain its descendants' ranges, and no other two blocks share text. Throws
+    /// `ProjectionError` for the first violation.
+    public init(
+        scope: TextScope = .main, text: String, blocks: [BlockRange] = [], inlines: [InlineRange] = [],
+        anchors: [AnchorID: Int] = [:]
+    ) throws {
+        let units = Array(text.utf16)
+        func check(_ offset: Int) throws {
+            guard offset >= 0, offset <= units.count else { throw ProjectionError.rangeOutOfBounds }
+            // A boundary between a high and a low surrogate splits a scalar.
+            if offset > 0, offset < units.count, UTF16.isLeadSurrogate(units[offset - 1]),
+                UTF16.isTrailSurrogate(units[offset])
+            {
+                throw ProjectionError.rangeSplitsScalar
+            }
+        }
+        func check(_ range: UTF16Range) throws {
+            guard range.location >= 0, range.length >= 0 else { throw ProjectionError.rangeOutOfBounds }
+            let (end, overflow) = range.location.addingReportingOverflow(range.length)
+            guard !overflow else { throw ProjectionError.rangeOutOfBounds }
+            try check(range.location)
+            try check(end)
+        }
+        for block in blocks { try check(block.range) }
+        for inline in inlines { try check(inline.range) }
+        for offset in anchors.values { try check(offset) }
+        try Self.checkTree(blocks)
+
+        self.scope = scope
+        self.text = text
+        self.blocks = blocks
+        self.inlines = inlines
+        self.anchors = anchors
+        self.textHash = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Descendants lie inside their containers; no other two blocks with text overlap.
+    private static func checkTree(_ blocks: [BlockRange]) throws {
+        var byPath: [NodePath: UTF16Range] = [:]
+        for block in blocks { byPath[block.path] = block.range }
+        for block in blocks where block.range.length > 0 {
+            var ancestor = block.path
+            while !ancestor.isEmpty {
+                ancestor.removeLast()
+                if let outer = byPath[ancestor],
+                    outer.location > block.range.location || outer.upperBound < block.range.upperBound
+                {
+                    throw ProjectionError.blockOutsideContainer
+                }
+            }
+        }
+        // Sweep with a stack of open ranges: whatever starts inside the top one must end inside it and be its
+        // descendant.
+        let ordered = blocks.filter { $0.range.length > 0 }.sorted {
+            ($0.range.location, -$0.range.upperBound, $0.path.count)
+                < ($1.range.location, -$1.range.upperBound, $1.path.count)
+        }
+        var open: [BlockRange] = []
+        for block in ordered {
+            while let top = open.last, top.range.upperBound <= block.range.location { open.removeLast() }
+            if let top = open.last {
+                guard block.range.upperBound <= top.range.upperBound,
+                    block.path.count > top.path.count, block.path.starts(with: top.path)
+                else { throw ProjectionError.blocksOverlap }
+            }
+            open.append(block)
+        }
     }
 
     public init(document: ChapterDocument, scope: TextScope = .main) throws {

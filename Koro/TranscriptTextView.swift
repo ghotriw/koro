@@ -1,3 +1,4 @@
+import BookImport
 import SwiftUI
 
 #if os(macOS)
@@ -26,9 +27,10 @@ enum HighlightColor: String, CaseIterable, Identifiable {
     }
 }
 
-/// Every range refers to UTF-16 in the rendered Markdown, including word and note callbacks.
+/// Every range refers to UTF-16 in the projection's text, including word and note callbacks. The attributed
+/// string equals that text exactly.
 struct TranscriptTextView {
-    let text: String
+    let projection: TextProjection
     var activeRange: NSRange?
     var noteNavigationID = 0
     let fontSize: Double
@@ -44,7 +46,13 @@ struct TranscriptTextView {
     /// Ranges of saved notes, drawn underlined.
     var noteRanges: [NSRange] = []
     var onWordTapped: (NSRange) -> Void
-    /// Called from the selection menu with the selected range (displayed-text offsets) and its text.
+    /// Where to open when nothing is spoken and no note is shown: an offset in the text, revealed on the first
+    /// render and again when the text changes.
+    var restoreOffset: Int?
+    /// The text offset at the reveal line (a third of the way down) once the user has scrolled. A restored place
+    /// is revealed at the same line, so saving and restoring do not drift.
+    var onVisibleOffset: (Int) -> Void = { _ in }
+    /// Called from the selection menu with the selected range (projection offsets) and its text.
     var onAddNote: (NSRange, String) -> Void = { _, _ in }
     /// Playback keys pressed while the transcript has keyboard focus (macOS).
     var onPlaybackKey: (PlaybackKey) -> Void = { _ in }
@@ -95,11 +103,12 @@ struct TranscriptTextView {
         reveal: (NSRange) -> Void
     ) {
         let previous = coordinator.parent
+        let opening = !coordinator.hasRendered || previous.projection != projection
         let rebuild =
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
-            || previous.textOpacity != textOpacity || previous.text != text
-        if previous.text != text { coordinator.hasRevealedWord = false }
+            || previous.textOpacity != textOpacity || previous.projection != projection
+        if previous.projection != projection { coordinator.hasRevealedWord = false }
         // A note opened before the first render has no ID change to announce it.
         let navigateToNote =
             previous.noteNavigationID != noteNavigationID
@@ -110,7 +119,7 @@ struct TranscriptTextView {
         if rebuild {
             storage.setAttributedString(
                 MarkdownTextHelper.attributedString(
-                    from: text,
+                    from: projection,
                     fontSize: fontSize,
                     fontDesign: fontDesign, fontWeight: fontWeight,
                     lineSpacing: lineSpacing,
@@ -190,13 +199,19 @@ struct TranscriptTextView {
             coordinator.highlightedRange = next
         }
         let noteTarget = navigateToNote ? noteNavigationRange.flatMap { $0.fits(in: storage.length) ? $0 : nil } : nil
-        guard updateHighlight || navigateToNote, let range = coordinator.highlightedRange ?? noteTarget else { return }
+        // A saved reading place: the character at the offset, or the last one when the offset is the end.
+        let placeTarget: NSRange? =
+            opening && storage.length > 0
+            ? restoreOffset.map { NSRange(location: max(0, min($0, storage.length - 1)), length: 1) } : nil
+        guard updateHighlight || navigateToNote || placeTarget != nil,
+            let range = coordinator.highlightedRange ?? noteTarget ?? placeTarget
+        else { return }
 
         // Selections and manual scrolling pause only automatic playback following.
         let canFollow =
             allowsPlaybackFollowing && !coordinator.isInteracting
             && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
-        if navigateToNote || canFollow {
+        if navigateToNote || canFollow || (placeTarget != nil && coordinator.highlightedRange == nil) {
             reveal(range)
             coordinator.hasRevealedWord = true
         }

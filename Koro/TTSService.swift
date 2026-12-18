@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import AudioProcessing
+import BookImport
 import Combine
 import Foundation
 import KoroKokoro
@@ -382,8 +383,10 @@ final class TTSService: ObservableObject {
             #endif
         }
 
-        let rawText = entry.body
-        let cleanText = MarkdownTextHelper.cleanText(from: rawText)
+        // The speech input and the timings' identity both come from the projection read now: if the text is
+        // edited while this renders, the timings are stale for the new text and count as absent.
+        let spoken = entry.projection
+        let cleanText = spoken.text
         // Prepare file for streaming
         let fileManager = FileManager.default
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -456,10 +459,11 @@ final class TTSService: ObservableObject {
         // Publish only after all cancellable work has succeeded.
         try Task.checkCancellation()
         try AudioLibrary.install(
-            stagedAudioURL, as: finalAudioURL, in: entry, tokens: encodedTokens, hash: audioHash
+            stagedAudioURL, as: finalAudioURL, in: entry, tokens: encodedTokens, timingsIdentity: spoken.identity,
+            hash: audioHash
         ) { entry in
             entry.importedAudio = false
-            entry.bodyHash = FileHashing.sha256(string: entry.body)
+            entry.recordBodyIdentity()
             entry.markAsUpdated()
         }
 

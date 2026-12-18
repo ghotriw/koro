@@ -176,96 +176,47 @@ package tests, macOS and iOS Simulator builds); nothing is checked on a device. 
 - Models: `Folder` (`kind`, `credits`, `language`, `folderDescription`, `lastEntryID`/`lastEntryUpdatedAt`, the cascading
   to-one `bookManifest`), `Entry` (`contentKind`, `content`, `documentHash`, `sourceRefs`, `renderedTextLength`,
   `isPrimary`, `tokensHash` and the identity fields), `Note` (identity), `EntryContent` (document and word timings),
-  `BookManifest`. **Choices not in the documents, to confirm:** the content model is named `EntryContent`; the
-  manifest stores the contents tree and the resource list as JSON `Data` (`BookContentsItem`, `BookResourceRef`), so
-  the store schema does not follow every change of their shape; `Entry.tokens` stays as a computed property over
-  `content` that keeps `tokensHash` in step, so every reader goes through the content model; the identity fields
-  are flat optional fields (`projectionVersion` and `renderedTextHash` on the entry and the note; `textOffset…` and
-  `tokens…` pairs on the entry).
-- Sync: `SyncManifest` reports `tokensHash` and never touches `EntryContent` except when it sends the timings. The
-  hello declares the three versions; a mismatch (or a missing version) refuses the peer before anything is applied,
-  and the sync screen names the format. A refused listener answers with a hello that carries no library, so the
-  dialer can name the format too. A peer on the old protocol is dropped at the frame, and a build with protocol 2
-  names `sync protocol` in the message; the old build cannot say anything.
-- Backup: the header carries the three versions and `restoreBackup` checks them before reading any file. The new
-  scalar fields and the timings (now in `EntryContent`) are written and restored. Documents, resources, `sourceRefs`
-  and `BookManifest` are not exchanged yet.
-- Store: `LibraryStore` decides at launch from a format record next to the store (`koro-store-format`). A store
-  without the current record is kept and the app asks; only the confirmed button deletes the store files and opens an
-  empty one. A store that fails to open shows its error and deletes nothing.
+  `BookManifest`. **Audio identity of timings (decided after review):
 
-Review fixes (2026-12-18):
+- `Entry.tokensAudioHash` sits next to `tokensProjectionVersion` and `tokensTextHash`. It holds the hash of the audio the
+  timings were made for. Timings are current only when the text identity **and** this hash match the entry's
+  (`timingsAreCurrent`); a missing hash is unknown, and unknown is stale.
+- It is written with the timings: `AudioLibrary.install` names timings it is given for the audio it installs (so
+  generation, alignment and the archive import name the exact file); sync and restore take the peer's and the
+  backup's value with the timings; `setTimings(_:for:)` (text edits that remap timings of kept audio) names the
+  entry's audio. Timings kept while other audio is installed stay named for the old audio and are stale, which closes
+  the case of new audio arriving with old timings.
+- Audio that is not hashed yet: the hash is `Entry.pendingTimingsAudio`, a value that equals no real hash, so the
+  timings are stale meanwhile. `FileHashing.backfillHashes` replaces it with the hash it computes, only when the
+  audio's revision is unchanged since hashing began (the existing guard), so it never names timings for other audio.
+  A pending mark is never sent: the manifest and the backup write nil for it. A peer's nil is unknown, so the
+  timings are stale there until the sender has the hash; when it has, the same bytes arrive under the full identity
+  and the receiver adopts it without a transfer (`adoptTimingsIdentity`: only when the peer knows all three parts).
+- Format versions: the sync protocol is now 3 and the backup format 3. A peer or backup of version 2 would apply or
+  produce timings without the audio hash, which this build reads as stale; refusing it with the message is better
+  than silently losing highlighting.
+- Store format is 2: the existing store is recreated through the confirmation screen. No identity of old timings or
+  notes is filled in.
 
-- Each text identity now travels with the value it describes. The identity of `textOffset` is part of
-  `ReadingPosition`, taken, kept and cleared with the offset (sync, backup and local changes); the identity of the
-  word timings is set only where the timings are set (`Entry.setTimings` in sync and restore; the plain `tokens`
-  setter clears it when the timings change, and keeps it when the same bytes are set again). The record-version
-  path no longer copies either, so a rename or a restore without timings cannot swap an identity under a value
-  that stayed.
-- `LibraryStore` records the format before it creates a new store. A store without a record is opened, not
-  recreated, when a read-only look at the file finds the tables of the current format (`BookManifest`,
-  `EntryContent`); one that lacks them or cannot be read still asks first. Nothing is deleted without
-  confirmation. The table check is valid for format 1; a later format needs its own distinguishing table.
-- A refused connection is marked before it is closed, so closing it is not a failed attempt that dials another
-  address, and the peer is not dialed again until sync is restarted.
+Decided after review:
 
-Second review fixes (2026-12-18):
+- Reading without audio stays limited to entries without audio. Later, an explicit action "Continue playback from
+  here" can start playback at the visible place of an entry that has audio; scrolling alone never moves that position.
+- A note verified at its quote takes the entry's text identity (see above).
+- Re-anchoring uses no surrounding text yet. Protection instead of a guess: if the quote is not at its old place
+  and occurs more than once in the new text, the note stays unresolved with its quote and comment; a single
+  occurrence is bound wherever it moved. When the edit that made the text is known (`Entry.lastTextEdit`: common
+  prefix and suffix of the old and new text, not stored) and the note was made in the text before it, the old range
+  is carried across the edit and the quote must be there, so an insertion before a note with a common quote such
+  as "the" keeps its anchor; a range the edit touched falls back to the single-occurrence rule. Choosing among repeats needs a stored prefix and suffix (a new `Note`
+  field), deferred with the full algorithm.
+- On the Mac the reading place is reported 150 ms after the last wheel event, live scroll or key press, at the
+  character nearest to the reveal line (also on a space or an empty line).
+- A text edit carrying timings (`carryTimings(toEditedBody:)`) renames them only when they are current; stale ones
+  stay as they are. `Entry.textIdentity` of a Markdown entry is always the projection's; the stored fields are what
+  sync and backup carry. The session's text cache is keyed by entry and identity.
 
-- A note re-anchored to a new range takes the entry's current text identity, or none when the entry's is not known
-  yet; a note whose range stays keeps the identity it was made in.
-- The format record is checked against the store file also when it matches: a store without the tables of the
-  format (an older build migrated it to its own schema) asks before recreating, as one without a record. An
-  unreadable file with a record is opened, so its error is shown. The "could not be opened" screen offers the same
-  confirmed recreation.
-- The confirmed recreation also deletes the library's files: audio files in Documents, `Covers/` and
-  `Application Support/Books/`. Models (`Application Support/Koro/Models`), settings and other files stay. The
-  warning says so. It runs only after the confirmation and never on an error. Tests of recreation use temporary
-  directories only: a first draft of the old store test would have called it on the real Documents.
-- Refusals are kept per peer. A compatible peer connecting removes only its own, and starting or stopping sync
-  clears them all.
-
-Silent peers (2026-12-18). An old build drops a frame of a protocol version it does not know without a word, so
-the new build saw only a close before any hello. An outbound connection that sent its hello and then closed, failed
-or timed out (`helloTimeout`) before the peer's hello arrived now counts as a refusal of that peer: the sync screen
-says `<device> did not answer. It may run a different version of Koro; update the app on both devices.` (no version
-is claimed, it is not known), the sync log says the peer closed before answering, and the peer is not dialed again
-until sync is restarted. A failure before our hello was sent (no connection, a Local Network prompt) retries another
-address as before; a close after the peer's hello is an ordinary lost connection. The decision is
-`PeerConnection.endOutcome`, applied by `P2PManager.connectionEnded`.
-
-Seen on devices before this change: a Mac on the new build (protocol 2) and an iPhone on the old one (protocol 1)
-do not connect, the Mac showed only the search, and no data was touched on either. After this change the same pair
-shows the message above on the Mac's sync screen (checked 2026-12-18).
-
-Not verified, and left for later steps or for a device:
-
-- Checked on devices (2026-12-18): the store recreation on the Mac's real library from the previous build; the
-  refusal of an iPhone on the previous build, with the message on the Mac; the refusal of a backup of the previous
-  build ("The backup format differs: this backup uses version 1, this version of Koro uses version 2. Nothing was
-  changed."); a backup made by the new build and its restore; sync between a Mac and an iPhone on the new build.
-- The identity fields are only stored, synced and backed up; nothing sets or compares them until step 2, which
-  also replaces the `bodyHash` comparison of positions. Offsets and timings computed locally have an unknown
-  (nil) identity until then.
-- The refusal paths of a live connection (the one-second close, no redial) are not exercised by a test: they need
-  a network connection. Only the manager's bookkeeping is tested.
-- The store recreation screen was not looked at in a running app.
-
-### 2. Projection for every entry
-
-- The Markdown projection (decision 2) and the projection cache (decision 3). Tests: the Markdown projection's text
-  equals `cleanText` on the existing reader fixtures, including Unicode and Markdown regression cases.
-- Set the entry's text identity wherever `bodyHash` is set today, and record it with `textOffset`, with each `Note`
-  and with word timings (next to their `audioHash`).
-- Move onto the projection: `ReaderView` and `TranscriptTextView` (the attributed string equals the projection),
-  `NoteAnchoring`, `ReadingPosition` (`displayedText` goes away), `PlaybackSession`, `AudioLibrary`, `TTSService`
-  speech input and alignment in `BookCreation`.
-- Replace `bodyHash` comparisons for positions in sync and backup with the text identity. Word timings whose text or
-  audio identity does not match count as absent.
-- Text position while reading: the reader saves `textOffset` at the visible place when the user reads without
-  playing, and restores it on opening an entry without audio.
-- Check on an iPhone and on Mac: seeking and word highlighting, notes, positions after a kill, alignment, sync of a
-  position and a note between two devices, and the open check from Phase 1: regenerate an entry from the middle and
-  keep the place here, then on a second device after sync.
+Not verified on a device: everything in the list under this step's check.
 
 ### 3. Import and the chapter reader
 

@@ -136,9 +136,12 @@ private func library() throws -> ModelContext {
     entry.isPrimary = false
     entry.projectionVersion = 1
     entry.renderedTextHash = "text hash"
+    // An offset is kept only in the identity of the text it was made in.
+    entry.textOffset = 2
+    entry.textOffsetUpdatedAt = Date(timeIntervalSince1970: 400)
     entry.textOffsetProjectionVersion = 1
-    entry.textOffsetTextHash = "offset hash"
-    entry.setTimings(Data("[]".utf8), projectionVersion: 1, textHash: "timings hash")
+    entry.textOffsetTextHash = "text hash"
+    entry.setTimings(Data("[]".utf8), projectionVersion: 1, textHash: "timings hash", audioHash: "timings audio")
     let note = Note(entryId: entry.id, quote: "te", range: NSRange(location: 0, length: 2))
     note.projectionVersion = 1
     note.renderedTextHash = "note hash"
@@ -175,8 +178,10 @@ private func library() throws -> ModelContext {
     #expect(chapter.isPrimary == false)
     #expect(chapter.projectionVersion == 1)
     #expect(chapter.renderedTextHash == "text hash")
-    #expect(chapter.textOffsetTextHash == "offset hash")
+    #expect(chapter.textOffset == 2)
+    #expect(chapter.textOffsetTextHash == "text hash")
     #expect(chapter.tokensTextHash == "timings hash")
+    #expect(chapter.tokensAudioHash == "timings audio")
     #expect(chapter.tokens == Data("[]".utf8))
     #expect(chapter.content?.tokens == Data("[]".utf8))
 
@@ -319,9 +324,9 @@ func backupIsRefusedWholeForEachMismatchedVersion(key: String, format: String) a
     entry.projectionVersion = 1
     entry.renderedTextHash = "rt"
     entry.textOffsetProjectionVersion = 1
-    entry.textOffsetTextHash = "to"
+    entry.textOffsetTextHash = "rt"
     let timings = Data(#"[{"word":"Ünï"}]"#.utf8)
-    entry.setTimings(timings, projectionVersion: 1, textHash: "tt")
+    entry.setTimings(timings, projectionVersion: 1, textHash: "tt", audioHash: "ta")
     entry.textOffset = 2
     entry.textOffsetUpdatedAt = Date(timeIntervalSince1970: 800)
     let note = Note(entryId: entry.id, quote: "Ünï", range: NSRange(location: 0, length: 3))
@@ -353,9 +358,10 @@ func backupIsRefusedWholeForEachMismatchedVersion(key: String, format: String) a
     #expect(restoredEntry.projectionVersion == 1)
     #expect(restoredEntry.renderedTextHash == "rt")
     #expect(restoredEntry.textOffsetProjectionVersion == 1)
-    #expect(restoredEntry.textOffsetTextHash == "to")
+    #expect(restoredEntry.textOffsetTextHash == "rt")
     #expect(restoredEntry.tokensProjectionVersion == 1)
     #expect(restoredEntry.tokensTextHash == "tt")
+    #expect(restoredEntry.tokensAudioHash == "ta")
     #expect(restoredEntry.tokens == timings)
     #expect(restoredEntry.content?.tokens == timings)
     #expect(restoredEntry.tokensHash == FileHashing.sha256(data: timings))
@@ -494,8 +500,10 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     let copies = try twoCopies(of: UUID())
     copies.remote.textOffset = 9
     copies.remote.textOffsetUpdatedAt = Date(timeIntervalSince1970: 30)
-    copies.remote.textOffsetProjectionVersion = 1
-    copies.remote.textOffsetTextHash = "remote text"
+    // The peer made it in the text both copies hold.
+    let identity = copies.local.textIdentity
+    copies.remote.textOffsetProjectionVersion = identity.version
+    copies.remote.textOffsetTextHash = identity.hash
     copies.local.textOffset = 7
     copies.local.textOffsetUpdatedAt = Date(timeIntervalSince1970: 20)
     copies.local.textOffsetProjectionVersion = 1
@@ -504,7 +512,54 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     try mergeManifest(of: copies.remoteContext, into: copies.localContext)
 
     #expect(copies.local.textOffset == 9)
-    #expect(copies.local.textOffsetTextHash == "remote text")
+    #expect(copies.local.textOffsetTextHash == identity.hash)
+}
+
+@MainActor
+@Test func newerPeerTextPositionOfAnotherIdentityIsNotTaken() throws {
+    let copies = try twoCopies(of: UUID())
+    copies.remote.textOffset = 9
+    copies.remote.textOffsetUpdatedAt = Date(timeIntervalSince1970: 30)
+    copies.remote.textOffsetProjectionVersion = 1
+    copies.remote.textOffsetTextHash = "another text"
+    copies.local.textOffset = 2
+    copies.local.textOffsetUpdatedAt = Date(timeIntervalSince1970: 20)
+    copies.local.textOffsetProjectionVersion = copies.local.textIdentity.version
+    copies.local.textOffsetTextHash = copies.local.textIdentity.hash
+
+    try mergeManifest(of: copies.remoteContext, into: copies.localContext)
+
+    #expect(copies.local.textOffset == 2)
+    #expect(copies.local.textOffsetTextHash == copies.local.textIdentity.hash)
+}
+
+@MainActor
+@Test func peerNamingTheSameTimingsAnotherIdentityIsAdoptedWithoutTransfer() throws {
+    let copies = try twoCopies(of: UUID())
+    let data = Data("[]".utf8)
+    copies.local.setTimings(data, projectionVersion: 1, textHash: "old text", audioHash: "old audio")
+    copies.remote.setTimings(data, projectionVersion: 1, textHash: "new text", audioHash: "new audio")
+    copies.remote.version += 1
+
+    try mergeManifest(of: copies.remoteContext, into: copies.localContext)
+
+    #expect(copies.local.tokens == data)
+    #expect(copies.local.tokensTextHash == "new text")
+    #expect(copies.local.tokensAudioHash == "new audio")
+}
+
+@MainActor
+@Test func peerWithAPendingOrUnknownIdentityDoesNotReplaceAKnownOne() throws {
+    let copies = try twoCopies(of: UUID())
+    let data = Data("[]".utf8)
+    copies.local.setTimings(data, projectionVersion: 1, textHash: "text", audioHash: "audio")
+    copies.remote.setTimings(data, projectionVersion: 1, textHash: "other", audioHash: nil)
+    copies.remote.version += 1
+
+    try mergeManifest(of: copies.remoteContext, into: copies.localContext)
+
+    #expect(copies.local.tokensTextHash == "text")
+    #expect(copies.local.tokensAudioHash == "audio")
 }
 
 @MainActor
@@ -567,8 +622,8 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     let entry = Entry(title: "E", body: "text")
     entry.textOffset = 2
     entry.textOffsetUpdatedAt = Date(timeIntervalSince1970: 800)
-    entry.textOffsetProjectionVersion = 1
-    entry.textOffsetTextHash = "offset text"
+    entry.textOffsetProjectionVersion = entry.textIdentity.version
+    entry.textOffsetTextHash = entry.textIdentity.hash
     source.insert(entry)
     try source.save()
     let archive = try await BackupManager.shared.createBackup(modelContext: source)
@@ -579,8 +634,8 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 
     let result = try #require(try restored.fetch(FetchDescriptor<Entry>()).first)
     #expect(result.textOffset == 2)
-    #expect(result.textOffsetProjectionVersion == 1)
-    #expect(result.textOffsetTextHash == "offset text")
+    #expect(result.textOffsetProjectionVersion == result.textIdentity.version)
+    #expect(result.textOffsetTextHash == result.textIdentity.hash)
 }
 
 // MARK: - Store record order
@@ -719,8 +774,6 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 @Test func reanchoredNoteTakesTheEntrysCurrentTextIdentity() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
-    entry.projectionVersion = 1
-    entry.renderedTextHash = "H2"
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 0, length: 6))
     note.projectionVersion = 1
     note.renderedTextHash = "H1"
@@ -730,11 +783,11 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     NoteAnchoring.reanchorNotes(of: entry, in: context)
 
     #expect(note.rangeLocation == 7)
-    #expect(note.renderedTextHash == "H2")
+    #expect(note.renderedTextHash == entry.textIdentity.hash)
 }
 
 @MainActor
-@Test func reanchoredNoteLosesItsIdentityWhenTheEntrysIsUnknown() throws {
+@Test func reanchoredNoteTakesTheIdentityTheProjectionComputes() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 0, length: 6))
@@ -746,16 +799,13 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     NoteAnchoring.reanchorNotes(of: entry, in: context)
 
     #expect(note.rangeLocation == 7)
-    #expect(note.projectionVersion == nil)
-    #expect(note.renderedTextHash == nil)
+    #expect(note.textIdentity == entry.projection.identity)
 }
 
 @MainActor
-@Test func noteWhoseRangeStaysKeepsItsIdentity() throws {
+@Test func noteVerifiedAtItsRangeTakesTheEntrysIdentity() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
-    entry.projectionVersion = 1
-    entry.renderedTextHash = "H2"
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 7, length: 6))
     note.projectionVersion = 1
     note.renderedTextHash = "H1"
@@ -764,7 +814,25 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 
     NoteAnchoring.reanchorNotes(of: entry, in: context)
 
-    #expect(note.renderedTextHash == "H1")
+    #expect(note.rangeLocation == 7)
+    #expect(note.textIdentity == entry.textIdentity)
+}
+
+@MainActor
+@Test func noteMadeInTheEntrysIdentityIsLeftAlone() throws {
+    let context = try library()
+    let entry = Entry(title: "E", body: "intro. target here")
+    let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 7, length: 6))
+    note.projectionVersion = entry.projection.identity.version
+    note.renderedTextHash = entry.projection.identity.hash
+    let version = note.version
+    context.insert(entry)
+    context.insert(note)
+
+    NoteAnchoring.reanchorNotes(of: entry, in: context)
+
+    #expect(note.version == version)
+    #expect(note.range == NSRange(location: 7, length: 6))
 }
 
 // MARK: - Refused peers

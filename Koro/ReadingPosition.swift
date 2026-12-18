@@ -1,13 +1,14 @@
+import BookImport
 import Foundation
 
 /// Where the user is in an entry: a place in its displayed text, and the seconds in the audio they were
 /// measured in. Playback, generation, sync and restore all choose and convert positions here; see
 /// "Position and progress" in docs/books-plan.md.
 ///
-/// Word timings and the displayed text are passed as closures: they are costly to load, and most calls don't
-/// need them.
+/// Word timings and the text projection are passed as closures: they are costly to load, and most calls don't
+/// need them. Timings are the current ones only: a caller passes none for timings of another text identity.
 nonisolated struct ReadingPosition: Equatable {
-    /// UTF-16 offset in the displayed text; the text's length is the end.
+    /// UTF-16 offset in the entry's projected text; the text's length is the end.
     var textOffset: Int?
     var textOffsetUpdatedAt: Date?
     var seconds: TimeInterval?
@@ -45,12 +46,12 @@ nonisolated struct ReadingPosition: Equatable {
     // MARK: - Choosing
 
     /// Where playback of the audio with `hash` starts; nil means the beginning.
-    func start(audioHash hash: String?, words: () -> [WordToken], text: () -> String) -> TimeInterval? {
+    func start(audioHash hash: String?, words: () -> [WordToken], text: () -> TextProjection) -> TimeInterval? {
         let usable = secondsBelong(to: hash) ? seconds : nil
         guard let textOffset else { return usable }
         if let usable, !textIsNewer { return usable }
         // Nothing is left to hear, so it starts over.
-        if textOffset >= text().utf16.count { return nil }
+        if textOffset >= text().text.utf16.count { return nil }
         return Self.time(of: textOffset, in: words()) ?? usable
     }
 
@@ -59,7 +60,7 @@ nonisolated struct ReadingPosition: Equatable {
     /// The user listened to `time` of the audio. Without timings the earlier text position stays.
     mutating func record(
         seconds time: TimeInterval, at date: Date, audioHash hash: String?, duration: TimeInterval?,
-        words: () -> [WordToken], text: () -> String
+        words: () -> [WordToken], text: () -> TextProjection
     ) {
         seconds = time
         secondsUpdatedAt = date
@@ -68,13 +69,22 @@ nonisolated struct ReadingPosition: Equatable {
         guard !words.isEmpty else { return }
         // As close to the end as playback from the start allows.
         // Where the timings stop short of the text, the end of the audio says nothing about the rest of it.
-        if let duration, time >= duration - 0.5, Self.reachEnd(words, of: text()) {
-            textOffset = text().utf16.count
+        let projection = text()
+        if let duration, time >= duration - 0.5, Self.reachEnd(words, of: projection.text) {
+            textOffset = projection.text.utf16.count
         } else {
-            textOffset = Self.offset(at: time, in: words, text: text)
+            textOffset = Self.offset(at: time, in: words, text: { projection })
         }
         textOffsetUpdatedAt = date
-        nameTextIdentity(nil, nil)
+        nameTextIdentity(projection.identity)
+    }
+
+    /// The user read to `offset` in the text with `identity`, playing nothing. Only the text position changes: with
+    /// no audio there are no seconds to keep in step.
+    mutating func readTo(_ offset: Int, at date: Date, identity: TextIdentity) {
+        textOffset = offset
+        textOffsetUpdatedAt = date
+        nameTextIdentity(identity)
     }
 
     /// Brings the text position up to the seconds, while their audio and its timings are still here. A text
@@ -83,7 +93,7 @@ nonisolated struct ReadingPosition: Equatable {
     /// - Parameter timingsChanged: the same audio has new timings, which may place an equally recent position
     ///   better, such as beyond where the earlier ones stopped.
     mutating func deriveText(
-        audioHash hash: String?, timingsChanged: Bool = false, words: () -> [WordToken], text: () -> String
+        audioHash hash: String?, timingsChanged: Bool = false, words: () -> [WordToken], text: () -> TextProjection
     ) {
         guard let seconds, secondsBelong(to: hash) else { return }
         if let textOffset {
@@ -92,25 +102,26 @@ nonisolated struct ReadingPosition: Equatable {
             // The end was told by the audio's duration, which the timings cannot improve on.
             guard
                 secondsDate > textDate
-                    || (timingsChanged && secondsDate == textDate && textOffset < text().utf16.count)
+                    || (timingsChanged && secondsDate == textDate && textOffset < text().text.utf16.count)
             else { return }
         }
-        guard let offset = Self.offset(at: seconds, in: words(), text: text) else { return }
+        let projection = text()
+        guard let offset = Self.offset(at: seconds, in: words(), text: { projection }) else { return }
         textOffset = offset
         textOffsetUpdatedAt = secondsUpdatedAt
-        nameTextIdentity(nil, nil)
+        nameTextIdentity(projection.identity)
     }
 
     /// Settles the seconds for the audio with `hash` that was just installed. They keep the date of the
     /// user's action: replacing audio is not progress through the text.
-    mutating func settle(audioHash hash: String, words: () -> [WordToken], text: () -> String) {
+    mutating func settle(audioHash hash: String, words: () -> [WordToken], text: () -> TextProjection) {
         // Seconds written during the installation without a hash are for the new audio.
         if secondsBelong(to: hash), !textIsNewer {
             audioHash = hash
             return
         }
         // At the end there are no seconds to give: playback starts over.
-        if let textOffset, textOffset < text().utf16.count, let time = Self.time(of: textOffset, in: words()) {
+        if let textOffset, textOffset < text().text.utf16.count, let time = Self.time(of: textOffset, in: words()) {
             seconds = time
             secondsUpdatedAt = textOffsetUpdatedAt
             audioHash = hash
@@ -127,7 +138,8 @@ nonisolated struct ReadingPosition: Equatable {
 
     /// Takes a peer's or a backup's position where it is newer.
     /// - Parameters:
-    ///   - takesText: the other copy has the same text, so its offset means the same here.
+    ///   - takesText: the other copy's offset was made in the text identity this entry has now (`fits`), so it
+    ///     means the same here.
     ///   - hash: the local audio's hash.
     mutating func merge(_ other: ReadingPosition, takesText: Bool, audioHash hash: String?) {
         // Sync merges the pending record again when its audio is installed. Until then, keep the
@@ -150,11 +162,20 @@ nonisolated struct ReadingPosition: Equatable {
         }
     }
 
-    /// Sets the identity of an offset this device just computed. Until a projection names it (step 2 of
-    /// `docs/books-library.md`) it is unknown, never the identity of an older offset.
-    mutating func nameTextIdentity(_ version: Int?, _ hash: String?) {
-        textProjectionVersion = version
-        textHash = hash
+    /// The identity of the text `textOffset` was made in; nil when it is unknown.
+    var textIdentity: TextIdentity? { TextIdentity(version: textProjectionVersion, hash: textHash) }
+
+    /// Whether `textOffset` was made in `identity`, so it can be applied to that text. An offset of an unknown
+    /// identity fits nothing.
+    func fits(_ identity: TextIdentity?) -> Bool {
+        textOffset != nil && textIdentity != nil && textIdentity == identity
+    }
+
+    /// Sets the identity of an offset this device just computed. Unknown (nil) is never the identity of an
+    /// older offset.
+    mutating func nameTextIdentity(_ identity: TextIdentity?) {
+        textProjectionVersion = identity?.version
+        textHash = identity?.hash
     }
 
     mutating func clearSeconds() {
@@ -166,7 +187,7 @@ nonisolated struct ReadingPosition: Equatable {
     mutating func clearText() {
         textOffset = nil
         textOffsetUpdatedAt = nil
-        nameTextIdentity(nil, nil)
+        nameTextIdentity(nil)
     }
 
     private var textIsNewer: Bool {
@@ -177,10 +198,10 @@ nonisolated struct ReadingPosition: Equatable {
 
     /// The text offset of the word spoken at `time`, or of the last one before it. Past the last word it is
     /// the end of the text, if the timings get that far.
-    static func offset(at time: TimeInterval, in words: [WordToken], text: () -> String) -> Int? {
+    static func offset(at time: TimeInterval, in words: [WordToken], text: () -> TextProjection) -> Int? {
         guard let end = words.map(\.endTime).max() else { return nil }
         if time >= end {
-            let text = text()
+            let text = text().text
             if reachEnd(words, of: text) { return text.utf16.count }
         }
         return words.last { $0.startTime <= time }?.nsRange.location ?? 0
@@ -228,58 +249,74 @@ nonisolated extension Entry {
         }
     }
 
+    /// The current word timings: those made for this text. Timings of another text identity count as absent.
     var words: [WordToken] {
-        tokens.flatMap { try? JSONDecoder().decode([WordToken].self, from: $0) } ?? []
+        guard timingsAreCurrent else { return [] }
+        return tokens.flatMap { try? JSONDecoder().decode([WordToken].self, from: $0) } ?? []
     }
-
-    var displayedText: String { MarkdownTextHelper.cleanText(from: body) }
 
     /// - Parameter words: the entry's timings, when the caller has them decoded already.
     func startTime(words decoded: [WordToken]? = nil) -> TimeInterval? {
-        startTime(words: { decoded ?? words }, text: { displayedText })
+        startTime(words: { decoded ?? words }, text: { projection })
     }
 
     /// - Parameters:
     ///   - words: the entry's timings, asked for only when the position needs them. A caller that does this often
     ///     keeps them decoded.
-    ///   - text: the displayed text, likewise.
-    func startTime(words: () -> [WordToken], text: () -> String) -> TimeInterval? {
+    ///   - text: the text projection, likewise.
+    func startTime(words: () -> [WordToken], text: () -> TextProjection) -> TimeInterval? {
         position.start(audioHash: audioHash, words: words, text: text)
     }
 
     func recordPosition(seconds: TimeInterval, duration: TimeInterval?, at date: Date = .now) {
-        recordPosition(seconds: seconds, duration: duration, at: date, words: { words }, text: { displayedText })
+        recordPosition(seconds: seconds, duration: duration, at: date, words: { words }, text: { projection })
     }
 
     /// - Parameters:
     ///   - words: the entry's timings, asked for only when the position needs them.
-    ///   - text: the displayed text, likewise.
+    ///   - text: the text projection, likewise.
     func recordPosition(
         seconds: TimeInterval, duration: TimeInterval?, at date: Date = .now, words: () -> [WordToken],
-        text: () -> String
+        text: () -> TextProjection
     ) {
         position.record(
             seconds: seconds, at: date, audioHash: audioHash, duration: duration, words: words, text: text)
     }
 
+    /// The visible place of an entry read without audio: saves it with the identity of the text on screen.
+    func recordReadingPlace(offset: Int, at date: Date = .now) {
+        position.readTo(max(0, min(offset, projection.text.utf16.count)), at: date, identity: textIdentity)
+    }
+
+    /// Where an entry without audio opens: its saved text position, when it was made in the text on screen.
+    var readingPlace: Int? {
+        let saved = position
+        return saved.fits(textIdentity) ? saved.textOffset : nil
+    }
+
     /// Brings the text position up to the seconds. Call only while the entry's audio, timings and text belong
     /// together: before the audio is replaced, and once new seconds or timings have arrived.
     func keepPlaceAsText() {
-        position.deriveText(audioHash: audioHash, words: { words }, text: { displayedText })
+        position.deriveText(audioHash: audioHash, words: { words }, text: { projection })
     }
 
     /// As `keepPlaceAsText`, after the timings of the same audio may have changed from `previous`.
     func keepPlaceAsText(previousTimings previous: Data?) {
         position.deriveText(
-            audioHash: audioHash, timingsChanged: previous != tokens, words: { words }, text: { displayedText })
+            audioHash: audioHash, timingsChanged: previous != tokens, words: { words }, text: { projection })
     }
 
-    /// Changes the text. A text position in other displayed text points nowhere.
+    /// Changes the text and records its identity. A text position made in another text points nowhere; a change
+    /// of formatting that keeps the text keeps it. Timings of the old text become stale on their own: their
+    /// identity no longer matches.
     func replaceBody(_ newBody: String) {
-        let old = MarkdownTextHelper.cleanText(from: body)
+        let oldProjection = projection
+        let old = textIdentity
         body = newBody
-        if !old.utf16.elementsEqual(MarkdownTextHelper.cleanText(from: newBody).utf16) {
+        recordBodyIdentity()
+        if textIdentity != old {
             position.clearText()
+            lastTextEdit = TextEdit(from: old, old: oldProjection.text, new: projection.text)
         }
     }
 }

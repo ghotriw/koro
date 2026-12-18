@@ -163,6 +163,9 @@ class BackupManager {
                 item["tokens_filename"] = tokenName
                 if let value = entry.tokensProjectionVersion { item["tokensProjectionVersion"] = value }
                 if let value = entry.tokensTextHash { item["tokensTextHash"] = value }
+                if let value = entry.tokensAudioHash, value != Entry.pendingTimingsAudio {
+                    item["tokensAudioHash"] = value
+                }
             }
 
             if let audioURL = entry.audioFileURL {
@@ -357,8 +360,8 @@ class BackupManager {
             textOffset: item["textOffset"] as? Int, textOffsetUpdatedAt: date(item["textOffsetUpdatedAt"]),
             textProjectionVersion: item["textOffsetProjectionVersion"] as? Int,
             textHash: item["textOffsetTextHash"] as? String)
-        let takesText =
-            saved.textOffset != nil && item["bodyHash"] as? String == FileHashing.sha256(string: entry.body)
+        // The offset applies to the text identity it was made in.
+        let takesText = saved.fits(entry.textIdentity)
 
         if restoredHash != nil || sameAudio(item, entry) {
             let savedDate = date(item["lastPositionUpdatedAt"])
@@ -394,8 +397,12 @@ class BackupManager {
         entry.isPrimary = item["isPrimary"] as? Bool ?? true
         entry.documentHash = item["documentHash"] as? String
         entry.renderedTextLength = item["renderedTextLength"] as? Int
-        entry.projectionVersion = item["projectionVersion"] as? Int
-        entry.renderedTextHash = item["renderedTextHash"] as? String
+        // A Markdown entry's identity is that of its text, set where the body is set; a document takes the
+        // backup's.
+        if entry.contentKind != .markdown {
+            entry.projectionVersion = item["projectionVersion"] as? Int
+            entry.renderedTextHash = item["renderedTextHash"] as? String
+        }
     }
 
     private static func readBookMetadata(from item: [String: Any], into folder: Folder) {
@@ -646,7 +653,7 @@ class BackupManager {
                     guard hasTimings else { return }
                     entry.setTimings(
                         tokens, projectionVersion: item["tokensProjectionVersion"] as? Int,
-                        textHash: item["tokensTextHash"] as? String)
+                        textHash: item["tokensTextHash"] as? String, audioHash: item["tokensAudioHash"] as? String)
                 }
                 // Installed even when the stored hashes match: they don't prove what the local file holds.
                 guard let audio = assets.audio else {
@@ -672,7 +679,6 @@ class BackupManager {
                     try applyAssets(to: existing) { existing in
                         existing.title = title
                         existing.replaceBody(body)
-                        existing.bodyHash = FileHashing.sha256(string: body)
                         Self.readContentFields(from: item, into: existing)
                         existing.updatedAt = updatedAt
                         existing.folder = targetFolder
@@ -696,8 +702,8 @@ class BackupManager {
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
                 try applyAssets(to: newEntry) { newEntry in
                     newEntry.folder = targetFolder
-                    newEntry.bodyHash = FileHashing.sha256(string: body)
                     Self.readContentFields(from: item, into: newEntry)
+                    if newEntry.contentKind == .markdown { newEntry.recordBodyIdentity() }
                     Self.mergeRestoredPosition(
                         from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
                         restoredHash: assets.audio?.hash, into: newEntry)

@@ -54,8 +54,8 @@ enum FileHashing {
         }
 
         // Body hash is cheap — fill in synchronously here on main actor
-        for e in entries where e.bodyHash == nil {
-            e.bodyHash = FileHashing.sha256(string: e.body)
+        for e in entries where e.bodyHash == nil || e.renderedTextHash == nil || e.projectionVersion == nil {
+            if e.contentKind == .markdown { e.recordBodyIdentity() }
         }
 
         let entrySnapshots: [EntrySnapshot] = entries.compactMap { e in
@@ -102,6 +102,9 @@ enum FileHashing {
                 else { continue }
                 entry.audioHash = hash
                 entry.fileSize = size
+                // Timings written while this audio was not hashed yet were made for it: the revision check above
+                // says it has not changed since.
+                if entry.tokensAudioHash == Entry.pendingTimingsAudio { entry.tokensAudioHash = hash }
             }
             for (oid, hash) in finalFolderResults {
                 folderByID[oid]?.coverHash = hash

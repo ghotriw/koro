@@ -335,7 +335,7 @@ struct BookCreationView: View {
                     if mode == .speech {
                         try await speech.generateAudio(for: entry, voiceName: voice, speed: Float(speed))
                     } else {
-                        entry.bodyHash = FileHashing.sha256(string: markdown)
+                        entry.recordBodyIdentity()
                     }
                     entry.sortOrder = (folder.entries.map(\.sortOrder).max() ?? -1) + 1
                     entry.folder = folder

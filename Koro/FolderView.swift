@@ -304,14 +304,15 @@ struct FolderView: View {
                 // 5. Create Entry
                 let maxOrder = folder.entries.map { $0.sortOrder }.max() ?? -1
                 let newEntry = Entry(title: title, body: body, sortOrder: maxOrder + 1, folder: folder)
-                newEntry.bodyHash = FileHashing.sha256(string: body)
+                newEntry.recordBodyIdentity()
                 modelContext.insert(newEntry)
 
                 // 6. Handle Tokens
                 if let tokensFile = manifest?["tokens_filename"] as? String, !tokensFile.isEmpty {
                     let tokensURL = try ImportArchive.file(tokensFile, in: contentDir)
                     if fm.fileExists(atPath: tokensURL.path) {
-                        newEntry.tokens = try Data(contentsOf: tokensURL)
+                        // An archive keeps the timings of the text it holds.
+                        newEntry.setTimings(try Data(contentsOf: tokensURL), for: newEntry.projection)
                     }
                 }
 
@@ -327,7 +328,7 @@ struct FolderView: View {
 
                         try AudioLibrary.install(
                             audioURL, as: destinationURL, in: newEntry, tokens: newEntry.tokens,
-                            hash: try FileHashing.sha256(url: audioURL)
+                            timingsIdentity: newEntry.projection.identity, hash: try FileHashing.sha256(url: audioURL)
                         ) { _ in }
                     }
                 }

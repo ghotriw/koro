@@ -38,14 +38,18 @@ final class AudioLibrary {
     /// - Parameters:
     ///   - hash: the file's SHA-256. Known before the file is put in place: a peer that gets an entry whose
     ///     audio has no hash takes it without the audio, and never asks again.
+    ///   - timingsIdentity: the text identity the new `tokens` were made for; they are named for this audio
+    ///     (`hash`). Without it the timings are installed as they are: kept with their own identities when
+    ///     unchanged, of unknown ones when new. Timings kept while the audio changes stay named for the old audio,
+    ///     so they are stale until timings for the new one arrive.
     ///   - discard: takes the replaced file; callers that may still fail keep it until they have saved.
     ///   - update: the caller's other changes, including the position that suits this audio. Runs once the
     ///     file is in place.
     ///   - commit: saves the change, for callers that roll it back on failure. When it throws, nothing is
     ///     announced and the replaced file stays.
     static func install(
-        _ staged: URL, as destination: URL, in entry: Entry, tokens: Data?, hash: String,
-        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
+        _ staged: URL, as destination: URL, in entry: Entry, tokens: Data?, timingsIdentity: TextIdentity? = nil,
+        hash: String, discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
         update: (Entry) -> Void, commit: () throws -> Void = {}
     ) throws {
         NotificationCenter.default.post(WillChange(entryID: entry.id))
@@ -69,11 +73,16 @@ final class AudioLibrary {
         update(entry)
 
         entry.audioFileURL = destination
-        entry.tokens = tokens
+        if let timingsIdentity {
+            entry.setTimings(
+                tokens, projectionVersion: timingsIdentity.version, textHash: timingsIdentity.hash, audioHash: hash)
+        } else {
+            entry.tokens = tokens
+        }
         entry.audioHash = hash
         entry.fileSize = (try? fm.attributesOfItem(atPath: destination.path))?[.size] as? Int64
 
-        entry.position.settle(audioHash: hash, words: { entry.words }, text: { entry.displayedText })
+        entry.position.settle(audioHash: hash, words: { entry.words }, text: { entry.projection })
         // Seconds that came with the audio may be newer than the text position.
         if previousHash == hash {
             entry.keepPlaceAsText(previousTimings: previousTokens)

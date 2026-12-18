@@ -1,30 +1,35 @@
+import BookImport
 import Foundation
 import SwiftData
 
 /// Keeps note ranges valid against the entry's current body.
 enum NoteAnchoring {
-    /// Re-locates every note of `entry` in its displayed text. A note whose quote is found
-    /// gets the occurrence closest to its old position; otherwise it becomes unanchored
-    /// (`rangeLocation = NSNotFound`) but keeps its quote and comment.
-    /// Notes already pointing at their quote are left untouched (no version bump).
+    /// Re-locates the notes of `entry` that were made in another text identity, in its projection. A note whose
+    /// quote is still at its old place, or occurs once, gets that range and the entry's identity; otherwise it
+    /// becomes unanchored (`rangeLocation = NSNotFound`) but keeps its quote and comment. Notes made in the
+    /// entry's current identity are left untouched (no version bump).
     static func reanchorNotes(of entry: Entry, in context: ModelContext) {
         let entryId = entry.id
         let descriptor = FetchDescriptor<Note>(predicate: #Predicate { $0.entryId == entryId })
         guard let notes = try? context.fetch(descriptor), !notes.isEmpty else { return }
 
-        let text = MarkdownTextHelper.cleanText(from: entry.body) as NSString
+        let projection = entry.projection
+        let identity = entry.textIdentity
+        let text = projection.text as NSString
         for note in notes where !note.isDeleted {
-            let found = closestOccurrence(of: note.quote, in: text, near: note.rangeLocation)
+            // Made in this very text: the range is exact.
+            if note.textIdentity == identity, note.range != nil { continue }
+            let found = locate(note, in: text, after: entry.lastTextEdit)
             let newLocation = found?.location ?? NSNotFound
             // Use the matched length: a canonically-equivalent match can differ in length from the quote.
             let newLength = found?.length ?? 0
-            if newLocation != note.rangeLocation || newLength != note.rangeLength {
+            // An unresolved note keeps the identity it was made in; a verified one takes the entry's.
+            let newIdentity = found == nil ? note.textIdentity : identity
+            if newLocation != note.rangeLocation || newLength != note.rangeLength || newIdentity != note.textIdentity {
                 note.rangeLocation = newLocation
                 note.rangeLength = newLength
-                // The identity says what the range was last made in: now the entry's text, if it is known.
-                let known = entry.projectionVersion != nil && entry.renderedTextHash != nil
-                note.projectionVersion = known ? entry.projectionVersion : nil
-                note.renderedTextHash = known ? entry.renderedTextHash : nil
+                note.projectionVersion = newIdentity?.version
+                note.renderedTextHash = newIdentity?.hash
                 note.markAsUpdated()
             }
         }
@@ -40,20 +45,37 @@ enum NoteAnchoring {
         }
     }
 
-    private static func closestOccurrence(of quote: String, in text: NSString, near oldLocation: Int) -> NSRange? {
-        guard !quote.isEmpty else { return nil }
-        let target = oldLocation == NSNotFound ? 0 : oldLocation
-        var best: NSRange?
+    /// Where the note's quote is in `text`. When the edit that made this text is known and the note was made in the
+    /// text before it, the old range is carried across the edit, and the quote must be there: a quote like "the"
+    /// elsewhere is not taken for it. Without that, the quote must still be at its old place. Failing both, its
+    /// only occurrence is taken; a quote that occurs more than once cannot be told from its twins without the text
+    /// around it, which a note does not store yet, so it is not guessed: the note stays unresolved with its quote
+    /// and comment.
+    private static func locate(_ note: Note, in text: NSString, after edit: TextEdit?) -> NSRange? {
+        guard !note.quote.isEmpty else { return nil }
+        func quote(at range: NSRange) -> NSRange? {
+            guard range.location >= 0, range.location <= text.length else { return nil }
+            let rest = NSRange(location: range.location, length: text.length - range.location)
+            let here = text.range(of: note.quote, options: .anchored, range: rest)
+            return here.location != NSNotFound ? here : nil
+        }
+        if let old = note.range {
+            if let edit, note.textIdentity == edit.from {
+                if let moved = edit.map(old), let here = quote(at: moved) { return here }
+            } else if let here = quote(at: old) {
+                return here
+            }
+        }
+        var found: NSRange?
         var searchRange = NSRange(location: 0, length: text.length)
         while searchRange.length > 0 {
-            let found = text.range(of: quote, options: [], range: searchRange)
-            guard found.location != NSNotFound else { break }
-            if best == nil || abs(found.location - target) < abs(best!.location - target) {
-                best = found
-            }
-            let next = found.location + 1
-            searchRange = NSRange(location: next, length: text.length - next)
+            let next = text.range(of: note.quote, options: [], range: searchRange)
+            guard next.location != NSNotFound else { break }
+            if found != nil { return nil }
+            found = next
+            let start = next.location + 1
+            searchRange = NSRange(location: start, length: text.length - start)
         }
-        return best
+        return found
     }
 }

@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import SwiftUI
 
@@ -14,8 +15,7 @@ struct MarkdownTextHelper {
         return markdown
     }
 
-    /// Converts Markdown text into an NSAttributedString with base font, design, line spacing, and opacity,
-    /// while preserving bold and italic symbolic traits.
+    /// Converts Markdown text into an NSAttributedString. See `attributedString(from projection:...)`.
     static func attributedString(
         from markdown: String,
         fontSize: Double,
@@ -24,7 +24,22 @@ struct MarkdownTextHelper {
         lineSpacing: Double,
         textOpacity: Double
     ) -> NSAttributedString {
-        guard !markdown.isEmpty else { return NSAttributedString() }
+        attributedString(
+            from: MarkdownProjection.make(body: markdown), fontSize: fontSize, fontDesign: fontDesign,
+            fontWeight: fontWeight, lineSpacing: lineSpacing, textOpacity: textOpacity)
+    }
+
+    /// Styles a projection with base font, design, line spacing and opacity, keeping its bold and italic marks.
+    /// The string equals the projection's text exactly: styling never inserts or removes characters.
+    static func attributedString(
+        from projection: TextProjection,
+        fontSize: Double,
+        fontDesign: ReaderFontDesign,
+        fontWeight: ReaderFontWeight = .regular,
+        lineSpacing: Double,
+        textOpacity: Double
+    ) -> NSAttributedString {
+        guard !projection.text.isEmpty else { return NSAttributedString() }
 
         let defaultFont = fontDesign.font(size: fontSize, weight: fontWeight)
         #if os(macOS)
@@ -40,44 +55,27 @@ struct MarkdownTextHelper {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineHeightMultiple = CGFloat(lineSpacing)
 
-        guard
-            let attrString = try? AttributedString(
-                markdown: markdown,
-                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-            )
-        else {
-            return NSAttributedString(
-                string: markdown,
-                attributes: [
-                    .font: defaultFont,
-                    .foregroundColor: baseColor,
-                    .paragraphStyle: paragraphStyle,
-                ]
-            )
-        }
-
-        let result = NSMutableAttributedString()
-
-        for run in attrString.runs {
-            let runText = String(attrString[run.range].characters)
-            guard !runText.isEmpty else { continue }
-
-            let intent = run.inlinePresentationIntent
-            let bold = intent?.contains(.stronglyEmphasized) == true
-            let italic = intent?.contains(.emphasized) == true
-            let runFont =
-                bold || italic
-                ? fontDesign.font(size: fontSize, weight: fontWeight, bold: bold, italic: italic) : defaultFont
-            var runAttributes: [NSAttributedString.Key: Any] = [
-                .font: runFont,
+        let result = NSMutableAttributedString(
+            string: projection.text,
+            attributes: [
+                .font: defaultFont,
                 .foregroundColor: baseColor,
                 .paragraphStyle: paragraphStyle,
+            ])
+        let length = result.length
+        for inline in projection.inlines where inline.kind == .text && !inline.marks.isEmpty {
+            // An invalid range drops its formatting, never the text.
+            guard inline.range.location >= 0, inline.range.length > 0, inline.range.upperBound <= length else {
+                continue
+            }
+            let bold = inline.marks.contains(.strong)
+            let italic = inline.marks.contains(.emphasis)
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: fontDesign.font(size: fontSize, weight: fontWeight, bold: bold, italic: italic)
             ]
-
-            if italic && fontDesign == .rounded { runAttributes[.obliqueness] = 0.2 }
-            result.append(NSAttributedString(string: runText, attributes: runAttributes))
+            if italic && fontDesign == .rounded { attributes[.obliqueness] = 0.2 }
+            result.addAttributes(attributes, range: inline.range.nsRange)
         }
-
         return result
     }
 }

@@ -40,7 +40,8 @@ class PlaybackViewModel: ObservableObject {
     }
 
     func loadTokens() {
-        guard let data = entry.tokens else {
+        // Timings made for another text count as absent: highlighting is off until current ones arrive.
+        guard entry.timingsAreCurrent, let data = entry.tokens else {
             wordTokens = []
             return
         }

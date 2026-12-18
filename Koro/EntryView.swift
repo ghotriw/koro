@@ -1,3 +1,4 @@
+import BookImport
 import SwiftData
 import SwiftUI
 
@@ -62,16 +63,11 @@ struct EntryEditView: View {
         }
         if bodyChanged {
             if entry.preservesAudioOnEdit {
-                let old = MarkdownTextHelper.cleanText(from: entry.body)
-                let new = MarkdownTextHelper.cleanText(from: bodyText)
-                if !old.utf16.elementsEqual(new.utf16) {
-                    entry.tokens = WordToken.remapped(entry.tokens, from: old, to: new)
-                }
+                entry.carryTimings(toEditedBody: bodyText)
             } else {
                 invalidateAudio(for: entry)
             }
             entry.replaceBody(bodyText)
-            entry.bodyHash = FileHashing.sha256(string: bodyText)
             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
         }
         if titleChanged || bodyChanged {

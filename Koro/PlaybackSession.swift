@@ -1,4 +1,5 @@
 import AVFoundation
+import BookImport
 import Combine
 import NowPlaying
 import Observation
@@ -983,38 +984,51 @@ nonisolated extension Entry {
     }
 }
 
-/// The decoded word timings and displayed text of one entry. Saving the position needs them every few seconds,
-/// and decoding an hour of timings takes far longer than the save should.
+/// The decoded current word timings and the text projection of one entry. Saving the position needs them every few
+/// seconds, and decoding an hour of timings takes far longer than the save should.
 ///
-/// A copy is valid for the entry's current audio, timings and body; any change decodes again.
+/// A copy is valid for the entry's current audio, timings, timings' text identity and body; any change decodes
+/// again. Timings of another text identity decode to nothing: they count as absent.
 private final class TimingsCache {
     private(set) var decodeCount = 0
     private var entryID: UUID?
     private var revision = 0
     private var tokens: Data?
+    private var current = false
     private var decoded: [WordToken] = []
-    private var body: String?
-    private var displayed = ""
+    private struct TextKey: Equatable {
+        var entryID: UUID
+        var identity: TextIdentity
+    }
+    private var projectedKey: TextKey?
+    private var projected = TextProjection.emptyProjection
 
     func words(of entry: Entry) -> [WordToken] {
         let revision = AudioLibrary.revision(of: entry.id)
-        if entryID == entry.id, self.revision == revision, tokens == entry.tokens { return decoded }
+        let current = entry.timingsAreCurrent
+        if entryID == entry.id, self.revision == revision, tokens == entry.tokens, self.current == current {
+            return decoded
+        }
         entryID = entry.id
         self.revision = revision
         tokens = entry.tokens
+        self.current = current
         decoded = []
-        if let tokens {
+        if current, let tokens {
             decodeCount += 1
             decoded = (try? JSONDecoder().decode([WordToken].self, from: tokens)) ?? []
         }
         return decoded
     }
 
-    func text(of entry: Entry) -> String {
-        if body != entry.body {
-            body = entry.body
-            displayed = entry.displayedText
+    func text(of entry: Entry) -> TextProjection {
+        // Keyed by the entry and the text's identity, not by the body string. Position code reads only the text and
+        // its identity, which formatting does not change.
+        let key = TextKey(entryID: entry.id, identity: entry.textIdentity)
+        if projectedKey != key || projected.textHash != key.identity.hash {
+            projectedKey = key
+            projected = entry.projection
         }
-        return displayed
+        return projected
     }
 }

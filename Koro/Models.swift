@@ -206,6 +206,12 @@ nonisolated final class Entry: Versionable, Orderable {
     var textOffsetTextHash: String?
     var tokensProjectionVersion: Int?
     var tokensTextHash: String?
+    /// The hash of the audio the timings were made for, or `Entry.pendingTimingsAudio` while this device has not
+    /// hashed that audio yet. Nil means unknown, and unknown timings are stale.
+    var tokensAudioHash: String?
+
+    /// The last change of the text on this device, kept for re-anchoring notes after it. Not stored.
+    @Transient var lastTextEdit: TextEdit?
 
     @Relationship(inverse: \Folder.entries)
     var folder: Folder?
@@ -224,6 +230,7 @@ nonisolated final class Entry: Versionable, Orderable {
             if newValue != content?.tokens {
                 tokensProjectionVersion = nil
                 tokensTextHash = nil
+                tokensAudioHash = nil
             }
             tokensHash = newValue.map { FileHashing.sha256(data: $0) } ?? FileHashing.emptyHash
             if let content {
@@ -238,13 +245,19 @@ nonisolated final class Entry: Versionable, Orderable {
         }
     }
 
-    /// Replaces the word timings together with the text identity they were made in, so the two never describe
-    /// different things.
-    func setTimings(_ data: Data?, projectionVersion: Int?, textHash: String?) {
+    /// Replaces the word timings together with the text and audio identity they were made in, so they never
+    /// describe different things.
+    func setTimings(_ data: Data?, projectionVersion: Int?, textHash: String?, audioHash: String? = nil) {
         tokens = data
         tokensProjectionVersion = projectionVersion
         tokensTextHash = textHash
+        tokensAudioHash = audioHash
     }
+
+    /// Stands for the hash of audio this device has not hashed yet. It equals no real hash, so timings marked with
+    /// it are stale until `FileHashing.backfillHashes` replaces it with the hash of that same audio, and are never
+    /// taken for another audio's.
+    nonisolated static let pendingTimingsAudio = "pending"
 
     init(
         id: UUID = UUID(), title: String, body: String, createdAt: Date = .now, updatedAt: Date = .now,

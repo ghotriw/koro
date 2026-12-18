@@ -78,9 +78,11 @@ import Testing
         defer { library.cleanUp() }
         let session = library.session
         let (listened, noted) = (library.entries[0], library.entries[1])
-        noted.tokens = try JSONEncoder().encode([
-            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.5, endTime: 0.9)
-        ])
+        noted.audioHash = noted.audioHash ?? "audio"
+        noted.setTimings(
+            try JSONEncoder().encode([
+                WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.5, endTime: 0.9)
+            ]), for: noted.projection)
         session.play(listened.id)
         if !sessionIsPlaying { session.pause() }
         let reader = PlaybackViewModel(entry: noted)
@@ -108,9 +110,11 @@ import Testing
         let session = library.session
         let (listened, noted) = (library.entries[0], library.entries[1])
         noted.lastPosition = 0.2
-        noted.tokens = try JSONEncoder().encode([
-            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.5, endTime: 0.9)
-        ])
+        noted.audioHash = noted.audioHash ?? "audio"
+        noted.setTimings(
+            try JSONEncoder().encode([
+                WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.5, endTime: 0.9)
+            ]), for: noted.projection)
         session.readerOpened(listened.id)
         session.play(listened.id)
         let reader = PlaybackViewModel(entry: noted)
@@ -337,9 +341,11 @@ import Testing
         defer { library.cleanUp() }
         let session = library.session
         let entry = library.entries[0]
-        entry.tokens = try JSONEncoder().encode([
-            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.4)
-        ])
+        entry.audioHash = entry.audioHash ?? "audio"
+        entry.setTimings(
+            try JSONEncoder().encode([
+                WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.4)
+            ]), for: entry.projection)
         session.play(entry.id)
         let generation = session.generation
 
@@ -354,9 +360,11 @@ import Testing
         #expect(entry.lastPosition == 0.75)
 
         // New timings from sync are decoded again.
-        entry.tokens = try JSONEncoder().encode([
-            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.9)
-        ])
+        entry.audioHash = entry.audioHash ?? "audio"
+        entry.setTimings(
+            try JSONEncoder().encode([
+                WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.9)
+            ]), for: entry.projection)
         session.seek(to: 0.9)
         #expect(session.timingsDecodeCount == 2)
     }

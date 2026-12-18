@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import SwiftData
 import Testing
@@ -41,6 +42,8 @@ import Testing
         defer { device.cleanUp() }
         device.listen(to: 2.5, at: earlier)
         device.entry.audioHash = sha(audio)
+        // The timings follow the audio that is there: this is a position question, not a timings one.
+        device.entry.tokensAudioHash = sha(audio)
 
         #expect(device.entry.startTime() == start)
     }
@@ -83,7 +86,7 @@ import Testing
         #expect(device.entry.lastPosition == nil)
         #expect(device.entry.textOffset == 8)
 
-        device.entry.tokens = try JSONEncoder().encode(timings(speed: 2))
+        device.entry.setTimings(try JSONEncoder().encode(timings(speed: 2)), for: device.entry.projection)
 
         #expect(device.entry.startTime() == 4)
     }
@@ -105,7 +108,7 @@ import Testing
         let device = try Device()
         defer { device.cleanUp() }
         device.entry.recordPosition(seconds: 3, duration: 3, at: earlier)
-        #expect(device.entry.textOffset == device.entry.displayedText.utf16.count)
+        #expect(device.entry.textOffset == device.entry.projection.text.utf16.count)
 
         try device.install("B", speed: 2)
 
@@ -116,10 +119,10 @@ import Testing
     @Test func offsetsCountUTF16InTheRenderedText() {
         let words = [word("📖", at: 0, from: 0), word("мир", at: 3, from: 1)]
 
-        #expect(ReadingPosition.offset(at: 1.5, in: words, text: { "📖 мир" }) == 3)
+        #expect(ReadingPosition.offset(at: 1.5, in: words, text: { .plain("📖 мир") }) == 3)
         #expect(ReadingPosition.time(of: 2, in: words) == 1)
         #expect(ReadingPosition.time(of: 5, in: words) == 1)
-        #expect(Entry(title: "", body: "📖 **мир**").displayedText.utf16.count == 6)
+        #expect(Entry(title: "", body: "📖 **мир**").projection.text.utf16.count == 6)
     }
 
     @Test func regenerationDuringPlaybackKeepsThePlayersPlace() throws {
@@ -154,7 +157,7 @@ import Testing
     }
 
     @Test func punctuationAfterTheLastWordIsPartOfTheEnd() {
-        #expect(ReadingPosition.offset(at: 5, in: timings(speed: 1), text: { "one two three…" }) == 14)
+        #expect(ReadingPosition.offset(at: 5, in: timings(speed: 1), text: { .plain("one two three…") }) == 14)
     }
 
     // MARK: - Fresher seconds
@@ -197,7 +200,8 @@ import Testing
             mac.cleanUp()
             phone.cleanUp()
         }
-        phone.entry.tokens = try JSONEncoder().encode(Array(timings(speed: 1).prefix(2)))
+        phone.entry.setTimings(
+            try JSONEncoder().encode(Array(timings(speed: 1).prefix(2))), for: phone.entry.projection)
         phone.listen(to: 2.5, at: earlier)
         #expect(phone.entry.textOffset == 4)
 
@@ -252,6 +256,8 @@ import Testing
 
         mac.entry.textOffset = 8
         mac.entry.textOffsetUpdatedAt = later
+        mac.entry.textOffsetProjectionVersion = mac.entry.textIdentity.version
+        mac.entry.textOffsetTextHash = mac.entry.textIdentity.hash
         phone.merge(try mac.manifest())
         #expect(phone.entry.textOffset == 8)
         #expect(phone.entry.textOffsetUpdatedAt == later)
@@ -348,6 +354,8 @@ import Testing
         mac.edit("zero one two three")
         mac.entry.textOffset = 5
         mac.entry.textOffsetUpdatedAt = earlier
+        mac.entry.textOffsetProjectionVersion = mac.entry.textIdentity.version
+        mac.entry.textOffsetTextHash = mac.entry.textIdentity.hash
 
         try phone.sync(from: mac)
 
@@ -495,7 +503,7 @@ private struct Device {
         entry.audioFileURL = audio
         entry.audioHash = sha("A")
         entry.fileSize = 1
-        entry.tokens = try JSONEncoder().encode(timings(speed: 1))
+        entry.setTimings(try JSONEncoder().encode(timings(speed: 1)), for: entry.projection)
         context.insert(entry)
         try context.save()
     }
@@ -512,7 +520,8 @@ private struct Device {
         let staged = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data(name.utf8).write(to: staged)
         try AudioLibrary.install(
-            staged, as: audio, in: entry, tokens: try JSONEncoder().encode(words), hash: sha(name)
+            staged, as: audio, in: entry, tokens: try JSONEncoder().encode(words),
+            timingsIdentity: entry.projection.identity, hash: sha(name)
         ) { _ in }
         try context.save()
     }

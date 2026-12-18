@@ -89,6 +89,7 @@ private struct ReaderScreen: View {
     /// `startRange` applies to the first appearance only; later ones keep the listener's position.
     @State private var didApplyStartRange = false
     @State private var noteNavigationID = 0
+    @State private var readingSave: Task<Void, Never>?
     @State private var noteNavigationRange: NSRange?
     @State private var toast: ToastMessage?
     /// The entry the mini-player opened.
@@ -244,10 +245,10 @@ private struct ReaderScreen: View {
                     NotesView(
                         entry: entry,
                         canSelect: { note in
-                            note.range.map { !hasAudio || viewModel.canSeek(to: $0) } ?? false
+                            note.range(in: entry.textIdentity).map { !hasAudio || viewModel.canSeek(to: $0) } ?? false
                         },
                         onSelect: { note in
-                            if let range = note.range {
+                            if let range = note.range(in: entry.textIdentity) {
                                 navigateToNote(range)
                             }
                         }
@@ -293,6 +294,9 @@ private struct ReaderScreen: View {
             }
             // The session follows the audio itself; only the timings are the reader's own.
             .onChange(of: entry.tokens) {
+                viewModel.loadTokens()
+            }
+            .onChange(of: entry.timingsAreCurrent) {
                 viewModel.loadTokens()
             }
             // Playback and saving the position belong to the session; leaving the reader changes neither.
@@ -342,7 +346,7 @@ private struct ReaderScreen: View {
     private var transcript: some View {
         PlaybackTimeScope {
             TranscriptTextView(
-                text: entry.body,
+                projection: entry.projection,
                 activeRange: viewModel.activeRange,
                 noteNavigationID: noteNavigationID,
                 fontSize: fontSize,
@@ -353,8 +357,10 @@ private struct ReaderScreen: View {
                 highlightedTextOpacity: highlightedTextOpacity,
                 invertHighlightedText: invertHighlightedText,
                 noteNavigationRange: noteNavigationRange,
-                noteRanges: notes.compactMap(\.range),
+                noteRanges: notes.compactMap { $0.range(in: entry.textIdentity) },
                 onWordTapped: viewModel.seekToWord,
+                restoreOffset: hasAudio || startRange != nil ? nil : entry.readingPlace,
+                onVisibleOffset: readingMoved,
                 onAddNote: addNote,
                 onPlaybackKey: { key in
                     switch key {
@@ -371,6 +377,18 @@ private struct ReaderScreen: View {
         }
     }
 
+    /// Without audio the reader is the only thing that moves the place: it saves where the user has read to, once
+    /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
+    private func readingMoved(_ offset: Int) {
+        guard !hasAudio else { return }
+        readingSave?.cancel()
+        readingSave = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, !hasAudio else { return }
+            entry.recordReadingPlace(offset: offset)
+        }
+    }
+
     private func navigateToNote(_ range: NSRange) {
         viewModel.show(range)
         // A paused reader can navigate to the same word more than once.
@@ -380,6 +398,10 @@ private struct ReaderScreen: View {
 
     private func addNote(range: NSRange, quote: String) {
         let note = Note(entryId: entry.id, quote: quote, range: range)
+        // The range was chosen in the text on screen.
+        let identity = entry.textIdentity
+        note.projectionVersion = identity.version
+        note.renderedTextHash = identity.hash
         note.markAsUpdated()
         modelContext.insert(note)
         #if os(iOS)
@@ -597,7 +619,8 @@ private struct ReaderScreen: View {
         try? entry.body.write(to: textURL, atomically: true, encoding: .utf8)
 
         var tokensFileName: String? = nil
-        if let tokensData = entry.tokens {
+        // Timings made for other text would be taken as the text's own on import.
+        if entry.timingsAreCurrent, let tokensData = entry.tokens {
             let name = "\(safeTitle)_tokens.json"
             tokensFileName = name
             let tokensURL = folderURL.appendingPathComponent(name)

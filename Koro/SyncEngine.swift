@@ -508,6 +508,7 @@ enum SyncEngine {
     private static func stageOrApplyUpdate(
         _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], peerUUID: UUID
     ) {
+        adoptTimingsIdentity(of: r, in: l)
         let needsBody = (l.bodyHash != r.bodyHash)
         // A text edit drops generated audio (`EntryView.invalidateAudio`): no hash and no size. Take that as
         // removal rather than waiting for audio that will never come. Fresh audio whose hash is still being
@@ -533,6 +534,21 @@ enum SyncEngine {
                 needsTokens: needsTokens,
                 removesAudio: removesAudio
             ))
+    }
+
+    /// The same timings bytes under another identity: the peer re-named them (a text edit that kept their words, or
+    /// the audio hash that was pending) and nothing else about them changed, so no transfer is needed. The
+    /// identity describes the bytes, so it is taken whole, and only when the peer knows all of it: an unknown or
+    /// pending identity never replaces a known one.
+    private static func adoptTimingsIdentity(of r: SyncManifest.EntryRecord, in l: Entry) {
+        guard let hash = r.tokensHash, hash == l.tokensHash, hash != FileHashing.emptyHash,
+            let version = r.tokensProjectionVersion, let text = r.tokensTextHash,
+            let audio = r.tokensAudioHash, audio != Entry.pendingTimingsAudio,
+            l.tokensProjectionVersion != version || l.tokensTextHash != text || l.tokensAudioHash != audio
+        else { return }
+        l.tokensProjectionVersion = version
+        l.tokensTextHash = text
+        l.tokensAudioHash = audio
     }
 
     private static func stageInsert(_ r: SyncManifest.EntryRecord, peerUUID: UUID) {
@@ -568,8 +584,13 @@ enum SyncEngine {
         l.documentHash = r.documentHash
         l.renderedTextLength = r.renderedTextLength
         l.isPrimary = r.isPrimary
-        l.projectionVersion = r.projectionVersion
-        l.renderedTextHash = r.renderedTextHash
+        // A Markdown entry's identity is that of the text this device holds: `replaceBody` and
+        // `recordBodyIdentity` set it. Only a document, which this device does not project itself, takes the
+        // peer's.
+        if r.contentKind != .markdown {
+            l.projectionVersion = r.projectionVersion
+            l.renderedTextHash = r.renderedTextHash
+        }
         // The identities of the position and of the timings are not here: each is taken with the value it
         // describes (`position(of:)` and `Entry.setTimings`), which merge on their own terms.
     }
@@ -587,8 +608,10 @@ enum SyncEngine {
 
     private static func mergePosition(remote: SyncManifest.EntryRecord, local: Entry) {
         let before = local.position
+        // The peer's offset applies only to the text identity it was made in.
+        let remotePosition = position(of: remote)
         local.position.merge(
-            position(of: remote), takesText: remote.bodyHash == local.bodyHash, audioHash: local.audioHash)
+            remotePosition, takesText: remotePosition.fits(local.textIdentity), audioHash: local.audioHash)
         guard local.position != before else { return }
         syncLog(.position, "Position \(local.id) [\(local.title)]: \(before) → \(local.position)")
     }
@@ -1018,12 +1041,17 @@ enum SyncEngine {
                 entry.importedAudio = r.importedAudio
                 entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 entry.fileSize = r.fileSize
-                entry.position = position(of: r)
                 entry.finishedAt = r.finishedAt
                 entry.finishedUpdatedAt = r.finishedUpdatedAt
                 applyContentFields(r, to: entry)
+                if entry.contentKind == .markdown { entry.recordBodyIdentity() }
+                // An offset made in another text means nothing here.
+                var peerPosition = position(of: r)
+                if !peerPosition.fits(entry.textIdentity) { peerPosition.clearText() }
+                entry.position = peerPosition
                 entry.setTimings(
-                    pending.tokensData, projectionVersion: r.tokensProjectionVersion, textHash: r.tokensTextHash)
+                    pending.tokensData, projectionVersion: r.tokensProjectionVersion, textHash: r.tokensTextHash,
+                    audioHash: r.tokensAudioHash)
                 context.insert(entry)
                 applyDeferredNotes(pending.notes, context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)
@@ -1051,7 +1079,7 @@ enum SyncEngine {
                 if pending.needsTokens {
                     entry.setTimings(
                         pending.tokensData, projectionVersion: r.tokensProjectionVersion,
-                        textHash: r.tokensTextHash)
+                        textHash: r.tokensTextHash, audioHash: r.tokensAudioHash)
                 }
                 // Peer notes point into the new body; notes created only here still point into the old one.
                 applyDeferredNotes(pending.notes, context: context)

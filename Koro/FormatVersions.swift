@@ -7,9 +7,9 @@ import Foundation
 /// informational and is never checked. See `docs/books-data-model.md#versions`.
 nonisolated enum FormatVersions {
     /// Framing, handshake and manifest of the peer exchange.
-    static let syncProtocol = 2
+    static let syncProtocol = 3
     /// Layout and item keys of a backup.
-    static let backupFormat = 2
+    static let backupFormat = 3
     /// Node kinds and fields of a chapter document.
     static var documentSchema: Int { ChapterDocument.schemaVersion }
     /// Rules that turn content into text and ranges.
@@ -17,7 +17,7 @@ nonisolated enum FormatVersions {
 
     /// The SwiftData store's layout. Raised by an incompatible change to the models; the store is then recreated
     /// only after the user confirms (see `LibraryStoreLauncher`).
-    static let store = 1
+    static let store = 2
 
     /// A format whose version differs from ours.
     struct Mismatch: Error, Equatable, LocalizedError {

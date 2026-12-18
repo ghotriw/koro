@@ -141,7 +141,8 @@
         window.backgroundColor = .black
         let host = NSHostingView(
             rootView: TranscriptTextView(
-                text: text, activeRange: (text as NSString).range(of: "name"), fontSize: 32,
+                projection: MarkdownProjection.make(body: text), activeRange: (text as NSString).range(of: "name"),
+                fontSize: 32,
                 lineSpacing: 2, fontDesign: .serif, textOpacity: 0.4, highlightColor: .blue, onWordTapped: { _ in }))
         window.contentView = host
         window.alphaValue = 0
@@ -196,7 +197,8 @@
         let first = clean.range(of: "resemble")
         let second = clean.range(of: "waves")
         var view = TranscriptTextView(
-            text: text, activeRange: nil, noteNavigationID: 1, fontSize: 18, lineSpacing: 1.5,
+            projection: MarkdownProjection.make(body: text), activeRange: nil, noteNavigationID: 1, fontSize: 18,
+            lineSpacing: 1.5,
             fontDesign: .standard, fontWeight: .regular, textOpacity: 1, highlightColor: .yellow,
             onWordTapped: { _ in })
         view.noteNavigationRange = first

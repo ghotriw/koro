@@ -86,7 +86,7 @@
             if scroll.appearance?.name != name {
                 scroll.appearance = NSAppearance(named: name)
             }
-            let initialLayout = !renderer.hasRendered || renderer.parent.text != text
+            let initialLayout = !renderer.hasRendered || renderer.parent.projection != projection
             if initialLayout || renderer.parent.activeRange != activeRange {
                 scroll.pendingReveal = nil
                 scroll.correction?.cancel()
@@ -258,6 +258,57 @@
                 pendingClick?.cancel()
                 renderer?.isInteracting = notification.name == NSScrollView.willStartLiveScrollNotification
                 renderer?.lastUserInteraction = Date()
+                if notification.name == NSScrollView.didEndLiveScrollNotification { scheduleVisibleOffsetReport() }
+            }
+
+            private var pendingReport: Task<Void, Never>?
+
+            /// Reports once the view has been still for a moment: wheel events without a live scroll and keyboard
+            /// scrolling end without any notification.
+            func scheduleVisibleOffsetReport() {
+                pendingReport?.cancel()
+                pendingReport = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    self?.reportVisibleOffset()
+                }
+            }
+
+            /// The character nearest to `point` (view coordinates), also on a space or an empty line.
+            func nearestOffset(to point: NSPoint) -> Int? {
+                guard let manager = textLayoutManager, let content = manager.textContentManager else { return nil }
+                let origin = textContainerOrigin
+                let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+                guard let fragment = manager.textLayoutFragment(for: local), let element = fragment.textElement,
+                    let range = element.elementRange
+                else { return nil }
+                let frame = fragment.layoutFragmentFrame
+                let inFragment = CGPoint(x: local.x - frame.minX, y: local.y - frame.minY)
+                let lines = fragment.textLineFragments
+                guard
+                    let line = lines.first(where: { $0.typographicBounds.maxY >= inFragment.y }) ?? lines.last
+                else { return content.offset(from: content.documentRange.location, to: range.location) }
+                let index = line.characterIndex(
+                    for: CGPoint(
+                        x: inFragment.x - line.typographicBounds.minX, y: inFragment.y - line.typographicBounds.minY))
+                let base = content.offset(from: content.documentRange.location, to: range.location)
+                return max(
+                    0,
+                    min(
+                        base + index,
+                        content.offset(from: content.documentRange.location, to: content.documentRange.endLocation)))
+            }
+
+            /// The text at the reveal line, a third of the way down: where `reveal` puts a place.
+            private func reportVisibleOffset() {
+                guard let scroll = enclosingScrollView else { return }
+                let bounds = scroll.contentView.bounds
+                let height = max(0, bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
+                let point = NSPoint(
+                    x: textContainerOrigin.x + 1, y: bounds.minY + scroll.contentInsets.top + height / 3 + 1)
+                if let offset = nearestOffset(to: point) ?? word(at: point)?.location {
+                    renderer?.parent.onVisibleOffset(offset)
+                }
             }
 
             override func scrollWheel(with event: NSEvent) {
@@ -265,6 +316,7 @@
                 pendingClick?.cancel()
                 renderer?.lastUserInteraction = Date()
                 super.scrollWheel(with: event)
+                scheduleVisibleOffsetReport()
             }
 
             override func keyDown(with event: NSEvent) {
@@ -279,6 +331,7 @@
                 pendingClick?.cancel()
                 renderer?.lastUserInteraction = Date()
                 super.keyDown(with: event)
+                scheduleVisibleOffsetReport()
             }
 
             private func playbackKey(for event: NSEvent) -> PlaybackKey? {

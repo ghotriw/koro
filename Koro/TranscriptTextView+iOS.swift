@@ -94,7 +94,7 @@
         }
 
         func updateUIView(_ uiView: ReaderTextView, context: Context) {
-            let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
+            let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.projection != projection
             let navigating = context.coordinator.parent.noteNavigationID != noteNavigationID
             if initialLayout || navigating || context.coordinator.parent.activeRange != activeRange {
                 uiView.correction?.cancel()
@@ -250,10 +250,22 @@
 
             func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
                 lastUserInteraction = Date()
+                if !decelerate { reportVisibleOffset(of: scrollView) }
             }
 
             func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
                 lastUserInteraction = Date()
+                reportVisibleOffset(of: scrollView)
+            }
+
+            /// The text at the reveal line, a third of the way down: where `scrollToRange` puts a place.
+            private func reportVisibleOffset(of scrollView: UIScrollView) {
+                guard let textView = scrollView as? UITextView else { return }
+                let point = CGPoint(
+                    x: textView.textContainerInset.left + 1,
+                    y: textView.contentOffset.y + textView.bounds.height / 3 + 1)
+                guard let position = textView.closestPosition(to: point) else { return }
+                parent.onVisibleOffset(textView.offset(from: textView.beginningOfDocument, to: position))
             }
         }
     }
