@@ -267,6 +267,7 @@ enum SyncEngine {
                 syncLog(.folder, "Folder \(id) [\(l.name)]: in sync (v\(l.version))")
             }
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
+            l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -325,6 +326,7 @@ enum SyncEngine {
         l.name = r.name
         l.iconName = r.iconName
         l.sortOrder = r.sortOrder
+        applyBookMetadata(r, to: l)
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
@@ -353,6 +355,14 @@ enum SyncEngine {
         return waitingForCover
     }
 
+    /// The folder's descriptive fields, which follow the folder's version like its name.
+    private static func applyBookMetadata(_ r: SyncManifest.FolderRecord, to f: Folder) {
+        f.kind = r.kind
+        f.credits = r.credits
+        f.language = r.language
+        f.folderDescription = r.folderDescription
+    }
+
     private static func insertFolder(
         _ r: SyncManifest.FolderRecord, context: ModelContext,
         localFolderMap: inout [UUID: Folder],
@@ -371,6 +381,9 @@ enum SyncEngine {
         f.observedVersion = max(r.observedVersion, r.version)
         f.continuousPlayback = r.continuousPlayback
         f.continuousPlaybackUpdatedAt = r.continuousPlaybackUpdatedAt
+        applyBookMetadata(r, to: f)
+        f.lastEntryID = r.lastEntryID
+        f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
 
         // Cover dedup on insert (plan §4 step 3).
         // Only set coverImageName if the file is already present locally — otherwise wait for
@@ -503,7 +516,7 @@ enum SyncEngine {
         let needsAudio = !removesAudio && hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
 
         let needsTokens =
-            r.tokensHash.map { $0 != FileHashing.sha256(data: l.tokens ?? Data()) }
+            r.tokensHash.map { $0 != l.tokensHash }
             ?? (needsAudio || (needsBody && r.importedAudio == true))
 
         if !needsBody && !needsAudio && !needsTokens {
@@ -530,7 +543,7 @@ enum SyncEngine {
                 isInsert: true,
                 needsBody: true,
                 needsAudio: r.audioHash != nil,
-                needsTokens: r.tokensHash.map { $0 != FileHashing.sha256(data: Data()) } ?? (r.audioHash != nil)
+                needsTokens: r.tokensHash.map { $0 != FileHashing.emptyHash } ?? (r.audioHash != nil)
             ))
     }
 
@@ -544,7 +557,21 @@ enum SyncEngine {
         if let imported = r.importedAudio { l.importedAudio = imported }
         l.fileSize = r.fileSize
         l.bodyHash = r.bodyHash
+        applyContentFields(r, to: l)
         l.folder = r.folderId.flatMap { localFolderMap[$0] }
+    }
+
+    /// The content kind, the progress length and the text identity fields of the record. The document and the word
+    /// timings arrive as resources.
+    private static func applyContentFields(_ r: SyncManifest.EntryRecord, to l: Entry) {
+        l.contentKind = r.contentKind
+        l.documentHash = r.documentHash
+        l.renderedTextLength = r.renderedTextLength
+        l.isPrimary = r.isPrimary
+        l.projectionVersion = r.projectionVersion
+        l.renderedTextHash = r.renderedTextHash
+        // The identities of the position and of the timings are not here: each is taken with the value it
+        // describes (`position(of:)` and `Entry.setTimings`), which merge on their own terms.
     }
 
     /// The peer's position.
@@ -554,7 +581,8 @@ enum SyncEngine {
             secondsUpdatedAt: r.lastPositionUpdatedAt,
             audioHash: r.lastPosition == nil
                 ? nil
-                : ReadingPosition.audioHash(ofPeerPosition: r.lastPositionAudioHash, recordHash: r.audioHash))
+                : ReadingPosition.audioHash(ofPeerPosition: r.lastPositionAudioHash, recordHash: r.audioHash),
+            textProjectionVersion: r.textOffsetProjectionVersion, textHash: r.textOffsetTextHash)
     }
 
     private static func mergePosition(remote: SyncManifest.EntryRecord, local: Entry) {
@@ -630,6 +658,8 @@ enum SyncEngine {
             id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
             range: NSRange(location: r.rangeLocation, length: r.rangeLength),
             createdAt: r.createdAt, updatedAt: r.updatedAt)
+        note.projectionVersion = r.projectionVersion
+        note.renderedTextHash = r.renderedTextHash
         note.version = r.version
         note.observedVersion = max(r.observedVersion, r.version)
         context.insert(note)
@@ -667,6 +697,8 @@ enum SyncEngine {
         l.comment = r.comment
         l.rangeLocation = r.rangeLocation
         l.rangeLength = r.rangeLength
+        l.projectionVersion = r.projectionVersion
+        l.renderedTextHash = r.renderedTextHash
         l.updatedAt = r.updatedAt
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
@@ -781,11 +813,13 @@ enum SyncEngine {
 
         }
         // Text edits can move highlights without changing the recording.
-        let tokensData = entry.tokens ?? Data()
+        // The hash says whether they differ; the content is loaded only when they are sent.
+        let hasTokens = entry.tokensHash != FileHashing.emptyHash
         let tokensNeeded =
-            remote?.tokensHash.map { $0 != FileHashing.sha256(data: tokensData) }
-            ?? (remote == nil ? !tokensData.isEmpty : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
+            remote?.tokensHash.map { $0 != entry.tokensHash }
+            ?? (remote == nil ? hasTokens : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
         if tokensNeeded {
+            let tokensData = entry.tokens ?? Data()
             let resName = "tokens:\(entry.id.uuidString)"
             incrementSend(for: peerUUID)
             syncLog(.sent, "SyncEngine: Sending tokens resource \(resName)")
@@ -987,7 +1021,9 @@ enum SyncEngine {
                 entry.position = position(of: r)
                 entry.finishedAt = r.finishedAt
                 entry.finishedUpdatedAt = r.finishedUpdatedAt
-                entry.tokens = pending.tokensData
+                applyContentFields(r, to: entry)
+                entry.setTimings(
+                    pending.tokensData, projectionVersion: r.tokensProjectionVersion, textHash: r.tokensTextHash)
                 context.insert(entry)
                 applyDeferredNotes(pending.notes, context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)
@@ -1012,7 +1048,11 @@ enum SyncEngine {
                     entry.replaceBody(pending.bodyText)
                     entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 }
-                if pending.needsTokens { entry.tokens = pending.tokensData }
+                if pending.needsTokens {
+                    entry.setTimings(
+                        pending.tokensData, projectionVersion: r.tokensProjectionVersion,
+                        textHash: r.tokensTextHash)
+                }
                 // Peer notes point into the new body; notes created only here still point into the old one.
                 applyDeferredNotes(pending.notes, context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)

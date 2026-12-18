@@ -21,6 +21,10 @@ enum NoteAnchoring {
             if newLocation != note.rangeLocation || newLength != note.rangeLength {
                 note.rangeLocation = newLocation
                 note.rangeLength = newLength
+                // The identity says what the range was last made in: now the entry's text, if it is known.
+                let known = entry.projectionVersion != nil && entry.renderedTextHash != nil
+                note.projectionVersion = known ? entry.projectionVersion : nil
+                note.renderedTextHash = known ? entry.renderedTextHash : nil
                 note.markAsUpdated()
             }
         }

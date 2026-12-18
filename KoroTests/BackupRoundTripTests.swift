@@ -101,13 +101,12 @@ import Testing
     try Data("new body".utf8).write(to: dir.appending(path: "texts/new.txt"))
     try Data("old body".utf8).write(to: dir.appending(path: "texts/old.txt"))
     let id = UUID().uuidString
-    let manifest: [String: Any] = [
-        "version": 1,
+    let manifest: [String: Any] = BackupManager.header.merging([
         "items": [
             ["type": "entry", "id": id, "title": "New", "updatedAt": 200.0, "text_filename": "new.txt"],
             ["type": "entry", "id": id, "title": "Old", "updatedAt": 100.0, "text_filename": "old.txt"],
-        ],
-    ]
+        ]
+    ]) { $1 }
     try JSONSerialization.data(withJSONObject: manifest).write(to: dir.appending(path: "manifest.json"))
 
     let archive = URL.temporaryDirectory.appending(path: "dup-\(UUID().uuidString).korobackup")
@@ -212,8 +211,7 @@ import Testing
     try Data("kept".utf8).write(to: dir.appending(path: "texts/kept.txt"))
     let restoredID = UUID()
     let keptID = UUID()
-    let manifest: [String: Any] = [
-        "version": 1,
+    let manifest: [String: Any] = BackupManager.header.merging([
         "items": [
             [
                 "type": "entry", "id": restoredID.uuidString, "title": "Restored", "updatedAt": 1000.0,
@@ -223,8 +221,8 @@ import Testing
                 "type": "entry", "id": keptID.uuidString, "title": "Kept", "updatedAt": 1000.0,
                 "text_filename": "kept.txt", "lastPosition": 30.0,
             ],
-        ],
-    ]
+        ]
+    ]) { $1 }
     try JSONSerialization.data(withJSONObject: manifest).write(to: dir.appending(path: "manifest.json"))
     let archive = try zipArchive(of: dir)
     defer { try? fm.removeItem(at: archive) }
@@ -434,7 +432,7 @@ import Testing
     #expect(entry.lastPositionUpdatedAt == nil)
 }
 
-private func zipArchive(of dir: URL) throws -> URL {
+func zipArchive(of dir: URL) throws -> URL {
     let archive = URL.temporaryDirectory.appending(path: "backup-\(UUID().uuidString).korobackup")
     var coordinatorError: NSError?
     var zipError: Error?

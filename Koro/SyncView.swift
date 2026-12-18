@@ -36,6 +36,15 @@ struct SyncView: View {
                     #endif
                 }
 
+                if !manager.refusals.isEmpty {
+                    Section {
+                        ForEach(manager.refusals.keys.sorted(), id: \.self) { key in
+                            Label(manager.refusals[key] ?? "", systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+
                 if isActive {
                     Section("Nearby Devices") {
                         if manager.peers.isEmpty {

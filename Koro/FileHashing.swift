@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 
 enum FileHashing {
+    /// SHA-256 of no bytes: the `tokensHash` of an entry without word timings.
+    nonisolated static let emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
     /// SHA-256 of a file, streamed in 1 MB chunks. Safe for large files. Nonisolated — pure I/O.
     /// SHA-256 of a UTF-8 string. Cheap; safe on main actor for typical body sizes.
     nonisolated static func sha256(string: String) -> String {

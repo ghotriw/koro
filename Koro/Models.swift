@@ -31,6 +31,28 @@ nonisolated extension Sequence where Element: Orderable {
     }
 }
 
+// MARK: - Book vocabulary
+
+/// What a folder is. Decides the screen, progress, the default of continuous playback and the next-entry policy,
+/// nothing else (see `docs/books-library.md`, decision 9).
+nonisolated enum FolderKind: String, Codable, CaseIterable {
+    case collection
+    case book
+}
+
+/// How an entry's content is read. Explicit; never inferred from the folder.
+nonisolated enum EntryContentKind: String, Codable, CaseIterable {
+    case markdown
+    case document
+    case none
+}
+
+/// A name and a role such as author, editor or producer.
+nonisolated struct Credit: Codable, Hashable {
+    var name: String
+    var role: String
+}
+
 // MARK: - Folder
 
 @Model
@@ -53,8 +75,22 @@ nonisolated final class Folder: Versionable, Orderable {
     var continuousPlayback: Bool?
     var continuousPlaybackUpdatedAt: Date?
 
+    // Book metadata. Merged with the folder's version like `name`; `lastEntryID` is dated by its own date.
+    var kind: FolderKind = FolderKind.collection
+    var credits: [Credit] = []
+    /// The default language, a BCP 47 tag.
+    var language: String?
+    var folderDescription: String?
+    /// The chapter to resume, with the date the user last made it the one. Dated fields: see `mergeLastEntry`.
+    var lastEntryID: UUID?
+    var lastEntryUpdatedAt: Date?
+
     @Relationship(deleteRule: .cascade)
     var entries: [Entry] = []
+
+    /// The imported book's own data. Only a folder with an imported book has one. Deleting the folder deletes it.
+    @Relationship(deleteRule: .cascade)
+    var bookManifest: BookManifest?
 
     init(
         id: UUID = UUID(), name: String, createdAt: Date = .now, updatedAt: Date = .now, sortOrder: Int = 0,
@@ -82,6 +118,18 @@ nonisolated final class Folder: Versionable, Orderable {
         guard value != (continuousPlayback ?? false) else { return false }
         setContinuousPlayback(value, now: now)
         return true
+    }
+
+    /// The chapter the user last played or read. Dated after the stored date, as `setContinuousPlayback`.
+    func setLastEntry(_ id: UUID?, now: Date = .now) {
+        mergeLastEntry(id, updatedAt: dateOfChange(now, after: lastEntryUpdatedAt))
+    }
+
+    /// Takes another copy's resume entry, including a cleared one, if it was set later.
+    func mergeLastEntry(_ id: UUID?, updatedAt date: Date?) {
+        guard let date, date > (lastEntryUpdatedAt ?? .distantPast) else { return }
+        lastEntryID = id
+        lastEntryUpdatedAt = date
     }
 
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
@@ -118,7 +166,6 @@ nonisolated final class Entry: Versionable, Orderable {
         // Older backups and sync also used UUIDs, so preserve ambiguous recordings.
         return importedAudio ?? (UUID(uuidString: audioFileURL.deletingPathExtension().lastPathComponent) != nil)
     }
-    var tokens: Data?
 
     // Sync fields
     var version: Int64 = 0
@@ -138,8 +185,66 @@ nonisolated final class Entry: Versionable, Orderable {
     var finishedAt: Date?
     var finishedUpdatedAt: Date?
 
+    // Content. `body` holds Markdown text; a document's bytes and the word timings live in `content`.
+    var contentKind: EntryContentKind = EntryContentKind.markdown
+    /// Hash of the document's bytes. Nil without a document.
+    var documentHash: String?
+    /// Source href and fragment ranges (JSON), kept with the document.
+    var sourceRefs: Data?
+    /// UTF-16 length of the main-flow projection, for progress without loading the chapter.
+    var renderedTextLength: Int?
+    /// False for an auxiliary chapter: continuous playback and generating ahead skip it.
+    var isPrimary: Bool = true
+    /// Hash of the word timings (the hash of empty data without them), so a sync never loads `content`.
+    var tokensHash: String = FileHashing.emptyHash
+
+    // Text identity: the projection version and `renderedTextHash`. The entry's own is that of its current main
+    // flow; the others are the identity a coordinate was made in. Nil until a projection has produced one.
+    var projectionVersion: Int?
+    var renderedTextHash: String?
+    var textOffsetProjectionVersion: Int?
+    var textOffsetTextHash: String?
+    var tokensProjectionVersion: Int?
+    var tokensTextHash: String?
+
     @Relationship(inverse: \Folder.entries)
     var folder: Folder?
+
+    /// The document's bytes and the word timings. Reached only when a chapter opens, never by lists or the sync
+    /// manifest.
+    @Relationship(deleteRule: .cascade)
+    var content: EntryContent?
+
+    /// The word timings (JSON), kept in `content`. Setting them keeps `tokensHash` in step.
+    var tokens: Data? {
+        get { content?.tokens }
+        set {
+            // New timings are of a text no identity names yet; `setTimings` names it. The same timings set again
+            // keep theirs.
+            if newValue != content?.tokens {
+                tokensProjectionVersion = nil
+                tokensTextHash = nil
+            }
+            tokensHash = newValue.map { FileHashing.sha256(data: $0) } ?? FileHashing.emptyHash
+            if let content {
+                content.tokens = newValue
+                if content.isEmpty {
+                    self.content = nil
+                    modelContext?.delete(content)
+                }
+            } else if let newValue {
+                content = EntryContent(tokens: newValue)
+            }
+        }
+    }
+
+    /// Replaces the word timings together with the text identity they were made in, so the two never describe
+    /// different things.
+    func setTimings(_ data: Data?, projectionVersion: Int?, textHash: String?) {
+        tokens = data
+        tokensProjectionVersion = projectionVersion
+        tokensTextHash = textHash
+    }
 
     init(
         id: UUID = UUID(), title: String, body: String, createdAt: Date = .now, updatedAt: Date = .now,
@@ -218,6 +323,10 @@ nonisolated final class Note: Versionable {
     var createdAt: Date
     var updatedAt: Date
 
+    /// The text identity the range was made or last re-anchored in. Nil until a projection has produced one.
+    var projectionVersion: Int?
+    var renderedTextHash: String?
+
     // Sync fields
     var version: Int64 = 0
     var observedVersion: Int64 = 0
@@ -244,4 +353,76 @@ nonisolated final class Note: Versionable {
     var clipboardText: String {
         comment.isEmpty ? quote : "\(quote)\n\n\(comment)"
     }
+}
+
+// MARK: - EntryContent
+
+/// What a chapter needs only when it opens: the document and the word timings. A model of its own, so lists, the
+/// book screen and the sync manifest never load it. Step 6 of `docs/books-library.md` measures whether the two
+/// should be split.
+@Model
+nonisolated final class EntryContent {
+    /// The chapter document, encoded by `BookImport`. Nil for Markdown entries.
+    var document: Data?
+    /// The word timings, a JSON array of `WordToken`.
+    var tokens: Data?
+
+    @Relationship(inverse: \Entry.content)
+    var entry: Entry?
+
+    init(document: Data? = nil, tokens: Data? = nil) {
+        self.document = document
+        self.tokens = tokens
+    }
+
+    var isEmpty: Bool { document == nil && tokens == nil }
+}
+
+// MARK: - BookManifest
+
+/// An imported book's own data. One per book, owned by exactly one folder; never shared or moved. The contents
+/// tree and the resource list are JSON, so `BookImport` types can change without touching the store schema.
+@Model
+nonisolated final class BookManifest {
+    /// The contents tree: `[BookContentsItem]` as JSON.
+    var contents: Data?
+    /// The book's resources: `[BookResourceRef]` as JSON. The bytes are files named by hash in `Books/<folder ID>/`.
+    var resources: Data?
+    /// The source descriptor.
+    var sourceFormat: String?
+    var sourceHash: String?
+    /// The name of the retained source file in the book's directory, when this device has it.
+    var sourceFileName: String?
+    /// Informational; never refuses anything.
+    var importerVersion: Int
+
+    @Relationship(inverse: \Folder.bookManifest)
+    var folder: Folder?
+
+    init(
+        contents: Data? = nil, resources: Data? = nil, sourceFormat: String? = nil, sourceHash: String? = nil,
+        sourceFileName: String? = nil, importerVersion: Int
+    ) {
+        self.contents = contents
+        self.resources = resources
+        self.sourceFormat = sourceFormat
+        self.sourceHash = sourceHash
+        self.sourceFileName = sourceFileName
+        self.importerVersion = importerVersion
+    }
+}
+
+/// One item of a book's contents. A target names an entry and optionally an anchor in it.
+nonisolated struct BookContentsItem: Codable, Equatable {
+    var label: String
+    var entryID: UUID?
+    var anchor: String?
+    var children: [BookContentsItem] = []
+}
+
+/// A resource of a book: a book-local ID, a media type and the hash that names its file.
+nonisolated struct BookResourceRef: Codable, Equatable {
+    var id: String
+    var mediaType: String
+    var hash: String
 }

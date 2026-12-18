@@ -19,6 +19,10 @@ nonisolated struct ReadingPosition: Equatable {
     /// - `unidentifiedAudio`: audio that cannot be named, so the seconds are used with none.
     /// Without seconds it means nothing and is nil.
     var audioHash: String?
+    /// The text identity `textOffset` was made in (projection version and `renderedTextHash`). It travels with the
+    /// offset: taken, kept and cleared together with it. Nil where no projection has named it yet.
+    var textProjectionVersion: Int? = nil
+    var textHash: String? = nil
 
     static let unidentifiedAudio = ""
 
@@ -70,6 +74,7 @@ nonisolated struct ReadingPosition: Equatable {
             textOffset = Self.offset(at: time, in: words, text: text)
         }
         textOffsetUpdatedAt = date
+        nameTextIdentity(nil, nil)
     }
 
     /// Brings the text position up to the seconds, while their audio and its timings are still here. A text
@@ -93,6 +98,7 @@ nonisolated struct ReadingPosition: Equatable {
         guard let offset = Self.offset(at: seconds, in: words(), text: text) else { return }
         textOffset = offset
         textOffsetUpdatedAt = secondsUpdatedAt
+        nameTextIdentity(nil, nil)
     }
 
     /// Settles the seconds for the audio with `hash` that was just installed. They keep the date of the
@@ -139,7 +145,16 @@ nonisolated struct ReadingPosition: Equatable {
         {
             textOffset = offset
             textOffsetUpdatedAt = date
+            textProjectionVersion = other.textProjectionVersion
+            textHash = other.textHash
         }
+    }
+
+    /// Sets the identity of an offset this device just computed. Until a projection names it (step 2 of
+    /// `docs/books-library.md`) it is unknown, never the identity of an older offset.
+    mutating func nameTextIdentity(_ version: Int?, _ hash: String?) {
+        textProjectionVersion = version
+        textHash = hash
     }
 
     mutating func clearSeconds() {
@@ -151,6 +166,7 @@ nonisolated struct ReadingPosition: Equatable {
     mutating func clearText() {
         textOffset = nil
         textOffsetUpdatedAt = nil
+        nameTextIdentity(nil, nil)
     }
 
     private var textIsNewer: Bool {
@@ -193,7 +209,8 @@ nonisolated extension Entry {
         get {
             ReadingPosition(
                 textOffset: textOffset, textOffsetUpdatedAt: textOffsetUpdatedAt, seconds: lastPosition,
-                secondsUpdatedAt: lastPositionUpdatedAt, audioHash: lastPositionAudioHash)
+                secondsUpdatedAt: lastPositionUpdatedAt, audioHash: lastPositionAudioHash,
+                textProjectionVersion: textOffsetProjectionVersion, textHash: textOffsetTextHash)
         }
         set {
             // An unchanged value is not written again: that would mark the entry as edited.
@@ -201,6 +218,10 @@ nonisolated extension Entry {
             if textOffsetUpdatedAt != newValue.textOffsetUpdatedAt {
                 textOffsetUpdatedAt = newValue.textOffsetUpdatedAt
             }
+            if textOffsetProjectionVersion != newValue.textProjectionVersion {
+                textOffsetProjectionVersion = newValue.textProjectionVersion
+            }
+            if textOffsetTextHash != newValue.textHash { textOffsetTextHash = newValue.textHash }
             if lastPosition != newValue.seconds { lastPosition = newValue.seconds }
             if lastPositionUpdatedAt != newValue.secondsUpdatedAt { lastPositionUpdatedAt = newValue.secondsUpdatedAt }
             if lastPositionAudioHash != newValue.audioHash { lastPositionAudioHash = newValue.audioHash }

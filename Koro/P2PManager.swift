@@ -149,6 +149,17 @@ nonisolated struct HelloPayload: Codable {
     let manifest: SyncManifest
     /// Whether the peer understands `unavailable:` resources. Absent from older peers, which ignore the key.
     var supportsUnavailable: Bool? = nil
+    // The formats this peer speaks (`FormatVersions`). Peers proceed only when all of them match ours; a missing
+    // key never matches. A peer refused for a mismatch gets a hello without a manifest, so it can say why.
+    var protocolVersion: Int? = nil
+    var documentSchemaVersion: Int? = nil
+    var projectionVersion: Int? = nil
+
+    /// The first format of this hello that differs from ours, or nil.
+    var versionMismatch: FormatVersions.Mismatch? {
+        FormatVersions.syncMismatch(
+            protocol: protocolVersion, documentSchema: documentSchemaVersion, projection: projectionVersion)
+    }
 }
 
 // MARK: - P2PManager
@@ -162,6 +173,9 @@ final class P2PManager: NSObject, ObservableObject {
     // MARK: Published state
 
     @Published var peers: [PeerInfo] = []
+    /// Why each peer was refused (a format of another version), by peer, until that peer connects or sync is
+    /// restarted. Shown on the sync screen.
+    @Published var refusals: [String: String] = [:]
     @Published var isSyncing = false
     @Published var estimatedTransport: EstimatedTransport = .idle
     @Published var lastTransferSpeed: Double? = nil
@@ -183,6 +197,8 @@ final class P2PManager: NSObject, ObservableObject {
     var pendingConnections: [PeerConnection] = []
     /// Peers we currently have an outbound attempt (connecting or awaiting Hello) for.
     var pendingOutboundPeerIDs: Set<UUID> = []
+    /// Peers that speak another version of a format, until sync is restarted.
+    var refusedPeerIDs: Set<UUID> = []
     /// Candidate endpoints per service type, keyed by peer id. One peer may appear under several types.
     private var discovered: [String: [UUID: (name: String, endpoint: NWEndpoint)]] = [:]
     /// Endpoints that already failed for a peer; the next attempt falls through to another service type.
@@ -242,6 +258,8 @@ final class P2PManager: NSObject, ObservableObject {
         activeConnections.removeAll()
         pendingConnections.removeAll()
         pendingOutboundPeerIDs.removeAll()
+        refusedPeerIDs.removeAll()
+        refusals.removeAll()
         discovered.removeAll()
         failedEndpoints.removeAll()
         peers.removeAll()
@@ -268,6 +286,8 @@ final class P2PManager: NSObject, ObservableObject {
         }
         pendingConnections.removeAll()
         pendingOutboundPeerIDs.removeAll()
+        refusedPeerIDs.removeAll()
+        refusals.removeAll()
         discovered.removeAll()
         failedEndpoints.removeAll()
         peers.removeAll()
@@ -401,7 +421,9 @@ final class P2PManager: NSObject, ObservableObject {
 
     /// Starts one outbound attempt for the peer, using the first service type whose endpoint hasn't failed yet.
     private func connectIfNeeded(peerID: UUID) {
-        guard activeConnections[peerID] == nil, !pendingOutboundPeerIDs.contains(peerID) else { return }
+        guard activeConnections[peerID] == nil, !pendingOutboundPeerIDs.contains(peerID),
+            !refusedPeerIDs.contains(peerID)
+        else { return }
         let failed = failedEndpoints[peerID] ?? []
         for type in serviceTypes {
             guard let candidate = discovered[type]?[peerID], !failed.contains(candidate.endpoint) else { continue }
@@ -450,8 +472,17 @@ final class P2PManager: NSObject, ObservableObject {
 
     // MARK: - Handshake & Tie-breaking
 
+    /// A peer speaks another version of a format: nothing is exchanged, and the message says which format.
+    func refuse(peer name: String, peerID: UUID?, mismatch: FormatVersions.Mismatch) {
+        // Not dialed again until sync is restarted: another attempt meets the same refusal.
+        if let peerID { refusedPeerIDs.insert(peerID) }
+        refusals[peerID?.uuidString ?? name] =
+            "\(name) was not synced. \(mismatch.localizedDescription) Update Koro on both devices."
+    }
+
     func handlePeerHello(hello: HelloPayload, connection: PeerConnection) {
         pendingConnections.removeAll { $0 === connection }
+        refusals[hello.peerUUID.uuidString] = nil
         let remoteUUID = hello.peerUUID
         if remoteUUID == P2PManager.ownPeerUUID {
             connection.cancel()
@@ -606,6 +637,21 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         }
     }
 
+    private var _refused = false
+    /// The peer speaks another version of a format. Set before the connection is closed, so that closing it never
+    /// counts as a failed attempt to retry elsewhere.
+    private var isRefused: Bool {
+        finishLock.lock()
+        defer { finishLock.unlock() }
+        return _refused
+    }
+
+    private func markRefused() {
+        finishLock.lock()
+        _refused = true
+        finishLock.unlock()
+    }
+
     // Protocol limits — frames from non-Koro clients (e.g. HTTP on `_http._tcp`) are rejected early.
     private static let helloTimeout: TimeInterval = 10
     /// How long a connection may sit in `.waiting` (unreachable/stale endpoint) before we give up and try the next one.
@@ -614,7 +660,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
     private static let maxHeaderSize: UInt32 = 4096
     // Wire format: "KORO" magic (4) | version (1) | type (1) | headerLen u32 BE (4) | dataLen u64 BE (8)
     static let frameMagic: [UInt8] = [0x4B, 0x4F, 0x52, 0x4F]
-    static let protocolVersion: UInt8 = 1
+    static let protocolVersion = UInt8(FormatVersions.syncProtocol)
     static let frameHeaderSize = 18
 
     static func makeFrameHeader(type: UInt8, headerLen: UInt32, dataLen: UInt64) -> Data {
@@ -720,7 +766,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             connectTimer = nil
             failQueuedFrames()
         }
-        let helloDone = receivedHello
+        let helloDone = receivedHello || isRefused
         Task { @MainActor in
             guard let manager = self.manager else { return }
             manager.pendingConnections.removeAll { $0 === self }
@@ -839,7 +885,10 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             peerUUID: P2PManager.ownPeerUUID,
             displayName: P2PManager.deviceName,
             manifest: manifest,
-            supportsUnavailable: true
+            supportsUnavailable: true,
+            protocolVersion: FormatVersions.syncProtocol,
+            documentSchemaVersion: FormatVersions.documentSchema,
+            projectionVersion: FormatVersions.projection
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }
         var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: 0, dataLen: UInt64(data.count))
@@ -1050,6 +1099,12 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     .rejected,
                     "Incompatible protocol version \(bytes[4]) (ours \(PeerConnection.protocolVersion)) from \(self.displayName) — dropping"
                 )
+                let mismatch = FormatVersions.Mismatch(
+                    format: "sync protocol", ours: FormatVersions.syncProtocol, theirs: Int(bytes[4]))
+                let name = self.displayName
+                let peerID = self.expectedPeerID
+                self.markRefused()
+                Task { @MainActor in self.manager?.refuse(peer: name, peerID: peerID, mismatch: mismatch) }
                 self.cancel()
                 return
             }
@@ -1109,6 +1164,18 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 if let expected = self.expectedPeerID, expected != hello.peerUUID {
                     syncLog(.rejected, "Hello id mismatch from \(self.displayName) — dropping")
                     self.cancel()
+                    return
+                }
+                if let mismatch = hello.versionMismatch {
+                    // Nothing is exchanged. A listener answers with a hello that carries no library, so the other
+                    // side can name the format too; the dialer closes the connection when it has read it.
+                    syncLog(.rejected, "Incompatible \(mismatch.format) from \(hello.displayName) — refusing")
+                    self.markRefused()
+                    Task { @MainActor in
+                        if !self.isOutbound { self.sendHello(manifest: SyncManifest.empty) }
+                        self.manager?.refuse(peer: hello.displayName, peerID: hello.peerUUID, mismatch: mismatch)
+                        self.queue.asyncAfter(deadline: .now() + 1) { self.cancel() }
+                    }
                     return
                 }
                 self.receivedHello = true

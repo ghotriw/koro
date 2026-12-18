@@ -24,6 +24,13 @@ nonisolated struct SyncManifest: Codable {
         // Optional for wire compatibility, as `notes`.
         var continuousPlayback: Bool?
         var continuousPlaybackUpdatedAt: Date?
+        // Book metadata. The resume entry is dated by its own date, as `continuousPlayback`.
+        var kind: FolderKind = .collection
+        var credits: [Credit] = []
+        var language: String? = nil
+        var folderDescription: String? = nil
+        var lastEntryID: UUID? = nil
+        var lastEntryUpdatedAt: Date? = nil
     }
 
     struct EntryRecord: Codable {
@@ -48,6 +55,18 @@ nonisolated struct SyncManifest: Codable {
         var textOffsetUpdatedAt: Date?
         var finishedAt: Date?
         var finishedUpdatedAt: Date?
+        // Content. The document itself and its source references travel with documents (step 5), not here.
+        var contentKind: EntryContentKind = .markdown
+        var documentHash: String? = nil
+        var renderedTextLength: Int? = nil
+        var isPrimary: Bool = true
+        // Text identity of the entry's main flow and of the coordinates made in it.
+        var projectionVersion: Int? = nil
+        var renderedTextHash: String? = nil
+        var textOffsetProjectionVersion: Int? = nil
+        var textOffsetTextHash: String? = nil
+        var tokensProjectionVersion: Int? = nil
+        var tokensTextHash: String? = nil
     }
 
     /// Notes are small, so they travel inline in the manifest (no separate resource transfer).
@@ -62,6 +81,8 @@ nonisolated struct SyncManifest: Codable {
         let updatedAt: Date
         let version: Int64
         let observedVersion: Int64
+        var projectionVersion: Int? = nil
+        var renderedTextHash: String? = nil
     }
 
     struct TombstoneRecord: Codable {
@@ -70,6 +91,9 @@ nonisolated struct SyncManifest: Codable {
         let version: Int64
         let deletedAt: Date
     }
+
+    /// A manifest without a library: what a refused peer is sent.
+    static let empty = SyncManifest(folders: [], entries: [], tombstones: [], notes: [])
 
     // MARK: - Build from local SwiftData context
 
@@ -98,7 +122,13 @@ nonisolated struct SyncManifest: Codable {
                 coverHash: f.coverHash,
                 sortOrder: f.sortOrder,
                 continuousPlayback: f.continuousPlayback,
-                continuousPlaybackUpdatedAt: f.continuousPlaybackUpdatedAt
+                continuousPlaybackUpdatedAt: f.continuousPlaybackUpdatedAt,
+                kind: f.kind,
+                credits: f.credits,
+                language: f.language,
+                folderDescription: f.folderDescription,
+                lastEntryID: f.lastEntryID,
+                lastEntryUpdatedAt: f.lastEntryUpdatedAt
             )
         }
 
@@ -116,7 +146,7 @@ nonisolated struct SyncManifest: Codable {
                 sortOrder: e.sortOrder,
                 fileSize: e.fileSize,
                 audioHash: e.audioHash,
-                tokensHash: FileHashing.sha256(data: e.tokens ?? Data()),
+                tokensHash: e.tokensHash,
                 importedAudio: e.preservesAudioOnEdit,
                 bodyHash: e.bodyHash,
                 lastPosition: sendsSeconds ? e.lastPosition : nil,
@@ -125,7 +155,17 @@ nonisolated struct SyncManifest: Codable {
                 textOffset: e.textOffset,
                 textOffsetUpdatedAt: e.textOffsetUpdatedAt,
                 finishedAt: e.finishedAt,
-                finishedUpdatedAt: e.finishedUpdatedAt
+                finishedUpdatedAt: e.finishedUpdatedAt,
+                contentKind: e.contentKind,
+                documentHash: e.documentHash,
+                renderedTextLength: e.renderedTextLength,
+                isPrimary: e.isPrimary,
+                projectionVersion: e.projectionVersion,
+                renderedTextHash: e.renderedTextHash,
+                textOffsetProjectionVersion: e.textOffsetProjectionVersion,
+                textOffsetTextHash: e.textOffsetTextHash,
+                tokensProjectionVersion: e.tokensProjectionVersion,
+                tokensTextHash: e.tokensTextHash
             )
         }
 
@@ -144,7 +184,9 @@ nonisolated struct SyncManifest: Codable {
                 createdAt: n.createdAt,
                 updatedAt: n.updatedAt,
                 version: n.version,
-                observedVersion: n.observedVersion
+                observedVersion: n.observedVersion,
+                projectionVersion: n.projectionVersion,
+                renderedTextHash: n.renderedTextHash
             )
         }
 

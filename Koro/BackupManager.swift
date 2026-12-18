@@ -93,6 +93,14 @@ class BackupManager {
             if let continuousAt = folder.continuousPlaybackUpdatedAt {
                 item["continuousPlaybackUpdatedAt"] = continuousAt.timeIntervalSince1970
             }
+            item["kind"] = folder.kind.rawValue
+            item["credits"] = folder.credits.map { ["name": $0.name, "role": $0.role] }
+            if let language = folder.language { item["language"] = language }
+            if let description = folder.folderDescription { item["folderDescription"] = description }
+            if let lastEntryID = folder.lastEntryID { item["lastEntryID"] = lastEntryID.uuidString }
+            if let lastEntryAt = folder.lastEntryUpdatedAt {
+                item["lastEntryUpdatedAt"] = lastEntryAt.timeIntervalSince1970
+            }
 
             if let coverName = folder.coverImageName {
                 if let coverURL = CoverImageManager.shared.getURL(for: coverName), fm.fileExists(atPath: coverURL.path)
@@ -130,6 +138,8 @@ class BackupManager {
             if let textOffset = entry.textOffset, let textOffsetAt = entry.textOffsetUpdatedAt {
                 item["textOffset"] = textOffset
                 item["textOffsetUpdatedAt"] = textOffsetAt.timeIntervalSince1970
+                if let value = entry.textOffsetProjectionVersion { item["textOffsetProjectionVersion"] = value }
+                if let value = entry.textOffsetTextHash { item["textOffsetTextHash"] = value }
                 // The text the offset is in.
                 item["bodyHash"] = FileHashing.sha256(string: entry.body)
             }
@@ -141,6 +151,7 @@ class BackupManager {
             }
             // The audio the position belongs to.
             item["audioHash"] = Self.audioIdentity(of: entry) ?? Self.unknownAudio
+            Self.writeContentFields(of: entry, to: &item)
 
             let textName = "\(entry.id.uuidString).txt"
             files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
@@ -150,6 +161,8 @@ class BackupManager {
                 let tokenName = "\(entry.id.uuidString)_tokens.json"
                 files.append(ArchiveFile(data: tokens, path: "tokens/\(tokenName)"))
                 item["tokens_filename"] = tokenName
+                if let value = entry.tokensProjectionVersion { item["tokensProjectionVersion"] = value }
+                if let value = entry.tokensTextHash { item["tokensTextHash"] = value }
             }
 
             if let audioURL = entry.audioFileURL {
@@ -169,7 +182,7 @@ class BackupManager {
 
         let notes = try modelContext.fetch(FetchDescriptor<Note>())
         for note in notes {
-            manifestItems.append([
+            var item: [String: Any] = [
                 "type": "note",
                 "id": note.id.uuidString,
                 "entryId": note.entryId.uuidString,
@@ -181,13 +194,17 @@ class BackupManager {
                 "updatedAt": note.updatedAt.timeIntervalSince1970,
                 "version": note.version,
                 "observedVersion": note.observedVersion,
-            ])
+            ]
+            // The text identity the range was made in.
+            if let projectionVersion = note.projectionVersion { item["projectionVersion"] = projectionVersion }
+            if let renderedTextHash = note.renderedTextHash { item["renderedTextHash"] = renderedTextHash }
+            manifestItems.append(item)
         }
 
-        let manifest: [String: Any] = [
-            "version": 1,
-            "items": manifestItems,
-        ]
+        // The header declares every format the archive depends on; restore checks all of them before it changes
+        // anything.
+        var manifest = Self.header
+        manifest["items"] = manifestItems
 
         let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted)
 
@@ -337,7 +354,9 @@ class BackupManager {
         into entry: Entry
     ) {
         var saved = ReadingPosition(
-            textOffset: item["textOffset"] as? Int, textOffsetUpdatedAt: date(item["textOffsetUpdatedAt"]))
+            textOffset: item["textOffset"] as? Int, textOffsetUpdatedAt: date(item["textOffsetUpdatedAt"]),
+            textProjectionVersion: item["textOffsetProjectionVersion"] as? Int,
+            textHash: item["textOffsetTextHash"] as? String)
         let takesText =
             saved.textOffset != nil && item["bodyHash"] as? String == FileHashing.sha256(string: entry.body)
 
@@ -357,6 +376,60 @@ class BackupManager {
         entry.position.merge(saved, takesText: takesText, audioHash: restoredHash ?? entry.audioHash)
         // Without audio from the backup, the entry's own audio and timings are in place to read the seconds.
         if restoredHash == nil, sameAudio(item, entry) { entry.keepPlaceAsText() }
+    }
+
+    /// The entry's content kind, progress length and text identity fields.
+    private static func writeContentFields(of entry: Entry, to item: inout [String: Any]) {
+        item["contentKind"] = entry.contentKind.rawValue
+        item["isPrimary"] = entry.isPrimary
+        if let documentHash = entry.documentHash { item["documentHash"] = documentHash }
+        if let length = entry.renderedTextLength { item["renderedTextLength"] = length }
+        if let value = entry.projectionVersion { item["projectionVersion"] = value }
+        if let value = entry.renderedTextHash { item["renderedTextHash"] = value }
+        // The identities of the position and of the timings are written next to what they describe.
+    }
+
+    private static func readContentFields(from item: [String: Any], into entry: Entry) {
+        entry.contentKind = (item["contentKind"] as? String).flatMap(EntryContentKind.init) ?? .markdown
+        entry.isPrimary = item["isPrimary"] as? Bool ?? true
+        entry.documentHash = item["documentHash"] as? String
+        entry.renderedTextLength = item["renderedTextLength"] as? Int
+        entry.projectionVersion = item["projectionVersion"] as? Int
+        entry.renderedTextHash = item["renderedTextHash"] as? String
+    }
+
+    private static func readBookMetadata(from item: [String: Any], into folder: Folder) {
+        folder.kind = (item["kind"] as? String).flatMap(FolderKind.init) ?? .collection
+        folder.credits = (item["credits"] as? [[String: String]] ?? []).compactMap { credit in
+            guard let name = credit["name"], let role = credit["role"] else { return nil }
+            return Credit(name: name, role: role)
+        }
+        folder.language = item["language"] as? String
+        folder.folderDescription = item["folderDescription"] as? String
+    }
+
+    /// The formats a backup made by this build declares.
+    nonisolated static var header: [String: Any] {
+        [
+            "version": FormatVersions.backupFormat,
+            "documentSchemaVersion": FormatVersions.documentSchema,
+            "projectionVersion": FormatVersions.projection,
+        ]
+    }
+
+    /// Refuses a backup whose header names a format of another version, before anything is read from it.
+    nonisolated static func checkHeader(_ manifest: [String: Any]) throws {
+        if let mismatch = FormatVersions.backupMismatch(
+            format: manifest["version"] as? Int, documentSchema: manifest["documentSchemaVersion"] as? Int,
+            projection: manifest["projectionVersion"] as? Int)
+        {
+            throw NSError(
+                domain: "Backup", code: 4,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "This backup cannot be restored. \(mismatch.localizedDescription) Nothing was changed."
+                ])
+        }
     }
 
     private static func date(_ value: Any?) -> Date? {
@@ -408,6 +481,7 @@ class BackupManager {
         let contentDir = backup.contentDir
 
         let manifest = try JSONSerialization.jsonObject(with: backup.manifest) as? [String: Any]
+        try Self.checkHeader(manifest ?? [:])
         guard let manifestItems = manifest?["items"] as? [[String: Any]] else {
             throw NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
         }
@@ -515,18 +589,22 @@ class BackupManager {
                     existing.updatedAt = updatedAt
                     existing.sortOrder = sortOrder
                     existing.iconName = iconName
+                    Self.readBookMetadata(from: item, into: existing)
                     applyCover(existing, coverImageName)
                 }
             } else {
                 let newFolder = Folder(
                     id: id, name: name, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder,
                     iconName: iconName)
+                Self.readBookMetadata(from: item, into: newFolder)
                 applyCover(newFolder, coverImageName)
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
             }
             folderMap[id]?.mergeContinuousPlayback(
                 item["continuousPlayback"] as? Bool, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
+            folderMap[id]?.mergeLastEntry(
+                (item["lastEntryID"] as? String).flatMap(UUID.init), updatedAt: Self.date(item["lastEntryUpdatedAt"]))
         }
 
         // 2. Process Entries
@@ -561,11 +639,19 @@ class BackupManager {
 
             /// Runs `update` and gives the entry the backup's tokens and audio.
             func applyAssets(to entry: Entry, update: (Entry) -> Void) throws {
-                let tokens = item["tokens_filename"] is String ? assets.tokens : entry.tokens
+                let hasTimings = item["tokens_filename"] is String
+                let tokens = hasTimings ? assets.tokens : entry.tokens
+                // The timings' identity comes only with the timings; kept timings keep their own.
+                func takeTimings(_ entry: Entry) {
+                    guard hasTimings else { return }
+                    entry.setTimings(
+                        tokens, projectionVersion: item["tokensProjectionVersion"] as? Int,
+                        textHash: item["tokensTextHash"] as? String)
+                }
                 // Installed even when the stored hashes match: they don't prove what the local file holds.
                 guard let audio = assets.audio else {
                     let previousTokens = entry.tokens
-                    entry.tokens = tokens
+                    takeTimings(entry)
                     update(entry)
                     if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
@@ -575,6 +661,7 @@ class BackupManager {
                     discard: { replacedAudio.append($0) }
                 ) { entry in
                     entry.importedAudio = item["imported_audio"] as? Bool
+                    takeTimings(entry)
                     update(entry)
                 }
             }
@@ -586,6 +673,7 @@ class BackupManager {
                         existing.title = title
                         existing.replaceBody(body)
                         existing.bodyHash = FileHashing.sha256(string: body)
+                        Self.readContentFields(from: item, into: existing)
                         existing.updatedAt = updatedAt
                         existing.folder = targetFolder
                         existing.sortOrder = sortOrder
@@ -609,6 +697,7 @@ class BackupManager {
                 try applyAssets(to: newEntry) { newEntry in
                     newEntry.folder = targetFolder
                     newEntry.bodyHash = FileHashing.sha256(string: body)
+                    Self.readContentFields(from: item, into: newEntry)
                     Self.mergeRestoredPosition(
                         from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
                         restoredHash: assets.audio?.hash, into: newEntry)
@@ -659,6 +748,8 @@ class BackupManager {
                     existing.comment = comment
                     existing.rangeLocation = rangeLocation
                     existing.rangeLength = rangeLength
+                    existing.projectionVersion = item["projectionVersion"] as? Int
+                    existing.renderedTextHash = item["renderedTextHash"] as? String
                     existing.updatedAt = updatedAt
                     // A restore is a local change: outrank both copies so peers take it.
                     existing.version = max(existing.version, version) + 1
@@ -671,6 +762,8 @@ class BackupManager {
                     id: id, entryId: entryId, quote: quote, comment: comment,
                     range: NSRange(location: rangeLocation, length: rangeLength),
                     createdAt: createdAt, updatedAt: updatedAt)
+                note.projectionVersion = item["projectionVersion"] as? Int
+                note.renderedTextHash = item["renderedTextHash"] as? String
                 note.version = version
                 note.observedVersion = observedVersion
                 if let tombstone = noteTombstoneMap[id] {

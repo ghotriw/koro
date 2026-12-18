@@ -80,6 +80,7 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | Command | Result |
 | --- | --- |
 | `swift test --package-path Packages/KoroKokoro` | Test Kokoro voice decoding, pronunciation resources and token timings. With `KORO_KOKORO_PACK=$PWD/.tmp/packs/kokoro`, also check the assembled pack. |
+| `swift test --package-path Packages/BookImport` | Test the EPUB importer, the chapter document and the text projection. |
 | `swift test --package-path Packages/KoroModels` | Test model manifests, downloading, verification and installation. |
 | `swift test --package-path Packages/SpeechAlignment` | Run the speech alignment package tests on the Mac. |
 | `swift test --package-path test/Reader` | Test transcript highlighting, scrolling and note ranges on macOS. |
@@ -121,6 +122,8 @@ version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
   playback, speech generation and library sync.
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
   [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
+- [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text. The app links
+  it; books reach the library in later steps of [Phase 3](docs/books-library.md).
 - [KoroModels](Packages/KoroModels/) downloads, verifies and removes model packs.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the

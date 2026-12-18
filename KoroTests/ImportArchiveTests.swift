@@ -28,7 +28,7 @@ func restoreRejectsFilesOutsideTheArchive(key: String, name: String) async throw
         "title": "Title", "updatedAt": 100.0, "text_filename": "body.txt",
     ]
     item[key] = name
-    let manifest: [String: Any] = ["version": 1, "items": [item]]
+    let manifest = BackupManager.header.merging(["items": [item]]) { $1 }
     try JSONSerialization.data(withJSONObject: manifest).write(to: dir.appending(path: "manifest.json"))
     // Unlike the file coordinator, this keeps the link a link.
     let archive = root.appending(path: "backup.korobackup")

@@ -1,0 +1,156 @@
+import Foundation
+import SQLite3
+import SwiftData
+import UniformTypeIdentifiers
+
+/// The models of the library's store. A model added here is an incompatible change: raise `FormatVersions.store`.
+nonisolated enum LibrarySchema {
+    static let models: [any PersistentModel.Type] = [
+        Folder.self, Entry.self, Tombstone.self, Note.self, BookManifest.self, EntryContent.self,
+    ]
+}
+
+/// What to do at launch with the store on disk, decided from facts alone.
+nonisolated enum StoreLaunchPlan: Equatable {
+    /// The store has the current format, or an empty place: open it.
+    case open
+    /// A store of another format exists. Nothing happens until the user confirms.
+    case askBeforeRecreating
+    /// No store and no record: a first launch. Open, then record the format.
+    case createFresh
+
+    /// - Parameter layout: what a read-only look at the existing store file found. A record of another format is
+    ///   final. A record of this format is trusted unless the tables of the format are missing, as after an older
+    ///   build opened the store and migrated it to its own schema. Without a record (lost, or never written because
+    ///   the process ended between creating the store and recording it) the tables decide. A file that cannot be
+    ///   read is not judged by its layout: with a record it is opened and its error shown; without one the user is
+    ///   asked.
+    static func plan(
+        storeExists: Bool, recordedFormat: Int?, currentFormat: Int, layout: StoreLayout = .current
+    ) -> StoreLaunchPlan {
+        guard storeExists else { return recordedFormat == currentFormat ? .open : .createFresh }
+        switch recordedFormat {
+        case currentFormat: return layout == .other ? .askBeforeRecreating : .open
+        case nil: return layout == .current ? .open : .askBeforeRecreating
+        default: return .askBeforeRecreating
+        }
+    }
+}
+
+/// What the tables of a store file say about its format.
+nonisolated enum StoreLayout: Equatable {
+    /// The tables only the current format has are there.
+    case current
+    /// Readable, without them.
+    case other
+    case unreadable
+}
+
+/// The files of the library outside the store: audio, covers and the books' directories. Models and settings are
+/// not among them.
+nonisolated struct LibraryFiles {
+    var documents: URL = .documentsDirectory
+    var books: URL = .applicationSupportDirectory.appending(path: "Books")
+
+    /// Removes the library's audio (any audio file directly in Documents), the covers and the books' directory,
+    /// leaving other files, the downloaded models and the settings alone. Attempts everything, then reports the
+    /// first failure.
+    func removeAll() throws {
+        let fm = FileManager.default
+        var firstError: Error?
+        func remove(_ url: URL) {
+            do { try fm.removeItem(at: url) } catch { firstError = firstError ?? error }
+        }
+        let contents = (try? fm.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? []
+        for url in contents {
+            let type = UTType(filenameExtension: url.pathExtension)
+            if url.lastPathComponent == "Covers" || type?.conforms(to: .audio) == true { remove(url) }
+        }
+        if fm.fileExists(atPath: books.path) { remove(books) }
+        if let firstError { throw firstError }
+    }
+}
+
+/// Opens the library's store, and recreates it only when the user has confirmed an incompatible format.
+/// A store that fails to open is reported, never deleted.
+nonisolated struct LibraryStore {
+    let url: URL
+    let format: Int
+    let files: LibraryFiles
+
+    init(url: URL = Self.defaultURL, format: Int = FormatVersions.store, files: LibraryFiles = LibraryFiles()) {
+        self.url = url
+        self.format = format
+        self.files = files
+    }
+
+    static var defaultURL: URL {
+        ModelConfiguration(schema: Schema(LibrarySchema.models)).url
+    }
+
+    /// The store's files: the database and its write-ahead log.
+    private var storeFiles: [URL] {
+        [url, URL(fileURLWithPath: url.path + "-shm"), URL(fileURLWithPath: url.path + "-wal")]
+    }
+
+    /// Names the format the store on disk was made in.
+    private var formatRecord: URL { url.deletingLastPathComponent().appending(path: "koro-store-format") }
+
+    var recordedFormat: Int? {
+        (try? String(contentsOf: formatRecord, encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    var plan: StoreLaunchPlan {
+        let exists = FileManager.default.fileExists(atPath: url.path)
+        return StoreLaunchPlan.plan(
+            storeExists: exists, recordedFormat: recordedFormat, currentFormat: format,
+            layout: exists ? layout : .current)
+    }
+
+    /// Looks at the store file read-only for the tables only the current format has (`BookManifest` and
+    /// `EntryContent`), without opening it through SwiftData, which would change an old store. Valid for format 1; a
+    /// later format needs its own distinguishing table.
+    var layout: StoreLayout {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return .unreadable
+        }
+        defer { sqlite3_close(db) }
+        // A store another connection is still closing is busy for a moment, not unreadable.
+        sqlite3_busy_timeout(db, 1000)
+        var statement: OpaquePointer?
+        let query =
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ZBOOKMANIFEST', 'ZENTRYCONTENT')"
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { return .unreadable }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return .unreadable }
+        return sqlite3_column_int(statement, 0) == 2 ? .current : .other
+    }
+
+    /// Opens the store as it is. The format is recorded before a store that does not exist is created, so a
+    /// failure between the two steps leaves a record and no store, never a store the next launch would doubt.
+    /// Throws when it cannot open; removes nothing.
+    func open() throws -> ModelContainer {
+        if recordedFormat != format, plan != .askBeforeRecreating { try recordFormat() }
+        return try ModelContainer(for: Schema(LibrarySchema.models), configurations: ModelConfiguration(url: url))
+    }
+
+    /// Deletes the store's files and the library's files (audio, covers, books), then opens an empty store. Only
+    /// after the user confirmed; never called on an error. The record comes before the new store.
+    func recreate() throws -> ModelContainer {
+        for file in storeFiles where FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+        try files.removeAll()
+        try recordFormat()
+        return try ModelContainer(for: Schema(LibrarySchema.models), configurations: ModelConfiguration(url: url))
+    }
+
+    private func recordFormat() throws {
+        try FileManager.default.createDirectory(
+            at: formatRecord.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("\(format)\n".utf8).write(to: formatRecord, options: .atomic)
+    }
+}

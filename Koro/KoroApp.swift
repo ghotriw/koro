@@ -15,18 +15,9 @@ struct KoroApp: App {
         @UIApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
     #endif
 
-    private let container: ModelContainer
-    private let playback: PlaybackSession
+    @State private var library = LibraryLauncher()
 
     init() {
-        do {
-            container = try ModelContainer(for: Folder.self, Entry.self, Tombstone.self, Note.self)
-        } catch {
-            fatalError("Failed to open the library: \(error)")
-        }
-        playback = PlaybackSession(context: container.mainContext)
-        playback.restoreLastEntry()
-
         // Picks up model downloads the system kept running.
         _ = ModelStore.shared
 
@@ -51,18 +42,138 @@ struct KoroApp: App {
     var body: some Scene {
         #if os(macOS)
             Window("Koro", id: "library") {
-                ContentView()
+                LibraryRootView(library: library)
                     .frame(minWidth: 620, minHeight: 480)
                     .formStyle(.grouped)
-                    .environment(playback)
             }
-            .modelContainer(container)
         #else
             WindowGroup {
-                ContentView()
-                    .environment(playback)
+                LibraryRootView(library: library)
             }
-            .modelContainer(container)
         #endif
+    }
+}
+
+/// Opens the store at launch. An incompatible store waits for the user's confirmation; a store that fails to open
+/// is reported. Neither deletes anything by itself.
+@MainActor
+@Observable
+final class LibraryLauncher {
+    enum State {
+        case ready(ModelContainer, PlaybackSession)
+        case needsRecreation
+        case failed(String)
+    }
+
+    private(set) var state: State
+    private let store: LibraryStore
+
+    init(store: LibraryStore = LibraryStore()) {
+        self.store = store
+        state = .failed("")
+        launch()
+    }
+
+    private func launch() {
+        switch store.plan {
+        case .askBeforeRecreating:
+            state = .needsRecreation
+        case .open, .createFresh:
+            run { try store.open() }
+        }
+    }
+
+    /// The user confirmed that the library is lost.
+    func recreate() {
+        run { try store.recreate() }
+    }
+
+    private func run(_ open: () throws -> ModelContainer) {
+        do {
+            let container = try open()
+            let playback = PlaybackSession(context: container.mainContext)
+            playback.restoreLastEntry()
+            state = .ready(container, playback)
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+}
+
+private struct LibraryRootView: View {
+    let library: LibraryLauncher
+    @State private var confirming = false
+
+    var body: some View {
+        switch library.state {
+        case .ready(let container, let playback):
+            ContentView()
+                .environment(playback)
+                .modelContainer(container)
+        case .needsRecreation:
+            VStack(spacing: 16) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.largeTitle)
+                    .foregroundStyle(.orange)
+                Text("The library must be recreated")
+                    .font(.title2.bold())
+                Text(
+                    "This version of Koro cannot read the library on this device. "
+                        + "Continuing deletes every folder, entry, note and reading position in the app, and the "
+                        + "files of the library: audio, covers and imported books. Downloaded voice models stay. "
+                        + "To return to the previous version, you need a backup made by that version before updating; "
+                        + "this version cannot make one of the old library. "
+                        + "If you need your library, quit now and reinstall the previous version."
+                )
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                recreateButton
+            }
+            .padding(32)
+            .frame(maxWidth: 520)
+            .confirmationDialog(
+                "Delete the whole library?", isPresented: $confirming, titleVisibility: .visible
+            ) {
+                Button("Delete the Library", role: .destructive) { library.recreate() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The library's audio, covers and books are deleted too. This cannot be undone.")
+            }
+        case .failed(let message):
+            VStack(spacing: 12) {
+                Image(systemName: "xmark.octagon")
+                    .font(.largeTitle)
+                    .foregroundStyle(.red)
+                Text("The library could not be opened")
+                    .font(.title2.bold())
+                Text(message)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                Text(
+                    "Nothing was deleted. Quit and open Koro again. If this repeats and you have no backup, "
+                        + "keep the app's data and report the error; starting over deletes the whole library."
+                )
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                recreateButton
+            }
+            .padding(32)
+            .frame(maxWidth: 520)
+            .confirmationDialog(
+                "Delete the whole library?", isPresented: $confirming, titleVisibility: .visible
+            ) {
+                Button("Delete the Library", role: .destructive) { library.recreate() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The library's audio, covers and books are deleted too. This cannot be undone.")
+            }
+        }
+    }
+
+    private var recreateButton: some View {
+        Button("Delete the Library and Start Over", role: .destructive) { confirming = true }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
     }
 }

@@ -168,6 +168,73 @@ Each step builds, passes tests and keeps the app usable. The last item of each s
   make a backup, restore it into an empty store; sync between two devices; a peer and a backup of the previous build
   are refused with a message.
 
+**Progress (2026-12-18).** Built and covered by unit tests (macOS test run, `BookImport` and `SpeechAlignment`
+package tests, macOS and iOS Simulator builds); nothing is checked on a device. What was done and chosen:
+
+- `BookImport` is linked to the app target. `FormatVersions` holds the versions: sync protocol 2 and backup
+  format 2 (both raised), the document schema and projection versions read from `BookImport`, and the store format 1.
+- Models: `Folder` (`kind`, `credits`, `language`, `folderDescription`, `lastEntryID`/`lastEntryUpdatedAt`, the cascading
+  to-one `bookManifest`), `Entry` (`contentKind`, `content`, `documentHash`, `sourceRefs`, `renderedTextLength`,
+  `isPrimary`, `tokensHash` and the identity fields), `Note` (identity), `EntryContent` (document and word timings),
+  `BookManifest`. **Choices not in the documents, to confirm:** the content model is named `EntryContent`; the
+  manifest stores the contents tree and the resource list as JSON `Data` (`BookContentsItem`, `BookResourceRef`), so
+  the store schema does not follow every change of their shape; `Entry.tokens` stays as a computed property over
+  `content` that keeps `tokensHash` in step, so every reader goes through the content model; the identity fields
+  are flat optional fields (`projectionVersion` and `renderedTextHash` on the entry and the note; `textOffset…` and
+  `tokens…` pairs on the entry).
+- Sync: `SyncManifest` reports `tokensHash` and never touches `EntryContent` except when it sends the timings. The
+  hello declares the three versions; a mismatch (or a missing version) refuses the peer before anything is applied,
+  and the sync screen names the format. A refused listener answers with a hello that carries no library, so the
+  dialer can name the format too. A peer on the old protocol is dropped at the frame, and a build with protocol 2
+  names `sync protocol` in the message; the old build cannot say anything.
+- Backup: the header carries the three versions and `restoreBackup` checks them before reading any file. The new
+  scalar fields and the timings (now in `EntryContent`) are written and restored. Documents, resources, `sourceRefs`
+  and `BookManifest` are not exchanged yet.
+- Store: `LibraryStore` decides at launch from a format record next to the store (`koro-store-format`). A store
+  without the current record is kept and the app asks; only the confirmed button deletes the store files and opens an
+  empty one. A store that fails to open shows its error and deletes nothing.
+
+Review fixes (2026-12-18):
+
+- Each text identity now travels with the value it describes. The identity of `textOffset` is part of
+  `ReadingPosition`, taken, kept and cleared with the offset (sync, backup and local changes); the identity of the
+  word timings is set only where the timings are set (`Entry.setTimings` in sync and restore; the plain `tokens`
+  setter clears it when the timings change, and keeps it when the same bytes are set again). The record-version
+  path no longer copies either, so a rename or a restore without timings cannot swap an identity under a value
+  that stayed.
+- `LibraryStore` records the format before it creates a new store. A store without a record is opened, not
+  recreated, when a read-only look at the file finds the tables of the current format (`BookManifest`,
+  `EntryContent`); one that lacks them or cannot be read still asks first. Nothing is deleted without
+  confirmation. The table check is valid for format 1; a later format needs its own distinguishing table.
+- A refused connection is marked before it is closed, so closing it is not a failed attempt that dials another
+  address, and the peer is not dialed again until sync is restarted.
+
+Second review fixes (2026-12-18):
+
+- A note re-anchored to a new range takes the entry's current text identity, or none when the entry's is not known
+  yet; a note whose range stays keeps the identity it was made in.
+- The format record is checked against the store file also when it matches: a store without the tables of the
+  format (an older build migrated it to its own schema) asks before recreating, as one without a record. An
+  unreadable file with a record is opened, so its error is shown. The "could not be opened" screen offers the same
+  confirmed recreation.
+- The confirmed recreation also deletes the library's files: audio files in Documents, `Covers/` and
+  `Application Support/Books/`. Models (`Application Support/Koro/Models`), settings and other files stay. The
+  warning says so. It runs only after the confirmation and never on an error. Tests of recreation use temporary
+  directories only: a first draft of the old store test would have called it on the real Documents.
+- Refusals are kept per peer. A compatible peer connecting removes only its own, and starting or stopping sync
+  clears them all.
+
+Not verified, and left for later steps or for a device:
+
+- Everything in the check above on two devices, including the store recreation on a real library from the previous
+  build, and refusal of a peer and a backup of the previous build.
+- The identity fields are only stored, synced and backed up; nothing sets or compares them until step 2, which
+  also replaces the `bodyHash` comparison of positions. Offsets and timings computed locally have an unknown
+  (nil) identity until then.
+- The refusal paths of a live connection (the one-second close, no redial) are not exercised by a test: they need
+  a network connection. Only the manager's bookkeeping is tested.
+- The store recreation screen was not looked at in a running app.
+
 ### 2. Projection for every entry
 
 - The Markdown projection (decision 2) and the projection cache (decision 3). Tests: the Markdown projection's text
