@@ -1,6 +1,6 @@
 # Book support plan
 
-Status: **Phase 0 done** (2026-12-17). Phases 1 and 2 are next.
+Status: **Phase 0 done** (2026-12-17). Phases 1 and 2 are next. Data model accepted 2026-12-18.
 
 ## How to use this document
 
@@ -26,7 +26,9 @@ Read and listen to whole books in Koro. EPUB is the first import format; more fo
 - Generate the following chapters ahead while the app is active.
 - Continue on another device, including listening on iPhone to a book generated on Mac.
 
-After the MVP: background generation, images, tables, footnotes, full typography, re-conversion, other formats.
+Footnotes are kept from import. In the MVP tapping a note reference shows the note in a read-only sheet, also when the note is in another chapter; ordinary internal links are stored but not followed.
+
+After the MVP: background generation, partial chapter audio, images, tables, footnote popups and speech, full typography, re-conversion, other formats.
 
 Non-goals for now: DRM-protected books, publisher-accurate layout, rendering the source file directly, editing books.
 
@@ -34,50 +36,55 @@ Non-goals for now: DRM-protected books, publisher-accurate layout, rendering the
 
 1. **Convert on import.** Books become Koro's own text format. Source files are not rendered at read time.
 2. **A book is a `Folder` marked as a book; a chapter is an `Entry`.** A folder such as a podcast collection stays one item on the home screen, and so does a book.
-3. **Structure lives beside the text.** `Entry.body` stays inline Markdown.
-4. **Structure, contents and source references are saved from the first import**, even though the reader and speech use them later. Otherwise every book would need re-conversion.
+3. **An imported chapter is a structured document.** Its text, ranges and anchors are derived from the document in one pass (`TextProjection`). Book text never passes through Markdown; Markdown stays the format of editable entries. See [books-data-model.md](books-data-model.md).
+4. **Structure, contents, detached notes and source references are saved from the first import**, even though the reader and speech use them later. Otherwise every book would need re-conversion.
 5. **The position in a book is a text position.** Audio time is an optimization on top of it.
 6. **Continuing to the next entry is a folder setting**, on by default for books and off for other folders.
-7. **Keep the source file** and record the converter version. Automatic re-conversion comes after the MVP.
+7. **Keep the source file** on the importing device and in its backups, and record the importer version. It is not synced in the MVP. Automatic re-conversion comes after the MVP.
 8. **No background generation in the MVP.** Generation runs while the app is active. On a locked iPhone, playback stops at a chapter that is not generated yet and shows that it is waiting.
+9. **No compatibility before the release with books.** Older libraries, backups and peers are not supported; an incompatible change raises a format version and may recreate the store. See [AGENTS.md](../AGENTS.md) and [the data model](books-data-model.md#compatibility-before-release).
+10. **Imported content is immutable in the MVP** and travels by hash. Chapters of an imported book cannot be edited; a later fix or re-conversion creates a new document revision.
+11. **The MVP generates whole chapters only.** Starting from a chosen place generates the whole chapter, then plays from that place. Audio parts stay in the target model.
 
 ## Invariants
 
 Breaking any of these loses user data or desynchronizes highlighting.
 
-- Word timings (`WordToken.nsRange`), notes and block ranges use UTF-16 offsets in the *rendered* body, as returned by `MarkdownTextHelper.cleanText`.
-- Existing libraries open unchanged. New model properties are optional or have defaults.
-- A missing key from an older peer or backup means "keep the local value". Clearing a value is sent explicitly and is distinguishable from a missing key.
-- An older version of the app must still show a synced or restored chapter as readable text.
-- Characters from a source book that look like Markdown (`*`, `_`, `[`, `` ` ``, `\`) are escaped on import.
+- Word timings (`WordToken.nsRange`), notes, positions and block ranges use UTF-16 offsets in the entry's `TextProjection`: the main flow of a document, or `MarkdownTextHelper.cleanText` of a Markdown body.
+- A stored coordinate is used as is only in the text identity it was made in: the same projection version and `renderedTextHash`. See [text identity](books-data-model.md#text-identity).
+- The reader's attributed string equals the projection exactly. Styling never inserts or removes characters.
+- Within one set of format versions, data survives new builds. An incompatible change raises the affected version. Sync checks the protocol, document schema and projection versions; restore checks the backup format, document schema and projection versions. Any mismatch refuses the whole sync or restore with a message before anything changes. The importer version is informational. See [versions](books-data-model.md#versions).
+- A failure to open the store or a file never deletes data automatically.
+- Clearing a value is distinguishable from never having set it.
 - Freeing space on one device never removes audio on another.
 - A derived or converted value keeps the date of the user action it came from, never the time of the sync or calculation.
 - Seconds are used only with the audio they were measured in, for playback and for deriving a text position. Playing them needs no word timings; converting between seconds and `textOffset` needs the timings of that same audio.
-- Derived data never prevents opening a chapter. If structure does not match `renderedTextHash`, or a range is invalid, show the inline Markdown. Stale word timings turn highlighting off. Damaged or missing contents fall back to the plain chapter list.
-- Test migrations and restores on a copy of a real library.
+- Word timings are used only when they are current: their audio identity (`audioHash`) and their text identity (projection version and `renderedTextHash`) both match the entry's. Stale timings are never used for highlighting, for finding the time of a text position, or for converting seconds to `textOffset` or back; they count as absent.
+- Derived data never prevents opening a chapter. An invalid range drops its formatting, stale word timings turn highlighting off, and damaged or missing contents fall back to the plain chapter list. A document that cannot be decoded shows an error for that chapter; the other chapters open.
 
 ## Data model
 
-Names are proposals.
+Names are proposals. The target architecture, formats and versions are in [books-data-model.md](books-data-model.md); this section lists what the MVP stores.
 
 `Folder` (new fields):
 
 | Field | Meaning |
 |---|---|
 | `kind` | collection (default) or book |
-| `author`, `language` | book metadata |
+| `credits`, `language`, `folderDescription` | shared metadata; a credit is a name and a role such as author |
 | `continuousPlayback` | play the next entry when one ends |
 | `lastEntryID`, `lastEntryUpdatedAt` | which chapter to resume |
-| `contents` | tree of contents; leaves point to an `Entry` and optionally an offset in it |
-| `sourceDocumentID`, `sourceFormat`, `sourceHash`, `converterVersion` | provenance |
+| `contents` | tree of contents; targets point to an `Entry` and optionally an anchor in it |
+| `sourceDocumentID`, `sourceFormat`, `sourceHash`, `importerVersion` | provenance |
 
 `Entry` (new fields):
 
 | Field | Meaning |
 |---|---|
-| `structure` | encoded ranges, see below |
+| content kind | Markdown (`body`), document or none; explicit, never inferred from the folder |
+| `document` | the chapter document (versioned JSON), with `documentHash`; storage chosen in Phase 2 |
 | `sourceRefs` | source href and fragment ranges; one chapter may have several |
-| `renderedTextLength` | UTF-16 length of the rendered body, for book progress without parsing every chapter |
+| `renderedTextLength` | UTF-16 length of the main-flow projection, for book progress without loading every chapter |
 | `tokensHash` | stored hash of `tokens`, so a sync does not load and hash every entry's word timings |
 | `textOffset`, `textOffsetUpdatedAt` | current position in the rendered text and when the user set it (Phase 1) |
 | `lastPositionAudioHash` | which audio `lastPosition` belongs to (Phase 1) |
@@ -86,15 +93,17 @@ Names are proposals.
 
 A book has hundreds of entries, and SwiftData loads a whole row when any of its properties is read. Therefore:
 
-- Lists, the book screen and progress read only small fields (title, order, `renderedTextLength`, `finishedAt`), never `body`, `tokens` or `structure`.
-- `structure` uses `.externalStorage` from the start. It is a new property, so this needs no migration.
+- Lists, the book screen and progress read only small fields (title, order, `renderedTextLength`, `finishedAt`), never `body`, `tokens` or `document`.
+- Documents are stored as SwiftData `Data`, `Data` with `.externalStorage`, or one file per chapter. Phase 2 chooses after a short measurement on one or two real books.
 - Word timings take about 1.1 MB per hour of audio (see the measurements), so a fully generated 60-hour book holds about 66 MB of them. Today `SyncManifest` hashes every entry's `tokens` on each sync; `tokensHash` replaces that, which also helps existing libraries. `tokens` keeps its current storage.
 
 ### Position and progress
 
 This applies to every entry, in a book or not. The model arrives in Phase 1; saving a position while reading without audio arrives in Phase 3.
 
-`textOffset` is the main position, a UTF-16 offset in the rendered body. No separate text node or block id is stored; the block is found from the offset. `lastPosition` (seconds) keeps playback exact while the audio is the same, and older peers keep sending it. Playback saves both together, with one date, when word timings are available.
+`textOffset` is the main position, a UTF-16 offset in the main-flow projection (the rendered body of a Markdown entry). No separate text node or block id is stored; the block is found from the offset. `lastPosition` (seconds) keeps playback exact while the audio is the same, and older peers keep sending it. Playback saves both together, with one date, when word timings are available.
+
+In this section, "word timings" means current timings: their audio and text identity both match the entry's. Timings that match only one of them count as no timings.
 
 | Situation | Result |
 |---|---|
@@ -124,7 +133,7 @@ After the change:
 | New audio without timings, only a text position for it | Keep `textOffset`, clear the seconds; derive them once timings arrive. |
 | Audio removed | Keep `textOffset`, clear the seconds. |
 
-**Keeping the place when text changes.** `textOffset` belongs to the rendered text. It survives any change that leaves `MarkdownTextHelper.cleanText` of the body the same: voice, speed, engine, Markdown formatting. When the rendered text changes, `textOffset` and its date are cleared on that device, so a position from a peer can fill them again. Seconds belong to the audio, not the text: they stay with audio that stays, such as an imported audiobook, and go with audio that the edit drops. Carrying a position over to edited text is deferred. A `textOffset` from a peer applies only when its record's `bodyHash` matches the local one. This is stricter than the local rule, as a change of formatting alone also changes `bodyHash`; once `renderedTextHash` exists, compare that instead.
+**Keeping the place when text changes.** `textOffset` belongs to the projected text. It survives any change that leaves that text the same: voice, speed, engine, Markdown formatting. An imported document does not change in the MVP; these rules matter for Markdown entries. When the rendered text changes, `textOffset` and its date are cleared on that device, so a position from a peer can fill them again. Seconds belong to the audio, not the text: they stay with audio that stays, such as an imported audiobook, and go with audio that the edit drops. Carrying a position over to edited text is deferred. A `textOffset` from a peer or a backup applies only when its text identity (projection version and `renderedTextHash`) matches the local one. Until `renderedTextHash` is stored, Phase 1 code compares `bodyHash`, which is stricter, as a change of formatting alone also changes it.
 
 The word at a position is found by the range that contains the offset, or the nearest following one, then the nearest preceding one. Engines split words differently, so ranges are not expected to be equal. A position at the end of the audio is saved as `textOffset` at the end of the text, if the timings reach that far: no word may be left after the last timed one. With partial timings, a position past them is saved at the last timed word. It gives no seconds in new audio: playback starts over.
 
@@ -147,19 +156,17 @@ Example: listening to chapter 10, rereading chapter 3 while playback moves to 11
 
 - `sortOrder` defines the playback order. `contents` defines navigation.
 - Imported books are protected from reordering and removing single chapters. Deleting the whole book is allowed.
-- An older version can still reorder or remove chapters. Skip contents leaves that point to a missing entry; the chapter list by `sortOrder` always works.
+- Contents targets use anchors, not offsets. Skip targets that point to a missing entry or anchor; the chapter list by `sortOrder` always works.
 
-### Structure
+### Document and projection
 
-Versioned, and tied to the rendered text it was made for. Three categories:
+The chapter document, its node kinds, detached notes, the projection rules and the versions are specified in [books-data-model.md](books-data-model.md). In short:
 
-| Category | Examples |
-|---|---|
-| Blocks | paragraph, heading, verse, code |
-| Containers | quote, list, list item, section |
-| Inline | footnote reference, link, image, language, unspoken |
-
-The Phase 2 format specification must state how ranges may nest and overlap, their order, and what happens to unknown types (treated as plain text). Implement only what a phase needs.
+- A document is a versioned tree: containers, text blocks, inline content with marks, figures, tables, breaks. The first importer implements a subset; other structures keep their readable descendants.
+- Detached notes are separate text scopes. In the MVP every subsystem uses only the main flow, except a read-only sheet that shows a note's text.
+- Ordered list numbers are part of the projected text.
+- `TextProjection` gives text, block and inline ranges and anchors in one pass, for Markdown and document entries alike. Each scope is cached by content kind, scope, `contentHash` and projection version.
+- A note reference to another chapter shows the block at its target anchor in the same sheet; the reader does not navigate.
 
 ### Hashes
 
@@ -167,9 +174,10 @@ Keep these distinct. Add each when something first needs it.
 
 | Hash | Answers |
 |---|---|
-| `bodyHash` (exists) | did the Markdown source change |
-| `renderedTextHash` | are the text ranges still valid |
-| `structureHash` | did the structure change |
+| `bodyHash` (exists) | did the Markdown of a Markdown entry change |
+| `documentHash` | did a chapter document change, including marks, links and resources |
+| `contentHash` | `bodyHash` or `documentHash`, by content kind; with content kind, scope and projection version, the key of the projection cache |
+| `renderedTextHash` | with the projection version, the text identity: are positions, notes, timings and ranges still valid |
 | `speechInputHash` | is the generated audio still current: text, structure as it affects speech, voice, speed, engine |
 
 The same visible text can need new audio, for example when headings gain pauses or footnote markers stop being spoken.
@@ -180,9 +188,9 @@ The same visible text can need new audio, for example when headings gain pauses 
 
 | Data | Sync | Backup |
 |---|---|---|
-| Text, structure, contents | always | always |
+| Text, documents, contents, resources | always, by hash | always |
 | Notes, position | always | always |
-| Source file | open question | always |
+| Source file | not in the MVP; decided with re-conversion | when the device has it |
 | Imported audiobook | always | always |
 | Generated audio | transferable; freed per device | the user chooses |
 | Word timings | with their audio | with their audio |
@@ -217,12 +225,13 @@ Today `SyncEngine.stageOrApplyUpdate` fetches audio whenever hashes disagree and
 A new package, `Packages/BookImport`, with no SwiftData or UI dependency:
 
 ```
-source file → importer (per format) → BookDocument → serializer (shared) → body + structure + contents + source refs
+source file → importer (per format) → BookDocument → manifest + chapter documents + resources + source refs
+                                                       chapter document → TextProjection (shared) → text, ranges, anchors
 ```
 
-- `BookDocument` is format-neutral: metadata, cover, contents, chapters, typed blocks and inline elements, assets.
-- An importer only produces `BookDocument`. It never computes offsets or writes Markdown.
-- The serializer is the only place that escapes Markdown and computes UTF-16 ranges. Its tests assert that `MarkdownTextHelper.cleanText` of each body equals the expected plain text.
+- `BookDocument` is format-neutral: metadata, cover, contents, chapters as document trees, detached notes, resources.
+- An importer only produces `BookDocument`. It never computes offsets and never writes Markdown.
+- `TextProjection` is the only place that computes UTF-16 ranges. Its fixtures assert the projected text and ranges; reader tests assert that the attributed string equals the projection.
 - The app turns the output into a `Folder` and its entries, all or nothing.
 
 ### EPUB rules
@@ -230,6 +239,8 @@ source file → importer (per format) → BookDocument → serializer (shared) �
 Read with `ZIPFoundation` (already an app dependency): `container.xml` → OPF → XHTML.
 
 - **The spine defines the reading order and the content.** The contents (`nav` or NCX) define navigation and chapter boundaries. Text outside the contents is never dropped.
+- XHTML is decoded once, by the XML parser. Character references are resolved there and the result is stored literally; no later stage decodes or escapes text again.
+- A note is detached only when marked as footnote, endnote or rearnote (`epub:type` or `doc-footnote`/`doc-endnote` role) and referenced from the same chapter. `<aside>` alone is not enough. Notes in another file stay in that file's chapter; a reference marked as `noteref` keeps a qualified target to them, an unmarked one is an ordinary link.
 - Define and test: no contents; `linear="no"`; several anchors in one file; text before the first contents link; nested contents; missing or repeated anchors; a chapter with only an image; non-breaking spaces and soft hyphens; hidden text.
 - Encrypted fonts alone do not make a book DRM-protected. Report DRM only when the text cannot be read.
 - Imported files are untrusted: reject paths that leave the extraction folder and bound the unpacked size.
@@ -280,31 +291,38 @@ Design: [books-playback.md](books-playback.md).
 - [x] Position model: add `textOffset`, `textOffsetUpdatedAt` and `lastPositionAudioHash`, and keep the place when audio changes, as in "Position and progress".
 - [ ] Previous and next in the app and in system playback controls.
 - [x] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
-- [ ] Sync and backup for the new fields. Test the migration on a copy of a real library, and sync with a build from `main`.
+- [ ] Sync and backup for the new fields between current builds. Migration of older libraries and sync with older builds are no longer required (decision 9).
 
 Done when: a folder plays through on a locked iPhone when its audio exists, resumes correctly after the app is killed, and keeps the place after the audio is regenerated, here or on another device.
 
 ### Phase 2: Book import
 
-- [ ] Specify `BookDocument`, structure, contents and source references.
-- [ ] Serializer and tests (escaping, surrogate pairs, combining characters, right-to-left text).
-- [ ] EPUB importer with small fixtures.
+Design: [books-data-model.md](books-data-model.md).
+
+- [ ] Specify `BookDocument`, the chapter document v1, contents, detached notes and source references, with their versions.
+- [ ] `TextProjection` v1 and fixtures (surrogate pairs, combining characters, right-to-left text, whitespace, ordered lists with a start number, repeated note references, image-only chapters), before the importer.
+- [ ] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
+- [ ] Choose the physical storage of documents after a short measurement on one or two real books.
+- [ ] EPUB importer with small fixtures, including marked and unmarked `<aside>`.
 - [ ] Try several real books early and record what broke.
 
 Done when: on the control books, no text is lost or duplicated compared with the spine, and the chapter order is right.
 
 ### Phase 3: Books in the library
 
-- [ ] New `Folder` and `Entry` fields not already added in Phase 1.
+- [ ] New `Folder` and `Entry` fields not already added in Phase 1, with an explicit content kind.
+- [ ] Move the reader, notes, position and speech input onto `TextProjection` (today `ReaderView`, `NoteAnchoring`, `TTSService` and `displayedText` read `body` directly).
+- [ ] Reader builds book chapters from the document; tapping a note reference shows the note in a read-only sheet, including a note in another chapter. Ordinary internal links are not followed.
+- [ ] Store the text identity (projection version, `renderedTextHash`) on entries, with positions, notes and word timings, and check it before using their coordinates. Word timings also record their audio identity; only timings current in both are used for highlighting and for converting between seconds and text.
 - [ ] Import flow with progress, cancel and clear errors; atomic; keeps the source file.
-- [ ] Book screen: cover, author, contents, resume, progress.
+- [ ] Book screen: cover, credits, contents, resume, progress.
 - [ ] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model.
 - [ ] Turn an existing folder into a book and back.
 - [ ] Protect imported books from structural edits; fall back to the chapter list when contents are unusable.
-- [ ] Apply the Phase 1 convergence rule to book fields, including when folder and entry versions match.
-- [ ] Sync and backup; deleting a book removes its source file.
-- [ ] Store `tokensHash` and use it in the sync manifest; fill it for existing entries on first use.
-- [ ] Test migrations from the current release and from Phase 1, on a copy of a real library.
+- [ ] Sync: documents and resources travel by hash and are never merged; the source file is not synced; mutable book fields merge as other fields do; deleting a book removes its source file wherever it exists.
+- [ ] Backup of document entries as in [the data model](books-data-model.md#backup-of-document-entries): whole books, verified by hash before restore, positions and notes with their text identity. A restore without the source file keeps a local one.
+- [ ] Store `tokensHash` and use it in the sync manifest.
+- [ ] The sync handshake declares the protocol, document schema and projection versions; the backup header declares the backup format, document schema and projection versions. Any mismatch refuses the whole sync or restore with a message. The importer version is informational.
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
 
@@ -314,7 +332,8 @@ The largest risk. Design it separately, using the Phase 0 results.
 
 - [ ] Persistent queue that survives relaunch and retries only what failed.
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
-- [ ] Start listening from a chosen place, generating it if needed.
+- [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP.
+- [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
 - [ ] Generate ahead of the listening position, not the whole book, while the app is active.
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
@@ -336,8 +355,9 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 
 ### Phase 6: Rich content
 
-- [ ] Images, footnotes, internal links, tables (readable fallback first).
-- [ ] Search within a book.
+- [ ] Images, footnote popups with selection and notes, following internal links with a way back, tables (readable fallback first).
+- [ ] Search within a book, including detached notes.
+- [ ] Partial chapter audio: audio parts with explicit coverage (target model in the data model).
 - [ ] Re-conversion that carries over notes and positions, including split or merged chapters. Needs its own design.
 - [ ] More importers (candidates: FB2, HTML articles, long plain text, DOCX).
 - [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
@@ -359,21 +379,19 @@ Measure for each engine before designing:
 
 ## Sync and backup
 
-The existing mechanism stays. Each kind of data gets its own conflict rule.
+The existing mechanism stays. Each kind of data gets its own conflict rule. Peers with another protocol, document schema or projection version are refused, so the rules cover only current builds.
 
-- Content and metadata follow `version` and `updatedAt`, as now.
+- Immutable content (chapter documents, resources) travels by hash and is never merged. An unchanged document is not sent again. The source file is not synced in the MVP.
+- Positions, notes and word timings carry their text identity; a mismatch is handled as in [text identity](books-data-model.md#text-identity).
+- Derived data (projections, indexes, temporary audio) is rebuilt locally and never synced or backed up.
+- Mutable content and metadata follow `version` and `updatedAt`, as now.
 - Position merges by its own date, as `lastPosition` does, and never bumps the book or entry version. Text and audio positions combine as in "Position and progress". Seconds are sent only when their hash equals the record's `audioHash`.
-- Known limit: an older peer applies seconds without checking its audio, and the sender's manifest can leave before it knows what that peer has. A peer on the current release can show seconds of the sender's audio on its own until the new audio arrives, when it clears the position as it does today. If the audio never arrives, the wrong position stays. Until then that peer also passes it on with its own `audioHash`, so a third device with the same old audio, on any version, takes it as a real position and keeps it. Accepted; the protocol does not change for it.
-- Structure and contents travel with a hash, as tokens do.
 - Audio availability is per device; see "Audio on each device".
-- Manifest fields are optional. `SyncEngine.applyFolderRecord` and `applyEntryMetadata` keep local values when a key is absent.
-- Backup items are dictionaries, so new keys are additive.
+- A backup with another backup format, document schema or projection version is refused with a message before anything changes. Document entries follow [their backup rules](books-data-model.md#backup-of-document-entries).
 
-### New fields through an older peer
+### Older peers
 
-A new device that receives a record through an older peer gets it without the new fields, at the same version, so it never converges with the original. This affects `continuousPlayback`, `finishedAt` and `textOffset` in Phase 1 and every book field in Phase 3.
-
-Phase 1 chooses one rule for all new fields: either a separate hash for the new fields, or filling absent fields from a peer that has them. Values cleared on purpose must not come back.
+Phase 1 was built while older peers were still supported: its dated fields converge through an older peer, and positions handle peers without `lastPositionAudioHash`. That code stays as implemented. Since decision 9, new fields add no rules for older peers, and the known limit of older peers applying seconds of other audio is moot.
 
 ### Fixed: backup positions
 
@@ -384,10 +402,9 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.
-- Imported books are structurally read-only. Can a chapter's text still be edited to fix conversion errors?
 - XHTML parsing: `XMLParser` alone, or add a tolerant HTML parser for broken books?
 - One voice per book, or the global setting?
-- Sync source files between devices?
+- Sync source files between devices? Not in the MVP; decide with re-conversion.
 
 ## Decision log
 
@@ -400,3 +417,25 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-17: no separate many-chapter measurement in Phase 0; instead lists never read large fields, `structure` uses external storage, `tokensHash` is stored, and Phase 3 checks a 200–300 chapter book.
 - 2026-12-17: Phase 0 closed: the position model and the audio policy are accepted as written. Backup positions fixed.
 - 2026-12-17: the position model moves from Phase 3 to Phase 1, for every entry, so regeneration and sync keep the place. Equal dates resolve by audio; positions are tied to their audio and text; a position keeps the date of the user's action when its audio is replaced.
+- 2026-12-18: data model accepted ([books-data-model.md](books-data-model.md)):
+  - No compatibility with older libraries, backups or peers until the first public release with books. An incompatible change raises a format version and may recreate the store; data is never deleted automatically on an error. `AGENTS.md` updated.
+  - Separate versions for the sync protocol, backup format, chapter document, projection and importer.
+  - An imported chapter is a structured document; book text never passes through Markdown. Markdown stays for editable entries.
+  - An entry's content kind (Markdown, document, none) is explicit, never inferred from the folder.
+  - `TextProjection` gives text, ranges and anchors in one pass for every entry, cached by `contentHash` and projection version. The reader's attributed string equals it.
+  - Detached notes are separate scopes in the document; the MVP uses only the main flow, plus a read-only note sheet. `<aside>` alone does not make a note.
+  - Ordered list numbers are part of the projected text.
+  - Imported content is immutable in the MVP and syncs by hash; chapters cannot be edited, which answers the open question on fixing conversion errors.
+  - Contents targets use anchors. `structureHash` becomes `documentHash`; `author` becomes `credits`.
+  - Documents are versioned JSON; their physical storage is chosen in Phase 2 after a short measurement.
+  - The MVP generates whole chapters only, with one active audio version per entry. `AudioVersion`/`AudioPart` stay the target model.
+  - Collection metadata (credits, description, language) is shared by books and podcasts; podcast features stay out of the MVP.
+- 2026-12-18: clarifications after review of the data model:
+  - Nested formats are versioned independently. The sync handshake and backup header declare the document schema and projection versions; any mismatch refuses the whole sync or restore. The importer version is provenance only.
+  - The projection cache key is content kind, scope, `contentHash` and projection version.
+  - Positions, notes and word timings are portable only within one text identity (projection version and `renderedTextHash`), for Markdown and document entries alike; `documentHash` no longer decides it.
+  - Backup of document entries: whole books, verified by hash before restore, positions and notes with their text identity.
+  - The source file is not synced in the MVP; it stays on the importing device and in its backups. Decided with re-conversion.
+  - MVP links: note references, including to another chapter, open a read-only sheet; ordinary internal links are stored, not followed.
+  - XHTML is decoded once by the parser and stored literally.
+- 2026-12-18: sync checks the protocol, document schema and projection versions; restore checks the backup format, document schema and projection versions; the importer version is informational. Word timings are used for highlighting and for converting between seconds and text only when their audio and text identity both match. A restore without the source file keeps a local one.

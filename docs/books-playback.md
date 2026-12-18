@@ -1,7 +1,8 @@
 # Phase 1 design: continuous playback
 
 Status: **draft for review** (2026-12-17, revised after review). Part of [the book support plan](books-plan.md),
-Phase 1.
+Phase 1. Since 2026-12-18 older libraries and peers are not supported before the release with books (plan
+decision 9); the rules for older peers below describe code already built and stay as implemented.
 
 Phase 1 makes a folder play through, entry after entry, and keeps playback alive outside the reader. It is useful
 for existing folders, such as podcasts, before books exist.
@@ -49,7 +50,8 @@ for existing folders, such as podcasts, before books exist.
 8. **The user's intent to play is kept apart from the audio being ready** (`playWhenReady`). Audio that becomes
    ready never starts playback the user has paused.
 9. **New synced fields are dated fields:** a value plus its own update date, merged by that date on every sync,
-   independent of the record version. This is the Phase 1 rule for new fields through an older peer.
+   independent of the record version. This is the Phase 1 rule for new fields through an older peer. Later
+   phases add no rules for older peers.
 10. **One order for every list and for playback:** `sortOrder`, then `createdAt`, then `id`.
 
 ## Architecture
@@ -86,8 +88,8 @@ entry (a text edit or sync; deleting the entry removes its file separately). Ins
   entry's id, after the position is final and, for a caller that rolls back on failure, after its save.
 
 The position follows "Position and progress" in [the plan](books-plan.md#position-and-progress). Before it replaces
-the file, installing derives `textOffset` from the seconds and the old timings, while both are still there, if the
-seconds belong to the old audio and `textOffset` is older or absent. After the caller's changes it settles the
+the file, installing derives `textOffset` from the seconds and the old timings, while both are still there and the
+timings are current, if the seconds belong to the old audio and `textOffset` is older or absent. After the caller's changes it settles the
 seconds for the new audio as the plan's table says, and stores their hash with them. The position keeps the date of
 the user's action: replacing audio is not progress through the text, so nothing is dated "now".
 
@@ -225,14 +227,15 @@ No next entry means the end of the folder. The order is read at the moment of th
 
 - From the saved position, resolved as in "Position and progress". The seconds may belong to other audio, after a
   sync for example, so they are used only when `lastPositionAudioHash` matches the entry's audio. Otherwise the
-  start is found from `textOffset`.
+  start is found from `textOffset` through current word timings; stale timings are never used for it.
 - From the beginning when there is no position, or it is within 0.5 seconds of the end (the position a natural end
   saves, with rounding).
 - `finishedAt` does not change where playback starts.
 
 ### Saving the position
 
-The session saves `lastPosition`, `lastPositionUpdatedAt` and `lastPositionAudioHash`. With word timings it also
+The session saves `lastPosition`, `lastPositionUpdatedAt` and `lastPositionAudioHash`. With current word timings
+(their audio and text identity both match the entry's, see [the plan](books-plan.md#invariants)) it also
 saves `textOffset` and `textOffsetUpdatedAt`, with the same date; without them the earlier text position and its
 date stay. It saves:
 
@@ -277,7 +280,7 @@ and next/previous are offered must be checked on device; headphone and car contr
 | `Folder` | `continuousPlaybackUpdatedAt: Date?` | when the user last changed it |
 | `Entry` | `finishedAt: Date?` | when the entry was last finished; nil means not finished |
 | `Entry` | `finishedUpdatedAt: Date?` | when `finishedAt` was last set or cleared |
-| `Entry` | `textOffset: Int?` | UTF-16 offset of the position in the rendered body |
+| `Entry` | `textOffset: Int?` | UTF-16 offset of the position in the main-flow projection (the rendered body of a Markdown entry) |
 | `Entry` | `textOffsetUpdatedAt: Date?` | when the user set it |
 | `Entry` | `lastPositionAudioHash: String?` | the audio `lastPosition` was measured in |
 
@@ -296,11 +299,13 @@ records, whatever their versions:
 - an inserted record copies the values and dates.
 
 `textOffset` is a dated field with one more condition: it applies only when the record's `bodyHash` matches the
-local one. When the body arrives with the same sync, it is applied after the body.
+local one. From Phase 3 both content kinds compare the text identity instead, projection version and
+`renderedTextHash` (see [the data model](books-data-model.md#text-identity)). When the body arrives with the same sync, it is applied after the body.
 
 `lastPosition`, its date and its hash merge as one value. They are sent only when the hash equals the record's
 `audioHash`. A backup follows the same rule, so its `audioHash` key already names the audio of the seconds, and it
-has no `lastPositionAudioHash`. It saves `bodyHash` with `textOffset`.
+has no `lastPositionAudioHash`. It saves `bodyHash` with `textOffset`; from Phase 3 it saves the text identity
+instead ([backup of document entries](books-data-model.md#backup-of-document-entries)).
 
 Seconds for a different file stay in the pending sync record until installation. If the file never arrives,
 local seconds remain usable. A matching text position can merge immediately. When sync or restore installs
@@ -311,9 +316,9 @@ Dated fields never bump `version`, as `lastPosition` does not. Older peers decod
 drop them; they never send a date, so they never overwrite these fields.
 
 A device that receives a folder through an older peer gets it without the fields, but the next sync with any newer
-peer fills them in, even at equal versions. Phase 3 uses the same rule for book metadata such as `author`. Content
-that travels as files (structure, contents) needs its hash compared on every sync in the same way; that is
-Phase 3's design.
+peer fills them in, even at equal versions. Phase 3 does not extend this rule: peers with another protocol version
+are refused, and immutable book content (documents, resources, contents) travels by hash; see
+[the data model](books-data-model.md#sync-categories).
 
 ### Backup
 
@@ -337,7 +342,7 @@ Each step builds, passes tests and keeps the app usable.
 
 1. **Fields, order, sync and backup.** The four fields, the shared order, manifest keys and dated merge in
    `SyncEngine` and `BackupManager`, with tests. No playback change.
-   Done 2026-12-17; migration on a copy of a real library is still pending.
+   Done 2026-12-17. Migration of a real library is no longer required (plan decision 9).
 2. **`PlaybackSession` without new behavior.** The single audio installation function first, used by
    generation, sync and restore. Then move the player, audio session and Now Playing out of `PlaybackViewModel`,
    with load generations, change observation and `playWhenReady`. Leaving the reader still
@@ -347,8 +352,8 @@ Each step builds, passes tests and keeps the app usable.
    `textOffset`, and carrying the position over in audio installation and removal. This replaces the position
    clearing in generation, alignment and sync.
    Done 2026-12-17: the rules are in `ReadingPosition`; unit tests and a migration of a library written by `main`'s
-   models pass. Not yet checked: a copy of a real library, sync with a running build of `main`, and regeneration and
-   realignment on a device.
+   models pass. Not yet checked: regeneration and realignment on a device. A copy of a real library and sync with
+   a build of `main` are no longer required (plan decision 9).
 4. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules. Every save decodes
    the entry's word timings; cache them before saving periodically.
 5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
@@ -375,7 +380,6 @@ Unit tests (Swift Testing):
   backfill does not reload the player; regeneration under the same file name reloads it; a hash of earlier audio
   finishing after a newer installation is dropped.
 - Backup round trip and restore over newer and older values.
-- Migration of a copy of a real library.
 
 On a physical iPhone:
 
