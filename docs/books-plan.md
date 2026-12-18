@@ -281,17 +281,17 @@ Useful on its own for existing folders, such as podcasts.
 
 Design: [books-playback.md](books-playback.md).
 
-- [ ] Move playback ownership out of the reader screen. `PlaybackViewModel` is bound to one `Entry` and pauses when released.
+- [ ] Move playback ownership out of the reader screen. `PlaybackViewModel` is bound to one `Entry` and pauses when released. Partly done: one `PlaybackSession` owns the player, audio session and system controls (playback design, step 2); leaving the reader still pauses until step 4.
 - [ ] Apply the "Reading and listening at once" rules.
-- [ ] Define session states: idle, preparing, playing, paused, waiting for generation, failed, finished.
+- [ ] Define session states: idle, preparing, playing, paused, waiting for generation, failed, finished. Partly done: idle, preparing, ready and failed, with `playWhenReady` for playing and paused; waiting and finished come with step 5.
 - [ ] Advance by `sortOrder`. A collection may skip entries without audio; a book never skips silently.
-- [ ] Define what happens when the user opens another entry or folder, audio is removed, the order changes, or the last entry ends. The reader must not jump away while the user is reading elsewhere.
-- [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted.
-- [ ] Save the position during playback, not only on leaving the reader or going to the background.
+- [ ] Define what happens when the user opens another entry or folder, audio is removed, the order changes, or the last entry ends. The reader must not jump away while the user is reading elsewhere. Defined in [books-playback.md](books-playback.md); audio replaced or removed is built (step 2), the rest comes with steps 4 and 5.
+- [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted. Partly done: the fields with their dates, sync and backup (step 1); the folder toggle, check marks and setting `finishedAt` at the end come with step 5.
+- [ ] Save the position during playback, not only on leaving the reader or going to the background. Partly done: the session saves on pause, entry change and before its audio is replaced; the 15-second periodic save comes with step 4.
 - [x] Position model: add `textOffset`, `textOffsetUpdatedAt` and `lastPositionAudioHash`, and keep the place when audio changes, as in "Position and progress".
 - [ ] Previous and next in the app and in system playback controls.
 - [x] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
-- [ ] Sync and backup for the new fields between current builds. Migration of older libraries and sync with older builds are no longer required (decision 9).
+- [x] Sync and backup for the new fields between current builds. Migration of older libraries and sync with older builds are no longer required (decision 9). Sync checked on two devices.
 
 Done when: a folder plays through on a locked iPhone when its audio exists, resumes correctly after the app is killed, and keeps the place after the audio is regenerated, here or on another device.
 

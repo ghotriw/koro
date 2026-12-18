@@ -351,13 +351,13 @@ Each step builds, passes tests and keeps the app usable.
    generation, sync and restore. Then move the player, audio session and Now Playing out of `PlaybackViewModel`,
    with load generations, change observation and `playWhenReady`. Leaving the reader still
    pauses, so the change is a refactor. Remove the multi-reader Now Playing code.
-   Done 2026-12-17; seeking, highlighting, interruptions and Lock Screen controls are not yet checked on a device.
+   Done 2026-12-17; seeking, highlighting, interruptions and Lock Screen controls checked on an iPhone.
 3. **Position model.** The three position fields, their sync and backup, one shared conversion between seconds and
    `textOffset`, and carrying the position over in audio installation and removal. This replaces the position
    clearing in generation, alignment and sync.
    Done 2026-12-17: the rules are in `ReadingPosition`; unit tests and a migration of a library written by `main`'s
-   models pass. Not yet checked: regeneration and realignment on a device. A copy of a real library and sync with
-   a build of `main` are no longer required (plan decision 9).
+   models pass. Regeneration and realignment checked on an iPhone. A copy of a real library and sync with a build
+   of `main` are no longer required (plan decision 9).
 4. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules. Every save decodes
    the entry's word timings; cache them before saving periodically.
 5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
