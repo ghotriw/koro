@@ -198,8 +198,10 @@ Pausing while waiting is allowed: it clears `playWhenReady`, so the audio is loa
 One function decides, given the folder's entries in the shared order, the current entry, a direction and a policy:
 
 - **collection:** the nearest entry with playable audio in that direction; skip the rest. An entry whose file
-  exists but fails while preparing is skipped too during automatic advance, and the mini-player notes it; a
-  manual move to it shows the failure;
+  exists but fails while preparing is skipped too, by automatic advance and by next and previous, and the
+  mini-player notes it. If nothing playable is left in that direction, next and previous put the session back on
+  the entry they started from, at the same place and playing or paused as before. Only an explicit Play of that
+  entry (from its reader) shows the failure;
 - **book:** the adjacent entry that is primary; entries of auxiliary chapters (`isPrimary == false`, EPUB
   `linear="no"`) are skipped in both directions, by automatic advance and by next and previous. Choosing one in the
   chapter list still plays it, and then advance continues from it. If the chosen entry has no audio, the session
@@ -223,9 +225,13 @@ No next entry means the end of the folder. The order is read at the moment of th
 | Previous | no | as before the press |
 | Another entry from a reader | no | plays |
 
-- Previous within the first 3 seconds goes to the previous entry; later it returns to the start of the current one.
+- Previous always goes to the previous entry in the shared order (collection policy: entries without audio are
+  skipped), from that entry's saved position. It never restarts the current entry: the position of the current one
+  is saved when the session moves, and a press, or three presses on headphones, in the middle of a long chapter
+  must not lose the place. Koro plays information, not music, where restarting a track only gets in the way.
 - Next and previous work whether or not `continuousPlayback` is on; it only decides what happens at a natural end.
-- Next on the last entry and previous on the first do nothing; their buttons are disabled.
+- Next on the last entry and previous on the first do nothing; their buttons are disabled, in the reader and in
+  the system controls.
 
 ### Where an entry starts
 
@@ -417,6 +423,54 @@ Each step builds, passes tests and keeps the app usable.
      notification, so the real end of the audio, the hand-over between two items while the screen is locked and
      the player's state on that edge are untested.
 6. **Previous and next** in the app and in system controls.
+   Built 2026-12-18; unit tests pass on Mac and the iOS build succeeds. Not yet checked on a device, together with
+   step 5. What was built:
+   - `PlaybackSession.next()` and `previous()` follow "Manual moves". The target comes from `NextEntry.choose` with
+     the direction and the collection policy, over the same candidates as an automatic advance (so entries without
+     audio are skipped both ways). An entry that does not load is passed over too, in the same direction, with the
+     "Skipped" note (`ManualMove`, as `advanceOrigin` for the end of an entry); with nothing playable left the
+     session returns to the entry the press started from, at its place and in its state (`returnToOrigin`, not
+     `finished`). Otherwise the failure would drop the audio session and the system controls, which on a locked
+     phone cannot be brought back. Only `play(id)` of that entry fails. A move keeps `playWhenReady` (`load(_:keepingPlayback: true)`), so Next
+     plays while playing and loads paused on a pause or after the end; Previous keeps the state it found. Neither
+     sets `finishedAt`, and neither looks at `continuousPlayback`. The target is chosen from the entry the session
+     holds at that moment, so quick presses move one entry each; a late end notification of an earlier item is
+     dropped by the load generation.
+   - `previous()` always goes to the previous entry; there is no 3-second rule and no restart of the current entry.
+   - `hasNeighbour(_:)` says whether Next or Previous has a target. The reader's player bar has Previous and Next
+     buttons around the skip buttons; they are disabled when the reader's entry is not the session's, and at the
+     ends of the folder. The mini-player has none.
+   - `ReaderNowPlaying.commands` has `.next` and `.previous` after the skip commands, marked with `.enabled(_:)`
+     from `canGoNext` and `canGoPrevious` (see below for when they are refreshed).
+   - Previous and Next in the reader's player bar move the reader with the session. `ReaderView` is now a thin
+     wrapper that holds the shown entry in `@State` and draws `ReaderScreen` (the old reader) with `.id(entry.id)`,
+     so the navigation stack does not grow and the screen state starts afresh for the new entry. The wrapper
+     follows the session only while a move from the bar is loading, so it also follows past a skipped entry or
+     back to the origin; afterwards it stays put. The rule "the session never moves the screen" holds for automatic
+     advance and for Next and Previous from the Lock Screen and headphones. The old reader's release calls
+     `readerClosed`, which leaves an entry the user played; the new one registers with `readerOpened`. Logic is
+     unit-tested; the navigation itself is not checked in the UI.
+   - From the step 5 review: a seek (including a skip) of an entry that is still loading after the session went
+     back to the end of the last entry that played clears `restingFinished`, so the entry no longer turns
+     `finished` when it is ready. `dateOfChange(_:after:)` is a free function in `Models.swift`, used by `Folder`
+     and `Entry`.
+   - Decisions taken:
+     - Previous never restarts the current entry (user decision at review). A restart would save position 0
+       through `seek(to:)` and erase the place in a long chapter on an accidental press, such as a triple press on
+       AirPods; the app is for information, not music. So Previous on the first entry does nothing and is
+       disabled, and `canGoPrevious` is `hasNeighbour(.backward)`.
+     - The player bar's side items are 64 pt wide instead of 76 pt to make room for the buttons.
+     - The mini-player has no Previous and Next, decided at review. The reader of another entry has them
+       disabled.
+     - `canGoNext` and `canGoPrevious` are recomputed (`refreshCommandAvailability`) at every Now Playing update, after every save of
+       the main context and on every audio change of any entry, so audio arriving for the next entry, or its
+       deletion or reordering, changes the system's Next at once, without a pause or Play.
+   - Not checked on a device, besides the rest: Next on the Lock Screen onto a damaged entry skips it; Next in the
+     reader moves the reader to the new entry; and Previous and Next on the Lock Screen become enabled when an entry
+     with audio appears after or before the playing one, without Pause.
+   - Not checked: everything on a device, and the player bar's layout on a narrow iPhone. Which buttons the Lock
+     Screen shows when skip and next/previous are both offered, whether `.enabled(false)` greys or hides a button,
+     and the headphone and car buttons are known only from the API.
 
 ## Tests
 

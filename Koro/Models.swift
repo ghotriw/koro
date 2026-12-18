@@ -72,7 +72,7 @@ nonisolated final class Folder: Versionable, Orderable {
     /// The user's change. Dated after the stored date even when this clock is behind the device that set it, so
     /// the change is never silently ignored.
     func setContinuousPlayback(_ value: Bool, now: Date = .now) {
-        mergeContinuousPlayback(value, updatedAt: Self.dateOfChange(now, after: continuousPlaybackUpdatedAt))
+        mergeContinuousPlayback(value, updatedAt: dateOfChange(now, after: continuousPlaybackUpdatedAt))
     }
 
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
@@ -83,11 +83,10 @@ nonisolated final class Folder: Versionable, Orderable {
     }
 }
 
-extension Folder {
-    /// `now`, or a millisecond after `stored` if that is later.
-    nonisolated static func dateOfChange(_ now: Date, after stored: Date?) -> Date {
-        max(now, (stored ?? .distantPast).addingTimeInterval(0.001))
-    }
+/// The date for the user's change of a dated field: `now`, or a millisecond after `stored` if that is later, so a
+/// clock behind a peer's last change does not make the change vanish.
+nonisolated func dateOfChange(_ now: Date, after stored: Date?) -> Date {
+    max(now, (stored ?? .distantPast).addingTimeInterval(0.001))
 }
 
 // MARK: - Entry
@@ -148,13 +147,13 @@ nonisolated final class Entry: Versionable, Orderable {
 
     /// The entry ended just now.
     func markFinished(now: Date = .now) {
-        let date = Folder.dateOfChange(now, after: finishedUpdatedAt)
+        let date = dateOfChange(now, after: finishedUpdatedAt)
         mergeFinished(at: date, updatedAt: date)
     }
 
     /// "Mark as unfinished": clears `finishedAt` by a date that wins over the stored one.
     func markUnfinished(now: Date = .now) {
-        mergeFinished(at: nil, updatedAt: Folder.dateOfChange(now, after: finishedUpdatedAt))
+        mergeFinished(at: nil, updatedAt: dateOfChange(now, after: finishedUpdatedAt))
     }
 
     /// Takes another copy's `finishedAt`, including a cleared one, if it was set or cleared later.

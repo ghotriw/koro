@@ -10,6 +10,9 @@ final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {
     let id = UUID().uuidString
     var content: (any MediaContentRepresentable)?
     var playbackSnapshot: MediaPlaybackSnapshot?
+    /// The folder has an entry after or before the playing one; the commands are offered but disabled otherwise.
+    var canGoNext = false
+    var canGoPrevious = false
 
     @ObservationIgnored weak var owner: PlaybackSession?
 
@@ -20,6 +23,8 @@ final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {
             .togglePlayPause { [weak self] in self?.owner?.togglePlayback() },
             .skipForward(preferredIntervals: [10]) { [weak self] interval in self?.owner?.skip(by: interval) },
             .skipBackward(preferredIntervals: [10]) { [weak self] interval in self?.owner?.skip(by: -interval) },
+            .next { [weak self] in self?.owner?.next() }.enabled(canGoNext),
+            .previous { [weak self] in self?.owner?.previous() }.enabled(canGoPrevious),
             .seekToPosition { [weak self] time in self?.owner?.seek(to: time) },
         ]
     }

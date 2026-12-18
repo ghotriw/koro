@@ -33,10 +33,51 @@ private enum ReaderBackground {
     }
 }
 
+/// The reader of one entry. It is the whole screen in the navigation stack, and replaces its content with the
+/// next or previous entry's when the user presses Previous or Next in its own player bar: the stack does not grow
+/// and the session keeps playing. The session itself never moves the screen: after an automatic advance, or Next
+/// from the Lock Screen or headphones, the reader stays where it is.
 struct ReaderView: View {
+    @Environment(PlaybackSession.self) private var session
+    @State private var shown: Entry
+    private let firstEntryID: UUID
+    private let startRange: NSRange?
+    /// A move from the player bar is loading: the screen goes where the session goes, including past an entry
+    /// that does not load, until the load settles.
+    @State private var followsSession = false
+
+    init(entry: Entry, startRange: NSRange? = nil) {
+        _shown = State(initialValue: entry)
+        firstEntryID = entry.id
+        self.startRange = startRange
+    }
+
+    private struct SessionPlace: Equatable {
+        var entryID: UUID?
+        var isPreparing: Bool
+    }
+
+    var body: some View {
+        ReaderScreen(
+            entry: shown, startRange: shown.id == firstEntryID ? startRange : nil,
+            onPlayerMove: { followsSession = session.state == .preparing }
+        )
+        // A new screen state for the new entry; the session is not touched by the old one going away.
+        .id(shown.id)
+        .onChange(of: SessionPlace(entryID: session.entryID, isPreparing: session.state == .preparing)) {
+            guard followsSession else { return }
+            if let target = session.currentEntry, target.id != shown.id { shown = target }
+            if session.state != .preparing { followsSession = false }
+        }
+    }
+}
+
+private struct ReaderScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
     @Bindable var entry: Entry
+    /// The user moved the session with Previous or Next in this reader's player bar.
+    let onPlayerMove: () -> Void
     @StateObject private var viewModel: PlaybackViewModel
     @ObservedObject private var ttsService = TTSService.shared
 
@@ -53,9 +94,10 @@ struct ReaderView: View {
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
-    init(entry: Entry, startRange: NSRange? = nil) {
+    init(entry: Entry, startRange: NSRange?, onPlayerMove: @escaping () -> Void) {
         self.entry = entry
         self.startRange = startRange
+        self.onPlayerMove = onPlayerMove
         _viewModel = StateObject(wrappedValue: PlaybackViewModel(entry: entry))
         let entryId = entry.id
         _notes = Query(filter: #Predicate<Note> { $0.entryId == entryId })
@@ -345,6 +387,17 @@ struct ReaderView: View {
         toast = ToastMessage("Added to Notes")
     }
 
+    /// Previous and next drive the session, so they apply while it holds this reader's entry and the folder has an
+    /// entry to play in that direction.
+    private func movesSession(_ direction: PlaybackDirection) -> Bool {
+        session.entryID == entry.id && session.hasNeighbour(direction)
+    }
+
+    private func move(_ direction: PlaybackDirection) {
+        if direction == .forward { session.next() } else { session.previous() }
+        onPlayerMove()
+    }
+
     private var playerBar: some View {
         ZStack {
             GlassEffectContainer {
@@ -357,11 +410,19 @@ struct ReaderView: View {
                             .contentShape(Circle())
                     }
                     .glassEffect(in: Circle())
-                    .frame(width: 76, alignment: .leading)
+                    .frame(width: 64, alignment: .leading)
 
                     Spacer(minLength: 0)
 
                     HStack(spacing: 0) {
+                        Button(action: { move(.backward) }) {
+                            Image(systemName: "backward.end.fill")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                        }
+                        .disabled(!movesSession(.backward))
+                        .accessibilityLabel("Previous")
+                        Spacer(minLength: 10)
                         Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
                             Image(systemName: "gobackward.\(skipSeconds)")
                                 .font(.title2)
@@ -380,6 +441,14 @@ struct ReaderView: View {
                         #if os(macOS)
                             .keyboardShortcut(.rightArrow, modifiers: [])
                         #endif
+                        Spacer(minLength: 10)
+                        Button(action: { move(.forward) }) {
+                            Image(systemName: "forward.end.fill")
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                        }
+                        .disabled(!movesSession(.forward))
+                        .accessibilityLabel("Next")
                     }
                     .padding(.vertical, 9)
                     .padding(.horizontal, 14)
@@ -397,7 +466,7 @@ struct ReaderView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.6)
                                 .padding(.horizontal, 6)
-                                .frame(width: 76, height: 44)
+                                .frame(width: 64, height: 44)
                                 .contentShape(Capsule())
                         }
                         .glassEffect(in: Capsule())

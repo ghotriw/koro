@@ -289,7 +289,7 @@ Design: [books-playback.md](books-playback.md).
 - [ ] Add `continuousPlayback` and `finishedAt`. Today the position returns to zero at the end, so a finished entry looks unstarted. Partly done: the fields with their dates, sync and backup (step 1); the folder toggle, check marks, "Mark as unfinished" and setting `finishedAt` with the position at the end are built (step 5), not checked on a device.
 - [x] Save the position during playback, not only on leaving the reader or going to the background. Built (step 4): the session saves every 15 seconds of playback, on pause, seek, entry change, before its audio is replaced and in the background, only when the position changed, with decoded timings cached. Checked on Mac at 1× and 1.75× and by killing the app on a locked iPhone (2026-12-18).
 - [x] Position model: add `textOffset`, `textOffsetUpdatedAt` and `lastPositionAudioHash`, and keep the place when audio changes, as in "Position and progress".
-- [ ] Previous and next in the app and in system playback controls.
+- [ ] Previous and next in the app and in system playback controls. Built (step 6): `PlaybackSession.next()` and `previous()` buttons in the reader's player bar and `next` and `previous` system commands, Previous never restarts the current entry; Previous on the first and Next on the last entry are disabled. Unit tests pass; not checked on a device, where steps 5 and 6 are checked together.
 - [x] Choose how new fields converge after passing through an older peer (see "Sync and backup"), and apply it to `continuousPlayback` and `finishedAt`.
 - [x] Sync and backup for the new fields between current builds. Migration of older libraries and sync with older builds are no longer required (decision 9). Sync checked on two devices.
 

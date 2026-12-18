@@ -853,11 +853,457 @@ import Testing
         #expect(entry.finishedUpdatedAt != nil)
     }
 
+    // MARK: Previous and next
+
+    @Test(arguments: [true, false])
+    func nextWhilePlayingPlaysTheNextEntry(continuousPlayback: Bool) async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        library.folder?.mergeContinuousPlayback(continuousPlayback, updatedAt: .now)
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+
+        session.next()
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.playWhenReady)
+        #expect(session.hasMiniPlayer)
+        #expect(library.entries[0].finishedAt == nil)
+        #expect(library.entries[1].finishedAt == nil)
+        // The entry that plays now is the one a relaunch brings back.
+        let relaunched = library.makeSession()
+        relaunched.restoreLastEntry()
+        #expect(relaunched.entryID == library.entries[1].id)
+    }
+
+    @Test func nextOnAPauseLoadsTheNextEntryPaused() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        session.pause()
+
+        session.next()
+        try await settle(session)
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(!session.playWhenReady)
+        #expect(session.state == .ready)
+        #expect(library.entries[0].finishedAt == nil)
+    }
+
+    @Test func nextOnAFinishedSessionLoadsTheNextEntryPaused() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        try await endCurrentItem(of: session)
+        #expect(session.state == .finished)
+
+        session.next()
+        try await settle(session)
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(!session.playWhenReady)
+        #expect(session.state == .ready)
+        #expect(library.entries[1].finishedAt == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func previousGoesToThePreviousEntryAndKeepsTheState(playing: Bool) async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        if playing {
+            session.play(library.entries[1].id)
+        } else {
+            session.prepare(library.entries[1].id)
+        }
+        try await settle(session)
+
+        session.previous()
+        try await settle(session)
+
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.playWhenReady == playing)
+        #expect(session.state == .ready)
+        #expect(library.entries[1].finishedAt == nil)
+        #expect(library.entries[0].finishedAt == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func previousInTheMiddleOfAnEntryMovesAndKeepsItsPosition(playing: Bool) async throws {
+        let library = try Library(count: 2, inFolder: true, seconds: 8)
+        defer { library.cleanUp() }
+        let session = library.session
+        let (first, second) = (library.entries[0], library.entries[1])
+        if playing {
+            session.play(second.id)
+        } else {
+            session.prepare(second.id)
+        }
+        try await settle(session)
+        session.seek(to: 4)
+        #expect(second.lastPosition == 4)
+
+        session.previous()
+
+        #expect(session.entryID == first.id)
+        #expect(second.lastPosition == 4)
+        #expect(second.finishedAt == nil)
+        #expect(session.playWhenReady == playing)
+    }
+
+    @Test func previousStartsThePreviousEntryAtItsSavedPosition() async throws {
+        let library = try Library(count: 2, inFolder: true, seconds: 8)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        session.seek(to: 3)
+        session.next()
+        try await settle(session)
+
+        session.previous()
+        try await settle(session)
+
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.currentTime == 3)
+    }
+
+    @Test(arguments: [true, false])
+    func previousOnTheFirstEntryDoesNothing(playing: Bool) async throws {
+        let library = try Library(count: 2, inFolder: true, seconds: 8)
+        defer { library.cleanUp() }
+        let session = library.session
+        let first = library.entries[0]
+        if playing {
+            session.play(first.id)
+        } else {
+            session.prepare(first.id)
+        }
+        try await settle(session)
+        session.seek(to: 4)
+        let item = session.currentItem
+        #expect(!session.hasNeighbour(.backward))
+        #expect(!session.nowPlayingCanGoPrevious)
+
+        session.previous()
+
+        #expect(session.entryID == first.id)
+        #expect(session.currentItem === item)
+        #expect(session.currentTime == 4)
+        #expect(first.lastPosition == 4)
+        #expect(session.playWhenReady == playing)
+    }
+
+    @Test func previousIsOfferedOnceAnEntryWithAudioAppearsBeforeTheFirst() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        AudioLibrary.removeAudio(from: library.entries[0])
+        let session = library.session
+        session.play(library.entries[1].id)
+        try await settle(session)
+        #expect(!session.nowPlayingCanGoPrevious)
+
+        try AudioLibrary.install(
+            library.silence(), as: library.newFile(), in: library.entries[0], tokens: nil, hash: "h"
+        ) { _ in }
+
+        #expect(session.nowPlayingCanGoPrevious)
+        #expect(session.playWhenReady)
+    }
+
+    @Test func nextOnTheLastEntryDoesNothing() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        #expect(!session.hasNeighbour(.backward))
+        #expect(session.hasNeighbour(.forward))
+
+        session.next()
+        try await settle(session)
+        #expect(session.entryID == library.entries[1].id)
+        #expect(!session.hasNeighbour(.forward))
+        let item = session.currentItem
+
+        session.next()
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.currentItem === item)
+        #expect(session.playWhenReady)
+    }
+
+    @Test func nextAndPreviousSkipEntriesWithoutAudio() async throws {
+        let library = try Library(count: 4, inFolder: true)
+        defer { library.cleanUp() }
+        AudioLibrary.removeAudio(from: library.entries[1])
+        AudioLibrary.removeAudio(from: library.entries[2])
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+
+        session.next()
+        #expect(session.entryID == library.entries[3].id)
+        try await settle(session)
+
+        session.previous()
+        #expect(session.entryID == library.entries[0].id)
+    }
+
+    @Test func commandAvailabilityFollowsTheFolderWhilePlaying() async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        AudioLibrary.removeAudio(from: library.entries[1])
+        AudioLibrary.removeAudio(from: library.entries[2])
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        #expect(!session.nowPlayingCanGoNext)
+        #expect(!session.nowPlayingCanGoPrevious)
+
+        // Audio arrives for the next entry, with the session playing all the time.
+        let file = library.newFile()
+        try FileManager.default.moveItem(at: library.silence(), to: file)
+        library.entries[1].audioFileURL = file
+        try library.context.save()
+        #expect(session.nowPlayingCanGoNext)
+
+        // The next entry is deleted.
+        library.context.delete(library.entries[1])
+        try library.context.save()
+        #expect(!session.nowPlayingCanGoNext)
+        #expect(session.playWhenReady)
+    }
+
+    @Test func commandAvailabilityFollowsAudioInstalledForAnotherEntry() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        AudioLibrary.removeAudio(from: library.entries[1])
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        #expect(!session.nowPlayingCanGoNext)
+
+        try AudioLibrary.install(
+            library.silence(), as: library.newFile(), in: library.entries[1], tokens: nil, hash: "h"
+        ) { _ in }
+
+        #expect(session.nowPlayingCanGoNext)
+    }
+
+    @Test(arguments: [true, false])
+    func nextPassesOverAnEntryThatDoesNotLoad(playing: Bool) async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        let broken = library.entries[1]
+        try Data("not audio".utf8).write(to: try #require(broken.audioFileURL))
+        let session = library.session
+        if playing {
+            session.play(library.entries[0].id)
+        } else {
+            session.prepare(library.entries[0].id)
+        }
+        try await settle(session)
+
+        session.next()
+        try await settleMove(session)
+
+        #expect(session.entryID == library.entries[2].id)
+        #expect(session.state == .ready)
+        #expect(session.playWhenReady == playing)
+        #expect(session.skippedTitle == broken.title)
+        #expect(session.hasMiniPlayer)
+        #expect(broken.finishedAt == nil)
+        #expect(library.entries[0].finishedAt == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func nextWithOnlyBrokenEntriesAheadStaysWhereItWas(playing: Bool) async throws {
+        let library = try Library(count: 3, inFolder: true, seconds: 8)
+        defer { library.cleanUp() }
+        for broken in library.entries[1...] { try Data("not audio".utf8).write(to: try #require(broken.audioFileURL)) }
+        let session = library.session
+        let first = library.entries[0]
+        if playing {
+            session.play(first.id)
+        } else {
+            session.prepare(first.id)
+        }
+        try await settle(session)
+        session.seek(to: 4)
+
+        session.next()
+        try await settleMove(session)
+
+        #expect(session.entryID == first.id)
+        #expect(session.state == .ready)
+        #expect(session.playWhenReady == playing)
+        #expect(session.currentTime == 4)
+        #expect(first.lastPosition == 4)
+        #expect(session.skippedTitle != nil)
+        #expect(first.finishedAt == nil)
+        #expect(session.hasMiniPlayer)
+    }
+
+    @Test(arguments: [true, false])
+    func previousWithOnlyBrokenEntriesBehindStaysWhereItWas(playing: Bool) async throws {
+        let library = try Library(count: 3, inFolder: true, seconds: 8)
+        defer { library.cleanUp() }
+        for broken in library.entries[..<2] { try Data("not audio".utf8).write(to: try #require(broken.audioFileURL)) }
+        let session = library.session
+        let last = library.entries[2]
+        if playing {
+            session.play(last.id)
+        } else {
+            session.prepare(last.id)
+        }
+        try await settle(session)
+        session.seek(to: 5)
+
+        session.previous()
+        try await settleMove(session)
+
+        #expect(session.entryID == last.id)
+        #expect(session.state == .ready)
+        #expect(session.playWhenReady == playing)
+        #expect(session.currentTime == 5)
+        #expect(session.skippedTitle != nil)
+    }
+
+    @Test func playingAnEntryThatDoesNotLoadStillFailsAfterMovesSkippedOne() async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        let broken = library.entries[1]
+        try Data("not audio".utf8).write(to: try #require(broken.audioFileURL))
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        session.next()
+        try await settleMove(session)
+        #expect(session.entryID == library.entries[2].id)
+
+        session.play(broken.id)
+        for _ in 0..<200 where session.state == .preparing { try await Task.sleep(for: .milliseconds(20)) }
+
+        #expect(session.entryID == broken.id)
+        #expect(session.state == .failed(.unplayable))
+        #expect(!session.playWhenReady)
+    }
+
+    @Test func readerRegistrationAfterNextFromTheReaderKeepsTheSessionPlaying() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        let (first, second) = (library.entries[0], library.entries[1])
+        session.readerOpened(first.id)
+        session.play(first.id)
+        try await settle(session)
+
+        // The reader moves to the new entry: the new one registers, the old one goes away.
+        session.next()
+        session.readerOpened(second.id)
+        session.prepare(second.id)
+        session.readerClosed(first.id)
+        try await settle(session)
+
+        #expect(session.entryID == second.id)
+        #expect(session.state == .ready)
+        #expect(session.playWhenReady)
+        #expect(session.hasMiniPlayer)
+    }
+
+    @Test func nothingToMoveToWhenEveryNeighbourLacksAudio() async throws {
+        let library = try Library(count: 2, inFolder: true)
+        defer { library.cleanUp() }
+        AudioLibrary.removeAudio(from: library.entries[1])
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+
+        session.next()
+
+        #expect(!session.hasNeighbour(.forward))
+        #expect(session.entryID == library.entries[0].id)
+    }
+
+    @Test func endOfThePreviousItemAfterNextIsIgnored() async throws {
+        let library = try Library(count: 3, inFolder: true)
+        defer { library.cleanUp() }
+        library.folder?.mergeContinuousPlayback(true, updatedAt: .now)
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        let first = try #require(session.currentItem)
+        session.next()
+
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: first)
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.playWhenReady)
+        #expect(library.entries[0].finishedAt == nil)
+        #expect(library.entries[1].finishedAt == nil)
+    }
+
+    @Test func quickNextPressesEndOnTheRightEntry() async throws {
+        let library = try Library(count: 5, inFolder: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+
+        session.next()
+        session.next()
+        session.next()
+
+        #expect(session.entryID == library.entries[3].id)
+        #expect(session.playWhenReady)
+        try await settle(session)
+        #expect(session.state == .ready)
+        #expect(session.entryID == library.entries[3].id)
+
+        session.previous()
+        session.previous()
+        #expect(session.entryID == library.entries[1].id)
+    }
+
+    @Test func seekingWhileTheLastPlayedEntryLoadsKeepsItFromFinishing() async throws {
+        let library = try Library(count: 2, inFolder: true, seconds: 4)
+        defer { library.cleanUp() }
+        library.folder?.mergeContinuousPlayback(true, updatedAt: .now)
+        let (first, broken) = (library.entries[0], library.entries[1])
+        try Data("not audio".utf8).write(to: try #require(broken.audioFileURL))
+        let session = library.session
+        session.play(first.id)
+        try await settle(session)
+        try await endCurrentItem(of: session)
+        for _ in 0..<500 where session.skippedTitle == nil || session.entryID != first.id {
+            await Task.yield()
+        }
+        #expect(session.entryID == first.id)
+
+        session.seek(to: 1)
+        try await settle(session)
+
+        #expect(session.state == .ready)
+    }
+
     /// Sends the loaded item's end notification and lets the session handle it.
     private func endCurrentItem(of session: PlaybackSession) async throws {
         let item = try #require(session.currentItem)
         NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
         try await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// Waits until a Next or Previous has settled: nothing is preparing any more, and a skipped entry was noted.
+    private func settleMove(_ session: PlaybackSession) async throws {
+        for _ in 0..<300 where session.skippedTitle == nil || session.state == .preparing || session.duration == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     private func settle(_ session: PlaybackSession) async throws {
@@ -879,7 +1325,8 @@ private final class Library {
     private var files: [URL] = []
 
     /// - Parameter inFolder: the entries share a folder, in the order they were made.
-    init(count: Int, inFolder: Bool = false) throws {
+    /// - Parameter seconds: the length of each entry's audio.
+    init(count: Int, inFolder: Bool = false, seconds: Int = 1) throws {
         let container = try ModelContainer(
             for: Folder.self, Entry.self, Tombstone.self, Note.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -895,7 +1342,7 @@ private final class Library {
         for index in 0..<count {
             let entry = Entry(title: "\(index)", body: "body", sortOrder: index, folder: folder)
             let file = newFile()
-            try FileManager.default.moveItem(at: silence(), to: file)
+            try FileManager.default.moveItem(at: silence(seconds: seconds), to: file)
             entry.audioFileURL = file
             context.insert(entry)
             entries.append(entry)
@@ -915,11 +1362,11 @@ private final class Library {
         return url
     }
 
-    func silence() throws -> URL {
+    func silence(seconds: Int = 1) throws -> URL {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000))
-        buffer.frameLength = 8000
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(8000 * seconds)))
+        buffer.frameLength = AVAudioFrameCount(8000 * seconds)
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
         return url
     }

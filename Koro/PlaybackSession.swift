@@ -91,6 +91,14 @@ final class PlaybackSession {
     @ObservationIgnored private var unplayableWhileAdvancing: Set<UUID>?
     /// The entry whose end started the automatic advance in progress.
     @ObservationIgnored private var advanceOrigin: UUID?
+    /// Next or Previous in progress: where it started, so that when nothing playable lies ahead the session goes
+    /// back there. Cleared when a load succeeds or the user plays something.
+    @ObservationIgnored private var manualMove: ManualMove?
+    private struct ManualMove {
+        var origin: UUID
+        var time: TimeInterval
+        var direction: PlaybackDirection
+    }
     /// The loaded entry stays `finished` once its audio is ready: the session went back to where it ended.
     @ObservationIgnored private var restingFinished = false
     /// The position last read from or written to the entry. Saving an unchanged one would date it now and
@@ -273,6 +281,7 @@ final class PlaybackSession {
         skippedTitle = nil
         unplayableWhileAdvancing = nil
         advanceOrigin = nil
+        manualMove = nil
         restingFinished = false
         guard let player, !playWhenReady else { return }
         // Play on an entry that ended starts it again.
@@ -320,10 +329,73 @@ final class PlaybackSession {
         seek(to: currentTime + seconds)
     }
 
+    /// What the system's Next and Previous commands are offered as; read by tests.
+    var nowPlayingCanGoNext: Bool { nowPlaying.canGoNext }
+    var nowPlayingCanGoPrevious: Bool { nowPlaying.canGoPrevious }
+
+    /// Whether the folder has an entry to play in `direction`: the one Next or Previous would move to.
+    func hasNeighbour(_ direction: PlaybackDirection) -> Bool {
+        guard let entryID else { return false }
+        return neighbour(of: entryID, direction) != nil
+    }
+
+    /// Moves to the next entry. Playing continues and a pause stays; `finishedAt` is not set. Nothing happens on
+    /// the last entry. Works whether or not the folder has continuous playback.
+    func next() {
+        guard let entryID, let target = neighbour(of: entryID, .forward) else { return }
+        moveManually(to: target, .forward)
+    }
+
+    /// Moves to the previous entry, from its saved position, with playing or pausing as it was. It never restarts
+    /// the current entry: a press in the middle of a long chapter must not lose the place. Nothing happens on the
+    /// first entry.
+    func previous() {
+        guard let entryID, let target = neighbour(of: entryID, .backward) else { return }
+        moveManually(to: target, .backward)
+    }
+
+    /// The entry Next or Previous reaches from `id`: the collection policy, so entries without audio are skipped.
+    private func neighbour(of id: UUID, _ direction: PlaybackDirection, passedOver: Set<UUID> = []) -> UUID? {
+        guard let folder = entry(with: id)?.folder else { return nil }
+        let candidates = playbackCandidates(in: folder, passedOver: passedOver)
+        guard
+            case .play(let target) = NextEntry.choose(
+                from: candidates, after: id, direction: direction, policy: .collection)
+        else { return nil }
+        return target
+    }
+
+    private func playbackCandidates(in folder: Folder, passedOver: Set<UUID> = []) -> [PlaybackCandidate] {
+        folder.entries.filter { !$0.isDeleted }.map {
+            PlaybackCandidate(
+                id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder,
+                hasAudio: !passedOver.contains($0.id) && hasPlayableFile($0))
+        }
+    }
+
+    /// Like an automatic advance, an entry that does not load is passed over in the same direction and noted, so
+    /// the system controls and the audio session survive it; with nothing playable left the session goes back to
+    /// where it was. Only an explicit Play of an entry shows its failure.
+    private func moveManually(to id: UUID, _ direction: PlaybackDirection) {
+        // A move made while another is still loading keeps the place the first one started from.
+        let origin = manualMove?.origin ?? entryID
+        let time = manualMove?.time ?? currentTime
+        if let origin { manualMove = ManualMove(origin: origin, time: time, direction: direction) }
+        unplayableWhileAdvancing = []
+        advanceOrigin = nil
+        skippedTitle = nil
+        // The user's wish to play carries over: Next while playing plays, on a pause it loads paused.
+        load(id, keepingPlayback: true)
+        hasPlayed = true
+        defaults.set(id.uuidString, forKey: Self.lastEntryKey)
+    }
+
     /// Seeks to `time`, clamped to the audio.
     func seek(to time: TimeInterval) {
         guard let player else { return }
         startedFromSavedPosition = false
+        // The user moved inside the entry the session went back to, so it is no longer resting at its end.
+        restingFinished = false
         seek(player, to: max(0, min(time, duration ?? .infinity)))
         // Moving inside an entry that ended does not unfinish it; the session is simply positioned again.
         if state == .finished { state = .ready }
@@ -441,6 +513,7 @@ final class PlaybackSession {
                     self.state = self.restingFinished ? .finished : .ready
                     self.unplayableWhileAdvancing = nil
                     self.advanceOrigin = nil
+                    self.manualMove = nil
                 case .failed:
                     self.teardownPlayer()
                     self.loadFailed()
@@ -538,23 +611,41 @@ final class PlaybackSession {
     /// collection policy; entries whose audio did not load during this advance are passed over.
     private func advance(after id: UUID, keepingPlayback: Bool) {
         guard let current = entry(with: id), let folder = current.folder else {
-            finish()
+            nothingToAdvanceTo(from: id)
             return
         }
-        let passedOver = unplayableWhileAdvancing ?? []
-        let candidates = folder.entries.filter { !$0.isDeleted }.map {
-            PlaybackCandidate(
-                id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder,
-                hasAudio: !passedOver.contains($0.id) && hasPlayableFile($0))
-        }
-        guard case .play(let next) = NextEntry.choose(from: candidates, after: id, policy: .collection) else {
-            if let origin = advanceOrigin, origin != id { returnToEnd(of: origin) } else { finish() }
+        let candidates = playbackCandidates(in: folder, passedOver: unplayableWhileAdvancing ?? [])
+        guard
+            case .play(let next) = NextEntry.choose(
+                from: candidates, after: id, direction: manualMove?.direction ?? .forward, policy: .collection)
+        else {
+            nothingToAdvanceTo(from: id)
             return
         }
         load(next, keepingPlayback: keepingPlayback)
         // The user chose to listen, and this is where it went.
         hasPlayed = true
         defaults.set(next.uuidString, forKey: Self.lastEntryKey)
+    }
+
+    private func nothingToAdvanceTo(from id: UUID) {
+        if let move = manualMove {
+            returnToOrigin(of: move)
+        } else if let origin = advanceOrigin, origin != id {
+            returnToEnd(of: origin)
+        } else {
+            finish()
+        }
+    }
+
+    /// Next or Previous met only entries that do not load: back to the entry it started from, at the place it
+    /// left, playing or paused as before. The session is neither finished nor moved to the end.
+    private func returnToOrigin(of move: ManualMove) {
+        manualMove = nil
+        unplayableWhileAdvancing = nil
+        load(move.origin, at: move.time, keepingPlayback: true)
+        hasPlayed = true
+        defaults.set(move.origin.uuidString, forKey: Self.lastEntryKey)
     }
 
     /// Nothing playable follows entries that were skipped: the session rests, paused, at the end of the last
@@ -627,6 +718,7 @@ final class PlaybackSession {
         hasPlayed = false
         unplayableWhileAdvancing = nil
         advanceOrigin = nil
+        manualMove = nil
         restingFinished = false
         skippedTitle = nil
         state = .idle
@@ -643,6 +735,7 @@ final class PlaybackSession {
 
     /// After every save of the main context, which is where sync, deletion and restores write.
     private func contextDidSave() {
+        defer { refreshCommandAvailability() }
         guard let entryID else { return }
         guard let loaded = self.entry(with: entryID) else {
             if defaults.string(forKey: Self.lastEntryKey) == entryID.uuidString { forgetLastEntry() }
@@ -672,6 +765,8 @@ final class PlaybackSession {
     }
 
     private func audioDidChange(_ change: AudioLibrary.Change) {
+        // Any entry of the folder may be the next one.
+        defer { refreshCommandAvailability() }
         // A place in the previous audio.
         cues[change.entryID] = nil
         guard change.entryID == entryID else {
@@ -792,9 +887,20 @@ final class PlaybackSession {
     /// Publishes the entry's metadata and the current playback position, state and rate. The system
     /// extrapolates the position from the snapshot, so this runs at playback events, not every tick.
     private func updateNowPlaying() {
+        refreshCommandAvailability()
         guard mediaSession != nil else { return }
         updateNowPlayingContent()
         updateNowPlayingSnapshot()
+    }
+
+    /// Whether Next and Previous can do anything: an entry with audio after or before this one, which sync,
+    /// generation, import, deletion and reordering change without the session playing or pausing.
+    private func refreshCommandAvailability() {
+        let canGoNext = hasNeighbour(.forward)
+        let canGoPrevious = hasNeighbour(.backward)
+        // Assigned only on a change: the system is told again of every one.
+        if nowPlaying.canGoNext != canGoNext { nowPlaying.canGoNext = canGoNext }
+        if nowPlaying.canGoPrevious != canGoPrevious { nowPlaying.canGoPrevious = canGoPrevious }
     }
 
     private func updateNowPlayingContent() {
