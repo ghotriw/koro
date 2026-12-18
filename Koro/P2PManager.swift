@@ -202,7 +202,7 @@ final class P2PManager: NSObject, ObservableObject {
     /// Candidate endpoints per service type, keyed by peer id. One peer may appear under several types.
     private var discovered: [String: [UUID: (name: String, endpoint: NWEndpoint)]] = [:]
     /// Endpoints that already failed for a peer; the next attempt falls through to another service type.
-    private var failedEndpoints: [UUID: Set<NWEndpoint>] = [:]
+    var failedEndpoints: [UUID: Set<NWEndpoint>] = [:]
     private(set) var modelContext: ModelContext?
     private var resourceStartTimes: [String: Date] = [:]
     private var sessionBytesTransferred: Int64 = 0
@@ -434,6 +434,28 @@ final class P2PManager: NSObject, ObservableObject {
         }
     }
 
+    /// An outbound connection ended; see `PeerConnection.EndOutcome`.
+    func connectionEnded(
+        _ outcome: PeerConnection.EndOutcome, peerName: String, peerID: UUID?, endpoint: NWEndpoint?
+    ) {
+        switch outcome {
+        case .none:
+            break
+        case .retryOtherEndpoint:
+            if let peerID, let endpoint { outboundAttemptFailed(peerID: peerID, endpoint: endpoint) }
+        case .refuseUnanswered:
+            syncLog(.rejected, "\(peerName) closed the connection before answering our hello — not dialing it again")
+            refuseUnanswered(peer: peerName, peerID: peerID)
+        }
+    }
+
+    /// The peer did not answer our hello. The message claims no version: it is not known.
+    func refuseUnanswered(peer name: String, peerID: UUID?) {
+        if let peerID { refusedPeerIDs.insert(peerID) }
+        refusals[peerID?.uuidString ?? name] =
+            "\(name) did not answer. It may run a different version of Koro; update the app on both devices."
+    }
+
     /// Called when an outbound attempt ended before a valid Hello; falls back to the peer's other service type.
     func outboundAttemptFailed(peerID: UUID, endpoint: NWEndpoint) {
         failedEndpoints[peerID, default: []].insert(endpoint)
@@ -646,6 +668,39 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         return _refused
     }
 
+    private var _helloSent = false
+    /// Our hello reached the network. An outbound connection speaks first, so this is what separates a peer that
+    /// closed on us after reading it from a connection that never got going.
+    private var helloSent: Bool {
+        finishLock.lock()
+        defer { finishLock.unlock() }
+        return _helloSent
+    }
+
+    private func markHelloSent() {
+        finishLock.lock()
+        _helloSent = true
+        finishLock.unlock()
+    }
+
+    /// What the end of a connection means for the peer it was dialed to.
+    nonisolated enum EndOutcome: Equatable {
+        /// Nothing to do: it was ours to close, a peer's own connection, or it ended after the hello.
+        case none
+        /// It never got going (no connection, no hello sent): try the peer's other address.
+        case retryOtherEndpoint
+        /// Our hello was sent and the peer closed or fell silent without answering: an older build drops frames
+        /// of a version it does not know without a word. Another address would meet the same silence.
+        case refuseUnanswered
+    }
+
+    nonisolated static func endOutcome(
+        retry: Bool, isOutbound: Bool, helloReceived: Bool, refused: Bool, helloSent: Bool
+    ) -> EndOutcome {
+        guard retry, isOutbound, !helloReceived, !refused else { return .none }
+        return helloSent ? .refuseUnanswered : .retryOtherEndpoint
+    }
+
     private func markRefused() {
         finishLock.lock()
         _refused = true
@@ -766,7 +821,9 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             connectTimer = nil
             failQueuedFrames()
         }
-        let helloDone = receivedHello || isRefused
+        let outcome = Self.endOutcome(
+            retry: retry, isOutbound: isOutbound, helloReceived: receivedHello, refused: isRefused,
+            helloSent: helloSent)
         Task { @MainActor in
             guard let manager = self.manager else { return }
             manager.pendingConnections.removeAll { $0 === self }
@@ -776,9 +833,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                 manager.peers.removeAll { $0.id == uuid }
                 syncLog(.stopped, "Disconnected: \(self.displayName)")
             }
-            if retry, self.isOutbound, !helloDone, let id = self.expectedPeerID, let ep = self.endpoint {
-                manager.outboundAttemptFailed(peerID: id, endpoint: ep)
-            }
+            manager.connectionEnded(
+                outcome, peerName: self.displayName, peerID: self.expectedPeerID, endpoint: self.endpoint)
         }
     }
 
@@ -897,9 +953,11 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         enqueue(
             .message(
                 frame,
-                completion: { error in
+                completion: { [weak self] error in
                     if let error {
                         syncLog(.error, "Failed to send hello: \(error)")
+                    } else {
+                        self?.markHelloSent()
                     }
                 }))
     }

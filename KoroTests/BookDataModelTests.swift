@@ -813,3 +813,79 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     #expect(manager.refusals.isEmpty)
     #expect(manager.refusedPeerIDs.isEmpty)
 }
+
+// MARK: - A peer that closes without answering
+
+@Test(arguments: [
+    // retry, outbound, helloReceived, refused, helloSent → outcome
+    (true, true, false, false, true, PeerConnection.EndOutcome.refuseUnanswered),
+    (true, true, false, false, false, .retryOtherEndpoint),
+    (true, true, true, false, true, .none),
+    (true, true, false, true, true, .none),
+    (false, true, false, false, true, .none),
+    (true, false, false, false, true, .none),
+])
+func endOfAnOutboundConnectionIsJudgedByWhatWasExchanged(
+    retry: Bool, outbound: Bool, received: Bool, refused: Bool, sent: Bool, expected: PeerConnection.EndOutcome
+) {
+    #expect(
+        PeerConnection.endOutcome(
+            retry: retry, isOutbound: outbound, helloReceived: received, refused: refused, helloSent: sent)
+            == expected)
+}
+
+@MainActor
+@Test func peerThatClosedAfterOurHelloIsRefusedWithoutClaimingAVersionAndNotDialedAgain() {
+    let manager = P2PManager.shared
+    let peer = UUID()
+    defer { manager.stop() }
+
+    manager.connectionEnded(
+        .refuseUnanswered, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
+
+    #expect(manager.refusedPeerIDs.contains(peer))
+    let message = manager.refusals[peer.uuidString] ?? ""
+    #expect(message.contains("iPhone did not answer"))
+    #expect(!message.contains("version 1") && !message.contains("version 2"))
+    #expect(manager.failedEndpoints[peer] == nil)
+}
+
+@MainActor
+@Test func connectionThatEndedBeforeOurHelloIsRetriedElsewhereAsBefore() {
+    let manager = P2PManager.shared
+    let peer = UUID()
+    let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
+    defer { manager.stop() }
+
+    manager.connectionEnded(.retryOtherEndpoint, peerName: "iPhone", peerID: peer, endpoint: endpoint)
+
+    #expect(manager.failedEndpoints[peer]?.contains(endpoint) == true)
+    #expect(!manager.refusedPeerIDs.contains(peer))
+    #expect(manager.refusals.isEmpty)
+}
+
+@MainActor
+@Test func connectionThatEndedAfterTheirHelloIsNeitherRefusedNorRetried() {
+    let manager = P2PManager.shared
+    let peer = UUID()
+    defer { manager.stop() }
+
+    manager.connectionEnded(
+        .none, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
+
+    #expect(manager.refusals.isEmpty)
+    #expect(manager.refusedPeerIDs.isEmpty)
+    #expect(manager.failedEndpoints[peer] == nil)
+}
+
+@MainActor
+@Test func stoppingSyncForgetsAnUnansweredPeer() {
+    let manager = P2PManager.shared
+    let peer = UUID()
+    manager.refuseUnanswered(peer: "iPhone", peerID: peer)
+
+    manager.stop()
+
+    #expect(manager.refusals.isEmpty)
+    #expect(manager.refusedPeerIDs.isEmpty)
+}

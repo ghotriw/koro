@@ -224,6 +224,19 @@ Second review fixes (2026-12-18):
 - Refusals are kept per peer. A compatible peer connecting removes only its own, and starting or stopping sync
   clears them all.
 
+Silent peers (2026-12-18). An old build drops a frame of a protocol version it does not know without a word, so
+the new build saw only a close before any hello. An outbound connection that sent its hello and then closed, failed
+or timed out (`helloTimeout`) before the peer's hello arrived now counts as a refusal of that peer: the sync screen
+says `<device> did not answer. It may run a different version of Koro; update the app on both devices.` (no version
+is claimed, it is not known), the sync log says the peer closed before answering, and the peer is not dialed again
+until sync is restarted. A failure before our hello was sent (no connection, a Local Network prompt) retries another
+address as before; a close after the peer's hello is an ordinary lost connection. The decision is
+`PeerConnection.endOutcome`, applied by `P2PManager.connectionEnded`.
+
+Seen on devices before this change: a Mac on the new build (protocol 2) and an iPhone on the old one (protocol 1)
+do not connect, the Mac showed only the search, and no data was touched on either. After this change the same pair
+shows the message above on the Mac's sync screen (checked 2026-12-18).
+
 Not verified, and left for later steps or for a device:
 
 - Everything in the check above on two devices, including the store recreation on a real library from the previous
