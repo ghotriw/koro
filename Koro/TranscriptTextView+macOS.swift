@@ -11,6 +11,13 @@
             ReaderController(transcript: self, bar: bar())
         }
 
+        /// The bar fills the width. The split view takes its width from the accessory's, so a bar that sizes to its
+        /// content (the 52-point audio button) would shrink the whole text to that width.
+        private struct Wide<Content: View>: View {
+            let content: Content
+            var body: some View { content.frame(maxWidth: .infinity) }
+        }
+
         // AppKit tracks the scroll edge when the scroll view is the item's content view.
         private struct ReaderController<Bar: View>: NSViewControllerRepresentable {
             let transcript: TranscriptTextView
@@ -28,7 +35,7 @@
                 guard Bar.self != EmptyView.self else { return controller }
                 let accessory = NSSplitViewItemAccessoryViewController()
                 accessory.automaticallyAppliesContentInsets = false
-                accessory.view = NSHostingView(rootView: bar)
+                accessory.view = NSHostingView(rootView: Wide(content: bar))
                 item.bottomAlignedAccessoryViewControllers = [accessory]
                 return controller
             }
@@ -37,8 +44,8 @@
                 guard let item = controller.splitViewItems.first,
                     let scroll = item.viewController.view as? TranscriptScrollView
                 else { return }
-                let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Bar>
-                host?.rootView = bar
+                let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Wide<Bar>>
+                host?.rootView = Wide(content: bar)
                 transcript.update(scroll, renderer: context.coordinator, environment: context.environment)
             }
         }
@@ -307,7 +314,7 @@
                 let point = NSPoint(
                     x: textContainerOrigin.x + 1, y: bounds.minY + scroll.contentInsets.top + height / 3 + 1)
                 if let offset = nearestOffset(to: point) ?? word(at: point)?.location {
-                    renderer?.parent.onVisibleOffset(offset)
+                    renderer?.parent.visibleOffset(offset)
                 }
             }
 
@@ -356,16 +363,26 @@
                 renderer?.isInteracting = false
                 renderer?.lastUserInteraction = Date()
                 guard !hadSelection, selectedRange().length == 0, event.clickCount == 1,
-                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                    let range = word(at: convert(event.locationInWindow, from: nil))
+                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
                 else { return }
+                let point = convert(event.locationInWindow, from: nil)
+                let character = character(at: point)
+                let range = word(at: point)
+                guard character != nil || range != nil else { return }
 
                 // Give a second click a chance to select the word without starting audio.
                 pendingClick = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) } catch { return }
                     guard let self, window != nil, selectedRange().length == 0 else { return }
-                    renderer?.parent.onWordTapped(range)
+                    // A note reference first: its label may have no word in it (`*`, `†`).
+                    if let character, renderer?.parent.characterTapped(character) == true { return }
+                    if let range { renderer?.parent.wordTapped(range) }
                 }
+            }
+
+            func character(at point: NSPoint) -> Int? {
+                let origin = textContainerOrigin
+                return textLayoutManager?.characterOffset(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
             }
 
             func word(at point: NSPoint) -> NSRange? {
@@ -386,7 +403,7 @@
 
             @objc private func addNote(_ sender: NSMenuItem) {
                 let selection = selectedRange()
-                renderer?.parent.addNote(in: string as NSString, range: selection)
+                renderer?.parent.addNote(displayedRange: selection)
                 setSelectedRange(NSRange(location: selection.location, length: 0))
             }
         }

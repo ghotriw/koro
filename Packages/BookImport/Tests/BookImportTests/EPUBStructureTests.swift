@@ -197,7 +197,9 @@ func text(_ chapter: Chapter) throws -> String { try chapter.document.projection
         epub.chapter("a.xhtml", "<p>Text.</p>")
         let book = try importChecked(epub).book
         let cover = try #require(book.cover)
-        #expect(book.resources.first { $0.id == cover }?.data == Data([7, 7]))
+        let resource = try #require(book.resources.first { $0.id == cover })
+        #expect(resource.path == "OEBPS/cover.png")
+        #expect(resource.hash == BookDocument.hash(Data([7, 7])))
     }
 
     @Test func aDocumentNamedTwiceInTheSpineIsKeptOnce() throws {

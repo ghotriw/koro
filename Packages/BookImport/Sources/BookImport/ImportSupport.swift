@@ -38,6 +38,8 @@ public enum ImportError: Error, Equatable, Sendable {
     case invalidPackage(path: String, message: String)
     /// The text of these documents is encrypted. Encrypted fonts alone never cause this.
     case drmProtected([String])
+    /// A file of the archive does not have the bytes the import hashed.
+    case resourceHashMismatch(String)
 }
 
 extension ImportError: LocalizedError {
@@ -52,6 +54,7 @@ extension ImportError: LocalizedError {
         case .invalidPackage(let path, let message): "\(path): \(message)"
         case .drmProtected(let paths):
             "The EPUB is protected by DRM: the text of \(paths.joined(separator: ", ")) is encrypted."
+        case .resourceHashMismatch(let path): "\(path) changed while the book was being saved."
         }
     }
 }
@@ -141,4 +144,6 @@ public struct ImportReport: Equatable, Sendable {
 public struct ImportResult: Sendable {
     public var book: BookDocument
     public var report: ImportReport
+    /// The source archive, open: the book's resources are still in it.
+    public var archive: BookArchive
 }

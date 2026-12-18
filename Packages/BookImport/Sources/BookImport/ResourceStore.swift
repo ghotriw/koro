@@ -27,9 +27,9 @@ final class ResourceStore {
             report.add(.loss, .missingResource, path: source, "\(path) is encrypted")
         } else if archive.contains(path) {
             do {
-                let data = try archive.read(path)
-                resources.append(
-                    Resource(id: id, mediaType: mediaType(of: path), hash: sha256Hex(data), data: data))
+                // Hashed while it streams; the bytes are taken out again when the app saves the book.
+                let hash = try archive.sha256(of: path)
+                resources.append(Resource(id: id, mediaType: mediaType(of: path), hash: hash, path: path))
             } catch let error as ImportError {
                 if case .archiveTooLarge = error { throw error }
                 missing[id] = path

@@ -68,26 +68,29 @@ struct FolderView: View {
             Text("Are you sure you want to delete '\(entry.title)'? This action cannot be undone.")
         }
         .toolbar {
-            #if os(iOS)
-                ToolbarItem(placement: .navigationBarLeading) {
-                    EditButton()
-                }
-            #endif
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: { showingImporter = true }) {
-                    if isImporting {
-                        ProgressView()
-                    } else {
-                        Label("Import ZIP", systemImage: "square.and.arrow.down")
+            // An imported book keeps its chapters as they are: nothing to add, reorder or remove.
+            if !folder.protectsStructure {
+                #if os(iOS)
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        EditButton()
                     }
-                }
-                .disabled(isImporting)
+                #endif
 
-                Button {
-                    showingAddEntrySheet = true
-                } label: {
-                    Label("Add", systemImage: "plus")
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(action: { showingImporter = true }) {
+                        if isImporting {
+                            ProgressView()
+                        } else {
+                            Label("Import ZIP", systemImage: "square.and.arrow.down")
+                        }
+                    }
+                    .disabled(isImporting)
+
+                    Button {
+                        showingAddEntrySheet = true
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                    }
                 }
             }
         }
@@ -122,7 +125,7 @@ struct FolderView: View {
             }
         }
         .overlay {
-            if folder.entries.isEmpty {
+            if folder.entries.isEmpty && !folder.protectsStructure {
                 ContentUnavailableView(
                     "No Entries", systemImage: "doc.badge.plus",
                     description: Text("Tap the + button to create a new entry."))
@@ -157,26 +160,30 @@ struct FolderView: View {
                     .contextMenu {
                         unfinishedAction(for: entry)
 
-                        Button {
-                            Clipboard.copy("\(entry.title)\n\n\(entry.body)")
-                            #if os(iOS)
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            #endif
-                        } label: {
-                            Label("Copy Text", systemImage: "doc.on.doc")
+                        if !entry.isReadOnly {
+                            Button {
+                                Clipboard.copy("\(entry.title)\n\n\(entry.body)")
+                                #if os(iOS)
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                #endif
+                            } label: {
+                                Label("Copy Text", systemImage: "doc.on.doc")
+                            }
+
+                            Button {
+                                entryToEdit = entry
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
                         }
 
-                        Button {
-                            entryToEdit = entry
-                        } label: {
-                            Label("Edit", systemImage: "pencil")
-                        }
-
-                        Button(role: .destructive) {
-                            entryToDelete = entry
-                            showingDeleteConfirmation = true
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                        if !folder.protectsStructure {
+                            Button(role: .destructive) {
+                                entryToDelete = entry
+                                showingDeleteConfirmation = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
                     }
                 }
@@ -209,29 +216,33 @@ struct FolderView: View {
                 }
                 .contextMenu { unfinishedAction(for: entry) }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) {
-                        entryToDelete = entry
-                        showingDeleteConfirmation = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
+                    if !folder.protectsStructure {
+                        Button(role: .destructive) {
+                            entryToDelete = entry
+                            showingDeleteConfirmation = true
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
                     }
 
-                    Button {
-                        entryToEdit = entry
-                    } label: {
-                        Label("Edit", systemImage: "pencil")
-                    }
-                    .tint(.orange)
+                    if !entry.isReadOnly {
+                        Button {
+                            entryToEdit = entry
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .tint(.orange)
 
-                    Button {
-                        Clipboard.copy("\(entry.title)\n\n\(entry.body)")
-                        #if os(iOS)
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        #endif
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                        Button {
+                            Clipboard.copy("\(entry.title)\n\n\(entry.body)")
+                            #if os(iOS)
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            #endif
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc")
+                        }
+                        .tint(.blue)
                     }
-                    .tint(.blue)
                 }
             }
             .onMove(perform: moveEntries)
@@ -239,6 +250,7 @@ struct FolderView: View {
     }
 
     private func moveEntries(from source: IndexSet, to destination: Int) {
+        guard !folder.protectsStructure else { return }
         var revisedEntries = sortedEntries
         revisedEntries.move(fromOffsets: source, toOffset: destination)
 
@@ -251,6 +263,7 @@ struct FolderView: View {
     }
 
     private func importZip(from url: URL) {
+        guard !folder.protectsStructure else { return }
         isImporting = true
 
         Task {
@@ -347,6 +360,7 @@ struct FolderView: View {
     }
 
     private func deleteEntry(_ entry: Entry) {
+        guard !folder.protectsStructure else { return }
         withAnimation {
             DeletionService.delete(entry, in: modelContext)
         }

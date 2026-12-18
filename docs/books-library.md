@@ -176,8 +176,101 @@ package tests, macOS and iOS Simulator builds); nothing is checked on a device. 
 - Models: `Folder` (`kind`, `credits`, `language`, `folderDescription`, `lastEntryID`/`lastEntryUpdatedAt`, the cascading
   to-one `bookManifest`), `Entry` (`contentKind`, `content`, `documentHash`, `sourceRefs`, `renderedTextLength`,
   `isPrimary`, `tokensHash` and the identity fields), `Note` (identity), `EntryContent` (document and word timings),
-  `BookManifest`. **Audio identity of timings (decided after review):
+  `BookManifest`. **Choices not in the documents, to confirm:** the content model is named `EntryContent`; the
+  manifest stores the contents tree and the resource list as JSON `Data` (`BookContentsItem`, `BookResourceRef`), so
+  the store schema does not follow every change of their shape; `Entry.tokens` stays as a computed property over
+  `content` that keeps `tokensHash` in step, so every reader goes through the content model; the identity fields
+  are flat optional fields (`projectionVersion` and `renderedTextHash` on the entry and the note; `textOffset…` and
+  `tokens…` pairs on the entry).
+- Sync: `SyncManifest` reports `tokensHash` and never touches `EntryContent` except when it sends the timings. The
+  hello declares the three versions; a mismatch (or a missing version) refuses the peer before anything is applied,
+  and the sync screen names the format. A refused listener answers with a hello that carries no library, so the
+  dialer can name the format too. A peer on the old protocol is dropped at the frame, and a build with protocol 2
+  names `sync protocol` in the message; the old build cannot say anything.
+- Backup: the header carries the three versions and `restoreBackup` checks them before reading any file. The new
+  scalar fields and the timings (now in `EntryContent`) are written and restored. Documents, resources, `sourceRefs`
+  and `BookManifest` are not exchanged yet.
+- Store: `LibraryStore` decides at launch from a format record next to the store (`koro-store-format`). A store
+  without the current record is kept and the app asks; only the confirmed button deletes the store files and opens an
+  empty one. A store that fails to open shows its error and deletes nothing.
 
+Review fixes (2026-12-18):
+
+- Each text identity now travels with the value it describes. The identity of `textOffset` is part of
+  `ReadingPosition`, taken, kept and cleared with the offset (sync, backup and local changes); the identity of the
+  word timings is set only where the timings are set (`Entry.setTimings` in sync and restore; the plain `tokens`
+  setter clears it when the timings change, and keeps it when the same bytes are set again). The record-version
+  path no longer copies either, so a rename or a restore without timings cannot swap an identity under a value
+  that stayed.
+- `LibraryStore` records the format before it creates a new store. A store without a record is opened, not
+  recreated, when a read-only look at the file finds the tables of the current format (`BookManifest`,
+  `EntryContent`); one that lacks them or cannot be read still asks first. Nothing is deleted without
+  confirmation. The table check is valid for format 1; a later format needs its own distinguishing table.
+- A refused connection is marked before it is closed, so closing it is not a failed attempt that dials another
+  address, and the peer is not dialed again until sync is restarted.
+
+Second review fixes (2026-12-18):
+
+- A note re-anchored to a new range takes the entry's current text identity, or none when the entry's is not known
+  yet; a note whose range stays keeps the identity it was made in.
+- The format record is checked against the store file also when it matches: a store without the tables of the
+  format (an older build migrated it to its own schema) asks before recreating, as one without a record. An
+  unreadable file with a record is opened, so its error is shown. The "could not be opened" screen offers the same
+  confirmed recreation.
+- The confirmed recreation also deletes the library's files: audio files in Documents, `Covers/` and
+  `Application Support/Books/`. Models (`Application Support/Koro/Models`), settings and other files stay. The
+  warning says so. It runs only after the confirmation and never on an error. Tests of recreation use temporary
+  directories only: a first draft of the old store test would have called it on the real Documents.
+- Refusals are kept per peer. A compatible peer connecting removes only its own, and starting or stopping sync
+  clears them all.
+
+Silent peers (2026-12-18). An old build drops a frame of a protocol version it does not know without a word, so
+the new build saw only a close before any hello. An outbound connection that sent its hello and then closed, failed
+or timed out (`helloTimeout`) before the peer's hello arrived now counts as a refusal of that peer: the sync screen
+says `<device> did not answer. It may run a different version of Koro; update the app on both devices.` (no version
+is claimed, it is not known), the sync log says the peer closed before answering, and the peer is not dialed again
+until sync is restarted. A failure before our hello was sent (no connection, a Local Network prompt) retries another
+address as before; a close after the peer's hello is an ordinary lost connection. The decision is
+`PeerConnection.endOutcome`, applied by `P2PManager.connectionEnded`.
+
+Seen on devices before this change: a Mac on the new build (protocol 2) and an iPhone on the old one (protocol 1)
+do not connect, the Mac showed only the search, and no data was touched on either. After this change the same pair
+shows the message above on the Mac's sync screen (checked 2026-12-18).
+
+Not verified, and left for later steps or for a device:
+
+- Checked on devices (2026-12-18): the store recreation on the Mac's real library from the previous build; the
+  refusal of an iPhone on the previous build, with the message on the Mac; the refusal of a backup of the previous
+  build ("The backup format differs: this backup uses version 1, this version of Koro uses version 2. Nothing was
+  changed."); a backup made by the new build and its restore; sync between a Mac and an iPhone on the new build.
+- The identity fields are only stored, synced and backed up; nothing sets or compares them until step 2, which
+  also replaces the `bodyHash` comparison of positions. Offsets and timings computed locally have an unknown
+  (nil) identity until then.
+- The refusal paths of a live connection (the one-second close, no redial) are not exercised by a test: they need
+  a network connection. Only the manager's bookkeeping is tested.
+- The store recreation screen was not looked at in a running app.
+
+### 2. Projection for every entry
+
+- The Markdown projection (decision 2) and the projection cache (decision 3). Tests: the Markdown projection's text
+  equals `cleanText` on the existing reader fixtures, including Unicode and Markdown regression cases.
+- Set the entry's text identity wherever `bodyHash` is set today, and record it with `textOffset`, with each `Note`
+  and with word timings (next to their `audioHash`).
+- Move onto the projection: `ReaderView` and `TranscriptTextView` (the attributed string equals the projection),
+  `NoteAnchoring`, `ReadingPosition` (`displayedText` goes away), `PlaybackSession`, `AudioLibrary`, `TTSService`
+  speech input and alignment in `BookCreation`.
+- Replace `bodyHash` comparisons for positions in sync and backup with the text identity. Word timings whose text or
+  audio identity does not match count as absent.
+- Text position while reading: the reader saves `textOffset` at the visible place when the user reads without
+  playing, and restores it on opening an entry without audio.
+- Check on an iPhone and on Mac: seeking and word highlighting, notes, positions after a kill, alignment, sync of a
+  position and a note between two devices, and the open check from Phase 1: regenerate an entry from the middle and
+  keep the place here, then on a second device after sync.
+
+**Progress (2026-12-18).** Built and covered by unit tests (macOS test run, `BookImport` and `SpeechAlignment`
+package tests, macOS and iOS Simulator builds); nothing is checked on a device.
+
+**Audio identity of timings (decided after review):**
 - `Entry.tokensAudioHash` sits next to `tokensProjectionVersion` and `tokensTextHash`. It holds the hash of the audio the
   timings were made for. Timings are current only when the text identity **and** this hash match the entry's
   (`timingsAreCurrent`); a missing hash is unknown, and unknown is stale.
@@ -236,6 +329,65 @@ Not verified on a device: everything in the list under this step's check.
   during an import and relaunch. Two results are correct: no book and no staging directory, or the whole book with
   every resource and no staging directory left; sync and back up with a book in the library
   (the book is left out and the screen says so).
+
+**Progress (2026-12-18).** Built and covered by unit tests (macOS app tests, `BookImport` and `SpeechAlignment`
+package tests, macOS and iOS Simulator builds); nothing is checked on a device. What was done and chosen:
+
+- **Import** (`Koro/Books/`): the library's `+` is a menu with "Import Book (EPUB)…" (Files picker; dropping an EPUB on
+  the library window works on both platforms). `BookImportController` runs one import with progress and cancel, and
+  shows its result or its error in a banner; the "Details" sheet lists what the import report says was lost or
+  repaired. `BookImportService` follows [Import on disk](#import-on-disk): the file is copied to
+  `Books/Staging/<folder ID>/source.epub`, **the importer reads that copy** (so the source descriptor describes what
+  the book keeps), the resources are written there one at a time, then one save of the folder, the manifest and the
+  entries, then the rename. A cancellation or an error before the save removes the staging directory. The models are inserted and saved in a
+  context of its own on the same container, so a failure drops that context and never rolls back the library's
+  main context and the user's unsaved changes in it; a failed rename after the save keeps the directory, the book reads its files from there
+  (`BookStorage.file(named:of:)`) and the next launch retries. `BookStorage.resolveStaging` runs only after the store
+  has opened (`LibraryLauncher`): a staging directory with a folder of its name is renamed, any other is removed, and
+  nothing outside `Staging/` is touched. If asking the store fails, nothing is removed.
+- **Resources:** `Resource` carries `path`, the file's place in the archive, instead of `data`; the importer hashes a
+  file while it streams and keeps no bytes. The importer returns a `BookArchive` with the import, and
+  `BookArchive.write(_:to:)` extracts one resource into a file named by its hash, through a `.partial` file, and
+  checks the bytes against the recorded hash (a mismatch removes the file and fails the import). `BookIssue` no longer
+  has `resourceHashMismatch`: the check moved to the write. `EPUBImporter.importBook` honors task cancellation between
+  chapters and reports progress.
+- **IDs:** chapter IDs become entry UUIDs in links, note references, contents targets and source references
+  (`ChapterDocument.replacingChapterIDs`; contents in `BookImportService.convert`; source references are stored per
+  entry as `Entry.sourceRefs`). Resource IDs are already book-local and unique in the book, so they stay as the
+  importer issued them. The cover resource is also saved as the folder's cover image, so the library shows it.
+- **Reader:** `Entry.chapterDocument()` checks the bytes against `documentHash` and decodes them, with a small cache
+  by hash; the projection reads through it. A chapter that is missing, altered or unreadable (its empty projection is never cached, so it follows a repair) (including another
+  schema version) shows "This chapter cannot be opened" with the reason, and the other chapters open. A tap on a note
+  reference opens a read-only sheet (the tap first looks for the character under the finger, with a few points of
+  tolerance, so labels such as `*` and `†` work; only then it looks for a word and seeks): a detached note of the chapter, or the block another chapter holds at the anchor.
+  Other links do nothing. An image shows its alternative text (or the mark "Image" without one) as an italic line at
+  the place of its block, no pixels yet. The line is display only: `DisplayMap` inserts it into the displayed text and
+  converts every range between the display and the projection, so taps, selection, notes, highlighting and the
+  reading place keep counting in the projection's text, which holds no alt text. A selection across an image line
+  becomes a note of the projected text only.
+  Position, notes and highlighting use the projection and the identity import recorded.
+- **Protection:** a folder with an imported manifest hides adding, importing a ZIP, removing, reordering and the edit
+  mode; chapters have no edit, copy or delete (`Entry.isReadOnly`, `Folder.protectsStructure`). Renaming, the cover,
+  `continuousPlayback` and deleting the whole folder stay. Deleting a book saves the deletion first and only then removes
+  `Books/<ID>/`, its staging directory, its chapters' audio and its cover; if the save fails or the app is killed
+  before it, the book keeps its files and the library shows the error. It writes no tombstones.
+- **Sync and backup leave books out** with one filter, `BookExclusion`: the manifest built for a peer omits book
+  folders, their entries and notes; an incoming manifest is filtered the same way before the merge, so a peer's record
+  never reaches a book; a merge does not run if the books cannot be read. A backup omits them and their notes, and a
+  restore ignores a record that names a book. The sync screen and the backup section of the settings say so.
+- **Formats:** no version was raised. Nothing the formats carry changed.
+- Not done on purpose (step 4): the book screen, `lastEntryID`, the `book` policy and `waiting`, the test book. The
+  book opens as the ordinary folder list.
+
+Known limits:
+
+- Picking an EPUB while another import runs is ignored; there is one import at a time.
+- A single resource is hashed twice (while importing and while extracting), by design: the first pass keeps no
+  bytes, the second checks what was written.
+
+Not verified on a device: importing two books on an iPhone and on the Mac, reading chapters with notes, cancelling
+an import halfway, killing the app during an import and relaunching, sync and backup with a book in the library, and
+dragging a file onto the window.
 
 ### 4. The book screen and book playback
 

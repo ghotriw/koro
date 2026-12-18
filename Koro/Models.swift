@@ -426,7 +426,7 @@ nonisolated final class BookManifest {
 }
 
 /// One item of a book's contents. A target names an entry and optionally an anchor in it.
-nonisolated struct BookContentsItem: Codable, Equatable {
+nonisolated struct BookContentsItem: Codable, Equatable, Sendable {
     var label: String
     var entryID: UUID?
     var anchor: String?
@@ -434,7 +434,7 @@ nonisolated struct BookContentsItem: Codable, Equatable {
 }
 
 /// A resource of a book: a book-local ID, a media type and the hash that names its file.
-nonisolated struct BookResourceRef: Codable, Equatable {
+nonisolated struct BookResourceRef: Codable, Equatable, Sendable {
     var id: String
     var mediaType: String
     var hash: String

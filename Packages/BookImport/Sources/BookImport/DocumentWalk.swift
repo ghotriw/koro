@@ -102,3 +102,52 @@ extension ChapterDocument {
         return copy
     }
 }
+
+extension ChapterDocument {
+    /// The same document with every chapter ID in a link, note reference or contents of other chapters replaced by
+    /// `map[id]`. An ID the map lacks stays as it is. The app uses it to turn the importer's temporary chapter IDs
+    /// into entry IDs.
+    public func replacingChapterIDs(_ map: [ChapterID: String]) -> ChapterDocument {
+        mapInlines { inlines in
+            inlines.map { inline in
+                switch inline {
+                case .link(var link):
+                    if case .entry(let id, let anchor) = link.target {
+                        link.target = .entry(map[id] ?? id, anchor: anchor)
+                    }
+                    return .link(link)
+                case .noteRef(var ref):
+                    if case .qualified(let id, let anchor) = ref.target {
+                        ref.target = .qualified(entry: map[id] ?? id, anchor: anchor)
+                    }
+                    return .noteRef(ref)
+                default: return inline
+                }
+            }
+        }
+    }
+
+    /// The note reference at a main-flow inline path of the projection (`InlineRange.path`), or nil when the path
+    /// does not lead to one.
+    public func noteRef(at path: NodePath) -> NoteRef? {
+        func find(_ blocks: [Block], _ path: ArraySlice<Int>) -> NoteRef? {
+            guard let first = path.first, blocks.indices.contains(first) else { return nil }
+            let rest = path.dropFirst()
+            switch blocks[first].content {
+            case .heading(_, let inlines), .paragraph(let inlines):
+                guard rest.count == 1, let index = rest.first, inlines.indices.contains(index),
+                    case .noteRef(let ref) = inlines[index]
+                else { return nil }
+                return ref
+            case .quotation(let children):
+                return find(children, rest)
+            case .list(let list):
+                guard let item = rest.first, list.items.indices.contains(item) else { return nil }
+                return find(list.items[item].blocks, rest.dropFirst())
+            case .image, .sceneBreak:
+                return nil
+            }
+        }
+        return find(blocks, path[...])
+    }
+}

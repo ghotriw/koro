@@ -197,13 +197,12 @@ nonisolated extension Entry {
                     version: TextProjection.version)
             ) { MarkdownProjection.make(body: body) }
         case .document:
-            guard let data = content?.document, let hash = documentHash else { return .emptyProjection }
+            // A document that cannot be read is an error for its chapter, shown by the reader (`documentProblem`).
+            // Its empty text is never cached: the content may arrive or be repaired, and the projection must follow.
+            guard let hash = documentHash, let document = try? chapterDocument() else { return .emptyProjection }
             return ProjectionCache.shared.projection(
                 for: .init(kind: .document, scope: .main, contentHash: hash, version: TextProjection.version)
-            ) {
-                // A document that does not decode is an error for its chapter, shown by the reader (step 3).
-                (try? DocumentCodec.decode(data).projection()) ?? .emptyProjection
-            }
+            ) { (try? document.projection()) ?? .emptyProjection }
         case .none:
             return .emptyProjection
         }
@@ -211,7 +210,7 @@ nonisolated extension Entry {
 
     /// The identity of the current main flow. For Markdown it is always the projection's, so a stored copy that
     /// fell behind the body can never name a text the entry no longer has; the stored fields are what sync and
-    /// backup carry. A document is not projected locally before step 3, so the stored identity names it.
+    /// backup carry. A document's stored identity is the one import recorded from its projection.
     var textIdentity: TextIdentity {
         switch contentKind {
         case .markdown: return projection.identity

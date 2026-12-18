@@ -67,11 +67,16 @@ class BackupManager {
             return (try? fm.copyItem(at: source, to: destination)) != nil
         }
 
+        // Books are not backed up yet (step 5): neither their folders and entries nor their notes and files.
+        let books = try BookExclusion(in: modelContext)
+
         let folderDescriptor = FetchDescriptor<Folder>()
-        let folders = try modelContext.fetch(folderDescriptor)
+        let folders = try modelContext.fetch(folderDescriptor).filter { !books.excludes(folder: $0.id) }
 
         let entryDescriptor = FetchDescriptor<Entry>()
-        let entries = try modelContext.fetch(entryDescriptor)
+        let entries = try modelContext.fetch(entryDescriptor).filter {
+            !books.excludes(entry: $0.id, folder: $0.folder?.id)
+        }
 
         var manifestItems: [[String: Any]] = []
 
@@ -183,7 +188,7 @@ class BackupManager {
             manifestItems.append(item)
         }
 
-        let notes = try modelContext.fetch(FetchDescriptor<Note>())
+        let notes = try modelContext.fetch(FetchDescriptor<Note>()).filter { !books.entries.contains($0.entryId) }
         for note in notes {
             var item: [String: Any] = [
                 "type": "note",
@@ -489,8 +494,24 @@ class BackupManager {
 
         let manifest = try JSONSerialization.jsonObject(with: backup.manifest) as? [String: Any]
         try Self.checkHeader(manifest ?? [:])
-        guard let manifestItems = manifest?["items"] as? [[String: Any]] else {
+        guard let listedItems = manifest?["items"] as? [[String: Any]] else {
             throw NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
+        }
+        // A backup holds no books yet (step 5), and one never changes a book on this device: a record that names
+        // a book's folder, entry or note is left out.
+        let books = try BookExclusion(in: modelContext)
+        let manifestItems = listedItems.filter { item in
+            let id = (item["id"] as? String).flatMap(UUID.init(uuidString:))
+            switch item["type"] as? String {
+            case "folder": return !(id.map(books.excludes(folder:)) ?? false)
+            case "entry":
+                let folder = (item["folderId"] as? String).flatMap(UUID.init(uuidString:))
+                return !(id.map { books.excludes(entry: $0, folder: folder) } ?? false)
+            case "note":
+                let entry = (item["entryId"] as? String).flatMap(UUID.init(uuidString:))
+                return !(entry.map(books.entries.contains) ?? false)
+            default: return true
+            }
         }
         let fm = FileManager.default
 

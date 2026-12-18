@@ -107,10 +107,16 @@ nonisolated struct SyncManifest: Codable {
         guard let folders = try? context.fetch(folderDesc),
             let entries = try? context.fetch(entryDesc),
             let tombstones = try? context.fetch(tombstoneDesc),
-            let notes = try? context.fetch(FetchDescriptor<Note>())
+            let notes = try? context.fetch(FetchDescriptor<Note>()),
+            let books = try? BookExclusion(in: context)
         else { return nil }
 
-        let folderRecords = folders.map { f in
+        // Books do not sync yet (step 5): their folders, entries and notes are not in the manifest.
+        let syncedFolders = folders.filter { !books.excludes(folder: $0.id) }
+        let syncedEntries = entries.filter { !books.excludes(entry: $0.id, folder: $0.folder?.id) }
+        let syncedNotes = notes.filter { !books.entries.contains($0.entryId) }
+
+        let folderRecords = syncedFolders.map { f in
             FolderRecord(
                 id: f.id,
                 name: f.name,
@@ -133,7 +139,7 @@ nonisolated struct SyncManifest: Codable {
             )
         }
 
-        let entryRecords = entries.map { e in
+        let entryRecords = syncedEntries.map { e in
             // Seconds of other audio are not passed on: a peer that doesn't check the hash would use them.
             let sendsSeconds = e.lastPosition == nil || e.position.secondsBelong(to: e.audioHash)
             return EntryRecord(
@@ -175,7 +181,7 @@ nonisolated struct SyncManifest: Codable {
             TombstoneRecord(id: t.id, entityType: t.entityType, version: t.version, deletedAt: t.deletedAt)
         }
 
-        let noteRecords = notes.map { n in
+        let noteRecords = syncedNotes.map { n in
             NoteRecord(
                 id: n.id,
                 entryId: n.entryId,

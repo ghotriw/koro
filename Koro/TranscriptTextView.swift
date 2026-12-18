@@ -46,6 +46,12 @@ struct TranscriptTextView {
     /// Ranges of saved notes, drawn underlined.
     var noteRanges: [NSRange] = []
     var onWordTapped: (NSRange) -> Void
+    /// A tap at a character of the text (a projection offset, with a small tolerance around the glyph), asked before
+    /// the tap looks for a word. True when it was used, for instance by a note reference whose label has no word.
+    var onCharacterTapped: (Int) -> Bool = { _ in false }
+    /// Images shown as lines of display text. Not part of the projection: every range in and out of this view stays
+    /// in the projection's coordinates.
+    var imagePlacements: [ImagePlacement] = []
     /// Where to open when nothing is spoken and no note is shown: an offset in the text, revealed on the first
     /// render and again when the text changes.
     var restoreOffset: Int?
@@ -61,6 +67,33 @@ struct TranscriptTextView {
 
     enum PlaybackKey {
         case togglePlayback, skipBackward, skipForward
+    }
+
+    /// The mapping between the projection's text and the displayed one.
+    var display: DisplayMap { DisplayMap(imagePlacements, textLength: projection.text.utf16.count) }
+
+    /// A tap on a word, in displayed coordinates; a tap on an image line is ignored.
+    func wordTapped(_ range: NSRange) {
+        let map = display
+        guard let start = map.projectionOffset(range.location),
+            let end = map.projectionOffset(range.location + max(range.length - 1, 0))
+        else { return }
+        onWordTapped(NSRange(location: start, length: end - start + (range.length > 0 ? 1 : 0)))
+    }
+
+    /// A tap at a displayed character offset. False inside an image line or when nothing used it.
+    func characterTapped(_ offset: Int) -> Bool {
+        guard let offset = display.projectionOffset(offset) else { return false }
+        return onCharacterTapped(offset)
+    }
+
+    /// The offset at the reveal line, reported in projection coordinates.
+    func visibleOffset(_ offset: Int) { onVisibleOffset(display.clampedProjectionOffset(offset)) }
+
+    /// Selected text becomes a note over projected text only: an image line in the selection is left out.
+    func addNote(displayedRange range: NSRange) {
+        let text = projection.text as NSString
+        addNote(in: text, range: display.projection(range))
     }
 
     func addNote(in text: NSString, range: NSRange) {
@@ -108,6 +141,7 @@ struct TranscriptTextView {
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
             || previous.textOpacity != textOpacity || previous.projection != projection
+            || previous.imagePlacements != imagePlacements
         if previous.projection != projection { coordinator.hasRevealedWord = false }
         // A note opened before the first render has no ID change to announce it.
         let navigateToNote =
@@ -116,24 +150,31 @@ struct TranscriptTextView {
         coordinator.parent = self
         coordinator.hasRendered = true
 
+        let map = display
         if rebuild {
             storage.setAttributedString(
-                MarkdownTextHelper.attributedString(
-                    from: projection,
-                    fontSize: fontSize,
-                    fontDesign: fontDesign, fontWeight: fontWeight,
-                    lineSpacing: lineSpacing,
-                    textOpacity: textOpacity
-                ))
+                map.decorate(
+                    MarkdownTextHelper.attributedString(
+                        from: projection,
+                        fontSize: fontSize,
+                        fontDesign: fontDesign, fontWeight: fontWeight,
+                        lineSpacing: lineSpacing,
+                        textOpacity: textOpacity
+                    )))
         }
+        // Everything below draws in displayed coordinates; callers' ranges are the projection's.
+        let shownNotes = noteRanges.map(map.display)
+        let shownActive = activeRange.map(map.display)
+        let shownNavigation = noteNavigationRange.map(map.display)
+        let shownRestore = restoreOffset.map { map.displayOffset($0) }
 
         let colorChanged = previous.highlightColor != highlightColor
         // Note underlines: a different attribute from the active-word background, so the two never clash.
         // Only the ranges that changed are touched: a full-text attribute edit makes TextKit 2
         // re-lay out the whole document (scroll jumps) and can drop a selection in progress.
-        if rebuild || colorChanged || previous.noteRanges != noteRanges {
-            let old = Set((rebuild ? [] : previous.noteRanges).filter { $0.fits(in: storage.length) })
-            let new = Set(noteRanges.filter { $0.fits(in: storage.length) })
+        if rebuild || colorChanged || previous.noteRanges.map(map.display) != shownNotes {
+            let old = Set((rebuild ? [] : previous.noteRanges.map(map.display)).filter { $0.fits(in: storage.length) })
+            let new = Set(shownNotes.filter { $0.fits(in: storage.length) })
             let removed = colorChanged ? old : old.subtracting(new)
             // Re-add removed-range overlaps too: removing one note's underline must not erase another's.
             let toAdd =
@@ -163,8 +204,8 @@ struct TranscriptTextView {
         let styleChanged =
             previous.highlightedTextOpacity != highlightedTextOpacity
             || previous.invertHighlightedText != invertHighlightedText || coordinator.highlightScheme != scheme
-        if updateHighlight || styleChanged || previous.noteRanges != noteRanges {
-            let next = activeRange.flatMap { $0.fits(in: storage.length) ? $0 : nil }
+        if updateHighlight || styleChanged || previous.noteRanges.map(map.display) != shownNotes {
+            let next = shownActive.flatMap { $0.fits(in: storage.length) ? $0 : nil }
             let old = coordinator.highlightedRange
             let white = (scheme == .dark) != invertHighlightedText
             let ink: ReaderColor = white ? .white : .black
@@ -198,11 +239,11 @@ struct TranscriptTextView {
             coordinator.highlightScheme = scheme
             coordinator.highlightedRange = next
         }
-        let noteTarget = navigateToNote ? noteNavigationRange.flatMap { $0.fits(in: storage.length) ? $0 : nil } : nil
+        let noteTarget = navigateToNote ? shownNavigation.flatMap { $0.fits(in: storage.length) ? $0 : nil } : nil
         // A saved reading place: the character at the offset, or the last one when the offset is the end.
         let placeTarget: NSRange? =
             opening && storage.length > 0
-            ? restoreOffset.map { NSRange(location: max(0, min($0, storage.length - 1)), length: 1) } : nil
+            ? shownRestore.map { NSRange(location: max(0, min($0, storage.length - 1)), length: 1) } : nil
         guard updateHighlight || navigateToNote || placeTarget != nil,
             let range = coordinator.highlightedRange ?? noteTarget ?? placeTarget
         else { return }

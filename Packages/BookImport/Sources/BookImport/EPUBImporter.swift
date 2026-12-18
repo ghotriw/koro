@@ -5,7 +5,11 @@ public enum EPUBImporter {
     /// Raised when the conversion changes. Informational: it never makes a book unreadable.
     public static let importerVersion = 1
 
-    public static func importBook(at url: URL, limits: ImportLimits = .default) throws -> ImportResult {
+    /// Converts the book. Honors cancellation of the calling task between chapters (`CancellationError`) and
+    /// reports the share of the chapters converted, 0 to 1.
+    public static func importBook(
+        at url: URL, limits: ImportLimits = .default, progress: (@Sendable (Double) -> Void)? = nil
+    ) throws -> ImportResult {
         var report = ImportReport()
         let archive = try EPUBArchive(url: url, limits: limits)
         let encryption = EPUBPackageReader.readEncryption(archive, report: &report)
@@ -40,7 +44,9 @@ public enum EPUBImporter {
 
         var converted: [ConvertedChapter] = []
         var drm: [String] = []
-        for (spineItem, id) in spine {
+        for (position, (spineItem, id)) in spine.enumerated() {
+            try Task.checkCancellation()
+            progress?(Double(position) / Double(max(spine.count, 1)))
             let path = spineItem.item.path
             let mediaType = spineItem.item.mediaType.lowercased()
             if mediaType.hasPrefix("image/") && mediaType != "image/svg+xml" {
@@ -141,7 +147,7 @@ public enum EPUBImporter {
             sourceReferences: references,
             source: SourceDescriptor(
                 format: "epub", fileHash: try sha256Hex(ofFileAt: url), importerVersion: importerVersion))
-        return ImportResult(book: book, report: report)
+        return ImportResult(book: book, report: report, archive: BookArchive(archive))
     }
 
     // MARK: Contents

@@ -310,7 +310,7 @@ dependency. The app turns it into a `Folder`, its entries and the manifest, all 
 | Cover | A resource ID, when the source has one that can be read |
 | Contents | A tree of items: label, optional target (chapter and optional anchor), ordered children |
 | Chapters | In reading order: ID, title, whether it is primary, and a chapter document |
-| Resources | ID, media type, SHA-256 of the bytes, and the bytes |
+| Resources | ID, media type, SHA-256 of the bytes, and the path of the file in the source archive (never the bytes) |
 | Source references | Source path and optional fragment → chapter and anchor, or chapter and detached note |
 | Source descriptor | Format, SHA-256 of the source file, importer version |
 

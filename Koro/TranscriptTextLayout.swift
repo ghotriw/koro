@@ -41,6 +41,39 @@ extension NSTextLayoutManager {
         return result
     }
 
+    /// The character under `point` (text container coordinates), or the one beside it within `tolerance` points of
+    /// its glyph. Unlike `wordRange(at:)` it also finds a symbol such as `*` or `†`, which no word contains.
+    func characterOffset(at point: CGPoint, tolerance: CGFloat = 8) -> Int? {
+        guard let content = textContentManager,
+            let fragment = textLayoutFragment(for: point), let element = fragment.textElement,
+            let elementRange = element.elementRange
+        else { return nil }
+        let frame = fragment.layoutFragmentFrame
+        let inFragment = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let lines = fragment.textLineFragments
+        guard let line = lines.first(where: { $0.typographicBounds.maxY >= inFragment.y }) ?? lines.last else {
+            return nil
+        }
+        let base = content.offset(from: content.documentRange.location, to: elementRange.location)
+        let total = content.offset(from: content.documentRange.location, to: content.documentRange.endLocation)
+        // The nearest boundary: the glyph under the point is the one before it or the one after it.
+        let boundary =
+            base
+            + line.characterIndex(
+                for: CGPoint(
+                    x: inFragment.x - line.typographicBounds.minX, y: inFragment.y - line.typographicBounds.minY))
+        var best: (offset: Int, distance: CGFloat)?
+        for candidate in [boundary - 1, boundary] where candidate >= 0 && candidate < total {
+            guard let range = textRange(for: NSRange(location: candidate, length: 1)),
+                let rect = firstSegmentRect(for: range),
+                rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+            else { continue }
+            let distance = abs(point.x - rect.midX)
+            if best == nil || distance < best!.distance { best = (candidate, distance) }
+        }
+        return best?.offset
+    }
+
     /// The point must be in text container coordinates.
     func wordRange(at point: CGPoint) -> NSRange? {
         guard let content = textContentManager as? NSTextContentStorage,

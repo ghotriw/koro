@@ -88,8 +88,20 @@ enum SyncEngine {
         manager: P2PManager
     ) {
         syncLog(.merge, "SyncEngine: Starting merge with peer \(remotePeerUUID)")
-        let localFolders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
-        let localEntries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
+        // Books do not sync yet (step 5): nothing from the peer reaches them, and none of them is offered to it.
+        // A library whose books cannot be told apart is not merged: a guess could touch one.
+        guard let books = try? BookExclusion(in: context) else {
+            syncLog(.error, "SyncEngine: the library's books could not be read; nothing merged")
+            checkCompletion(for: remotePeerUUID, manager: manager)
+            return
+        }
+        let remote = remote.withoutBooks(books)
+        let localFolders = ((try? context.fetch(FetchDescriptor<Folder>())) ?? []).filter {
+            !books.excludes(folder: $0.id)
+        }
+        let localEntries = ((try? context.fetch(FetchDescriptor<Entry>())) ?? []).filter {
+            !books.excludes(entry: $0.id, folder: $0.folder?.id)
+        }
         let localTombstones = (try? context.fetch(FetchDescriptor<Tombstone>())) ?? []
 
         let remoteFolderTombs = remote.tombstones.filter { $0.entityType == "folder" }.count
@@ -162,7 +174,9 @@ enum SyncEngine {
 
         // Notes — after entries, so entry deletions (and the notes they take along) have happened
         // and resurrected entries are already staged in pendingEntryResources.
-        let localNotes = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter { !$0.isDeleted }
+        let localNotes = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter {
+            !$0.isDeleted && !books.entries.contains($0.entryId)
+        }
         let localNoteMap = Dictionary(uniqueKeysWithValues: localNotes.map { ($0.id, $0) })
         let remoteNoteMap = Dictionary(uniqueKeysWithValues: (remote.notes ?? []).map { ($0.id, $0) })
         let allNoteIDs = Set(localNoteMap.keys)
@@ -274,7 +288,8 @@ enum SyncEngine {
                 syncLog(
                     .deleted, "Folder \(id) [\(l.name)]: remote tombstone v\(rt.version) > local v\(l.version) → delete"
                 )
-                DeletionService.delete(l, in: context)
+                // Books never reach a merge, so this folder is an ordinary one and nothing is saved here.
+                try? DeletionService.delete(l, in: context)
             } else {
                 syncLog(
                     .folder,

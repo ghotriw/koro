@@ -61,7 +61,7 @@ import Testing
         }
         let contents = count(book.contents)
         print(
-            "chapters: \(book.chapters.count) | contents: \(contents.items) items, depth \(contents.depth) | resources: \(book.resources.count) (\(book.resources.reduce(0) { $0 + $1.data.count } / 1024) KiB) | cover: \(book.cover ?? "none") | \(String(format: "%.2f", seconds)) s"
+            "chapters: \(book.chapters.count) | contents: \(contents.items) items, depth \(contents.depth) | resources: \(book.resources.count) | cover: \(book.cover ?? "none") | \(String(format: "%.2f", seconds)) s"
         )
         let structural = book.issues()
         print("structural issues: \(structural.isEmpty ? "none" : "\(structural.count)")")

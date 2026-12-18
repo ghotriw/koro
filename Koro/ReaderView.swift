@@ -1,3 +1,4 @@
+import BookImport
 import SwiftData
 import SwiftUI
 
@@ -131,6 +132,8 @@ private struct ReaderScreen: View {
     }
 
     @State private var readerSheet: ReaderSheet?
+    /// The text of the note reference the reader tapped, shown read-only.
+    @State private var noteSheet: NoteSheetContent?
 
     // Player settings
     @AppStorage("playerPlaybackRate") private var playbackRate: Double = 1.0
@@ -178,10 +181,12 @@ private struct ReaderScreen: View {
 
                         Divider()
 
-                        Button {
-                            showingEditSheet = true
-                        } label: {
-                            Label("Edit Text", systemImage: "pencil")
+                        if !entry.isReadOnly {
+                            Button {
+                                showingEditSheet = true
+                            } label: {
+                                Label("Edit Text", systemImage: "pencil")
+                            }
                         }
 
                         if hasAudio {
@@ -258,6 +263,10 @@ private struct ReaderScreen: View {
                     #endif
                 }
                 .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $noteSheet) { content in
+                NoteReferenceSheet(content: content)
+                    .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showingEditSheet) {
                 NavigationStack {
@@ -343,7 +352,18 @@ private struct ReaderScreen: View {
 
     // MARK: - Transcript
 
-    private var transcript: some View {
+    @ViewBuilder private var transcript: some View {
+        if let problem = entry.documentProblem {
+            // Only this chapter fails; the others open.
+            ContentUnavailableView(
+                "This chapter cannot be opened", systemImage: "exclamationmark.triangle",
+                description: Text(problem))
+        } else {
+            readableTranscript
+        }
+    }
+
+    private var readableTranscript: some View {
         PlaybackTimeScope {
             TranscriptTextView(
                 projection: entry.projection,
@@ -359,6 +379,8 @@ private struct ReaderScreen: View {
                 noteNavigationRange: noteNavigationRange,
                 noteRanges: notes.compactMap { $0.range(in: entry.textIdentity) },
                 onWordTapped: viewModel.seekToWord,
+                onCharacterTapped: noteReferenceTapped,
+                imagePlacements: entry.imagePlacements,
                 restoreOffset: hasAudio || startRange != nil ? nil : entry.readingPlace,
                 onVisibleOffset: readingMoved,
                 onAddNote: addNote,
@@ -375,6 +397,18 @@ private struct ReaderScreen: View {
                 .withReaderBar { bottomBar.environment(session) }
             #endif
         }
+    }
+
+    /// A tap on a note reference opens its text, whatever its label holds; any other tap on a word seeks, as before.
+    /// Ordinary links do nothing. Returns whether the tap was a note reference.
+    private func noteReferenceTapped(at offset: Int) -> Bool {
+        guard let tapped = TappedNoteReference(at: offset, in: entry), let document = try? entry.chapterDocument()
+        else { return false }
+        let text =
+            NoteReferenceText.resolve(tapped.reference, in: document, context: modelContext)
+            ?? "This note could not be found."
+        noteSheet = NoteSheetContent(label: tapped.reference.label, text: text)
+        return true
     }
 
     /// Without audio the reader is the only thing that moves the place: it saves where the user has read to, once
@@ -946,4 +980,37 @@ struct PlayerSettingsView: View {
         }
     }
 
+}
+
+// MARK: - Notes of a book
+
+struct NoteSheetContent: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let text: String
+}
+
+/// A read-only sheet with the text of a note reference, whichever chapter holds the note.
+private struct NoteReferenceSheet: View {
+    let content: NoteSheetContent
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(content.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Note \(content.label)")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: dialogConfirmationPlacement) { Button("Done") { dismiss() } }
+            }
+            #if os(macOS)
+                .frame(width: 480, height: 320)
+            #endif
+        }
+    }
 }

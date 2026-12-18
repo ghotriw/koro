@@ -28,6 +28,9 @@ struct LibraryView: View {
     @State private var folderToEdit: Folder?
     @State private var showingSettings = false
     @State private var showingSync = false
+    @State private var bookImport = BookImportController()
+    @State private var showingBookImporter = false
+    @State private var deleteError: String?
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
@@ -45,7 +48,29 @@ struct LibraryView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
+                VStack(spacing: 0) {
+                    BookImportBanner(controller: bookImport)
+                    MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
+                }
+            }
+            .alert(
+                "Delete Folder",
+                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteError ?? "")
+            }
+            .fileImporter(isPresented: $showingBookImporter, allowedContentTypes: [.epub]) { result in
+                switch result {
+                case .success(let url): bookImport.start(url, context: modelContext)
+                case .failure: break
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = BookImportController.epubs(in: urls).first else { return false }
+                bookImport.start(url, context: modelContext)
+                return true
             }
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
             .navigationTitle("Library")
@@ -117,8 +142,16 @@ struct LibraryView: View {
                         Label("Settings", systemImage: "gear")
                     }
 
-                    Button(action: { showingAddFolder = true }) {
-                        Label("Add Folder", systemImage: "plus")
+                    Menu {
+                        Button(action: { showingAddFolder = true }) {
+                            Label("New Folder", systemImage: "folder.badge.plus")
+                        }
+                        Button(action: { showingBookImporter = true }) {
+                            Label("Import Book (EPUB)…", systemImage: "book.closed")
+                        }
+                        .disabled(bookImport.isRunning)
+                    } label: {
+                        Label("Add", systemImage: "plus")
                     }
                 }
                 #if os(iOS)
@@ -255,8 +288,12 @@ struct LibraryView: View {
     }
 
     private func deleteFolder(_ folder: Folder) {
-        withAnimation {
-            DeletionService.delete(folder, in: modelContext)
+        do {
+            try withAnimation {
+                try DeletionService.delete(folder, in: modelContext)
+            }
+        } catch {
+            deleteError = "The folder could not be deleted: \(error.localizedDescription)"
         }
     }
 
@@ -500,7 +537,10 @@ struct LibrarySettingsView: View {
                     }
                 }
 
-                Section(header: Text("Data Management")) {
+                Section(
+                    header: Text("Data Management"),
+                    footer: Text("Imported books are not included in backups yet.")
+                ) {
                     Button(action: exportBackup) {
                         HStack {
                             Label("Export Full Backup", systemImage: "square.and.arrow.up")

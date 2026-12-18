@@ -111,15 +111,17 @@ public struct ContentsTarget: Equatable, Hashable, Sendable {
 public struct Resource: Equatable, Sendable {
     public var id: ResourceID
     public var mediaType: String
-    /// SHA-256 of `data` in lowercase hex.
+    /// SHA-256 of the file's bytes in lowercase hex.
     public var hash: String
-    public var data: Data
+    /// The file's path in the source archive. The bytes stay there until the app writes them
+    /// (`BookArchive.write`); a book never holds its images in memory.
+    public var path: String
 
-    public init(id: ResourceID, mediaType: String, hash: String, data: Data) {
+    public init(id: ResourceID, mediaType: String, hash: String, path: String) {
         self.id = id
         self.mediaType = mediaType
         self.hash = hash
-        self.data = data
+        self.path = path
     }
 }
 
@@ -168,7 +170,6 @@ public enum BookIssue: Equatable, Sendable {
     /// A target names an anchor the chapter's main flow does not have.
     case missingAnchor(ChapterID, AnchorID)
     case missingResource(ResourceID)
-    case resourceHashMismatch(ResourceID)
 }
 
 extension BookDocument {
@@ -195,9 +196,6 @@ extension BookDocument {
         walk(contents)
         let resourceIDs = Set(resources.map(\.id))
         if let cover, !resourceIDs.contains(cover) { issues.append(.missingResource(cover)) }
-        for resource in resources where Self.hash(resource.data) != resource.hash {
-            issues.append(.resourceHashMismatch(resource.id))
-        }
         for chapter in chapters {
             for issue in chapter.document.issues() { issues.append(.chapterIssue(chapter.id, issue)) }
             chapter.document.forEachTarget { target in

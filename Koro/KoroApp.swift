@@ -91,6 +91,9 @@ final class LibraryLauncher {
     private func run(_ open: () throws -> ModelContainer) {
         do {
             let container = try open()
+            // Only now that the store has opened: finish the imports that committed and drop those that did not.
+            // A failure here removes nothing and changes no book.
+            _ = try? BookStorage(root: store.files.books).resolveStaging(in: container.mainContext)
             let playback = PlaybackSession(context: container.mainContext)
             playback.restoreLastEntry()
             state = .ready(container, playback)

@@ -7,24 +7,39 @@ enum DeletionService {
 
     // MARK: - Public API
 
-    static func delete(_ folder: Folder, in context: ModelContext) {
-        // Write tombstones for all child entries first (cascade won't do it for us)
-        for entry in folder.entries {
-            writeEntryTombstone(entry, in: context)
-            removeEntryFiles(entry)
-            deleteNotes(ofEntry: entry.id, in: context)
+    /// Deletes a folder. A book's files go only after the deletion is saved: a save that fails, or a kill before
+    /// it, leaves the book with its files, and the error is thrown. An ordinary folder is only marked in the
+    /// context, as before.
+    static func delete(
+        _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(),
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        guard folder.hasImportedBook else {
+            // Write tombstones for all child entries first (cascade won't do it for us)
+            for entry in folder.entries {
+                writeEntryTombstone(entry, in: context)
+                removeEntryFiles(entry)
+                deleteNotes(ofEntry: entry.id, in: context)
+            }
+            writeFolderTombstone(folder, in: context)
+            if let imageName = folder.coverImageName {
+                CoverImageManager.shared.deleteImage(named: imageName)
+            }
+            context.delete(folder)
+            return
         }
 
-        // Write tombstone for the folder itself
-        writeFolderTombstone(folder, in: context)
-
-        // Clean up cover image
-        if let imageName = folder.coverImageName {
-            CoverImageManager.shared.deleteImage(named: imageName)
-        }
-
-        // Physical delete — cascade removes entries from SwiftData
+        // A book never syncs yet (step 5), so no peer has anything to delete: no tombstones for it. What it owns on
+        // disk is collected now and removed after the save.
+        let id = folder.id
+        let coverName = folder.coverImageName
+        let afterSave = folder.entries.map { entryFileRemoval($0) }
+        for entry in folder.entries { deleteNotes(ofEntry: entry.id, in: context) }
         context.delete(folder)
+        try save(context)
+        afterSave.forEach { $0() }
+        books.removeFiles(of: id)
+        if let coverName { CoverImageManager.shared.deleteImage(named: coverName) }
     }
 
     static func delete(_ entry: Entry, in context: ModelContext) {
@@ -89,13 +104,18 @@ enum DeletionService {
     }
 
     private static func removeEntryFiles(_ entry: Entry) {
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        entryFileRemoval(entry)()
+    }
 
-        AudioLibrary.supersede(entry.id)
-        if let audioURL = entry.audioFileURL {
-            let resolved = docs.appendingPathComponent(audioURL.lastPathComponent)
-            try? fm.removeItem(at: resolved)
+    /// What removing the entry's audio does, captured now so it can run after the entry is gone.
+    private static func entryFileRemoval(_ entry: Entry) -> () -> Void {
+        let id = entry.id
+        let name = entry.audioFileURL?.lastPathComponent
+        return {
+            let fm = FileManager.default
+            let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            AudioLibrary.supersede(id)
+            if let name { try? fm.removeItem(at: docs.appendingPathComponent(name)) }
         }
     }
 }

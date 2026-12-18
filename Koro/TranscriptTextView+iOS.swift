@@ -166,10 +166,17 @@
                 let adjustedPoint = CGPoint(
                     x: point.x - textView.textContainerInset.left,
                     y: point.y - textView.textContainerInset.top)
+                // A note reference first: its label may have no word in it (`*`, `†`).
+                if let offset = textView.textLayoutManager?.characterOffset(at: adjustedPoint),
+                    parent.characterTapped(offset)
+                {
+                    lastUserInteraction = Date()
+                    return
+                }
                 guard let range = textView.textLayoutManager?.wordRange(at: adjustedPoint) else { return }
 
                 lastUserInteraction = Date()
-                parent.onWordTapped(range)
+                parent.wordTapped(range)
             }
 
             // Selection menu: add "Add to Notes" alongside the system actions (Copy, Look Up, Translate, …).
@@ -181,7 +188,7 @@
                 let addNote = UIAction(title: "Add to Notes", image: UIImage(systemName: "note.text.badge.plus")) {
                     [weak self, weak textView] _ in
                     guard let self, let textView else { return }
-                    self.parent.addNote(in: textView.textStorage.string as NSString, range: range)
+                    self.parent.addNote(displayedRange: range)
                     textView.selectedTextRange = nil
                 }
                 return UIMenu(children: Self.menuElements(suggestedActions, inserting: addNote))
@@ -265,7 +272,7 @@
                     x: textView.textContainerInset.left + 1,
                     y: textView.contentOffset.y + textView.bounds.height / 3 + 1)
                 guard let position = textView.closestPosition(to: point) else { return }
-                parent.onVisibleOffset(textView.offset(from: textView.beginningOfDocument, to: position))
+                parent.visibleOffset(textView.offset(from: textView.beginningOfDocument, to: position))
             }
         }
     }
