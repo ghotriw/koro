@@ -281,3 +281,106 @@ func markdownWeightPreservesRenderedTextAndItalic(_ weight: ReaderFontWeight) th
     render(.light)
     #expect(storage.isEqual(to: original))
 }
+
+private struct PlaybackScreen: View {
+    var transcript: TranscriptTextView
+    var progress = 0.0
+    var body: some View {
+        transcript.withReaderBar {
+            Capsule().scaleEffect(x: progress, y: 1, anchor: .leading).frame(height: 84)
+        }.ignoresSafeArea()
+    }
+}
+
+private func playbackWindow() async throws -> (
+    NSWindow, NSHostingView<PlaybackScreen>, NSScrollView, [NSTextCheckingResult]
+) {
+    _ = NSApplication.shared
+    var model = TranscriptTextView(
+        text: String(repeating: "👩🏽‍💻 **Привіт** *світ* hello again\n", count: 500), fontSize: 20, lineSpacing: 1.2,
+        fontDesign: .standard, textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in })
+    let plain = MarkdownTextHelper.cleanText(from: model.text) as NSString
+    let words = try NSRegularExpression(pattern: "\\p{L}+").matches(
+        in: plain as String, range: NSRange(location: 0, length: plain.length))
+    model.activeRange = words[800].range
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 600, height: 403),
+        styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    window.toolbar = NSToolbar(identifier: "Reader")
+    let host = NSHostingView(rootView: PlaybackScreen(transcript: model))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    func findScroll(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for child in view.subviews {
+            if let scroll = findScroll(in: child) { return scroll }
+        }
+        return nil
+    }
+    let scroll = try #require(findScroll(in: host))
+    try await Task.sleep(for: .milliseconds(200))
+    host.layoutSubtreeIfNeeded()
+    return (window, host, scroll, words)
+}
+
+@Test func advancingWordBehindToolbarScrollsBackIntoView() async throws {
+    let (window, host, scroll, words) = try await playbackWindow()
+    defer { window.orderOut(nil) }
+    let text = try #require(scroll.documentView as? NSTextView)
+    let manager = try #require(text.textLayoutManager)
+    let word = try #require(manager.textRange(for: words[801].range))
+    let line = try #require(manager.firstSegmentRect(for: word))
+    let y = line.minY + text.textContainerOrigin.y
+
+    // The line is inside the clip view, but covered by the toolbar.
+    scroll.contentView.scroll(to: CGPoint(x: 0, y: y - 3))
+    func visibleTop() -> CGFloat { scroll.contentView.bounds.minY + scroll.contentInsets.top }
+    #expect(y + line.height < visibleTop())
+    host.rootView.transcript.activeRange = words[801].range
+    host.layoutSubtreeIfNeeded()
+    for _ in 0..<100 {
+        if y >= visibleTop() { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(y >= visibleTop())
+}
+
+@Test func forwardPlaybackKeepsScrollingForward() async throws {
+    let (window, host, scroll, words) = try await playbackWindow()
+    defer { window.orderOut(nil) }
+    if let scroller = scroll.verticalScroller, !scroller.isHidden {
+        #expect(scroller.frame.maxY <= host.bounds.height - 84)
+    }
+    #expect(scroll.contentView.frame.height == host.bounds.height)
+    #expect(scroll.contentInsets.top > 0)
+    #expect(scroll.contentInsets.top == scroll.safeAreaInsets.top)
+    #expect(scroll.contentInsets.bottom == 84)
+    let document = try #require(scroll.documentView)
+    var end = scroll.contentView.bounds
+    end.origin.y = document.bounds.maxY
+    #expect(scroll.contentView.constrainBoundsRect(end).maxY >= document.bounds.maxY + 83)
+    // Simulate a viewport correction while the next spoken word is still on this line.
+    scroll.contentView.scroll(to: CGPoint(x: 0, y: scroll.contentView.bounds.minY + 8))
+    let start = scroll.contentView.bounds.minY
+    var last = start
+    for word in words[801...816] {
+        host.rootView.transcript.activeRange = word.range
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<6 {
+            host.rootView.progress += 0.005
+            host.layoutSubtreeIfNeeded()
+            let y = scroll.contentView.bounds.minY
+            #expect(y >= last - 0.5)
+            last = y
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    #expect(last > start)
+    host.rootView.transcript.activeRange = words[760].range
+    host.layoutSubtreeIfNeeded()
+    for _ in 0..<100 {
+        if scroll.contentView.bounds.minY < start { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(scroll.contentView.bounds.minY < start)
+}

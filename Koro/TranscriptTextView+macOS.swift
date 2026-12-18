@@ -2,16 +2,54 @@
     import AppKit
     import SwiftUI
 
-    extension TranscriptTextView: NSViewRepresentable {
-        func makeCoordinator() -> Renderer { Renderer(self) }
+    extension TranscriptTextView: View {
+        var body: some View {
+            withReaderBar { EmptyView() }
+        }
 
-        func makeNSView(context: Context) -> NSScrollView {
+        func withReaderBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+            ReaderController(transcript: self, bar: bar())
+        }
+
+        // AppKit tracks the scroll edge when the scroll view is the item's content view.
+        private struct ReaderController<Bar: View>: NSViewControllerRepresentable {
+            let transcript: TranscriptTextView
+            let bar: Bar
+
+            func makeCoordinator() -> Renderer { Renderer(transcript) }
+
+            func makeNSViewController(context: Context) -> NSSplitViewController {
+                let controller = NSSplitViewController()
+                let page = NSViewController()
+                page.view = transcript.makeScrollView(renderer: context.coordinator)
+                let item = NSSplitViewItem(viewController: page)
+                item.automaticallyAdjustsSafeAreaInsets = true
+                controller.addSplitViewItem(item)
+                guard Bar.self != EmptyView.self else { return controller }
+                let accessory = NSSplitViewItemAccessoryViewController()
+                accessory.automaticallyAppliesContentInsets = false
+                accessory.view = NSHostingView(rootView: bar)
+                item.bottomAlignedAccessoryViewControllers = [accessory]
+                return controller
+            }
+
+            func updateNSViewController(_ controller: NSSplitViewController, context: Context) {
+                guard let item = controller.splitViewItems.first,
+                    let scroll = item.viewController.view as? TranscriptScrollView
+                else { return }
+                let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Bar>
+                host?.rootView = bar
+                transcript.update(scroll, renderer: context.coordinator, environment: context.environment)
+            }
+        }
+
+        private func makeScrollView(renderer: Renderer) -> TranscriptScrollView {
             let scroll = TranscriptScrollView()
             scroll.hasVerticalScroller = true
             scroll.drawsBackground = false
 
             let view = TranscriptView(usingTextLayoutManager: true)
-            view.renderer = context.coordinator
+            view.renderer = renderer
             view.usesAdaptiveColorMappingForDarkAppearance = false
             view.isEditable = false
             view.isSelectable = true
@@ -39,29 +77,27 @@
             return scheme == .dark ? .darkAqua : .aqua
         }
 
-        func updateNSView(_ scroll: NSScrollView, context: Context) {
-            guard let scroll = scroll as? TranscriptScrollView,
-                let view = scroll.documentView as? TranscriptView, let storage = view.textStorage
-            else { return }
+        private func update(_ scroll: TranscriptScrollView, renderer: Renderer, environment: EnvironmentValues) {
+            guard let view = scroll.documentView as? TranscriptView, let storage = view.textStorage else { return }
             let name = Self.appearanceName(
-                for: context.environment.colorScheme,
-                contrast: context.environment.colorSchemeContrast
+                for: environment.colorScheme,
+                contrast: environment.colorSchemeContrast
             )
             if scroll.appearance?.name != name {
                 scroll.appearance = NSAppearance(named: name)
             }
-            let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.text != text
-            if initialLayout || context.coordinator.parent.activeRange != activeRange {
+            let initialLayout = !renderer.hasRendered || renderer.parent.text != text
+            if initialLayout || renderer.parent.activeRange != activeRange {
                 scroll.pendingReveal = nil
                 scroll.correction?.cancel()
             }
             // Silence between words clears the highlight while the line is still scrolling.
             if initialLayout { scroll.stopFollowing() }
-            let navigating = context.coordinator.parent.noteNavigationID != noteNavigationID
+            let navigating = renderer.parent.noteNavigationID != noteNavigationID
             render(
                 in: storage,
-                coordinator: context.coordinator,
-                layoutManager: view.textLayoutManager, scheme: context.environment.colorScheme,
+                coordinator: renderer,
+                layoutManager: view.textLayoutManager, scheme: environment.colorScheme,
                 allowsPlaybackFollowing: view.selectedRange().length == 0
             ) { range in
                 if initialLayout || scroll.window == nil || scroll.contentView.bounds.isEmpty {
@@ -69,7 +105,7 @@
                     scroll.needsLayout = true
                 } else {
                     scroll.pendingReveal = nil
-                    scroll.reveal(range, in: view, animated: context.coordinator.hasRevealedWord && !navigating)
+                    scroll.reveal(range, in: view, animated: renderer.hasRevealedWord && !navigating)
                 }
             }
             view.refreshHighlight()
@@ -82,6 +118,7 @@
             var correction: Task<Void, Never>?
             private var animation: Task<Void, Never>?
             private var targetY: CGFloat?
+            private var followedWord: NSRange?
 
             func stopFollowing() {
                 correction?.cancel()
@@ -89,12 +126,14 @@
                 animation?.cancel()
                 animation = nil
                 targetY = nil
+                followedWord = nil
                 pendingReveal = nil
             }
 
             private func revealOrigin(for rect: CGRect, in view: NSTextView) -> CGPoint {
                 var bounds = contentView.bounds
-                bounds.origin.y = view.textContainerOrigin.y + rect.minY - bounds.height / 3
+                let height = max(0, bounds.height - contentInsets.top - contentInsets.bottom)
+                bounds.origin.y = view.textContainerOrigin.y + rect.minY - contentInsets.top - height / 3
                 return contentView.constrainBoundsRect(bounds).origin
             }
 
@@ -109,13 +148,25 @@
                     // AppKit updates the document height separately from TextKit layout.
                     view.layoutSubtreeIfNeeded()
                 }
-                let start = bounds.minY
+                let start = contentView.bounds.minY
                 let destination = revealOrigin(for: line, in: view)
                 let end = destination.y
 
                 // Subsequent words on the same line must not restart the animation.
-                if animated && targetY == end { return }
+                if animated, let targetY, abs(targetY - end) < 0.5 {
+                    followedWord = range
+                    return
+                }
+                let advancing = animated && followedWord.map { range.location > $0.location } == true
                 stopFollowing()
+                followedWord = range
+                // Keep TextKit's viewport correction only while the full line is clear of both bars.
+                if advancing && end < start {
+                    let visibleTop = contentView.bounds.minY + contentInsets.top
+                    let visibleBottom = contentView.bounds.maxY - contentInsets.bottom
+                    let originY = view.textContainerOrigin.y
+                    if line.minY + originY >= visibleTop && line.maxY + originY <= visibleBottom { return }
+                }
                 guard animated, abs(end - start) > 0.5,
                     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 else {
@@ -140,7 +191,11 @@
                         guard let view, view.window != nil else { break }
                         let t = min(1, (CACurrentMediaTime() - began) / 0.6)
                         let y = end - (end - start) * (1 - t) * (1 - t) * (1 - t)
-                        view.scroll(NSPoint(x: bounds.minX, y: y))
+                        // A layout pass may already have moved the clip view ahead of this frame.
+                        let current = self?.contentView.bounds.minY ?? start
+                        if end > start ? y > current : y < current {
+                            view.scroll(NSPoint(x: bounds.minX, y: y))
+                        }
                         if t == 1 { break }
                         try? await Task.sleep(for: .milliseconds(16))
                     }

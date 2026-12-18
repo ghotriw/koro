@@ -388,6 +388,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 4BYHW85L4T;
@@ -617,6 +618,8 @@
 				kind = upToNextMinorVersion;
 				minimumVersion = 1.2.1;
 			};
+			traits = (
+			);
 		};
 		F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */ = {
 			isa = XCRemoteSwiftPackageReference;

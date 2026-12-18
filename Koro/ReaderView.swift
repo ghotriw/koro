@@ -153,23 +153,11 @@ private struct ReaderScreen: View {
 
     var body: some View {
         transcript
-            #if os(macOS)
-                // Keep the page color below the native title bar, which follows the window.
-                .background(readerBackground, ignoresSafeAreaEdges: [])
-                .clipped()
-            #else
-                .background(readerBackground)
-            #endif
+            .background(readerBackground)
             .environment(\.colorScheme, readerScheme)
-            #if os(iOS)
-                .ignoresSafeArea()
-            #endif
+            .ignoresSafeArea()
             .navigationTitle(entry.title)
             .inlineTitle()
-            #if os(macOS)
-                .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
-                .toolbarBackground(.visible, for: .windowToolbar)
-            #endif
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button(action: { showingNotes = true }) {
@@ -180,6 +168,14 @@ private struct ReaderScreen: View {
                         Button(action: { readerSheet = .settings }) {
                             Label("Reader Settings", systemImage: "textformat.size")
                         }
+
+                        if hasAudio {
+                            Button(action: { showingPlayerSettings = true }) {
+                                Label("Player Settings", systemImage: "slider.horizontal.3")
+                            }
+                        }
+
+                        Divider()
 
                         Button {
                             showingEditSheet = true
@@ -279,46 +275,10 @@ private struct ReaderScreen: View {
                 PlayerSettingsView(playbackRate: $playbackRate, skipSeconds: $skipSeconds)
                     .presentationDetents([.medium])
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    if let toast {
-                        Text(toast.text)
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .glassEffect(in: Capsule())
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .task(id: toast) {
-                                try? await Task.sleep(for: .seconds(1.5))
-                                withAnimation { self.toast = nil }
-                            }
-                    }
-                    if ttsService.isGenerating {
-                        SpeechProgress()
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .padding(.horizontal, 16)
-                    }
-                    MiniPlayer(shownEntryID: entry.id) { sessionEntry = $0 }
-                        #if os(iOS)
-                            .environment(\.colorScheme, readerScheme)
-                        #endif
-                    if hasAudio {
-                        playerBar
-                            #if os(iOS)
-                                .environment(\.colorScheme, readerScheme)
-                            #endif
-                    } else {
-                        addAudioButton
-                            #if os(iOS)
-                                .environment(\.colorScheme, readerScheme)
-                            #endif
-                    }
-                }
-                .padding(.bottom, hasAudio ? 0 : 8)
-                .animation(.spring(duration: 0.3), value: toast)
-            }
+            #if os(iOS)
+                .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
+                .scrollEdgeEffectStyle(.hard, for: .bottom)
+            #endif
             .onAppear {
                 let openAtNote = startRange != nil && !didApplyStartRange
                 session.rate = Float(playbackRate)
@@ -337,6 +297,44 @@ private struct ReaderScreen: View {
             }
             // Playback and saving the position belong to the session; leaving the reader changes neither.
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            if let toast {
+                Text(toast.text)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(in: Capsule())
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: toast) {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        withAnimation { self.toast = nil }
+                    }
+            }
+            if ttsService.isGenerating {
+                SpeechProgress()
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(.horizontal, 16)
+            }
+            MiniPlayer(shownEntryID: entry.id) { sessionEntry = $0 }
+                #if os(iOS)
+                    .environment(\.colorScheme, readerScheme)
+                #endif
+            if hasAudio {
+                playerBar
+            } else {
+                addAudioButton
+                    #if os(iOS)
+                        .environment(\.colorScheme, readerScheme)
+                    #endif
+            }
+        }
+        .padding(.bottom, hasAudio ? 0 : 8)
+        .animation(.spring(duration: 0.3), value: toast)
     }
 
     // MARK: - Transcript
@@ -367,6 +365,9 @@ private struct ReaderScreen: View {
                 },
                 handlesPlaybackKeys: hasAudio
             )
+            #if os(macOS)
+                .withReaderBar { bottomBar.environment(session) }
+            #endif
         }
     }
 
@@ -399,95 +400,89 @@ private struct ReaderScreen: View {
     }
 
     private var playerBar: some View {
-        ZStack {
-            GlassEffectContainer {
-                HStack(spacing: 6) {
-                    Button(action: { showingPlayerSettings = true }) {
-                        Image(systemName: "ellipsis")
-                            .font(.title2)
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
+        VStack(spacing: 0) {
+            PlaybackTimeScope {
+                let duration = viewModel.duration ?? 0
+                let elapsed = viewModel.currentTime
+                let progress = duration > 0 ? min(max(elapsed / duration, 0), 1) : 0
+                Button {
+                    showsRemainingTime.toggle()
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(formatTimer(elapsed))
+                        Capsule()
+                            .fill(.primary.opacity(0.15))
+                            .overlay {
+                                Capsule()
+                                    .fill(.primary.opacity(0.75))
+                                    .scaleEffect(x: progress, y: 1, anchor: .leading)
+                            }
+                            .frame(height: 3)
+                        Text(timerText)
                     }
-                    .glassEffect(in: Circle())
-                    .frame(width: 64, alignment: .leading)
-
-                    Spacer(minLength: 0)
-
-                    HStack(spacing: 0) {
-                        Button(action: { move(.backward) }) {
-                            Image(systemName: "backward.end.fill")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                        }
-                        .disabled(!movesSession(.backward))
-                        .accessibilityLabel("Previous")
-                        Spacer(minLength: 10)
-                        Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
-                            Image(systemName: "gobackward.\(skipSeconds)")
-                                .font(.title2)
-                                .foregroundStyle(.primary)
-                        }
-                        #if os(macOS)
-                            .keyboardShortcut(.leftArrow, modifiers: [])
-                        #endif
-                        Spacer(minLength: 56)
-                            .frame(maxWidth: 140)
-                        Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
-                            Image(systemName: "goforward.\(skipSeconds)")
-                                .font(.title2)
-                                .foregroundStyle(.primary)
-                        }
-                        #if os(macOS)
-                            .keyboardShortcut(.rightArrow, modifiers: [])
-                        #endif
-                        Spacer(minLength: 10)
-                        Button(action: { move(.forward) }) {
-                            Image(systemName: "forward.end.fill")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                        }
-                        .disabled(!movesSession(.forward))
-                        .accessibilityLabel("Next")
-                    }
-                    .padding(.vertical, 9)
-                    .padding(.horizontal, 14)
-                    .glassEffect(in: Capsule())
-
-                    Spacer(minLength: 0)
-
-                    PlaybackTimeScope {
-                        Button {
-                            showsRemainingTime.toggle()
-                        } label: {
-                            Text(timerText)
-                                .font(.footnote.monospacedDigit())
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                                .padding(.horizontal, 6)
-                                .frame(width: 64, height: 44)
-                                .contentShape(Capsule())
-                        }
-                        .glassEffect(in: Capsule())
-                        .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Elapsed time")
-                        .accessibilityValue(Text(timerText))
-                    }
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
+                .accessibilityLabel(showsRemainingTime ? "Elapsed and remaining time" : "Elapsed and total time")
+                .accessibilityValue(Text("\(formatTimer(elapsed)), \(timerText)"))
             }
 
-            Button(action: viewModel.togglePlayback) {
-                Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.primary)
+            HStack(spacing: 0) {
+                Button(action: { move(.backward) }) {
+                    transportIcon("backward.end.fill", size: 14)
+                }
+                .disabled(!movesSession(.backward))
+                .accessibilityLabel("Previous")
+
+                Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
+                    transportIcon("gobackward.\(skipSeconds)", size: 21)
+                }
+                .accessibilityLabel("Skip back \(skipSeconds) seconds")
+                #if os(macOS)
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+                #endif
+
+                Button(action: viewModel.togglePlayback) {
+                    Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 29))
+                        .frame(width: 64, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
+                #if os(macOS)
+                    .keyboardShortcut(.space, modifiers: [])
+                #endif
+
+                Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
+                    transportIcon("goforward.\(skipSeconds)", size: 21)
+                }
+                .accessibilityLabel("Skip forward \(skipSeconds) seconds")
+                #if os(macOS)
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                #endif
+
+                Button(action: { move(.forward) }) {
+                    transportIcon("forward.end.fill", size: 14)
+                }
+                .disabled(!movesSession(.forward))
+                .accessibilityLabel("Next")
             }
-            #if os(macOS)
-                .keyboardShortcut(.space, modifiers: [])
-            #endif
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 24)
         .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .environment(\.colorScheme, readerScheme)
+    }
+
+    private func transportIcon(_ symbol: String, size: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .medium))
+            .frame(minWidth: 44, maxWidth: 56, minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     /// Stands in for the player bar until the entry has audio. Stays while another entry is being
@@ -652,10 +647,10 @@ private struct ReaderScreen: View {
     }
 
     private var timerText: String {
-        guard showsRemainingTime else { return formatTimer(viewModel.currentTime) }
         guard let duration = viewModel.duration else { return "–:––" }
+        guard showsRemainingTime else { return formatTimer(duration) }
         let remaining = max(0, duration - viewModel.currentTime)
-        return "−" + formatTimer(remaining.rounded(.up))
+        return remaining > 0 ? "−" + formatTimer(remaining.rounded(.up)) : "0:00"
     }
 
     private func formatTimer(_ seconds: TimeInterval) -> String {
