@@ -14,8 +14,6 @@ struct FolderView: View {
     @State private var entryToOpen: Entry?
     /// A chapter opened from the book screen, at a contents target's place.
     @State private var chapterToOpen: ChapterOpening?
-    /// The book screen shows the chapter list instead of the contents.
-    @State private var showsChapterList = false
     @State private var entryToDelete: Entry?
     @State private var showingDeleteConfirmation = false
 
@@ -205,8 +203,8 @@ struct FolderView: View {
         List { chapterRows }
     }
 
-    /// The book screen: the book's header, then its contents, or its chapters when the book has no usable contents
-    /// or the user asks for the list. The list shows every chapter, auxiliary ones included.
+    /// The book screen: the book's header, then its contents, or a plain list of its chapters when the book has no
+    /// usable contents. Auxiliary chapters have no place of their own: they play in order.
     private var bookView: some View {
         let contents = BookContents.nodes(
             BookContents.items(in: folder.bookManifest), chapters: Set(folder.entries.map(\.id)))
@@ -216,23 +214,37 @@ struct FolderView: View {
                     if let entry = folder.resumeEntry { chapterToOpen = ChapterOpening(entry) }
                 }
             }
-            if let contents {
-                Section {
-                    Picker("Show", selection: $showsChapterList) {
-                        Text("Contents").tag(false)
-                        Text("Chapters").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                if !showsChapterList {
-                    Section { ForEach(Self.flatten(contents)) { row in contentsRow(row) } }
+            Section {
+                if let contents {
+                    ForEach(Self.flatten(contents)) { row in contentsRow(row) }
                 } else {
-                    Section { chapterRows }
+                    bookChapterRows
                 }
-            } else {
-                Section { chapterRows }
             }
+        }
+    }
+
+    private var finishedMark: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .foregroundStyle(.green)
+            .accessibilityLabel("Finished")
+    }
+
+    /// The chapters of a book without usable contents: a title and the finished mark.
+    @ViewBuilder private var bookChapterRows: some View {
+        ForEach(sortedEntries) { entry in
+            NavigationLink {
+                ReaderView(entry: entry)
+            } label: {
+                HStack {
+                    Text(entry.title)
+                    if entry.finishedAt != nil {
+                        Spacer()
+                        finishedMark
+                    }
+                }
+            }
+            .contextMenu { unfinishedAction(for: entry) }
         }
     }
 
@@ -250,17 +262,20 @@ struct FolderView: View {
     @ViewBuilder private func contentsRow(_ row: ContentsRow) -> some View {
         let label = Text(row.node.label.isEmpty ? "Untitled" : row.node.label)
             .padding(.leading, CGFloat(row.depth) * 16)
-        if row.node.entryID != nil {
+        if let id = row.node.entryID {
+            let entry = folder.entries.first { $0.id == id }
             Button {
                 openContents(row.node)
             } label: {
                 HStack {
                     label
                     Spacer(minLength: 0)
+                    if let entry, entry.finishedAt != nil { finishedMark }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu { if let entry { unfinishedAction(for: entry) } }
         } else {
             label.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
         }
