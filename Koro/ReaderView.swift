@@ -61,7 +61,8 @@ struct ReaderView: View {
     var body: some View {
         ReaderScreen(
             entry: shown, startRange: shown.id == firstEntryID ? startRange : nil,
-            onPlayerMove: { followsSession = session.state == .preparing }
+            onPlayerMove: { followsSession = session.state == .preparing },
+            onShow: { shown = $0 }
         )
         // A new screen state for the new entry; the session is not touched by the old one going away.
         .id(shown.id)
@@ -79,6 +80,8 @@ private struct ReaderScreen: View {
     @Bindable var entry: Entry
     /// The user moved the session with Previous or Next in this reader's player bar.
     let onPlayerMove: () -> Void
+    /// Replaces this screen's chapter with another one of the book, for reading without audio.
+    let onShow: (Entry) -> Void
     @StateObject private var viewModel: PlaybackViewModel
     @ObservedObject private var ttsService = TTSService.shared
 
@@ -96,10 +99,13 @@ private struct ReaderScreen: View {
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
-    init(entry: Entry, startRange: NSRange?, onPlayerMove: @escaping () -> Void) {
+    init(
+        entry: Entry, startRange: NSRange?, onPlayerMove: @escaping () -> Void, onShow: @escaping (Entry) -> Void
+    ) {
         self.entry = entry
         self.startRange = startRange
         self.onPlayerMove = onPlayerMove
+        self.onShow = onShow
         _viewModel = StateObject(wrappedValue: PlaybackViewModel(entry: entry))
         let entryId = entry.id
         _notes = Query(filter: #Predicate<Note> { $0.entryId == entryId })
@@ -357,10 +363,16 @@ private struct ReaderScreen: View {
             if hasAudio {
                 playerBar
             } else {
-                addAudioButton
-                    #if os(iOS)
-                        .environment(\.colorScheme, readerScheme)
-                    #endif
+                HStack(spacing: 12) {
+                    if folderIsBook {
+                        readingMoveButtons
+                    } else {
+                        addAudioButton
+                    }
+                }
+                #if os(iOS)
+                    .environment(\.colorScheme, readerScheme)
+                #endif
             }
         }
         .padding(.bottom, hasAudio ? 0 : 8)
@@ -472,6 +484,44 @@ private struct ReaderScreen: View {
         if direction == .forward { session.next() } else { session.previous() }
         onPlayerMove()
     }
+
+    /// The book chapters before and after this one in reading order, whether or not they have audio. Worked out
+    /// once for both buttons.
+    private var readingNeighbours: (previous: Entry?, next: Entry?) {
+        guard let folder = entry.folder, folder.kind == .book else { return (nil, nil) }
+        let entries = folder.entries.filter { !$0.isDeleted }
+        let candidates = entries.map {
+            PlaybackCandidate(
+                id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder, hasAudio: false, isPrimary: $0.isPrimary)
+        }
+        let ids = NextEntry.readingNeighbours(of: entry.id, in: candidates)
+        return (entries.first { $0.id == ids.previous }, entries.first { $0.id == ids.next })
+    }
+
+    /// Previous and Next for a chapter without audio, which has no player bar: the text is read in book order.
+    @ViewBuilder private var readingMoveButtons: some View {
+        let neighbours = readingNeighbours
+        readingMoveButton(neighbours.previous, systemImage: "chevron.left", label: "Previous chapter")
+        addAudioButton
+        readingMoveButton(neighbours.next, systemImage: "chevron.right", label: "Next chapter")
+    }
+
+    private func readingMoveButton(_ target: Entry?, systemImage: String, label: String) -> some View {
+        Button {
+            if let target { onShow(target) }
+        } label: {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(in: Circle())
+        .disabled(target == nil)
+        .accessibilityLabel(label)
+    }
+
+    private var folderIsBook: Bool { entry.folder?.kind == .book }
 
     private var playerBar: some View {
         VStack(spacing: 0) {
