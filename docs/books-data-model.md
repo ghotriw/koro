@@ -617,16 +617,25 @@ Encode documents and the manifest as versioned JSON through `Codable`. JSON is
 easy to debug, compare in fixtures and export. Compression can come later under
 a new document version.
 
-Choose the physical storage after a short measurement on one or two real books:
-listing all chapters, memory use and the actual loading of a chapter.
+A chapter's document lives in a SwiftData model of its own, reached from the
+entry through a to-one relationship with a cascade delete. The entry keeps the
+small fields: title, order, `renderedTextLength`, `documentHash`. An import is
+one save, so the store and the documents cannot disagree.
 
-| Option | What to check |
-|---|---|
-| SwiftData `Data` | Loading the list of many chapters |
-| SwiftData `Data` with `.externalStorage` | Memory and when the content is actually loaded |
-| A separate document file per chapter | Sync, atomic import, backup |
+Lists, the book screen, progress and the sync manifest never touch that
+relationship: touching it loads the document. Word timings follow the same rule
+and move from `Entry.tokens` into the same kind of model.
 
-Whatever the choice, lists never read document content.
+Measured on two real books of 300 and 382 chapters ([measurements](../experiments/books/MEASUREMENTS.md#storage-of-chapter-documents)):
+
+| Option | Listing all chapters | Verdict |
+|---|---|---|
+| `Data` on the entry | Loads every document (24 MB for 5.7 MB of JSON) | Rejected |
+| `Data` with `.externalStorage` | The same: chapters stay below the size threshold (128–256 KiB) and are stored inline | Rejected |
+| A file per chapter | About 3 MB | Works, but needs its own code for atomic import, sync, backup and orphans |
+| A model of its own | About 3 MB, also with 256 KiB documents; faster to write than files | Chosen |
+
+Opening a chapter takes about 8 ms in every option.
 
 ## Sync categories
 
@@ -759,7 +768,6 @@ partial audio is designed.
 
 ## Decisions still open
 
-- Physical storage of documents: decided by the measurement in [Storage](#storage).
 - Should completed partial recordings eventually transfer between devices?
   That requires a versioned manifest and conflict rules for overlapping parts.
 - Should original source files sync? Not in the MVP; decided with re-conversion.

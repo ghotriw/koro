@@ -1,6 +1,6 @@
 # Book support plan
 
-Status: **Phase 0 done** (2026-12-17). Phases 1 and 2 are next. Data model accepted 2026-12-18.
+Status: **Phase 0 done** (2026-12-17). **Phase 2 done** in `Packages/BookImport` (2026-12-18). Phase 1 is in progress. Data model accepted 2026-12-18.
 
 ## How to use this document
 
@@ -82,7 +82,7 @@ Names are proposals. The target architecture, formats and versions are in [books
 | Field | Meaning |
 |---|---|
 | content kind | Markdown (`body`), document or none; explicit, never inferred from the folder |
-| `document` | the chapter document (versioned JSON), with `documentHash`; storage chosen in Phase 2 |
+| `content` | to-one relationship to the chapter's content model: the document (versioned JSON) and, from Phase 3, the word timings; `documentHash` stays on the entry |
 | `sourceRefs` | source href and fragment ranges; one chapter may have several |
 | `renderedTextLength` | UTF-16 length of the main-flow projection, for book progress without loading every chapter |
 | `tokensHash` | stored hash of `tokens`, so a sync does not load and hash every entry's word timings |
@@ -94,8 +94,8 @@ Names are proposals. The target architecture, formats and versions are in [books
 A book has hundreds of entries, and SwiftData loads a whole row when any of its properties is read. Therefore:
 
 - Lists, the book screen and progress read only small fields (title, order, `renderedTextLength`, `finishedAt`), never `body`, `tokens` or `document`.
-- Documents are stored as SwiftData `Data`, `Data` with `.externalStorage`, or one file per chapter. Phase 2 chooses after a short measurement on one or two real books.
-- Word timings take about 1.1 MB per hour of audio (see the measurements), so a fully generated 60-hour book holds about 66 MB of them. Today `SyncManifest` hashes every entry's `tokens` on each sync; `tokensHash` replaces that, which also helps existing libraries. `tokens` keeps its current storage.
+- Documents live in a SwiftData model of their own, reached through a to-one relationship; lists and the sync manifest never touch it. Inline `Data` and `.externalStorage` both load every document with a list, because chapters stay below the external storage threshold (see [the measurements](../experiments/books/MEASUREMENTS.md#storage-of-chapter-documents)).
+- Word timings take about 1.1 MB per hour of audio (see the measurements), so a fully generated 60-hour book holds about 66 MB of them. Today `SyncManifest` hashes every entry's `tokens` on each sync; `tokensHash` replaces that. `tokens` is inline `Data` today, so any list or manifest pass loads it; Phase 3 moves it into the content model next to the document.
 
 ### Position and progress
 
@@ -302,7 +302,7 @@ Design: [books-data-model.md](books-data-model.md).
 - [x] Specify `BookDocument`, the chapter document v1, contents, detached notes and source references, with their versions.
 - [x] `TextProjection` v1 and fixtures (surrogate pairs, combining characters, right-to-left text, whitespace, ordered lists with a start number, repeated note references, image-only chapters), before the importer.
 - [x] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
-- [ ] Choose the physical storage of documents after a short measurement on one or two real books.
+- [x] Choose the physical storage of documents after a short measurement on one or two real books: a SwiftData model of its own, reached through a to-one relationship.
 - [x] EPUB importer with small fixtures, including marked and unmarked `<aside>`. Package only: not connected to the app yet.
 - [x] Try several real books early and record what broke. The report test (`KORO_EPUB_PATH`, an absolute path to a file or a folder) passed on 39 EPUBs of the control set and three from Project Gutenberg: no text lost or duplicated, including books with detached notes and contents nested up to four levels. It found that `XMLParser` silently drops an undeclared entity under a DOCTYPE; the importer now rejects any unknown named reference itself. Expected losses: `sup` and `sub` formatting, tables, `li value`.
 
@@ -324,6 +324,7 @@ Done when: on the control books, no text is lost or duplicated compared with the
 - [ ] Do not hold a book's resources in memory whole: the importer reads images into `BookDocument` today. Extract them from the archive while saving, one at a time, and verify each against its hash.
 - [ ] Reading order and `linear="no"`: a chapter the source marks as auxiliary (`isPrimary == false`) stays visible in the chapter list, and continuous playback skips it.
 - [ ] Store `tokensHash` and use it in the sync manifest.
+- [ ] The chapter content model: the document and the word timings, moved out of `Entry` through a to-one relationship. Lists, the book screen, progress and the sync manifest never touch it.
 - [ ] The sync handshake declares the protocol, document schema and projection versions; the backup header declares the backup format, document schema and projection versions. Any mismatch refuses the whole sync or restore with a message. The importer version is informational.
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
@@ -446,3 +447,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
   - No-break spaces are stored as written; soft hyphens are removed, with their number in the report. Hidden text is omitted and reported. Notes link the same chapter by any link, another chapter only by a marked `noteref`.
   - A document that does not parse fails the import with its path; a damaged contents file does not. The XHTML 1.0 named entities are expanded before parsing, and the DOCTYPE stays as written.
   - `BookDocument` carries temporary chapter and resource IDs, resources with their bytes, source references and a source descriptor; an import also returns a report of losses.
+- 2026-12-18: chapter documents live in a SwiftData model of their own, reached from the entry through a to-one relationship; inline `Data` and `.externalStorage` load every document with a list, files per chapter need their own sync and atomicity code. Word timings move into the same model in Phase 3. Phase 2 is done.
