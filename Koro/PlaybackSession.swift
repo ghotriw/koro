@@ -26,6 +26,10 @@ final class PlaybackSession {
         /// Loaded; plays when `playWhenReady` is set.
         case ready
         case failed(Failure)
+        /// The entry ended and nothing follows: continuous playback is off, or it was the last entry that can
+        /// be played. A book's `waiting` state does not exist in Phase 1: the collection policy skips entries
+        /// without audio, so there is never an entry to wait for.
+        case finished
     }
 
     private(set) var state = State.idle
@@ -43,6 +47,10 @@ final class PlaybackSession {
 
     /// Whether the mini-player has anything to show: an entry the user played, in any state but idle.
     var hasMiniPlayer: Bool { state != .idle && hasPlayed }
+
+    /// The title of the entry that automatic advance passed over because its audio would not load, until the
+    /// user moves the session or the next advance starts.
+    private(set) var skippedTitle: String?
 
     /// Places chosen in readers without the player, such as a note: the next load of the entry starts there.
     private var cues: [UUID: TimeInterval] = [:]
@@ -77,6 +85,14 @@ final class PlaybackSession {
     /// a seek completion handler: one on an item that isn't `.readyToPlay` yet raises an exception.
     @ObservationIgnored private var seekTarget: TimeInterval?
     @ObservationIgnored private var seekDeadline = Date.distantPast
+    /// The load began at the entry's saved position, so a position at the end means the beginning.
+    @ObservationIgnored private var startedFromSavedPosition = false
+    /// Entries that automatic advance has tried in a row and found unplayable.
+    @ObservationIgnored private var unplayableWhileAdvancing: Set<UUID>?
+    /// The entry whose end started the automatic advance in progress.
+    @ObservationIgnored private var advanceOrigin: UUID?
+    /// The loaded entry stays `finished` once its audio is ready: the session went back to where it ended.
+    @ObservationIgnored private var restingFinished = false
     /// The position last read from or written to the entry. Saving an unchanged one would date it now and
     /// overwrite a newer position from another device.
     @ObservationIgnored private var savedTime: TimeInterval = 0
@@ -209,7 +225,10 @@ final class PlaybackSession {
 
     /// The mini-player's close button: an error the user has seen is let go.
     func dismiss() {
-        guard case .failed = state else { return }
+        switch state {
+        case .failed, .finished: break
+        default: return
+        }
         forgetLastEntry()
         stop()
     }
@@ -240,6 +259,8 @@ final class PlaybackSession {
             load(id, at: time)
         } else if let time {
             seek(to: time)
+        } else if state == .finished {
+            seek(to: 0)
         }
         play()
     }
@@ -249,7 +270,16 @@ final class PlaybackSession {
         if player == nil { load(entryID) }
         // The user chose this entry, even if its audio fails.
         hasPlayed = true
+        skippedTitle = nil
+        unplayableWhileAdvancing = nil
+        advanceOrigin = nil
+        restingFinished = false
         guard let player, !playWhenReady else { return }
+        // Play on an entry that ended starts it again.
+        if state == .finished {
+            seek(player, to: 0)
+            state = .ready
+        }
         playWhenReady = true
         lastSaveDate = .now
         defaults.set(entryID.uuidString, forKey: Self.lastEntryKey)
@@ -293,7 +323,10 @@ final class PlaybackSession {
     /// Seeks to `time`, clamped to the audio.
     func seek(to time: TimeInterval) {
         guard let player else { return }
+        startedFromSavedPosition = false
         seek(player, to: max(0, min(time, duration ?? .infinity)))
+        // Moving inside an entry that ended does not unfinish it; the session is simply positioned again.
+        if state == .finished { state = .ready }
         isAtStart = false
         savePosition()
         updateNowPlaying()
@@ -355,13 +388,16 @@ final class PlaybackSession {
 
     /// Builds a player for the entry's audio, keeping `playWhenReady` if it is the same entry.
     /// - Parameter time: where to start; when nil, the entry's cue or else its saved position.
-    private func load(_ id: UUID, at time: TimeInterval? = nil) {
+    /// - Parameter keepingPlayback: the user's wish to play carries over to the new entry, as at an automatic
+    ///   advance; otherwise moving to another entry pauses.
+    private func load(_ id: UUID, at time: TimeInterval? = nil, keepingPlayback: Bool = false) {
         if entryID != id {
             savePosition()
-            pause()
+            if !keepingPlayback { pause() }
             hasPlayed = false
         }
         teardownPlayer()
+        restingFinished = false
         entryID = id
         let cue = cues.removeValue(forKey: id)
         guard let entry, let url = entry.audioFileURL.map(AudioLibrary.file(of:)),
@@ -381,9 +417,17 @@ final class PlaybackSession {
             .sink { [weak self] time in
                 guard let self, current == self.generation else { return }
                 self.duration = time.seconds.isFinite ? time.seconds : nil
-                // The starting place was chosen before the end of the audio was known.
-                if let duration = self.duration, let player = self.player, self.currentTime > duration {
-                    self.seek(player, to: duration)
+                if let duration = self.duration, let player = self.player {
+                    if self.startedFromSavedPosition, self.currentTime >= duration - Self.endTolerance {
+                        // A position at the end, which is what a natural end saves: start over.
+                        self.seek(player, to: 0)
+                        self.savedTime = 0
+                        self.isAtStart = !self.playWhenReady
+                    } else if self.currentTime > duration {
+                        // The starting place was chosen before the end of the audio was known.
+                        self.seek(player, to: duration)
+                    }
+                    self.startedFromSavedPosition = false
                 }
                 self.updateNowPlaying()
             }
@@ -393,16 +437,20 @@ final class PlaybackSession {
             .sink { [weak self] status in
                 guard let self, current == self.generation else { return }
                 switch status {
-                case .readyToPlay: self.state = .ready
+                case .readyToPlay:
+                    self.state = self.restingFinished ? .finished : .ready
+                    self.unplayableWhileAdvancing = nil
+                    self.advanceOrigin = nil
                 case .failed:
                     self.teardownPlayer()
-                    self.fail(.unplayable)
+                    self.loadFailed()
                 default: break
                 }
             }
             .store(in: &itemSubscriptions)
 
         let chosen = time ?? cue
+        startedFromSavedPosition = chosen == nil
         knownStamp = entry.positionStamp
         lastSaveDate = .now
         let saved = entry.startTime(words: { timings.words(of: entry) }, text: { timings.text(of: entry) })
@@ -453,15 +501,94 @@ final class PlaybackSession {
         currentTime = time
     }
 
+    /// Within this many seconds of the end, a saved position means the entry starts over.
+    static let endTolerance: TimeInterval = 0.5
+
     private func didPlayToEnd() {
-        playWhenReady = false
+        guard state == .ready || state == .preparing else { return }
+        let wanted = playWhenReady
         seekTarget = nil
-        player?.seek(to: .zero)
-        currentTime = 0
-        isAtStart = true
-        // Until finishing is recorded, an entry that ended looks unstarted.
-        savePosition()
+        if let duration { currentTime = duration }
+        isAtStart = false
+        if let entry {
+            // One date for both fields, in one save with the position.
+            entry.markFinished()
+            savePosition(force: true)
+        }
+        guard entry?.folder?.continuousPlayback == true, let entryID else {
+            finish()
+            return
+        }
+        unplayableWhileAdvancing = []
+        advanceOrigin = entryID
+        skippedTitle = nil
+        advance(after: entryID, keepingPlayback: wanted)
+    }
+
+    /// The entry ended and nothing follows.
+    private func finish() {
+        unplayableWhileAdvancing = nil
+        advanceOrigin = nil
+        playWhenReady = false
+        state = .finished
         updateNowPlaying()
+    }
+
+    /// Moves to the entry that follows `id` in its folder, by the order as it is now. Phase 1 always plays the
+    /// collection policy; entries whose audio did not load during this advance are passed over.
+    private func advance(after id: UUID, keepingPlayback: Bool) {
+        guard let current = entry(with: id), let folder = current.folder else {
+            finish()
+            return
+        }
+        let passedOver = unplayableWhileAdvancing ?? []
+        let candidates = folder.entries.filter { !$0.isDeleted }.map {
+            PlaybackCandidate(
+                id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder,
+                hasAudio: !passedOver.contains($0.id) && hasPlayableFile($0))
+        }
+        guard case .play(let next) = NextEntry.choose(from: candidates, after: id, policy: .collection) else {
+            if let origin = advanceOrigin, origin != id { returnToEnd(of: origin) } else { finish() }
+            return
+        }
+        load(next, keepingPlayback: keepingPlayback)
+        // The user chose to listen, and this is where it went.
+        hasPlayed = true
+        defaults.set(next.uuidString, forKey: Self.lastEntryKey)
+    }
+
+    /// Nothing playable follows entries that were skipped: the session rests, paused, at the end of the last
+    /// entry that played, and that is the entry a relaunch brings back.
+    private func returnToEnd(of id: UUID) {
+        let end = entry(with: id)?.lastPosition
+        load(id, at: end ?? 0)
+        restingFinished = true
+        hasPlayed = true
+        defaults.set(id.uuidString, forKey: Self.lastEntryKey)
+        unplayableWhileAdvancing = nil
+        advanceOrigin = nil
+        playWhenReady = false
+        state = .finished
+        updateNowPlaying()
+    }
+
+    private func hasPlayableFile(_ entry: Entry) -> Bool {
+        guard let url = entry.audioFileURL.map(AudioLibrary.file(of:)) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// The item could not be played. During an automatic advance that entry is skipped and noted; otherwise it is
+    /// a failure the user sees.
+    private func loadFailed() {
+        guard var passedOver = unplayableWhileAdvancing, let id = entryID else {
+            fail(.unplayable)
+            return
+        }
+        let wanted = playWhenReady
+        passedOver.insert(id)
+        unplayableWhileAdvancing = passedOver
+        skippedTitle = entry?.title
+        advance(after: id, keepingPlayback: wanted)
     }
 
     private func teardownPlayer() {
@@ -498,6 +625,10 @@ final class PlaybackSession {
         unload()
         entryID = nil
         hasPlayed = false
+        unplayableWhileAdvancing = nil
+        advanceOrigin = nil
+        restingFinished = false
+        skippedTitle = nil
         state = .idle
     }
 
@@ -526,6 +657,7 @@ final class PlaybackSession {
     private func adoptArrivedPosition(of entry: Entry) {
         guard entry.positionStamp != knownStamp, !playWhenReady, let player else { return }
         knownStamp = entry.positionStamp
+        if state == .finished { state = .ready }
         let start = max(
             0, entry.startTime(words: { timings.words(of: entry) }, text: { timings.text(of: entry) }) ?? 0)
         guard abs(start - currentTime) > 0.1 else { return }

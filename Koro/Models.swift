@@ -24,7 +24,7 @@ nonisolated protocol Orderable {
     var sortOrder: Int { get }
 }
 
-extension Sequence where Element: Orderable {
+nonisolated extension Sequence where Element: Orderable {
     /// The order of every list and of playback. Two devices can give equal `sortOrder` values.
     func inLibraryOrder() -> [Element] {
         sorted { ($0.sortOrder, $0.createdAt, $0.id.uuidString) < ($1.sortOrder, $1.createdAt, $1.id.uuidString) }
@@ -69,11 +69,24 @@ nonisolated final class Folder: Versionable, Orderable {
         self.iconName = iconName
     }
 
+    /// The user's change. Dated after the stored date even when this clock is behind the device that set it, so
+    /// the change is never silently ignored.
+    func setContinuousPlayback(_ value: Bool, now: Date = .now) {
+        mergeContinuousPlayback(value, updatedAt: Self.dateOfChange(now, after: continuousPlaybackUpdatedAt))
+    }
+
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
     func mergeContinuousPlayback(_ value: Bool?, updatedAt date: Date?) {
         guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }
         continuousPlayback = value
         continuousPlaybackUpdatedAt = date
+    }
+}
+
+extension Folder {
+    /// `now`, or a millisecond after `stored` if that is later.
+    nonisolated static func dateOfChange(_ now: Date, after stored: Date?) -> Date {
+        max(now, (stored ?? .distantPast).addingTimeInterval(0.001))
     }
 }
 
@@ -131,6 +144,17 @@ nonisolated final class Entry: Versionable, Orderable {
         self.updatedAt = updatedAt
         self.sortOrder = sortOrder
         self.folder = folder
+    }
+
+    /// The entry ended just now.
+    func markFinished(now: Date = .now) {
+        let date = Folder.dateOfChange(now, after: finishedUpdatedAt)
+        mergeFinished(at: date, updatedAt: date)
+    }
+
+    /// "Mark as unfinished": clears `finishedAt` by a date that wins over the stored one.
+    func markUnfinished(now: Date = .now) {
+        mergeFinished(at: nil, updatedAt: Folder.dateOfChange(now, after: finishedUpdatedAt))
     }
 
     /// Takes another copy's `finishedAt`, including a cleared one, if it was set or cleared later.

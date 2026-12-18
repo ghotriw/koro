@@ -382,6 +382,40 @@ Each step builds, passes tests and keeps the app usable.
      position on quitting, and no multiple scenes on iPad.
 5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
    marks, "Mark as unfinished".
+   Built 2026-12-18; unit tests pass on Mac and the iOS build succeeds. Not yet checked on a device (see the
+   lists below). What was built:
+   - `NextEntry.choose` (`NextEntry.swift`) is a pure function over small `PlaybackCandidate` values (id, order
+     fields, `hasAudio`, `isPrimary`) and a policy. It sorts them with the shared comparator, `inLibraryOrder`,
+     which `FolderView` uses too. The session always passes `.collection`; the `book` policy is covered by tests
+     of the function only, because `Entry` has no `isPrimary` yet.
+   - A natural end sets `finishedAt` and `finishedUpdatedAt` to one date through `mergeFinished`, and saves the
+     position as the audio's duration (so `textOffset` is the end of the text) in one save. Then the session is
+     `finished`, or, with `continuousPlayback` on, loads the next entry with `playWhenReady` unchanged.
+   - Decisions taken:
+     - `waiting` is not added to the state machine. The collection policy skips entries without audio, so
+       nothing in Phase 1 can wait; Phase 3 adds the state with the book policy.
+     - `finished` behaves like a paused session that has ended: Now Playing stays published, paused, so Play on
+       the Lock Screen starts the entry again. The mini-player shows "Finished" and a close button, as for
+       `failed`; closing forgets the last entry, so a relaunch does not bring it back.
+     - Play on a finished entry starts from the beginning and does not clear `finishedAt`. A seek or a word tap
+       in a finished entry makes it `ready` at that place; the saved position is the end until then.
+     - A saved position within 0.5 seconds of the end starts over. Text positions already did, through
+       `textOffset`; for seconds the session checks it when the duration is known, and the position that was
+       read this way is not written back.
+     - An automatic advance that meets audio that does not load skips that entry, remembers it for the rest of
+       that advance, and shows "Skipped “…”" in the mini-player until the user plays something or the next
+       advance starts. If nothing playable follows, the session goes back to the last entry that played: it is
+       `finished` there, paused at its end, the last-entry key points to it, and the note stays. A manual play
+       of an entry that does not load still ends in `failed`.
+     - The toggle is only in the folder screen's toolbar menu. A folder without a value is off. The user's
+       changes (the toggle, "Mark as Unfinished" and the end of an entry) are dated `max(now, stored + 1 ms)`,
+       so a clock behind a peer's last change does not make them vanish.
+     - The reader shows no finished mark; only the folder list does.
+     - The open reader never moves. After an advance it keeps its entry, shows that entry's saved position, and
+       the mini-player shows the new one.
+   - Not checked: everything on a device. In unit tests the end is signalled by posting the item's end
+     notification, so the real end of the audio, the hand-over between two items while the screen is locked and
+     the player's state on that edge are untested.
 6. **Previous and next** in the app and in system controls.
 
 ## Tests
@@ -407,7 +441,8 @@ Unit tests (Swift Testing):
 
 On a physical iPhone:
 
-- A folder plays through with the screen locked.
+- A folder with continuous playback on plays through with the screen locked, entry after entry, and the Lock
+  Screen follows each one (title, cover, position). With it off, the first entry ends and playback stops.
 - Kill the app during playback at 1× and 1.75×; relaunch: at most 15 seconds of wall time lost.
 - Interruptions: call, Siri, headphones disconnected; no playback starts by itself afterwards unless the system
   recommends resuming.

@@ -23,6 +23,31 @@ struct FolderView: View {
         folder.entries.inLibraryOrder()
     }
 
+    /// Off unless the user turned it on; changing it is dated, so the other devices follow the latest change.
+    private var continuousPlayback: Binding<Bool> {
+        Binding(
+            get: { folder.continuousPlayback ?? false },
+            set: {
+                folder.setContinuousPlayback($0)
+                try? modelContext.save()
+            })
+    }
+
+    private func markUnfinished(_ entry: Entry) {
+        entry.markUnfinished()
+        try? modelContext.save()
+    }
+
+    @ViewBuilder private func unfinishedAction(for entry: Entry) -> some View {
+        if entry.finishedAt != nil {
+            Button {
+                markUnfinished(entry)
+            } label: {
+                Label("Mark as Unfinished", systemImage: "arrow.uturn.backward.circle")
+            }
+        }
+    }
+
     let columns = [
         GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20)
     ]
@@ -60,6 +85,12 @@ struct FolderView: View {
             #endif
 
             ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Toggle("Continuous Playback", isOn: continuousPlayback)
+                } label: {
+                    Label("Folder Options", systemImage: "ellipsis.circle")
+                }
+
                 Button(action: { showingImporter = true }) {
                     if isImporting {
                         ProgressView()
@@ -127,9 +158,21 @@ struct FolderView: View {
                             size: 160,
                             isFolder: false
                         )
+                        .overlay(alignment: .topTrailing) {
+                            if entry.finishedAt != nil {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .green)
+                                    .font(.title3)
+                                    .padding(6)
+                                    .accessibilityLabel("Finished")
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        unfinishedAction(for: entry)
+
                         Button {
                             Clipboard.copy("\(entry.title)\n\n\(entry.body)")
                             #if os(iOS)
@@ -164,14 +207,23 @@ struct FolderView: View {
                 NavigationLink {
                     ReaderView(entry: entry)
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(entry.title)
-                            .font(.headline)
-                        Text(entry.createdAt, style: .date)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(entry.title)
+                                .font(.headline)
+                            Text(entry.createdAt, style: .date)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        if entry.finishedAt != nil {
+                            Spacer()
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .accessibilityLabel("Finished")
+                        }
                     }
                 }
+                .contextMenu { unfinishedAction(for: entry) }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
                         entryToDelete = entry

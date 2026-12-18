@@ -36,6 +36,17 @@ struct MiniPlayer: View {
                                     .font(.caption)
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
+                            } else if session.state == .finished {
+                                Text("Finished")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let title = session.skippedTitle {
+                                Text("Skipped “\(title)”: the audio can't be played")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(1)
                             }
                         }
                         Spacer(minLength: 0)
@@ -57,7 +68,7 @@ struct MiniPlayer: View {
 
     @ViewBuilder private var control: some View {
         switch session.state {
-        case .failed:
+        case .failed, .finished:
             Button {
                 session.dismiss()
             } label: {
