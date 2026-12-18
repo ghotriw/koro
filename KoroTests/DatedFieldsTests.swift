@@ -267,3 +267,44 @@ private func emptyContext() throws -> ModelContext {
             for: Folder.self, Entry.self, Tombstone.self, Note.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
 }
+
+@MainActor
+struct FolderPropertiesTests {
+    @Test func newFolderKeepsNilWhenContinuousPlaybackIsOff() {
+        let folder = Folder(name: "New")
+
+        let changed = folder.applyContinuousPlaybackChoice(false, now: later)
+
+        #expect(!changed)
+        #expect(folder.continuousPlayback == nil)
+        #expect(folder.continuousPlaybackUpdatedAt == nil)
+    }
+
+    @Test func newFolderGetsDatedValueWhenContinuousPlaybackIsOn() {
+        let folder = Folder(name: "New")
+
+        #expect(folder.applyContinuousPlaybackChoice(true, now: later))
+
+        #expect(folder.continuousPlayback == true)
+        #expect(folder.continuousPlaybackUpdatedAt == later)
+    }
+
+    @Test func unchangedChoiceDoesNotTouchTheDate() {
+        let folder = Folder(name: "Old")
+        folder.setContinuousPlayback(true, now: earlier)
+
+        #expect(!folder.applyContinuousPlaybackChoice(true, now: later))
+
+        #expect(folder.continuousPlaybackUpdatedAt == earlier)
+    }
+
+    @Test func changedChoiceBeatsALaterDateFromAnotherDevice() {
+        let folder = Folder(name: "Old")
+        folder.mergeContinuousPlayback(true, updatedAt: later)
+
+        #expect(folder.applyContinuousPlaybackChoice(false, now: earlier))
+
+        #expect(folder.continuousPlayback == false)
+        #expect(folder.continuousPlaybackUpdatedAt! > later)
+    }
+}

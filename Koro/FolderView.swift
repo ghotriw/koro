@@ -23,16 +23,6 @@ struct FolderView: View {
         folder.entries.inLibraryOrder()
     }
 
-    /// Off unless the user turned it on; changing it is dated, so the other devices follow the latest change.
-    private var continuousPlayback: Binding<Bool> {
-        Binding(
-            get: { folder.continuousPlayback ?? false },
-            set: {
-                folder.setContinuousPlayback($0)
-                try? modelContext.save()
-            })
-    }
-
     private func markUnfinished(_ entry: Entry) {
         entry.markUnfinished()
         try? modelContext.save()
@@ -85,12 +75,6 @@ struct FolderView: View {
             #endif
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Toggle("Continuous Playback", isOn: continuousPlayback)
-                } label: {
-                    Label("Folder Options", systemImage: "ellipsis.circle")
-                }
-
                 Button(action: { showingImporter = true }) {
                     if isImporting {
                         ProgressView()

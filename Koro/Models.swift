@@ -75,6 +75,15 @@ nonisolated final class Folder: Versionable, Orderable {
         mergeContinuousPlayback(value, updatedAt: dateOfChange(now, after: continuousPlaybackUpdatedAt))
     }
 
+    /// Applies the choice made in the folder's properties. Writes only when it differs from what the folder does
+    /// now (nil counts as off), so a new folder keeps nil unless the toggle is on. Returns whether it changed.
+    @discardableResult
+    func applyContinuousPlaybackChoice(_ value: Bool, now: Date = .now) -> Bool {
+        guard value != (continuousPlayback ?? false) else { return false }
+        setContinuousPlayback(value, now: now)
+        return true
+    }
+
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
     func mergeContinuousPlayback(_ value: Bool?, updatedAt date: Date?) {
         guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }

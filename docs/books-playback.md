@@ -41,7 +41,7 @@ for existing folders, such as podcasts, before books exist.
    For another entry it shows that entry's saved position, and Play or a word tap moves the session to it. The
    mini-player above it keeps control of what actually plays.
 4. **The session never moves the screen.** When playback advances, an open reader stays where it is.
-5. **`continuousPlayback` is off for every existing folder.** The user turns it on in the folder's menu. Phase 3
+5. **`continuousPlayback` is off for every existing folder.** The user turns it on in the folder's properties (the Edit screen of the folder), because the folder already has that screen and one toggle does not justify a toolbar button of its own. Phase 3
    turns it on by default for books.
 6. **Choosing the next entry is a pure function with a policy.** A collection skips entries without audio; a book
    waits for them and skips auxiliary chapters. Phase 1 always passes the collection policy; Phase 3 passes the
@@ -413,7 +413,7 @@ Each step builds, passes tests and keeps the app usable.
        advance starts. If nothing playable follows, the session goes back to the last entry that played: it is
        `finished` there, paused at its end, the last-entry key points to it, and the note stays. A manual play
        of an entry that does not load still ends in `failed`.
-     - The toggle is only in the folder screen's toolbar menu. A folder without a value is off. The user's
+     - The toggle is only in the folder's properties (Edit), saved with Save like the other properties; there is no toolbar button for it, so a single toggle does not need a menu of its own. A folder without a value is off. The user's
        changes (the toggle, "Mark as Unfinished" and the end of an entry) are dated `max(now, stored + 1 ms)`,
        so a clock behind a peer's last change does not make them vanish.
      - The reader shows no finished mark; only the folder list does.
@@ -423,8 +423,17 @@ Each step builds, passes tests and keeps the app usable.
      notification, so the real end of the audio, the hand-over between two items while the screen is locked and
      the player's state on that edge are untested.
 6. **Previous and next** in the app and in system controls.
-   Built 2026-12-18; unit tests pass on Mac and the iOS build succeeds. Not yet checked on a device, together with
-   step 5. What was built:
+   Built 2026-12-18; unit tests pass on Mac and the iOS build succeeds. Checked on Mac together with step 5
+   (Release build, real library, 2026-12-18): advance with the open reader staying put and check marks, Finished
+   with continuous playback off and at the last entry, a finished entry resuming from the middle, "Mark as
+   Unfinished", Next in the reader moving the reader without growing the stack, Previous keeping the place, the
+   edges of the folder, Next and Previous setting no check mark, and the player bar at the narrowest window. Not
+   checked on Mac: a damaged entry, the system's Now Playing controls and media keys, truly rapid presses. Checked on an
+   iPhone (2026-12-18): a folder plays through with the screen locked when continuous playback is on in the
+   folder's properties; headphone double and triple presses move between entries and keep the place; the
+   redesigned player bar fits. The Lock Screen shows the skip buttons, not next and previous, when both are
+   offered, so its Next and Previous and their enabled state cannot be checked there. Not checked on a device: an
+   entry whose audio does not load (unit tests cover it). What was built:
    - `PlaybackSession.next()` and `previous()` follow "Manual moves". The target comes from `NextEntry.choose` with
      the direction and the collection policy, over the same candidates as an automatic advance (so entries without
      audio are skipped both ways). An entry that does not load is passed over too, in the same direction, with the

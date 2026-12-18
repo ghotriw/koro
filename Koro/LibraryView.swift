@@ -57,14 +57,15 @@ struct LibraryView: View {
                 SyncView()
             }
             .sheet(isPresented: $showingAddFolder) {
-                FolderEditView { name, icon, imageName in
-                    addFolder(name: name, icon: icon, imageName: imageName)
+                FolderEditView { name, icon, imageName, continuous in
+                    addFolder(name: name, icon: icon, imageName: imageName, continuous: continuous)
                 }
             }
             .sheet(item: $folderToEdit) { folder in
-                FolderEditView(folder: folder) { name, icon, imageName in
+                FolderEditView(folder: folder) { name, icon, imageName, continuous in
                     folder.name = name
                     folder.iconName = icon
+                    folder.applyContinuousPlaybackChoice(continuous)
 
                     if let imageName {
                         // Delete old image if it exists and is different
@@ -241,13 +242,14 @@ struct LibraryView: View {
         return Color(hue: hue, saturation: 0.4, brightness: 0.8)
     }
 
-    private func addFolder(name: String, icon: String, imageName: String?) {
+    private func addFolder(name: String, icon: String, imageName: String?, continuous: Bool) {
         withAnimation {
             let maxOrder = folders.map { $0.sortOrder }.max() ?? -1
             let newFolder = Folder(name: name, sortOrder: maxOrder + 1, coverImageName: imageName, iconName: icon)
             if let imageName, let url = CoverImageManager.shared.getURL(for: imageName) {
                 newFolder.coverHash = try? FileHashing.sha256(url: url)
             }
+            newFolder.applyContinuousPlaybackChoice(continuous)
             modelContext.insert(newFolder)
         }
     }
@@ -281,8 +283,9 @@ struct FolderEditView: View {
     @State private var pendingCover: String?
     @State private var coverError = false
     @State private var coverImageName: String?
+    @State private var continuousPlayback: Bool
 
-    let onSave: (String, String, String?) -> Void
+    let onSave: (String, String, String?, Bool) -> Void
 
     let icons = [
         "folder.fill", "book.fill", "books.vertical.fill",
@@ -300,7 +303,8 @@ struct FolderEditView: View {
 
     private let isEditing: Bool
 
-    init(folder: Folder? = nil, onSave: @escaping (String, String, String?) -> Void) {
+    init(folder: Folder? = nil, onSave: @escaping (String, String, String?, Bool) -> Void) {
+        _continuousPlayback = State(initialValue: folder?.continuousPlayback ?? false)
         _name = State(initialValue: folder?.name ?? "")
         _selectedIcon = State(initialValue: folder?.iconName ?? "folder.fill")
         _coverImageName = State(initialValue: folder?.coverImageName)
@@ -367,6 +371,12 @@ struct FolderEditView: View {
                     #endif
                 }
 
+                Section {
+                    Toggle("Continuous Playback", isOn: $continuousPlayback)
+                } footer: {
+                    Text("When an entry ends, the next one in the folder starts.")
+                }
+
                 #if os(iOS)
                     Section("Icon") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
@@ -387,7 +397,7 @@ struct FolderEditView: View {
             }
             #if os(macOS)
                 .formStyle(.grouped)
-                .frame(width: 460, height: 400)
+                .frame(width: 460, height: 480)
             #endif
             #if os(macOS)
                 .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
@@ -401,7 +411,7 @@ struct FolderEditView: View {
                 }
                 ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Save") {
-                        onSave(name, selectedIcon, coverImageName)
+                        onSave(name, selectedIcon, coverImageName, continuousPlayback)
                         pendingCover = nil
                         dismiss()
                     }
