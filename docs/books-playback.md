@@ -44,7 +44,8 @@ for existing folders, such as podcasts, before books exist.
 5. **`continuousPlayback` is off for every existing folder.** The user turns it on in the folder's menu. Phase 3
    turns it on by default for books.
 6. **Choosing the next entry is a pure function with a policy.** A collection skips entries without audio; a book
-   waits for them. Phase 1 always passes the collection policy; Phase 3 passes the book policy for books.
+   waits for them and skips auxiliary chapters. Phase 1 always passes the collection policy; Phase 3 passes the
+   book policy for books.
 7. **`finishedAt` is history, the saved position is where to resume.** A finished entry replayed to the middle
    resumes from the middle. Playback starts from the beginning only when the saved position is at the end.
 8. **The user's intent to play is kept apart from the audio being ready** (`playWhenReady`). Audio that becomes
@@ -199,7 +200,10 @@ One function decides, given the folder's entries in the shared order, the curren
 - **collection:** the nearest entry with playable audio in that direction; skip the rest. An entry whose file
   exists but fails while preparing is skipped too during automatic advance, and the mini-player notes it; a
   manual move to it shows the failure;
-- **book:** the adjacent entry; if it has no audio, the session waits for it.
+- **book:** the adjacent entry that is primary; entries of auxiliary chapters (`isPrimary == false`, EPUB
+  `linear="no"`) are skipped in both directions, by automatic advance and by next and previous. Choosing one in the
+  chapter list still plays it, and then advance continues from it. If the chosen entry has no audio, the session
+  waits for it. If every remaining entry in that direction is auxiliary, that is the end of the folder.
 
 No next entry means the end of the folder. The order is read at the moment of the decision; no queue is kept.
 
@@ -364,8 +368,8 @@ Each step builds, passes tests and keeps the app usable.
 
 Unit tests (Swift Testing):
 
-- Next entry: order with equal `sortOrder`, skipping in collections, waiting in books, first and last entry,
-  reorder during playback.
+- Next entry: order with equal `sortOrder`, skipping in collections, waiting in books, skipping auxiliary chapters
+  in books, first and last entry, reorder during playback.
 - State: every transition in the table; Play on A, B, C in quick succession ends with C; a late end notification
   of a previous item is ignored; audio arriving while paused does not start playback.
 - Start position: a replayed finished entry resumes from the middle; a position at the end starts over.

@@ -299,6 +299,142 @@ marks it as one (`epub:type="noteref"` or role `doc-noteref`). An unmarked link
 stays an ordinary link. Moving such notes into the referring chapters needs
 re-conversion and is decided later.
 
+## BookDocument
+
+What an importer produces, whatever the source format. It lives in `Packages/BookImport` and has no SwiftData or UI
+dependency. The app turns it into a `Folder`, its entries and the manifest, all or nothing.
+
+| Part | Content |
+|---|---|
+| Metadata | Title, credits (name and role), default language |
+| Cover | A resource ID, when the source has one that can be read |
+| Contents | A tree of items: label, optional target (chapter and optional anchor), ordered children |
+| Chapters | In reading order: ID, title, whether it is primary, and a chapter document |
+| Resources | ID, media type, SHA-256 of the bytes, and the bytes |
+| Source references | Source path and optional fragment → chapter and anchor, or chapter and detached note |
+| Source descriptor | Format, SHA-256 of the source file, importer version |
+
+- **IDs are temporary.** Chapter IDs (`c1`, `c2`, …) and resource IDs (`r1`, …) are valid inside one `BookDocument`
+  only. Links between chapters, contents targets and source references use them; the app replaces them with entry IDs
+  and book-local resource IDs when it saves the book. Anchor and note IDs (`a17`, `n3`) are issued per chapter and
+  stay as they are.
+- **A chapter is a document of the reading order.** For EPUB, one chapter per spine item. Several contents items can
+  target one chapter, each with its own anchor; text before the first target stays in the chapter. A source document
+  the format calls auxiliary (`linear="no"`) keeps its place and has `isPrimary == false`. It stays visible in the
+  chapter list; continuous playback and generating ahead skip it (see
+  [books-playback.md](books-playback.md#next-entry)).
+- **A chapter's title** is the label of the first contents item that targets its start, else the first item that
+  targets it, else its first heading, else none. It is a convenience: the contents tree stays the truth.
+- **Resources are stored once per source path.** Only files a chapter or the cover uses are imported (images);
+  fonts, styles and scripts are not. An image whose file is missing or unreadable keeps its node, its resource ID
+  and its alternative text; the ID names no resource and the import report says so.
+- **Source references** let a later feature (re-conversion, search results, links from outside) find a source
+  location again. Several fragments can lead to one anchor, because the importer issues one anchor per position. A
+  fragment that names a detached note leads to its note ID. A reference without an anchor means the start of the
+  chapter.
+- **The source descriptor** has the format, the hash of the whole file and the importer version. The version is
+  informational.
+- `BookDocument.issues()` checks the structure: unique chapter IDs, every link, note reference, contents target and
+  source reference pointing at an existing chapter and anchor, every resource matching its hash, and each chapter
+  document's own issues. A finished import has none.
+
+An import returns the book together with an `ImportReport`: per chapter its ID, source path, title, text length,
+notes length and block count, and a list of issues. An issue is a **loss** (information the book had is not in the
+result or is reduced to readable text), a **warning** (the source was inconsistent and was repaired) or a **note**
+(nothing lost). Equal issues of one file are merged with a count. Nothing in the report stops an import.
+
+## EPUB import
+
+The rules of the importer in `Packages/BookImport`. Version 1.
+
+**Reading.** `container.xml` → package document → spine documents, through ZIPFoundation. XHTML is parsed by
+`XMLParser` alone. A document that does not parse is an error naming the file, the line and the column; the importer
+repairs nothing by guessing.
+
+Named entities of XHTML 1.0 (the lat1, symbol and special sets: `&nbsp;`, `&mdash;`, `&eacute;`, …) work with any
+DOCTYPE or none. `XMLParser` drops a reference to an entity declared in a DOCTYPE without substituting it, and
+substituting it needs `shouldResolveExternalEntities`, which also loads external DTDs and entities from an untrusted
+file. So before parsing the importer rewrites each such reference in the content as a numeric character reference
+(`&nbsp;` → `&#160;`), outside comments, CDATA and processing instructions, and leaves the DOCTYPE as written. A
+name outside the set is still an error with the file's path, and so is a DOCTYPE that declares entities of its own
+(the parser would lose their text silently). A document in UTF-16 is parsed as it is, so a named entity in it fails.
+Whether a tolerant parser is needed beyond this is decided on real books.
+
+**Order and content.**
+
+- The spine defines the order and the content. The contents (EPUB 3 navigation document, else NCX) define navigation
+  only. Text outside the contents is never dropped. A damaged contents file is reported and the other form is tried;
+  without contents the chapter list stays.
+- A spine document listed twice is kept once. A spine item that is an image becomes a chapter with one image block.
+  A spine item of another media type becomes an empty chapter and a loss.
+- A contents item that targets a file outside the spine keeps its label and children and has no target. A missing
+  fragment targets the start of the chapter and is a warning.
+
+**Text.**
+
+- The XML parser decodes character references once. `&amp;amp;` becomes the five characters `&amp;`. Text is stored as
+  decoded.
+- Source white space is resolved before runs are created, as HTML does: a run of ASCII white space (space, tab, LF,
+  CR, FF) is one space; none at the start of a text block, before a line break or at its end. A no-break space is an ordinary
+  character and stays as written. A soft hyphen (U+00AD) is a hyphenation hint, not text: it is removed (it would split
+  words for search and speech), and the report notes how many were removed. A line break at the end of a block is dropped; `pre`
+  keeps its spaces and its line breaks become hard breaks.
+- Text directly inside a container, between blocks, becomes a paragraph. A block without text is dropped; its
+  anchors move to the next block.
+- Hidden text is omitted and counted as a loss: an element with `hidden`, or with `display:none` or
+  `visibility:hidden` in its `style`. Style sheets are not evaluated.
+- Marks: `em`, `i`, `cite`, `dfn`, `var` → emphasis; `b`, `strong` → strong. A link contains runs only. An image
+  inside a text block ends that block and becomes a block of its own.
+- Language comes from `xml:lang` and `lang`. A block or run carries a language only where it differs from what the
+  tree already implies.
+
+**Anchors.**
+
+- Every element with an `id` gets an anchor, and its fragment is recorded in the source references. IDs are ASCII,
+  issued per chapter in the order the nodes are finished (`a1`, `a2`, …; notes `n1`, `n2`, …).
+- `<a id>`, `<span id>` and any other inline element with an `id` become inline anchors where they stand. An `id` on
+  a block element, a list item or a container becomes the anchor of that block or item; an `id` on a container
+  without a node of its own, or on something that was dropped, leads to the next block. Ids left at the end of a
+  chapter lead to its last block. `id`s on `html` and `body` lead to the start of the chapter.
+- A repeated `id` keeps the first and is a warning.
+
+**Lists and blocks.** `ol` reads `type` (`1`, `a`, `A`, `i`, `I`) as the numbering style and `start` as the first
+number. `reversed` and `li value` are not kept and are losses. `blockquote` becomes a quotation, `hr` a scene break,
+`h1`–`h6` headings, an `img` or an SVG `image` an image block. Other structures keep their readable descendants in
+order and are losses: tables (cells become blocks), definition lists, `sup`, `sub`, `code`, `pre` and similar
+formatting, objects and unknown elements. Style sheets and fonts are ignored.
+
+**Notes and links.**
+
+- A note is detached only when its element has `epub:type` footnote, endnote or rearnote, or the role `doc-footnote`
+  or `doc-endnote`, has an `id`, and a link with visible text elsewhere in the same document points to it. `<aside>`
+  alone is not a mark. A marked note nobody links to stays in the main flow. A note nested in another note stays in
+  that note.
+- A link to a detached note of the same chapter is a note reference, with the link's visible text as its label,
+  whether or not the link is marked `noteref`. Its label is emitted once.
+- A note in another file stays in that file's chapter. A link marked `noteref` that points to it is a note reference
+  with a qualified target; an unmarked link is an ordinary link.
+- Links inside the book are resolved after every chapter has its IDs. A link to the same chapter is an anchor target;
+  to another chapter, an entry and anchor, or only the entry when the link has no fragment. A link whose fragment is
+  missing targets the start of the chapter (warning). A link to a detached note of another chapter targets the
+  chapter's start (loss). A link to a file outside the reading order, a path that leaves the archive or an
+  unsupported scheme keeps its text and is dropped as a link (loss or warning). `http`, `https`, `mailto`, `tel` and
+  `ftp` links are external.
+- An unresolvable qualified note reference degrades to a link to the start of the chapter, and its label stays.
+
+**Untrusted input.**
+
+- An archive entry whose path is absolute, contains `..` that leaves the archive, a backslash path with the same
+  effect or a NUL refuses the whole import. So does a manifest path that leaves the archive. A reference inside a
+  document that leaves the archive (an image source, a link) is a warning and is skipped.
+- `ImportLimits` bounds the unpacked size: the sum of the declared sizes, one entry's declared size, the entry count
+  and the nesting of a document are checked up front or while parsing; the bytes actually read are counted as they
+  arrive, so a declared size that lies cannot defeat the limit. Defaults: 512 MiB in total, 128 MiB for an entry,
+  20,000 entries, 256 levels of nesting. Nothing is written to disk.
+- `META-INF/encryption.xml` with only font obfuscation (IDPF and Adobe algorithms) does not stop the import. DRM is
+  reported only for a document of the reading order that is listed as encrypted and does not parse, because its text
+  cannot be read. A listed document that parses is imported with a note. An encrypted image is a missing resource.
+
 ## One text coordinate system
 
 Every text scope has a single canonical character sequence. The reader, notes,

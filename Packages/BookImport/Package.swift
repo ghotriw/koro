@@ -7,8 +7,18 @@ let package = Package(
     products: [
         .library(name: "BookImport", targets: ["BookImport"])
     ],
+    dependencies: [
+        // The version the app pins (see Koro.xcodeproj Package.resolved).
+        .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20")
+    ],
     targets: [
-        .target(name: "BookImport"),
-        .testTarget(name: "BookImportTests", dependencies: ["BookImport"]),
+        .target(
+            name: "BookImport",
+            dependencies: [.product(name: "ZIPFoundation", package: "ZIPFoundation")]
+        ),
+        .testTarget(
+            name: "BookImportTests",
+            dependencies: ["BookImport", .product(name: "ZIPFoundation", package: "ZIPFoundation")]
+        ),
     ]
 )

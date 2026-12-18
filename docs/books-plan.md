@@ -299,12 +299,12 @@ Done when: a folder plays through on a locked iPhone when its audio exists, resu
 
 Design: [books-data-model.md](books-data-model.md).
 
-- [ ] Specify `BookDocument`, the chapter document v1, contents, detached notes and source references, with their versions.
+- [x] Specify `BookDocument`, the chapter document v1, contents, detached notes and source references, with their versions.
 - [x] `TextProjection` v1 and fixtures (surrogate pairs, combining characters, right-to-left text, whitespace, ordered lists with a start number, repeated note references, image-only chapters), before the importer.
 - [x] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
 - [ ] Choose the physical storage of documents after a short measurement on one or two real books.
-- [ ] EPUB importer with small fixtures, including marked and unmarked `<aside>`.
-- [ ] Try several real books early and record what broke.
+- [x] EPUB importer with small fixtures, including marked and unmarked `<aside>`. Package only: not connected to the app yet.
+- [ ] Try several real books early and record what broke. The report test (`KORO_EPUB_PATH`) is ready; so far three Project Gutenberg EPUBs, with no text lost or duplicated. Control books with notes, nested contents and odd markup are still needed.
 
 Done when: on the control books, no text is lost or duplicated compared with the spine, and the chapter order is right.
 
@@ -321,6 +321,8 @@ Done when: on the control books, no text is lost or duplicated compared with the
 - [ ] Protect imported books from structural edits; fall back to the chapter list when contents are unusable.
 - [ ] Sync: documents and resources travel by hash and are never merged; the source file is not synced; mutable book fields merge as other fields do; deleting a book removes its source file wherever it exists.
 - [ ] Backup of document entries as in [the data model](books-data-model.md#backup-of-document-entries): whole books, verified by hash before restore, positions and notes with their text identity. A restore without the source file keeps a local one.
+- [ ] Do not hold a book's resources in memory whole: the importer reads images into `BookDocument` today. Extract them from the archive while saving, one at a time, and verify each against its hash.
+- [ ] Reading order and `linear="no"`: a chapter the source marks as auxiliary (`isPrimary == false`) stays visible in the chapter list, and continuous playback skips it.
 - [ ] Store `tokensHash` and use it in the sync manifest.
 - [ ] The sync handshake declares the protocol, document schema and projection versions; the backup header declares the backup format, document schema and projection versions. Any mismatch refuses the whole sync or restore with a message. The importer version is informational.
 
@@ -334,7 +336,7 @@ The largest risk. Design it separately, using the Phase 0 results.
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
 - [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP.
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
-- [ ] Generate ahead of the listening position, not the whole book, while the app is active.
+- [ ] Generate ahead of the listening position, not the whole book, while the app is active. Auxiliary chapters (`isPrimary == false`) are skipped; one is generated only when the user chooses it.
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.
@@ -402,7 +404,7 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.
-- XHTML parsing: `XMLParser` alone, or add a tolerant HTML parser for broken books?
+- XHTML parsing: `XMLParser` alone, or add a tolerant HTML parser for broken books? The importer uses `XMLParser` alone and expands the XHTML 1.0 named entities itself; any other document that does not parse fails the import with its path. Decide on real books.
 - One voice per book, or the global setting?
 - Sync source files between devices? Not in the MVP; decide with re-conversion.
 
@@ -439,3 +441,8 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
   - MVP links: note references, including to another chapter, open a read-only sheet; ordinary internal links are stored, not followed.
   - XHTML is decoded once by the parser and stored literally.
 - 2026-12-18: sync checks the protocol, document schema and projection versions; restore checks the backup format, document schema and projection versions; the importer version is informational. Word timings are used for highlighting and for converting between seconds and text only when their audio and text identity both match. A restore without the source file keeps a local one.
+- 2026-12-18: EPUB importer v1 in `Packages/BookImport` (rules in [books-data-model.md](books-data-model.md#epub-import)):
+  - One chapter per spine item; contents items target anchors inside it. `linear="no"` documents keep their place and are marked not primary.
+  - No-break spaces are stored as written; soft hyphens are removed, with their number in the report. Hidden text is omitted and reported. Notes link the same chapter by any link, another chapter only by a marked `noteref`.
+  - A document that does not parse fails the import with its path; a damaged contents file does not. The XHTML 1.0 named entities are expanded before parsing, and the DOCTYPE stays as written.
+  - `BookDocument` carries temporary chapter and resource IDs, resources with their bytes, source references and a source descriptor; an import also returns a report of losses.
