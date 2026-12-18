@@ -31,11 +31,11 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
     @Test func newerClearedValuesAreTaken() throws {
         let local = try Library(continuous: true, finishedAt: earlier, updatedAt: earlier)
-        let remote = try Library(continuous: nil, finishedAt: nil, updatedAt: later, sharing: local)
+        let remote = try Library(continuous: false, finishedAt: nil, updatedAt: later, sharing: local)
 
         try local.merge(remote.manifest())
 
-        local.expect(continuous: nil, finishedAt: nil, updatedAt: later)
+        local.expect(continuous: false, finishedAt: nil, updatedAt: later)
     }
 
     /// The record with the higher version loses on the dated fields when its dates are older, and the
@@ -64,27 +64,6 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         #expect(local.entry.version == 2)
     }
 
-    @Test func olderPeerWithoutTheKeysChangesNothing() throws {
-        let local = try Library(continuous: true, finishedAt: later, updatedAt: later)
-        let remote = try Library(continuous: false, finishedAt: nil, updatedAt: later, sharing: local)
-
-        try local.merge(withoutDatedKeys(remote.manifest()))
-
-        local.expect(continuous: true, finishedAt: later, updatedAt: later)
-    }
-
-    /// B gets the records from an older peer without the fields; a newer peer fills them in at equal versions.
-    @Test func equalVersionsReceiveFieldsThatAnOlderPeerDropped() throws {
-        let a = try Library(continuous: true, finishedAt: later, updatedAt: later)
-        let c = try Library(continuous: nil, finishedAt: nil, updatedAt: nil, sharing: a)
-
-        try c.merge(withoutDatedKeys(a.manifest()))
-        c.expect(continuous: nil, finishedAt: nil, updatedAt: nil)
-        try c.merge(a.manifest())
-
-        c.expect(continuous: true, finishedAt: later, updatedAt: later)
-    }
-
     @Test func insertedRecordsCopyValuesAndDates() throws {
         let remote = try Library(continuous: true, finishedAt: earlier, updatedAt: later)
         let context = try emptyContext()
@@ -108,7 +87,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
     /// Hashing a long recording would block the main actor; a new entry takes the sender's hash.
     @Test func insertedAudioKeepsTheHashFromTheManifest() throws {
-        let remote = try Library(continuous: nil, finishedAt: nil, updatedAt: nil)
+        let remote = try Library(continuous: true, finishedAt: nil, updatedAt: nil)
         remote.entry.audioHash = "manifest-hash"
         try remote.context.save()
         let context = try emptyContext()
@@ -131,7 +110,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
     /// A restore may bring the entry while its resources are still arriving from a peer.
     @Test func entryThatAppearedDuringTheTransferIsNotOverwritten() throws {
-        let remote = try Library(continuous: nil, finishedAt: earlier, updatedAt: earlier)
+        let remote = try Library(continuous: true, finishedAt: earlier, updatedAt: earlier)
         let context = try emptyContext()
         let peer = UUID()
         SyncEngine.merge(
@@ -174,14 +153,14 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
     /// The records themselves are equally old, so only the dates of the fields decide.
     @Test func restoreTakesNewerValuesIncludingClearedOnes() async throws {
-        let source = try Library(continuous: nil, finishedAt: nil, updatedAt: later)
+        let source = try Library(continuous: false, finishedAt: nil, updatedAt: later)
         let archive = try await BackupManager.shared.createBackup(modelContext: source.context)
         defer { try? FileManager.default.removeItem(at: archive) }
         let local = try Library(continuous: true, finishedAt: earlier, updatedAt: earlier, sharing: source)
 
         try await BackupManager.shared.restoreBackup(from: archive, modelContext: local.context)
 
-        local.expect(continuous: nil, finishedAt: nil, updatedAt: later)
+        local.expect(continuous: false, finishedAt: nil, updatedAt: later)
     }
 
     @Test func restoreKeepsNewerLocalValues() async throws {
@@ -216,7 +195,7 @@ private struct Library {
     let folder: Folder
     let entry: Entry
 
-    init(continuous: Bool?, finishedAt: Date?, updatedAt: Date?, sharing other: Library? = nil) throws {
+    init(continuous: Bool, finishedAt: Date?, updatedAt: Date?, sharing other: Library? = nil) throws {
         context = try emptyContext()
         folder = Folder(id: other?.folder.id ?? UUID(), name: "Folder", createdAt: edited, updatedAt: edited)
         entry = Entry(
@@ -242,23 +221,12 @@ private struct Library {
         SyncEngine.merge(remote: manifest, remotePeerUUID: UUID(), context: context, manager: P2PManager.shared)
     }
 
-    func expect(continuous: Bool?, finishedAt: Date?, updatedAt: Date?) {
+    func expect(continuous: Bool, finishedAt: Date?, updatedAt: Date?) {
         #expect(folder.continuousPlayback == continuous)
         #expect(folder.continuousPlaybackUpdatedAt == updatedAt)
         #expect(entry.finishedAt == finishedAt)
         #expect(entry.finishedUpdatedAt == updatedAt)
     }
-}
-
-/// The manifest an older peer would send: it never saw these keys.
-private func withoutDatedKeys(_ manifest: SyncManifest) throws -> SyncManifest {
-    let data = try JSONEncoder().encode(manifest)
-    var json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    let keys = ["continuousPlayback", "continuousPlaybackUpdatedAt", "finishedAt", "finishedUpdatedAt"]
-    for list in ["folders", "entries"] {
-        json[list] = (json[list] as? [[String: Any]])?.map { record in record.filter { !keys.contains($0.key) } }
-    }
-    return try JSONDecoder().decode(SyncManifest.self, from: JSONSerialization.data(withJSONObject: json))
 }
 
 private func emptyContext() throws -> ModelContext {
@@ -270,22 +238,22 @@ private func emptyContext() throws -> ModelContext {
 
 @MainActor
 struct FolderPropertiesTests {
-    @Test func newFolderKeepsNilWhenContinuousPlaybackIsOff() {
+    @Test func newFolderKeepsItsDefaultWhenContinuousPlaybackIsOn() {
         let folder = Folder(name: "New")
 
-        let changed = folder.applyContinuousPlaybackChoice(false, now: later)
+        let changed = folder.applyContinuousPlaybackChoice(true, now: later)
 
         #expect(!changed)
-        #expect(folder.continuousPlayback == nil)
+        #expect(folder.continuousPlayback)
         #expect(folder.continuousPlaybackUpdatedAt == nil)
     }
 
-    @Test func newFolderGetsDatedValueWhenContinuousPlaybackIsOn() {
+    @Test func newFolderGetsDatedValueWhenContinuousPlaybackIsTurnedOff() {
         let folder = Folder(name: "New")
 
-        #expect(folder.applyContinuousPlaybackChoice(true, now: later))
+        #expect(folder.applyContinuousPlaybackChoice(false, now: later))
 
-        #expect(folder.continuousPlayback == true)
+        #expect(folder.continuousPlayback == false)
         #expect(folder.continuousPlaybackUpdatedAt == later)
     }
 

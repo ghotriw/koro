@@ -19,23 +19,21 @@ libraries, backups or peers is kept. The rules are in [AGENTS.md](../AGENTS.md).
 
 | Requirement | Before the release |
 |---|---|
-| Migrating an existing SwiftData store | Not required; an incompatible change may recreate the store |
-| Restoring older backups | Not required; refused with a message |
-| Sync with builds of another protocol, document schema or projection version | Refused with a message |
-| Keeping data across builds with the same versions | Required |
-| Correct sync between current devices | Required |
-| Restoring a current backup | Required |
-| Versioned formats | Required |
+| Migrating an existing SwiftData store | Not required; the developer deletes the store when a change needs it |
+| Raising format versions for a change | Not done before the release |
+| Restoring older backups, sync with older builds | Not required |
+| Keeping data across development builds | Not required |
+| Correct sync between devices running the current build | Required |
+| Restoring a backup made by the current build | Required |
 
-Recreating the store is an explicit step for an incompatible change. A failure
-to open the store or a file never deletes data automatically.
-
-The Phase 1 position code already handles older peers. It stays as implemented.
-New fields add no such rules.
+A failure to open the store or a file never deletes data automatically. Older
+data gets no backfill, fallback or default for a missing value.
 
 ## Versions
 
 Each format has its own version. Changing one does not change the others.
+Before the first public release the versions are not raised: a change to a
+format changes it in place (see [Compatibility before release](#compatibility-before-release)).
 
 | Version | Covers | Carried by | On mismatch |
 |---|---|---|---|
@@ -59,9 +57,9 @@ Incompatibility is always a refusal, never a partial exchange or a fallback.
 - Every document stores its schema version, and every text identity its
   projection version. A local document or identity of an unsupported version is
   reported as an error for that chapter; it is never reinterpreted.
-- Raising the document schema or projection version is an incompatible change:
-  before the release the store is recreated or converted by an explicit step,
-  and every device updates.
+- After the release, raising the document schema or projection version is an
+  incompatible change that needs a conversion. Before the release the versions
+  are not raised.
 - The importer version is informational and never refuses anything. Books from an older importer stay valid
   documents of their schema. A new importer version affects only books imported
   afterwards, until re-conversion exists.
@@ -124,7 +122,7 @@ documents as one work. A standalone entry needs no folder or manifest.
 | Members | Independent episodes | Preface, chapters, appendices, notes |
 | Membership and order | User can add, move, reorder and remove entries | Import establishes order and protects individual members |
 | Navigation | Ordered entry list | Ordered entry list plus hierarchical contents and internal links |
-| Continuous playback by default | Off | On |
+| Continuous playback by default | On | On |
 | Resume | Last episode and its own position | Last chapter and its own position |
 
 Store the common title in the existing Folder.name and reuse the folder cover.

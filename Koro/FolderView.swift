@@ -12,6 +12,10 @@ struct FolderView: View {
     @State private var showingAddEntrySheet = false
     @State private var entryToEdit: Entry?
     @State private var entryToOpen: Entry?
+    /// A chapter opened from the book screen, at a contents target's place.
+    @State private var chapterToOpen: ChapterOpening?
+    /// The book screen shows the chapter list instead of the contents.
+    @State private var showsChapterList = false
     @State private var entryToDelete: Entry?
     @State private var showingDeleteConfirmation = false
 
@@ -44,7 +48,9 @@ struct FolderView: View {
 
     var body: some View {
         Group {
-            if displayMode == .grid {
+            if folder.kind == .book {
+                bookView
+            } else if displayMode == .grid {
                 gridView
             } else {
                 listView
@@ -56,6 +62,9 @@ struct FolderView: View {
         .navigationTitle(folder.name)
         .navigationDestination(item: $entryToOpen) { entry in
             ReaderView(entry: entry)
+        }
+        .navigationDestination(item: $chapterToOpen) { opening in
+            ReaderView(entry: opening.entry, startRange: opening.range)
         }
         .alert("Delete Entry", isPresented: $showingDeleteConfirmation, presenting: entryToDelete) { entry in
             Button("Delete", role: .destructive) {
@@ -193,60 +202,141 @@ struct FolderView: View {
     }
 
     private var listView: some View {
-        List {
-            ForEach(sortedEntries) { entry in
-                NavigationLink {
-                    ReaderView(entry: entry)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(entry.title)
-                                .font(.headline)
+        List { chapterRows }
+    }
+
+    /// The book screen: the book's header, then its contents, or its chapters when the book has no usable contents
+    /// or the user asks for the list. The list shows every chapter, auxiliary ones included.
+    private var bookView: some View {
+        let contents = BookContents.nodes(
+            BookContents.items(in: folder.bookManifest), chapters: Set(folder.entries.map(\.id)))
+        return List {
+            Section {
+                BookHeader(folder: folder) {
+                    if let entry = folder.resumeEntry { chapterToOpen = ChapterOpening(entry) }
+                }
+            }
+            if let contents {
+                Section {
+                    Picker("Show", selection: $showsChapterList) {
+                        Text("Contents").tag(false)
+                        Text("Chapters").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                if !showsChapterList {
+                    Section { ForEach(Self.flatten(contents)) { row in contentsRow(row) } }
+                } else {
+                    Section { chapterRows }
+                }
+            } else {
+                Section { chapterRows }
+            }
+        }
+    }
+
+    /// A contents node and how deep it sits.
+    private struct ContentsRow: Identifiable {
+        var node: ContentsNode
+        var depth: Int
+        var id: String { node.id }
+    }
+
+    private static func flatten(_ nodes: [ContentsNode], depth: Int = 0) -> [ContentsRow] {
+        nodes.flatMap { [ContentsRow(node: $0, depth: depth)] + flatten($0.children, depth: depth + 1) }
+    }
+
+    @ViewBuilder private func contentsRow(_ row: ContentsRow) -> some View {
+        let label = Text(row.node.label.isEmpty ? "Untitled" : row.node.label)
+            .padding(.leading, CGFloat(row.depth) * 16)
+        if row.node.entryID != nil {
+            Button {
+                openContents(row.node)
+            } label: {
+                HStack {
+                    label
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            label.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Opens the target's chapter at its anchor, or at its start when the chapter no longer knows the anchor.
+    private func openContents(_ node: ContentsNode) {
+        guard let id = node.entryID, let entry = folder.entries.first(where: { $0.id == id }) else { return }
+        var range: NSRange?
+        if node.anchor != nil {
+            let projection = entry.projection
+            range = BookContents.openingRange(
+                at: BookContents.offset(of: node.anchor, in: projection), in: projection)
+        }
+        chapterToOpen = ChapterOpening(entry, range: range)
+    }
+
+    @ViewBuilder private var chapterRows: some View {
+        ForEach(sortedEntries) { entry in
+            NavigationLink {
+                ReaderView(entry: entry)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(entry.title)
+                            .font(.headline)
+                        if entry.isPrimary {
                             Text(entry.createdAt, style: .date)
                                 .font(.caption)
                                 .foregroundColor(.secondary)
-                        }
-                        if entry.finishedAt != nil {
-                            Spacer()
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .accessibilityLabel("Finished")
+                        } else {
+                            Text("Auxiliary")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
                     }
-                }
-                .contextMenu { unfinishedAction(for: entry) }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    if !folder.protectsStructure {
-                        Button(role: .destructive) {
-                            entryToDelete = entry
-                            showingDeleteConfirmation = true
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
-
-                    if !entry.isReadOnly {
-                        Button {
-                            entryToEdit = entry
-                        } label: {
-                            Label("Edit", systemImage: "pencil")
-                        }
-                        .tint(.orange)
-
-                        Button {
-                            Clipboard.copy("\(entry.title)\n\n\(entry.body)")
-                            #if os(iOS)
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            #endif
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
-                        }
-                        .tint(.blue)
+                    if entry.finishedAt != nil {
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .accessibilityLabel("Finished")
                     }
                 }
             }
-            .onMove(perform: moveEntries)
+            .contextMenu { unfinishedAction(for: entry) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !folder.protectsStructure {
+                    Button(role: .destructive) {
+                        entryToDelete = entry
+                        showingDeleteConfirmation = true
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+
+                if !entry.isReadOnly {
+                    Button {
+                        entryToEdit = entry
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    .tint(.orange)
+
+                    Button {
+                        Clipboard.copy("\(entry.title)\n\n\(entry.body)")
+                        #if os(iOS)
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        #endif
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    .tint(.blue)
+                }
+            }
         }
+        .onMove(perform: moveEntries)
     }
 
     private func moveEntries(from source: IndexSet, to destination: Int) {
@@ -364,5 +454,56 @@ struct FolderView: View {
         withAnimation {
             DeletionService.delete(entry, in: modelContext)
         }
+    }
+}
+
+/// A chapter to open, and where: the start, or the place a contents target names.
+struct ChapterOpening: Hashable {
+    let entry: Entry
+    let range: NSRange?
+
+    init(_ entry: Entry, range: NSRange? = nil) {
+        self.entry = entry
+        self.range = range
+    }
+}
+
+/// The top of the book screen: cover, title, credits, how much is read, and "Resume".
+private struct BookHeader: View {
+    let folder: Folder
+    let resume: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            CoverView(
+                title: folder.name, imageName: folder.coverImageName, size: 160, isFolder: false,
+                iconName: nil)
+            Text(folder.name)
+                .font(.title2.weight(.semibold))
+                .multilineTextAlignment(.center)
+            if !folder.credits.isEmpty {
+                Text(folder.credits.map(\.name).joined(separator: ", "))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            let progress = folder.bookProgress
+            ProgressView(value: progress)
+            Text("\(Int((progress * 100).rounded()))% read")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let entry = folder.resumeEntry {
+                Button(action: resume) {
+                    VStack(spacing: 2) {
+                        Text("Resume").font(.headline)
+                        Text(entry.title).font(.caption).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
     }
 }

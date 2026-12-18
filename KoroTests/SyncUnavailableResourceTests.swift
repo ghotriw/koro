@@ -144,7 +144,7 @@ import Testing
                 SyncManifest.FolderRecord(
                     id: folder.id, name: "Renamed", createdAt: folder.createdAt, version: 2, observedVersion: 2,
                     updatedAt: Date(timeIntervalSince1970: 200), iconName: "folder.fill", coverImageName: "c.jpg",
-                    coverHash: "remote-cover", sortOrder: 0)
+                    coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true)
             ],
             entries: [], tombstones: [], notes: [])
         SyncEngine.merge(remote: remote, remotePeerUUID: peer, context: context, manager: manager)

@@ -565,6 +565,7 @@ import Testing
     @Test func endWithContinuousPlaybackOffFinishesTheEntry() async throws {
         let library = try Library(count: 2, inFolder: true)
         defer { library.cleanUp() }
+        library.folder?.setContinuousPlayback(false)
         let session = library.session
         let first = library.entries[0]
         session.play(first.id)
@@ -905,6 +906,7 @@ import Testing
     @Test func nextOnAFinishedSessionLoadsTheNextEntryPaused() async throws {
         let library = try Library(count: 2, inFolder: true)
         defer { library.cleanUp() }
+        library.folder?.setContinuousPlayback(false)
         let session = library.session
         session.play(library.entries[0].id)
         try await settle(session)

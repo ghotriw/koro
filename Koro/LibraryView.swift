@@ -82,15 +82,16 @@ struct LibraryView: View {
                 SyncView()
             }
             .sheet(isPresented: $showingAddFolder) {
-                FolderEditView { name, icon, imageName, continuous in
+                FolderEditView { name, icon, imageName, continuous, _ in
                     addFolder(name: name, icon: icon, imageName: imageName, continuous: continuous)
                 }
             }
             .sheet(item: $folderToEdit) { folder in
-                FolderEditView(folder: folder) { name, icon, imageName, continuous in
+                FolderEditView(folder: folder) { name, icon, imageName, continuous, kind in
                     folder.name = name
                     folder.iconName = icon
                     folder.applyContinuousPlaybackChoice(continuous)
+                    folder.convert(to: kind)
 
                     if let imageName {
                         // Delete old image if it exists and is different
@@ -150,6 +151,11 @@ struct LibraryView: View {
                             Label("Import Book (EPUB)…", systemImage: "book.closed")
                         }
                         .disabled(bookImport.isRunning)
+                        #if DEBUG
+                            Divider()
+                            Button("Debug: Import Test Book With Audio") { debugImportTestBook() }
+                            Button("Debug: Install Audio for the Last Chapter") { debugInstallLastAudio() }
+                        #endif
                     } label: {
                         Label("Add", systemImage: "plus")
                     }
@@ -169,6 +175,31 @@ struct LibraryView: View {
             }
         }
     }
+
+    #if DEBUG
+        private func debugImportTestBook() {
+            Task {
+                do {
+                    try await DebugTestBook.importWithAudio(into: modelContext)
+                } catch {
+                    deleteError = error.localizedDescription
+                }
+            }
+        }
+
+        private func debugInstallLastAudio() {
+            Task {
+                do {
+                    guard let folder = DebugTestBook.latest(in: modelContext) else {
+                        throw DebugTestBook.Failure.notImported
+                    }
+                    try await DebugTestBook.installLastAudio(in: folder)
+                } catch {
+                    deleteError = error.localizedDescription
+                }
+            }
+        }
+    #endif
 
     private var gridView: some View {
         ScrollView {
@@ -321,8 +352,10 @@ struct FolderEditView: View {
     @State private var coverError = false
     @State private var coverImageName: String?
     @State private var continuousPlayback: Bool
+    /// The kind the folder will have once saved. Turning a folder into a book and back changes only this.
+    @State private var kind: FolderKind
 
-    let onSave: (String, String, String?, Bool) -> Void
+    let onSave: (String, String, String?, Bool, FolderKind) -> Void
 
     let icons = [
         "folder.fill", "book.fill", "books.vertical.fill",
@@ -340,8 +373,9 @@ struct FolderEditView: View {
 
     private let isEditing: Bool
 
-    init(folder: Folder? = nil, onSave: @escaping (String, String, String?, Bool) -> Void) {
-        _continuousPlayback = State(initialValue: folder?.continuousPlayback ?? false)
+    init(folder: Folder? = nil, onSave: @escaping (String, String, String?, Bool, FolderKind) -> Void) {
+        _kind = State(initialValue: folder?.kind ?? .collection)
+        _continuousPlayback = State(initialValue: folder?.continuousPlayback ?? true)
         _name = State(initialValue: folder?.name ?? "")
         _selectedIcon = State(initialValue: folder?.iconName ?? "folder.fill")
         _coverImageName = State(initialValue: folder?.coverImageName)
@@ -414,6 +448,20 @@ struct FolderEditView: View {
                     Text("When an entry ends, the next one in the folder starts.")
                 }
 
+                if isEditing {
+                    Section {
+                        Button(kind == .book ? "Convert to Folder" : "Convert to Book") {
+                            kind = kind == .book ? .collection : .book
+                        }
+                    } footer: {
+                        Text(
+                            kind == .book
+                                ? "Shown as a list of entries; entries without audio are skipped. Nothing else changes: an imported book keeps its chapters and its protection."
+                                : "Shown as a book with contents and Resume. Chapters play in order; auxiliary chapters are skipped and a chapter without audio is waited for."
+                        )
+                    }
+                }
+
                 #if os(iOS)
                     Section("Icon") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
@@ -448,7 +496,7 @@ struct FolderEditView: View {
                 }
                 ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Save") {
-                        onSave(name, selectedIcon, coverImageName, continuousPlayback)
+                        onSave(name, selectedIcon, coverImageName, continuousPlayback, kind)
                         pendingCover = nil
                         dismiss()
                     }

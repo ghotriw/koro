@@ -291,6 +291,7 @@ private struct ReaderScreen: View {
             #endif
             .onAppear {
                 let openAtNote = startRange != nil && !didApplyStartRange
+                session.noteReading(entry)
                 session.rate = Float(playbackRate)
                 viewModel.attach(to: session, restorePosition: !openAtNote)
                 if openAtNote, let startRange {
@@ -337,6 +338,14 @@ private struct ReaderScreen: View {
                 #if os(iOS)
                     .environment(\.colorScheme, readerScheme)
                 #endif
+            if session.state == .waiting, session.entryID == entry.id {
+                // The session stopped on this chapter: there is nothing to play yet, and it will start by itself.
+                Label("Waiting for this chapter's audio", systemImage: "hourglass")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(in: Capsule())
+            }
             if hasAudio {
                 playerBar
             } else {
@@ -543,6 +552,11 @@ private struct ReaderScreen: View {
 
     /// Stands in for the player bar until the entry has audio. Stays while another entry is being
     /// generated: alignment doesn't depend on speech generation.
+    /// A chapter keeps its text in a document, so its `body` is empty; its projected length says whether it has text.
+    private var hasNoText: Bool {
+        entry.contentKind == .document ? (entry.renderedTextLength ?? 0) == 0 : entry.body.isEmpty
+    }
+
     private var addAudioButton: some View {
         Menu {
             Button {
@@ -570,7 +584,7 @@ private struct ReaderScreen: View {
         .buttonStyle(.plain)
         .glassEffect(in: Circle())
         .fixedSize()
-        .disabled(entry.body.isEmpty)
+        .disabled(hasNoText)
         .accessibilityLabel("Add Audio")
         .help("Add Audio")
     }

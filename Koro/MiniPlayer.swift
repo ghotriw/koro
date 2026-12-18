@@ -36,6 +36,11 @@ struct MiniPlayer: View {
                                     .font(.caption)
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
+                            } else if session.state == .waiting {
+                                Text("No audio for this chapter yet")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .lineLimit(1)
                             } else if session.state == .finished {
                                 Text("Finished")
                                     .font(.caption)
@@ -69,35 +74,49 @@ struct MiniPlayer: View {
     @ViewBuilder private var control: some View {
         switch session.state {
         case .failed, .finished:
-            Button {
-                session.dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
+            closeButton
+        case .idle:
+            EmptyView()
+        case .preparing, .ready:
+            playPauseButton
+        case .waiting:
+            // Nothing will play until audio arrives, and the user may not want to wait: it can be closed.
+            HStack(spacing: 0) {
+                playPauseButton
+                closeButton
+            }
+        }
+    }
+
+    private var closeButton: some View {
+        Button {
+            session.dismiss()
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .font(.title2)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
+    }
+
+    private var playPauseButton: some View {
+        Button {
+            session.togglePlayback()
+        } label: {
+            if session.state == .preparing && session.playWhenReady {
+                ProgressView()
+                    .frame(width: 44, height: 44)
+            } else {
+                Image(systemName: session.playWhenReady ? "pause.fill" : "play.fill")
                     .font(.title2)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close")
-        case .idle:
-            EmptyView()
-        case .preparing, .ready:
-            Button {
-                session.togglePlayback()
-            } label: {
-                if session.state == .preparing && session.playWhenReady {
-                    ProgressView()
-                        .frame(width: 44, height: 44)
-                } else {
-                    Image(systemName: session.playWhenReady ? "pause.fill" : "play.fill")
-                        .font(.title2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(session.playWhenReady ? "Pause" : "Play")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(session.playWhenReady ? "Pause" : "Play")
     }
 
     private var failureMessage: String? {

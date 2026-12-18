@@ -28,9 +28,11 @@ final class PlaybackSession {
         case ready
         case failed(Failure)
         /// The entry ended and nothing follows: continuous playback is off, or it was the last entry that can
-        /// be played. A book's `waiting` state does not exist in Phase 1: the collection policy skips entries
-        /// without audio, so there is never an entry to wait for.
+        /// be played.
         case finished
+        /// A book's entry to play has no audio yet. The session holds that entry and plays it when audio is
+        /// installed for it, if `playWhenReady` still holds.
+        case waiting
     }
 
     private(set) var state = State.idle
@@ -45,6 +47,9 @@ final class PlaybackSession {
     /// The user has played the loaded entry, so only another Play moves the session away from it. Until then
     /// the entry is only a preview for the reader that opened it: it takes no mini-player and goes with its reader.
     private var hasPlayed = false
+
+    /// The session has asked for the audio session and not let it go. Tests read it; the system holds the real one.
+    @ObservationIgnored private(set) var audioSessionHeld = false
 
     /// Whether the mini-player has anything to show: an entry the user played, in any state but idle.
     var hasMiniPlayer: Bool { state != .idle && hasPlayed }
@@ -235,7 +240,7 @@ final class PlaybackSession {
     /// The mini-player's close button: an error the user has seen is let go.
     func dismiss() {
         switch state {
-        case .failed, .finished: break
+        case .failed, .finished, .waiting: break
         default: return
         }
         forgetLastEntry()
@@ -276,7 +281,7 @@ final class PlaybackSession {
 
     func play() {
         guard let entryID else { return }
-        if player == nil { load(entryID) }
+        if player == nil && state != .waiting { load(entryID) }
         // The user chose this entry, even if its audio fails.
         hasPlayed = true
         skippedTitle = nil
@@ -284,6 +289,18 @@ final class PlaybackSession {
         advanceOrigin = nil
         manualMove = nil
         restingFinished = false
+        if state == .waiting {
+            // The audio may have arrived while the session held another entry: nothing will announce it again.
+            if let entry, hasPlayableFile(entry) {
+                playWhenReady = true
+                noteListened(entryID)
+                claimNowPlaying()
+                load(entryID)
+            } else {
+                waitForAudio()
+            }
+            return
+        }
         guard let player, !playWhenReady else { return }
         // Play on an entry that ended starts it again.
         if state == .finished {
@@ -292,8 +309,9 @@ final class PlaybackSession {
         }
         playWhenReady = true
         lastSaveDate = .now
-        defaults.set(entryID.uuidString, forKey: Self.lastEntryKey)
+        noteListened(entryID)
         isAtStart = false
+        audioSessionHeld = true
         #if os(iOS)
             let activation = AudioSessionController.shared.acquire(audioSessionToken)
         #endif
@@ -301,11 +319,7 @@ final class PlaybackSession {
         player.play()
         player.rate = rate
         #if os(iOS)
-            let started = generation
-            Task { [weak self] in
-                let activated = await activation.value
-                self?.reconcileAfterActivation(activated: activated, generation: started)
-            }
+            reconcile(activation)
         #endif
         updateNowPlaying()
     }
@@ -334,7 +348,8 @@ final class PlaybackSession {
     var nowPlayingCanGoNext: Bool { nowPlaying.canGoNext }
     var nowPlayingCanGoPrevious: Bool { nowPlaying.canGoPrevious }
 
-    /// Whether the folder has an entry to play in `direction`: the one Next or Previous would move to.
+    /// Whether the folder has an entry to play in `direction`: the one Next or Previous would move to. In a book
+    /// that includes a chapter without audio, which the session then waits at.
     func hasNeighbour(_ direction: PlaybackDirection) -> Bool {
         guard let entryID else { return false }
         return neighbour(of: entryID, direction) != nil
@@ -355,22 +370,27 @@ final class PlaybackSession {
         moveManually(to: target, .backward)
     }
 
-    /// The entry Next or Previous reaches from `id`: the collection policy, so entries without audio are skipped.
+    /// The entry Next or Previous reaches from `id`, by the folder's policy: a collection skips entries without
+    /// audio; a book skips auxiliary chapters and stops at a chapter without audio.
     private func neighbour(of id: UUID, _ direction: PlaybackDirection, passedOver: Set<UUID> = []) -> UUID? {
-        guard let folder = entry(with: id)?.folder else { return nil }
-        let candidates = playbackCandidates(in: folder, passedOver: passedOver)
-        guard
-            case .play(let target) = NextEntry.choose(
-                from: candidates, after: id, direction: direction, policy: .collection)
-        else { return nil }
-        return target
+        switch choice(after: id, direction, passedOver: passedOver) {
+        case .play(let target), .wait(for: let target): target
+        case .none: nil
+        }
+    }
+
+    private func choice(after id: UUID, _ direction: PlaybackDirection, passedOver: Set<UUID> = []) -> NextEntry {
+        guard let folder = entry(with: id)?.folder else { return .none }
+        return NextEntry.choose(
+            from: playbackCandidates(in: folder, passedOver: passedOver), after: id, direction: direction,
+            policy: folder.kind == .book ? .book : .collection)
     }
 
     private func playbackCandidates(in folder: Folder, passedOver: Set<UUID> = []) -> [PlaybackCandidate] {
         folder.entries.filter { !$0.isDeleted }.map {
             PlaybackCandidate(
                 id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder,
-                hasAudio: !passedOver.contains($0.id) && hasPlayableFile($0))
+                hasAudio: !passedOver.contains($0.id) && hasPlayableFile($0), isPrimary: $0.isPrimary)
         }
     }
 
@@ -388,7 +408,7 @@ final class PlaybackSession {
         // The user's wish to play carries over: Next while playing plays, on a pause it loads paused.
         load(id, keepingPlayback: true)
         hasPlayed = true
-        defaults.set(id.uuidString, forKey: Self.lastEntryKey)
+        noteListened(id)
     }
 
     /// Seeks to `time`, clamped to the audio.
@@ -476,7 +496,12 @@ final class PlaybackSession {
         guard let entry, let url = entry.audioFileURL.map(AudioLibrary.file(of:)),
             FileManager.default.fileExists(atPath: url.path)
         else {
-            fail(.missing)
+            if entry?.folder?.kind == .book {
+                // A book does not skip a chapter without audio: it waits there.
+                enterWaiting()
+            } else {
+                fail(.missing)
+            }
             return
         }
         state = .preparing
@@ -561,8 +586,16 @@ final class PlaybackSession {
 
         if playWhenReady {
             isAtStart = false
+            // A waiting session let the audio session go; one that advanced from playing still holds it.
+            audioSessionHeld = true
+            #if os(iOS)
+                let activation = AudioSessionController.shared.acquire(audioSessionToken)
+            #endif
             player.play()
             player.rate = rate
+            #if os(iOS)
+                reconcile(activation)
+            #endif
         }
         updateNowPlaying()
     }
@@ -608,25 +641,73 @@ final class PlaybackSession {
         updateNowPlaying()
     }
 
-    /// Moves to the entry that follows `id` in its folder, by the order as it is now. Phase 1 always plays the
-    /// collection policy; entries whose audio did not load during this advance are passed over.
+    /// Moves to the entry that follows `id` in its folder, by the order as it is now and the folder's policy.
+    /// In a collection, entries whose audio did not load during this advance are passed over.
     private func advance(after id: UUID, keepingPlayback: Bool) {
-        guard let current = entry(with: id), let folder = current.folder else {
+        guard entry(with: id)?.folder != nil else {
             nothingToAdvanceTo(from: id)
             return
         }
-        let candidates = playbackCandidates(in: folder, passedOver: unplayableWhileAdvancing ?? [])
-        guard
-            case .play(let next) = NextEntry.choose(
-                from: candidates, after: id, direction: manualMove?.direction ?? .forward, policy: .collection)
-        else {
+        let next: UUID
+        switch choice(
+            after: id, manualMove?.direction ?? .forward, passedOver: unplayableWhileAdvancing ?? [])
+        {
+        case .play(let target), .wait(for: let target): next = target
+        case .none:
             nothingToAdvanceTo(from: id)
             return
         }
         load(next, keepingPlayback: keepingPlayback)
         // The user chose to listen, and this is where it went.
         hasPlayed = true
-        defaults.set(next.uuidString, forKey: Self.lastEntryKey)
+        noteListened(next)
+    }
+
+    /// The entry to play has no audio and belongs to a book: hold it, and start it when audio is installed for it,
+    /// if the user still wants to listen.
+    private func enterWaiting() {
+        state = .waiting
+        unplayableWhileAdvancing = nil
+        advanceOrigin = nil
+        manualMove = nil
+        startedFromSavedPosition = false
+        // Nothing plays while waiting, so the audio session is let go; `load` takes it again when audio comes.
+        releaseAudioSession()
+        updateNowPlaying()
+    }
+
+    /// Play on a waiting session: the wish to listen is recorded, so the audio starts when it arrives.
+    private func waitForAudio() {
+        guard !playWhenReady, let entryID else { return }
+        playWhenReady = true
+        noteListened(entryID)
+        claimNowPlaying()
+        updateNowPlaying()
+    }
+
+    /// The user listens to the entry, or the session moved to it for them: it is what a relaunch brings back and,
+    /// in its folder, the chapter "Resume" opens.
+    private func noteListened(_ id: UUID) {
+        defaults.set(id.uuidString, forKey: Self.lastEntryKey)
+        setLastEntry(id, in: entry(with: id)?.folder)
+    }
+
+    /// The user opened the entry to read it. It becomes the folder's place to resume only while nothing plays:
+    /// listening to chapter 10 and rereading chapter 3 still resumes where playback is.
+    func noteReading(_ entry: Entry) {
+        // Only playback in the same folder holds the place: a podcast playing says nothing about this book.
+        if playWhenReady, let folder = entry.folder, folder.id == self.entry?.folder?.id { return }
+        setLastEntry(entry.id, in: entry.folder)
+    }
+
+    private func setLastEntry(_ id: UUID, in folder: Folder?) {
+        guard let folder, folder.lastEntryID != id else { return }
+        folder.setLastEntry(id)
+        do {
+            try context.save()
+        } catch {
+            print("❌ PlaybackSession: couldn't save the chapter to resume: \(error)")
+        }
     }
 
     private func nothingToAdvanceTo(from id: UUID) {
@@ -646,7 +727,7 @@ final class PlaybackSession {
         unplayableWhileAdvancing = nil
         load(move.origin, at: move.time, keepingPlayback: true)
         hasPlayed = true
-        defaults.set(move.origin.uuidString, forKey: Self.lastEntryKey)
+        noteListened(move.origin)
     }
 
     /// Nothing playable follows entries that were skipped: the session rests, paused, at the end of the last
@@ -656,7 +737,7 @@ final class PlaybackSession {
         load(id, at: end ?? 0)
         restingFinished = true
         hasPlayed = true
-        defaults.set(id.uuidString, forKey: Self.lastEntryKey)
+        noteListened(id)
         unplayableWhileAdvancing = nil
         advanceOrigin = nil
         playWhenReady = false
@@ -672,7 +753,8 @@ final class PlaybackSession {
     /// The item could not be played. During an automatic advance that entry is skipped and noted; otherwise it is
     /// a failure the user sees.
     private func loadFailed() {
-        guard var passedOver = unplayableWhileAdvancing, let id = entryID else {
+        // A book never skips a chapter: one that does not load is a failure the user sees.
+        guard var passedOver = unplayableWhileAdvancing, let id = entryID, entry?.folder?.kind != .book else {
             fail(.unplayable)
             return
         }
@@ -726,6 +808,7 @@ final class PlaybackSession {
     }
 
     private func releaseAudioSession() {
+        audioSessionHeld = false
         #if os(iOS)
             resumeAfterInterruption = false
             AudioSessionController.shared.release(audioSessionToken)
@@ -780,6 +863,8 @@ final class PlaybackSession {
             // The installer left the position that suits the new audio.
             load(change.entryID)
         case .removed:
+            // A chapter that is waited for has no audio to lose.
+            guard state != .waiting else { return }
             teardownPlayer()
             fail(.removed)
         }
@@ -808,6 +893,15 @@ final class PlaybackSession {
                 guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
                 // Headphones were unplugged: the player stops by itself, and must not come back.
                 MainActor.assumeIsolated { self?.pause() }
+            }
+        }
+
+        /// Once activation has finished, shows the player as paused if it failed.
+        private func reconcile(_ activation: Task<Bool, Never>) {
+            let started = generation
+            Task { [weak self] in
+                let activated = await activation.value
+                self?.reconcileAfterActivation(activated: activated, generation: started)
             }
         }
 
@@ -909,7 +1003,8 @@ final class PlaybackSession {
         let content = PublishedContent(
             id: entry.id,
             title: entry.title,
-            authorName: entry.folder?.name ?? "Koro",
+            authorName: state == .waiting
+                ? "No audio yet · \(entry.folder?.name ?? "Koro")" : entry.folder?.name ?? "Koro",
             duration: duration,
             coverImageName: entry.folder?.coverImageName
         )
@@ -951,9 +1046,11 @@ final class PlaybackSession {
     /// drift check can't touch a model that sync has just deleted.
     private func updateNowPlayingSnapshot() {
         let now = Date.now
-        publishedPlayback = (currentTime, now, playWhenReady ? Double(rate) : 0)
+        // A waiting session wants to play but has nothing to: the Lock Screen shows it paused.
+        let playing = playWhenReady && state != .waiting
+        publishedPlayback = (currentTime, now, playing ? Double(rate) : 0)
         nowPlaying.playbackSnapshot = MediaPlaybackSnapshot(
-            state: playWhenReady ? .playing(rate: rate) : .paused,
+            state: playing ? .playing(rate: rate) : .paused,
             elapsedTime: currentTime,
             timestamp: now
         )

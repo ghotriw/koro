@@ -92,9 +92,7 @@ class BackupManager {
                 "sortOrder": folder.sortOrder,
                 "iconName": folder.iconName,
             ]
-            if let continuous = folder.continuousPlayback {
-                item["continuousPlayback"] = continuous
-            }
+            item["continuousPlayback"] = folder.continuousPlayback
             if let continuousAt = folder.continuousPlaybackUpdatedAt {
                 item["continuousPlaybackUpdatedAt"] = continuousAt.timeIntervalSince1970
             }
@@ -576,7 +574,8 @@ class BackupManager {
         for item in manifestItems where item["type"] as? String == "folder" {
             guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
                 let name = item["name"] as? String,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval
+                let updatedAtTime = item["updatedAt"] as? TimeInterval,
+                let continuousPlayback = item["continuousPlayback"] as? Bool
             else { continue }
 
             let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
@@ -630,7 +629,7 @@ class BackupManager {
                 folderMap[id] = newFolder
             }
             folderMap[id]?.mergeContinuousPlayback(
-                item["continuousPlayback"] as? Bool, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
+                continuousPlayback, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
             folderMap[id]?.mergeLastEntry(
                 (item["lastEntryID"] as? String).flatMap(UUID.init), updatedAt: Self.date(item["lastEntryUpdatedAt"]))
         }

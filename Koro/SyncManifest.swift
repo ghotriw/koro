@@ -21,8 +21,7 @@ nonisolated struct SyncManifest: Codable {
         let coverImageName: String?
         let coverHash: String?
         let sortOrder: Int
-        // Optional for wire compatibility, as `notes`.
-        var continuousPlayback: Bool?
+        var continuousPlayback: Bool
         var continuousPlaybackUpdatedAt: Date?
         // Book metadata. The resume entry is dated by its own date, as `continuousPlayback`.
         var kind: FolderKind = .collection

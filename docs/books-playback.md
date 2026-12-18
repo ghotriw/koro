@@ -41,8 +41,7 @@ for existing folders, such as podcasts, before books exist.
    For another entry it shows that entry's saved position, and Play or a word tap moves the session to it. The
    mini-player above it keeps control of what actually plays.
 4. **The session never moves the screen.** When playback advances, an open reader stays where it is.
-5. **`continuousPlayback` is off for every existing folder.** The user turns it on in the folder's properties (the Edit screen of the folder), because the folder already has that screen and one toggle does not justify a toolbar button of its own. Phase 3
-   turns it on by default for books.
+5. **`continuousPlayback` is on for every folder** (decided 2026-12-18; Phase 1 first made it off). The field is a plain `Bool`, true by default, so every folder, collection or book, plays on until the user turns it off in the folder's properties (the Edit screen of the folder), because the folder already has that screen and one toggle does not justify a toolbar button of its own. The kind of the folder does not decide it.
 6. **Choosing the next entry is a pure function with a policy.** A collection skips entries without audio; a book
    waits for them and skips auxiliary chapters. Phase 1 always passes the collection policy; Phase 3 passes the
    book policy for books.
@@ -286,7 +285,7 @@ and next/previous are offered must be checked on device; headphone and car contr
 
 | Model | Field | Meaning |
 |---|---|---|
-| `Folder` | `continuousPlayback: Bool?` | nil means the default for the folder kind (off for collections) |
+| `Folder` | `continuousPlayback: Bool` | true by default; the user turns it off |
 | `Folder` | `continuousPlaybackUpdatedAt: Date?` | when the user last changed it |
 | `Entry` | `finishedAt: Date?` | when the entry was last finished; nil means not finished |
 | `Entry` | `finishedUpdatedAt: Date?` | when `finishedAt` was last set or cleared |

@@ -416,7 +416,7 @@ private struct Failure: Error {}
     let date = Date.now
     let folderRecord = SyncManifest.FolderRecord(
         id: book.id, name: "Hijacked", createdAt: date, version: 99, observedVersion: 99, updatedAt: date,
-        iconName: "x", coverImageName: nil, coverHash: nil, sortOrder: 0)
+        iconName: "x", coverImageName: nil, coverHash: nil, sortOrder: 0, continuousPlayback: true)
     func entryRecord(id: UUID, folder: UUID?) -> SyncManifest.EntryRecord {
         SyncManifest.EntryRecord(
             id: id, folderId: folder, title: "T", createdAt: date, version: 99, observedVersion: 99, updatedAt: date,

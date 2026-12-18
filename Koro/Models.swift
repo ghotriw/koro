@@ -71,8 +71,8 @@ nonisolated final class Folder: Versionable, Orderable {
     var coverHash: String?
 
     // Dated fields: synced by their own date, whatever the record's version.
-    /// nil means the default for the folder kind.
-    var continuousPlayback: Bool?
+    /// On for every folder, new or imported, until the user turns it off. The date merges it between devices.
+    var continuousPlayback: Bool = true
     var continuousPlaybackUpdatedAt: Date?
 
     // Book metadata. Merged with the folder's version like `name`; `lastEntryID` is dated by its own date.
@@ -112,10 +112,10 @@ nonisolated final class Folder: Versionable, Orderable {
     }
 
     /// Applies the choice made in the folder's properties. Writes only when it differs from what the folder does
-    /// now (nil counts as off), so a new folder keeps nil unless the toggle is on. Returns whether it changed.
+    /// now, so a new folder keeps its undated default unless the toggle is off. Returns whether it changed.
     @discardableResult
     func applyContinuousPlaybackChoice(_ value: Bool, now: Date = .now) -> Bool {
-        guard value != (continuousPlayback ?? false) else { return false }
+        guard value != continuousPlayback else { return false }
         setContinuousPlayback(value, now: now)
         return true
     }
@@ -133,7 +133,7 @@ nonisolated final class Folder: Versionable, Orderable {
     }
 
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
-    func mergeContinuousPlayback(_ value: Bool?, updatedAt date: Date?) {
+    func mergeContinuousPlayback(_ value: Bool, updatedAt date: Date?) {
         guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }
         continuousPlayback = value
         continuousPlaybackUpdatedAt = date

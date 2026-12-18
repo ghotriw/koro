@@ -128,6 +128,7 @@
 				D33C21232FB30E77005B18F8 /* Frameworks */,
 				D33C21242FB30E77005B18F8 /* Resources */,
 				D3C33CE82FB31E4D0051729A /* Embed Frameworks */,
+				F40000000000000000000001 /* Copy Debug Fixtures */,
 			);
 			buildRules = (
 			);
@@ -237,6 +238,36 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		F40000000000000000000001 /* Copy Debug Fixtures */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/DebugFixtures/TestBook/TestBook.epub",
+				"$(SRCROOT)/DebugFixtures/TestBook/one.m4a",
+				"$(SRCROOT)/DebugFixtures/TestBook/two.m4a",
+				"$(SRCROOT)/DebugFixtures/TestBook/three.m4a",
+			);
+			name = "Copy Debug Fixtures";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DebugFixtures/TestBook/TestBook.epub",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DebugFixtures/TestBook/one.m4a",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DebugFixtures/TestBook/two.m4a",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DebugFixtures/TestBook/three.m4a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$CONFIGURATION\" != \"Debug\" ]; then\n  rm -rf \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DebugFixtures\"\n  exit 0\nfi\ndest=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DebugFixtures/TestBook\"\nmkdir -p \"$dest\"\nfor f in TestBook.epub one.m4a two.m4a three.m4a; do\n  cp -f \"$SRCROOT/DebugFixtures/TestBook/$f\" \"$dest/$f\"\ndone\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		D33C21222FB30E77005B18F8 /* Sources */ = {

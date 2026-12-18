@@ -80,7 +80,7 @@ These Phase 1 items depend on books or were not recorded as checked; Phase 1 is 
 
    | Property | Decides |
    |---|---|
-   | `Folder.kind` | The screen (book screen or folder list), progress, the default of `continuousPlayback` and the next-entry policy |
+   | `Folder.kind` | The screen (book screen or folder list), progress and the next-entry policy |
    | An imported `BookManifest` on the folder | Structural protection and ownership of resources |
    | `Entry` content kind | How the entry is read, and whether its content can be edited |
 
@@ -101,9 +101,8 @@ Books exist from step 3, but sync and backup carry them only from step 5. Until 
   folders sync as before.
 - A backup leaves out the same folders and their files, and the backup screen says so. A restore never creates a
   book from part of its data.
-- Each format version is raised again by the step that changes that format incompatibly, not only at step 1. The
-  versions of the store, the sync protocol, the backup format, the document schema and the projection are
-  independent: one store recreation does not freeze the others.
+- Format versions are not raised before the release: a step that changes a format changes it in place, and the
+  developer deletes the store when needed.
 
 ## Import on disk
 
@@ -127,12 +126,15 @@ removed by this cleanup, and nothing is removed when the store fails to open.
 
 ## Test book with audio
 
-Phase 3 must check book playback without Phase 4's generation. A test book in `KoroTests/Fixtures/` provides it:
+Phase 3 must check book playback without Phase 4's generation. A test book in `DebugFixtures/TestBook/` provides it:
 
 - A small EPUB with four chapters: two consecutive chapters that will have audio, one without audio, and one
   auxiliary (`linear="no"`) chapter between them.
-- Prepared audio and word timings for three chapters: the two with audio and the one without. They are made once
-  with the current pipeline from the chapters' projected text and stored with the fixture (small files).
+- Short audio files for three chapters: the two with audio and the one without (AAC from macOS `say`, made by
+  `make.sh` from each chapter's text). **Word timings are not stored.** The debug action builds them when it
+  installs the audio, from the chapter's current projection, spread evenly over the audio's duration. Highlighting
+  is only approximate, which does not matter: the fixture checks the moves between chapters. In return the timings
+  are always current by text identity and audio hash and cannot go stale when the projection version changes.
 - A debug-only action that imports the test book and installs audio into the first two chapters through
   `AudioLibrary.install`, so it goes through the same path as generation and sync.
 - A second debug-only action that installs the third set into the chapter without audio, to check that a `waiting`
@@ -395,7 +397,7 @@ dragging a file onto the window.
   by `renderedTextLength`, the chapter list as a fallback when contents are missing or unusable. A contents target
   resolves its anchor through the target chapter's projection; a missing anchor opens the chapter start.
 - `lastEntryID` updates as in "Carried over from Phase 1".
-- `continuousPlayback` on by default for an imported book.
+- `continuousPlayback` is on by default for every folder (`Bool`, default true), books and collections alike; the kind does not decide it.
 - The session passes the `book` policy for books and gains `waiting`: the mini-player and the Lock Screen show that
   the next chapter has no audio. Audio installed for that chapter starts it when `playWhenReady` holds. Auxiliary
   chapters are skipped by continuous playback but stay in the list.
@@ -406,6 +408,75 @@ dragging a file onto the window.
   the wait starts it. Also: resume from the book screen after reading another chapter, contents jumps, converting a
   book to a folder and back keeps its protection.
 
+**Progress (2026-12-18).** Built and covered by unit tests (macOS app tests, `BookImport` and `SpeechAlignment`
+package tests, macOS Debug and Release builds, iOS Simulator build with signing off: `CodeSign` fails on this machine
+with or without these changes); nothing is checked on a device. What was done and chosen:
+
+- **Book screen** (`FolderView` for `kind == .book`; logic in `Books/BookScreen.swift`, pure and tested): cover,
+  title, `credits`, weighted progress, "Resume" with the chapter's title, then the contents tree. The contents come
+  from `BookManifest.contents`, read only here. A target on a chapter the book no longer has is dropped; its item
+  stays only to hold children that lead somewhere. With no manifest, undecodable contents or no target left, the
+  screen shows the chapter list (`sortOrder`, `createdAt`, `id`). When contents exist, a segmented control switches to
+  the chapter list, which is where auxiliary chapters (marked "Auxiliary") stay visible. A contents target resolves
+  its anchor through the target chapter's projection only when tapped (`BookContents.offset`); the reader opens at
+  that word (`startRange`, one character), and a missing anchor or an anchor at the start opens the chapter start.
+  A converted folder (no manifest) shows the same header over the chapter list and keeps its editing toolbar,
+  swipe actions and reordering. The library list and this screen load no `EntryContent`.
+- **Progress** is `Σ renderedTextLength × read fraction / Σ renderedTextLength`. A chapter's fraction is 1 when it is
+  finished, otherwise its saved text place over its length when that place was made in the text as it is; a chapter
+  without a recorded length weighs nothing. Listening moves the text place only through current word timings
+  (`recordPosition`), so a chapter with audio but no current timings does not advance the progress until it is
+  finished.
+- **`lastEntryID`:** `PlaybackSession` sets it (`noteListened`) when the user plays a chapter and when playback moves on
+  (advance, Next, Previous, return to origin); the reader sets it on appearing through `session.noteReading` only
+  when `playWhenReady` is false. Listening to 10, rereading 3, playback moving to 11: Resume opens 11. It is set for
+  every folder, not only books, so a folder converted to a book resumes where it was last played. The date is the
+  field's own (`setLastEntry`). `lastEntryID` does not sync yet (step 5).
+- **`continuousPlayback`** is a plain `Bool`, true by default, for every folder: new folders and imported books start on and only the user turns it off. Import writes nothing; a conversion never touches it. Sync, backup and the properties sheet read and write it as a Bool; a record without it is a format error like any other missing key (a backup item without it is skipped as malformed). `continuousPlaybackUpdatedAt` stays optional: it drives the merge. No format version was raised and nothing handles older data (the developer deletes the store). Earlier text of this step, which set it at import, is superseded.
+- **Session:** `State.waiting` holds the awaited chapter (`entryID` is that chapter, no player). The policy comes from
+  the folder's kind: `book` for books (auxiliary chapters skipped, a chapter without audio waited for), `collection`
+  otherwise. Waiting is entered by an automatic advance, by Next and Previous, and by playing a chapter without audio
+  by hand; each keeps `playWhenReady`. "Audio installed" for the awaited chapter reloads it with `playWhenReady` kept;
+  Pause while waiting clears it, so the arriving audio is loaded paused; Play while waiting sets it again; deleting the
+  chapter ends in idle through the existing save observer; "audio removed" is ignored while waiting. A book never skips
+  a chapter whose audio does not load: that is a failure the user sees (`loadFailed`), because skipping would make
+  `NextEntry.choose` wait forever on the broken chapter. Next and Previous are offered when the neighbour is a chapter
+  to wait for. Collections are unchanged.
+- **Where waiting shows:** the mini-player ("No audio for this chapter yet", with play/pause for the wish), the reader
+  when it shows the waiting chapter ("Waiting for this chapter's audio"), and Now Playing: the artist line reads
+  "No audio yet · <book>" and the Lock Screen shows the session paused, since nothing plays.
+- **Convert to book / Convert to folder:** a button in the folder's Edit sheet, applied with Save through
+  `Folder.convert(to:)`, which changes `kind` only. Tests: protection, manifest, read-only chapters and
+  `continuousPlayback` survive both ways; an ordinary folder turned into a book has no manifest and stays editable.
+- **Test book** (`DebugFixtures/TestBook/`: `TestBook.epub`, `one.m4a`, `two.m4a`, `three.m4a`, and `make.sh`, which
+  rebuilds them): chapters "The First Chapter" (audio), "A Side Note" (auxiliary), "The Second Chapter" (audio), "The
+  Third Chapter" (no audio at first). The library's `+` menu has two Debug items, "Import Test Book With Audio" and
+  "Install Audio for the Last Chapter", which call `DebugTestBook` (`#if DEBUG`) and `AudioLibrary.install`. Timings are
+  built at install time, evenly (see [Test book with audio](#test-book-with-audio)). A Run Script build phase copies the
+  four files into the bundle in Debug and removes the folder otherwise; the Release app has no fixture folder and no
+  `DebugTestBook` strings. Unit tests read the fixture by path (`#filePath`) and play it through the session.
+- **Formats:** no version raised: no stored format changed. (`lastEntryID`, `kind` and the other fields existed.)
+- **Not done on purpose:** sync and backup of books (step 5), a long book (step 6), generation (Phase 4), styling
+  (Phase 5). Nothing in the documents read as a requirement of compatibility between development builds.
+
+Known limits:
+
+- The contents row of a heading with children but no target is plain text. Contents rows do not mark finished chapters.
+- Opening a contents anchor puts playback at that word through the reader's note navigation; with the fixture's even
+  timings this is approximate.
+- The Mac has no separate Lock Screen; Now Playing shows the same "No audio yet" line in the menu bar.
+- The Edit sheet applies the conversion on Save, not at once.
+- A waiting session lets the audio session go (`playWhenReady` stays) and takes it again in `load` when audio arrives,
+  handling a failed activation as `play()` does. With the screen locked the app may be suspended while it waits.
+  That is accepted in Phase 3: audio for a waiting chapter comes from the debug action or sync, with the app on
+  screen; behaviour with background generation belongs to Phase 4. Tests check the release and the re-acquisition through
+  `audioSessionHeld`, not the system's audio session.
+
+Not verified on a device: two chapters with audio playing through on a locked iPhone with the auxiliary chapter
+skipped; the session waiting at the chapter without audio and saying so on the mini-player and the Lock Screen;
+installing its audio during the wait starting it; Resume after reading another chapter; contents jumps; converting a
+book to a folder and back keeping its protection; an ordinary folder with continuous playback behaving as before.
+
 ### 5. Sync and backup of books
 
 - Sync: documents and resources travel by hash and are never merged; an unchanged document is not sent again; the
@@ -415,7 +486,7 @@ dragging a file onto the window.
 - Backup as in [the data model](books-data-model.md#backup-of-document-entries): whole books, every document and
   resource verified by hash before restore, positions and notes with their text identity, the source file when
   present, never removing a local one.
-- Remove the limits of [Intermediate builds](#intermediate-builds); raise the protocol and backup versions.
+- Remove the limits of [Intermediate builds](#intermediate-builds). No version is raised.
 - Check on two devices: import on Mac, read and listen on iPhone, positions and notes moving both ways; restore a
   backup with a book into an empty store; interrupt a sync in the middle of a book (no partial book appears).
 
