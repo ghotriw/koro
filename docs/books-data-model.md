@@ -355,9 +355,11 @@ Named entities of XHTML 1.0 (the lat1, symbol and special sets: `&nbsp;`, `&mdas
 DOCTYPE or none. `XMLParser` drops a reference to an entity declared in a DOCTYPE without substituting it, and
 substituting it needs `shouldResolveExternalEntities`, which also loads external DTDs and entities from an untrusted
 file. So before parsing the importer rewrites each such reference in the content as a numeric character reference
-(`&nbsp;` → `&#160;`), outside comments, CDATA and processing instructions, and leaves the DOCTYPE as written. A
-name outside the set is still an error with the file's path, and so is a DOCTYPE that declares entities of its own
-(the parser would lose their text silently). A document in UTF-16 is parsed as it is, so a named entity in it fails.
+(`&nbsp;` → `&#160;`), outside comments, CDATA and processing instructions, and leaves the DOCTYPE as written. Any
+other named reference, except the five XML entities, is an error with the file's path, line and column. The importer
+checks this itself: under a DOCTYPE, `XMLParser` drops an undeclared reference without reporting an error. A DOCTYPE
+that declares entities of its own is an error too (the parser would lose their text silently). A document in UTF-16
+is not rewritten: any named reference in it except the five XML ones is an error.
 Whether a tolerant parser is needed beyond this is decided on real books.
 
 **Order and content.**

@@ -53,7 +53,11 @@ struct EPUBBuilder {
     }
 
     mutating func rawChapter(_ name: String, _ document: String) {
-        items.append(Item(id: name.replacingOccurrences(of: ".", with: "-"), href: name, data: Data(document.utf8)))
+        rawChapterData(name, Data(document.utf8))
+    }
+
+    mutating func rawChapterData(_ name: String, _ data: Data) {
+        items.append(Item(id: name.replacingOccurrences(of: ".", with: "-"), href: name, data: data))
     }
 
     mutating func image(_ name: String, bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47], type: String = "image/png") {

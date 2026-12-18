@@ -9,7 +9,7 @@ import Testing
 enum SourceText {
     /// The characters a reader sees in a source document, in order, without ASCII white space.
     static func visible(_ data: Data, path: String = "source") throws -> [Character] {
-        let root = try XMLTree.parse(data, path: path, maxDepth: 256)
+        let root = try XMLTree.parse(data, path: path, maxDepth: 256, xhtmlEntities: true)
         var result: [Character] = []
         let skipped: Set<String> = ["head", "script", "style", "template", "title"]
         func walk(_ element: XMLTag) {

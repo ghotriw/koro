@@ -115,6 +115,10 @@ enum XMLTree {
         if xhtmlEntities {
             do {
                 source = try XHTMLEntities.expand(data)
+            } catch let unknown as XHTMLEntities.UnknownEntity {
+                throw ImportError.unparsableXML(
+                    path: path, line: unknown.line, column: unknown.column,
+                    message: "unknown entity &\(unknown.name);")
             } catch {
                 throw ImportError.unparsableXML(
                     path: path, line: 1, column: 1,

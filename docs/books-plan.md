@@ -304,7 +304,7 @@ Design: [books-data-model.md](books-data-model.md).
 - [x] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
 - [ ] Choose the physical storage of documents after a short measurement on one or two real books.
 - [x] EPUB importer with small fixtures, including marked and unmarked `<aside>`. Package only: not connected to the app yet.
-- [ ] Try several real books early and record what broke. The report test (`KORO_EPUB_PATH`) is ready; so far three Project Gutenberg EPUBs, with no text lost or duplicated. Control books with notes, nested contents and odd markup are still needed.
+- [x] Try several real books early and record what broke. The report test (`KORO_EPUB_PATH`, an absolute path to a file or a folder) passed on 39 EPUBs of the control set and three from Project Gutenberg: no text lost or duplicated, including books with detached notes and contents nested up to four levels. It found that `XMLParser` silently drops an undeclared entity under a DOCTYPE; the importer now rejects any unknown named reference itself. Expected losses: `sup` and `sub` formatting, tables, `li value`.
 
 Done when: on the control books, no text is lost or duplicated compared with the spine, and the chapter order is right.
 

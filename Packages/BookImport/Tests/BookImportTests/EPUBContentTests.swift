@@ -80,6 +80,43 @@ import Testing
         }
     }
 
+    /// With a DOCTYPE, `XMLParser` drops an undeclared entity without an error, so the importer must catch it first.
+    @Test func anUnknownEntityUnderADoctypeFailsInsteadOfVanishing() throws {
+        var epub = EPUBBuilder()
+        epub.rawChapter(
+            "a.xhtml",
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body>\n<p>a&nbsp;b&bogus;c</p></body></html>"
+        )
+        let url = try epub.build()
+        #expect {
+            try EPUBImporter.importBook(at: url)
+        } throws: {
+            guard case ImportError.unparsableXML(let path, let line, let column, let message) = $0 else { return false }
+            return path == "OEBPS/a.xhtml" && line == 4 && column == 12 && message.contains("&bogus;")
+        }
+    }
+
+    @Test func aNamedEntityInUTF16FailsInsteadOfVanishing() throws {
+        var epub = EPUBBuilder()
+        let xml =
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>a&nbsp;b</p></body></html>"
+        epub.rawChapterData("a.xhtml", xml.data(using: .utf16)!)
+        let url = try epub.build()
+        #expect {
+            try EPUBImporter.importBook(at: url)
+        } throws: {
+            guard case ImportError.unparsableXML(let path, let line, _, let message) = $0 else { return false }
+            return path == "OEBPS/a.xhtml" && line == 3 && message.contains("&nbsp;")
+        }
+    }
+
+    @Test func anAmpersandThatIsNoReferenceStaysText() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p>R&amp;D &amp;bogus; &#38;x;</p>")
+        let result = try importChecked(epub, checkText: false)
+        #expect(try text(result.book.chapters[0]) == "R&D &bogus; &x;")
+    }
+
     @Test func collapsesSourceWhitespaceAndKeepsBreaks() throws {
         var epub = EPUBBuilder()
         epub.chapter(
