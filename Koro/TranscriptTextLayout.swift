@@ -23,8 +23,19 @@ extension NSTextLayoutManager {
             length: content.offset(from: range.location, to: range.endLocation))
     }
 
-    /// Resolve estimated paragraph heights before scrolling, especially with custom line spacing.
-    func ensureLayoutThrough(_ range: NSTextRange) {
+    /// Resolve estimated paragraph heights before scrolling, especially with custom line spacing. Following the
+    /// spoken word in or just after the viewport lays out only what continues the viewport's layout through the
+    /// word; every other reveal lays out the text before it (`RevealReason.layout`).
+    func ensureLayoutThrough(_ range: NSTextRange, reason: RevealReason) {
+        if let word = utf16Range(for: range),
+            case .range(let offsets) = RevealReason.layout(
+                reason: reason, word: word,
+                viewport: textViewportLayoutController.viewportRange.flatMap { utf16Range(for: $0) }),
+            let local = textRange(for: offsets)
+        {
+            ensureLayout(for: local)
+            return
+        }
         guard let start = textContentManager?.documentRange.location,
             let prefix = NSTextRange(location: start, end: range.endLocation)
         else { return }

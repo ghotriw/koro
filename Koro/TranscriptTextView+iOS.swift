@@ -106,16 +106,17 @@
                 layoutManager: uiView.textLayoutManager, scheme: context.environment.colorScheme,
                 allowsPlaybackFollowing: uiView.selectedRange.length == 0 && !uiView.isDragging
                     && !uiView.isDecelerating
-            ) { range in
+            ) { range, reason in
                 if initialLayout || uiView.window == nil || uiView.bounds.isEmpty || uiView.contentSize.height <= 0 {
                     uiView.pendingReveal = { [weak uiView] in
                         guard let uiView else { return }
-                        scrollToRange(range, in: uiView, animated: false)
+                        scrollToRange(range, reason: .jump, in: uiView, animated: false)
                     }
                     uiView.setNeedsLayout()
                 } else {
                     uiView.pendingReveal = nil
-                    scrollToRange(range, in: uiView, animated: context.coordinator.hasRevealedWord && !navigating)
+                    scrollToRange(
+                        range, reason: reason, in: uiView, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
             uiView.highlightedRange = context.coordinator.highlightedRange
@@ -123,9 +124,10 @@
             uiView.refreshHighlight()
         }
 
-        private func scrollToRange(_ range: NSRange, in textView: ReaderTextView, animated: Bool) {
+        private func scrollToRange(_ range: NSRange, reason: RevealReason, in textView: ReaderTextView, animated: Bool)
+        {
             guard let manager = textView.textLayoutManager, let word = manager.textRange(for: range) else { return }
-            manager.ensureLayoutThrough(word)
+            manager.ensureLayoutThrough(word, reason: reason)
             guard let wordRect = manager.firstSegmentRect(for: word) else { return }
             let clampedY = textView.revealOffset(for: wordRect)
             guard animated else {

@@ -95,7 +95,7 @@ private nonisolated let markdownFixtures = [
                     projection: projection, activeRange: nil, fontSize: 18, lineSpacing: 1.5, fontDesign: .standard,
                     textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in })
                 let storage = NSTextStorage()
-                view.render(in: storage, coordinator: TranscriptTextView.Renderer(view)) { _ in }
+                view.render(in: storage, coordinator: TranscriptTextView.Renderer(view)) { _, _ in }
                 #expect(storage.string.utf16.elementsEqual(projection.text.utf16))
             }
         }

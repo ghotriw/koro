@@ -21,7 +21,7 @@
         let manager = try #require(view.textLayoutManager)
         let word = try #require(manager.textRange(for: expected))
         #expect(manager.utf16Range(for: word) == expected)
-        manager.ensureLayoutThrough(word)
+        manager.ensureLayoutThrough(word, reason: .jump)
         let rect = try #require(manager.firstSegmentRect(for: word))
         let origin = view.textContainerOrigin
         let y = origin.y + rect.midY
@@ -44,7 +44,7 @@
                 MarkdownTextHelper.attributedString(
                     from: text, fontSize: 26, fontDesign: .serif, lineSpacing: spacing, textOpacity: 1))
             let word = try #require(manager.textRange(for: range))
-            manager.ensureLayoutThrough(word)
+            manager.ensureLayoutThrough(word, reason: .jump)
             let segment = try #require(manager.firstSegmentRect(for: word))
             let path = try #require(manager.highlightPath(for: range, origin: .zero))
             let box = path.boundingBoxOfPath
@@ -74,7 +74,7 @@
         view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [.paragraphStyle: style]))
         let manager = try #require(view.textLayoutManager)
         let range = (text as NSString).range(of: "target")
-        scroll.reveal(range, in: view, animated: false)
+        scroll.reveal(range, reason: .jump, in: view, animated: false)
         #expect(scroll.contentView.bounds.minY > 0)
         let visible = scroll.contentView.bounds
         let point = CGPoint(x: view.textContainerOrigin.x + 10, y: visible.minY + visible.height / 3 + 8)
@@ -206,11 +206,11 @@
         let storage = NSTextStorage()
         var revealed: [NSRange] = []
 
-        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
-        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
+        view.render(in: storage, coordinator: coordinator) { range, _ in revealed.append(range) }
+        view.render(in: storage, coordinator: coordinator) { range, _ in revealed.append(range) }
         view.noteNavigationID = 2
         view.noteNavigationRange = second
-        view.render(in: storage, coordinator: coordinator) { revealed.append($0) }
+        view.render(in: storage, coordinator: coordinator) { range, _ in revealed.append(range) }
 
         #expect(revealed == [first, second])
     }

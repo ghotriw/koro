@@ -295,7 +295,7 @@ private func location(of needle: String, in text: String) -> Int {
                     textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }, blockStyles: styles)
                 let storage = NSTextStorage()
                 let coordinator = TranscriptTextView.Renderer(view)
-                view.render(in: storage, coordinator: coordinator) { _ in }
+                view.render(in: storage, coordinator: coordinator) { _, _ in }
                 #expect(storage.string.utf16.elementsEqual(projection.text.utf16))
 
                 // The spoken word and a note's underline sit on top of the block attributes.
@@ -303,7 +303,7 @@ private func location(of needle: String, in text: String) -> Int {
                 var active = view
                 active.activeRange = word
                 active.noteRanges = [word]
-                active.render(in: storage, coordinator: coordinator) { _ in }
+                active.render(in: storage, coordinator: coordinator) { _, _ in }
                 #expect(storage.attribute(.foregroundColor, at: word.location, effectiveRange: nil) != nil)
                 #expect(storage.attribute(.underlineStyle, at: word.location, effectiveRange: nil) != nil)
                 #expect(

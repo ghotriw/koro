@@ -106,13 +106,13 @@
                 coordinator: renderer,
                 layoutManager: view.textLayoutManager, scheme: environment.colorScheme,
                 allowsPlaybackFollowing: view.selectedRange().length == 0
-            ) { range in
+            ) { range, reason in
                 if initialLayout || scroll.window == nil || scroll.contentView.bounds.isEmpty {
                     scroll.pendingReveal = range
                     scroll.needsLayout = true
                 } else {
                     scroll.pendingReveal = nil
-                    scroll.reveal(range, in: view, animated: renderer.hasRevealedWord && !navigating)
+                    scroll.reveal(range, reason: reason, in: view, animated: renderer.hasRevealedWord && !navigating)
                 }
             }
             view.refreshHighlight()
@@ -144,9 +144,9 @@
                 return contentView.constrainBoundsRect(bounds).origin
             }
 
-            func reveal(_ range: NSRange, in view: TranscriptView, animated: Bool) {
+            func reveal(_ range: NSRange, reason: RevealReason, in view: TranscriptView, animated: Bool) {
                 guard let manager = view.textLayoutManager, let word = manager.textRange(for: range) else { return }
-                manager.ensureLayoutThrough(word)
+                manager.ensureLayoutThrough(word, reason: reason)
                 if !animated { manager.textViewportLayoutController.layoutViewport() }
                 guard let line = manager.firstSegmentRect(for: word) else { return }
                 let bounds = contentView.bounds
@@ -221,7 +221,7 @@
                     let view = documentView as? TranscriptView, view.bounds.width > 0
                 else { return }
                 pendingReveal = nil
-                reveal(range, in: view, animated: false)
+                reveal(range, reason: .jump, in: view, animated: false)
             }
         }
 

@@ -27,6 +27,40 @@ enum HighlightColor: String, CaseIterable, Identifiable {
     }
 }
 
+/// Why the reader reveals a place. It decides how much text is laid out first.
+enum RevealReason: Equatable {
+    /// Opening, restoring, a note, a rebuild: the place can be anywhere, so the text before it is laid out.
+    case jump
+    /// Only the spoken word moved.
+    case follow
+
+    /// `follow` when only the active word moved and nothing was rebuilt, opened or navigated to.
+    static func choose(rebuilt: Bool, opening: Bool, navigatedToNote: Bool, activeWordMoved: Bool) -> RevealReason {
+        activeWordMoved && !rebuilt && !opening && !navigatedToNote ? .follow : .jump
+    }
+
+    /// What to lay out before revealing `word`, in UTF-16 offsets. The viewport's text is laid out already, so
+    /// layout that continues from it places the word exactly: a followed word inside the viewport needs only its
+    /// own range, one after it, up to one viewport length past its end (included), the text from the viewport's end
+    /// through the word. Every other case needs the text before the word: a jump, no viewport, or a word before the
+    /// viewport or farther after it, whose place depends on text that is not laid out.
+    static func layout(reason: RevealReason, word: NSRange, viewport: NSRange?) -> RevealLayout {
+        guard reason == .follow, let viewport, viewport.length > 0, word.location >= viewport.location,
+            word.location <= NSMaxRange(viewport) + viewport.length
+        else { return .prefix }
+        let start = min(word.location, NSMaxRange(viewport))
+        return .range(NSRange(location: start, length: max(NSMaxRange(word), start) - start))
+    }
+}
+
+/// The layout a reveal needs first (`RevealReason.layout`).
+enum RevealLayout: Equatable {
+    /// Lay out this range only.
+    case range(NSRange)
+    /// Lay out the text from the start of the document through the word.
+    case prefix
+}
+
 /// Every range refers to UTF-16 in the projection's text, including word and note callbacks. The attributed
 /// string equals that text exactly.
 struct TranscriptTextView {
@@ -136,7 +170,7 @@ struct TranscriptTextView {
         layoutManager: NSTextLayoutManager? = nil,
         scheme: ColorScheme = .light,
         allowsPlaybackFollowing: Bool = true,
-        reveal: (NSRange) -> Void
+        reveal: (NSRange, RevealReason) -> Void
     ) {
         let previous = coordinator.parent
         let opening = !coordinator.hasRendered || previous.projection != projection
@@ -257,7 +291,11 @@ struct TranscriptTextView {
             allowsPlaybackFollowing && !coordinator.isInteracting
             && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
         if navigateToNote || canFollow || (placeTarget != nil && coordinator.highlightedRange == nil) {
-            reveal(range)
+            reveal(
+                range,
+                RevealReason.choose(
+                    rebuilt: rebuild, opening: opening, navigatedToNote: navigateToNote,
+                    activeWordMoved: previous.activeRange != activeRange))
             coordinator.hasRevealedWord = true
         }
     }

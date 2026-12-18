@@ -129,10 +129,12 @@ Open (answered by the device check, step 5, before the reader is turned on):
      | The current chapter is the session's, the reader is free | A compact "Back to playback" button. |
      | The reader follows playback | Nothing extra. |
 9. **A note stays inside one chapter.** "Add Note" is not offered for a selection that crosses a chapter boundary.
-10. **The reveal chooses its layout by reason.** Following a word that is in or within one viewport of the laid-out
-    text lays out only that word; every other reveal (opening, restore, note, contents, font change, a word far from
-    the viewport) lays out the text before it. No distance constant and no shared state: the reason comes from
-    `render`, the viewport from the text view's own layout manager. This also helps today's reader in long chapters.
+10. **The reveal chooses its layout by reason.** Following a word inside the laid-out viewport lays out only that
+    word, and a word after it, up to one viewport length past its end, the text from the viewport's end through the
+    word, so the layout stays contiguous and the word's place exact. Every other reveal (opening, restore, note,
+    contents, font change, a word before the viewport or far after it) lays out the text before it. No distance
+    constant and no shared state: the reason comes from `render`, the viewport from the text view's own layout
+    manager. This also helps today's reader in long chapters.
 11. **Known limits** in this phase: the system scroll indicator jumps on real books, and a font change rebuilds the
     whole string on the main thread (up to about 200 ms measured). The open questions above are not accepted
     limits: step 5 answers them before the reader is turned on.
@@ -149,8 +151,10 @@ interface; step 6 removes it.
 - `RevealReason` (`jump`, `follow`) chosen in `TranscriptTextView.render`: `follow` when only the active word moved
   and nothing was rebuilt, opened or navigated; `jump` otherwise. The coordinator carries it to `scrollToRange` (iOS)
   and `reveal` (macOS).
-- `ensureLayoutThrough(_:reason:)`: for `follow` with the word inside or within one viewport length of
-  `textViewportLayoutController.viewportRange`, `ensureLayout(for: word)`; otherwise the prefix, as today.
+- `ensureLayoutThrough(_:reason:)`: for `follow` with the word inside
+  `textViewportLayoutController.viewportRange`, the word's range; with the word after it, up to one viewport length
+  past its end, the text from the viewport's end through the word; otherwise the prefix, as today. Laying out only
+  the word outside the viewport would leave the text between them estimated and place the word wrongly.
 - `settleReveal` stays as it is: no measurement favoured an alternative.
 - Tests: the choice as a pure function of reason, word offset and viewport range. On a device, in today's reader:
   following through a long chapter; a note and a contents jump deep in a chapter with line spacing 2.0, backward and
