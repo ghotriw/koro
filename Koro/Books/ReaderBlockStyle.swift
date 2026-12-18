@@ -111,8 +111,9 @@ nonisolated extension Entry {
         guard contentKind == .document, let hash = documentHash, let document = try? chapterDocument() else {
             return []
         }
+        // The reader's cached projection: building another one would double the first opening of a long chapter.
         return ReaderBlockStyleCache.shared.styles(for: hash) {
-            (try? document.projection()).map { ReaderBlockStyle.make(document: document, projection: $0) } ?? []
+            ReaderBlockStyle.make(document: document, projection: projection)
         }
     }
 }
