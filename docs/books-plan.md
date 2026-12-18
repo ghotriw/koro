@@ -356,7 +356,7 @@ Done when: with the app active, listening on an iPhone meets the Phase 0 targets
 
 ### Phase 5: Presentation and pronunciation
 
-- [ ] Reader styles for headings, quotes, lists, verse and code, on iOS and macOS.
+- [ ] Reader styles for headings, quotes, lists, verse and code, on iOS and macOS. Done early, during Phase 3 (2026-12-18); not checked on a device. The document has no verse or code blocks yet, so only headings, quotes and lists are styled.
 - [ ] Speech uses the structure: pauses and unspoken ranges, with mapping from spoken text back to displayed offsets.
 - [ ] Add the structure that affects speech to `speechInputHash`.
 

@@ -398,6 +398,7 @@ private struct ReaderScreen: View {
                 onWordTapped: viewModel.seekToWord,
                 onCharacterTapped: noteReferenceTapped,
                 imagePlacements: entry.imagePlacements,
+                blockStyles: entry.readerBlockStyles,
                 restoreOffset: hasAudio || startRange != nil ? nil : entry.readingPlace,
                 onVisibleOffset: readingMoved,
                 onAddNote: addNote,

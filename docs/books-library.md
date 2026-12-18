@@ -391,6 +391,28 @@ Not verified on a device: importing two books on an iPhone and on the Mac, readi
 an import halfway, killing the app during an import and relaunching, sync and backup with a book in the library, and
 dragging a file onto the window.
 
+**Reader styles (2026-12-18, done early from Phase 5; not checked on a device).** `Koro/Books/ReaderBlockStyle.swift`
+derives, from the chapter document and its projection, one style per heading or paragraph: its UTF-16 range, its role
+(heading level) and the containers around it (quote, bullet, numbered item with its label). `MarkdownTextHelper` turns
+them into attributes only, so the string still equals the projection's text; a Markdown entry passes no styles and
+renders as before. Decisions:
+
+- Headings are bold and larger by level (1.6, 1.4, 1.2, 1.1, then 1.0 times the reader's size) with space around them.
+  Emphasis and strong marks inside a block use the block's size and traits.
+- A quote is indented and italic; an unordered list is indented. The bullet carries no text in the projection, so no
+  marker is drawn. The edges of an outermost quote or list keep some space from the text around it.
+- A numbered item reads its label from the projection (`iv. `, `C. `, `5. 1. `): the label hangs, the text after it and
+  the item's further blocks line up. The label's width is measured in the reader's font. Nothing is added to the string.
+- The projection separates blocks with one line break, so every block gets space after it (0.6 of the reader's
+  size, 0.3 between list items) to show paragraphs apart.
+- Lines after a hard break keep the block's indent and get no spacing between them, so verse written with line breaks
+  stays together.
+- Colors are not changed, so the spoken-word highlight and the note underline work as before. Styles are cached by
+  document hash, like the projection.
+- Not done: verse and code have no block in the document (the importer flattens them to paragraphs), so they look like
+  paragraphs; no left bar for quotes and no bullet glyph, which need drawing beyond attributes. Speech does not use the
+  structure (Phase 5).
+
 ### 4. The book screen and book playback
 
 - Book screen: cover, title, credits, contents tree, "Resume" (`lastEntryID` and its own position), progress weighted

@@ -52,6 +52,9 @@ struct TranscriptTextView {
     /// Images shown as lines of display text. Not part of the projection: every range in and out of this view stays
     /// in the projection's coordinates.
     var imagePlacements: [ImagePlacement] = []
+    /// Presentation of a book chapter's blocks (headings, quotes, lists). Empty for Markdown. Only attributes: the
+    /// string stays equal to the projection's text.
+    var blockStyles: [ReaderBlockStyle] = []
     /// Where to open when nothing is spoken and no note is shown: an offset in the text, revealed on the first
     /// render and again when the text changes.
     var restoreOffset: Int?
@@ -141,7 +144,7 @@ struct TranscriptTextView {
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
             || previous.textOpacity != textOpacity || previous.projection != projection
-            || previous.imagePlacements != imagePlacements
+            || previous.imagePlacements != imagePlacements || previous.blockStyles != blockStyles
         if previous.projection != projection { coordinator.hasRevealedWord = false }
         // A note opened before the first render has no ID change to announce it.
         let navigateToNote =
@@ -159,7 +162,8 @@ struct TranscriptTextView {
                         fontSize: fontSize,
                         fontDesign: fontDesign, fontWeight: fontWeight,
                         lineSpacing: lineSpacing,
-                        textOpacity: textOpacity
+                        textOpacity: textOpacity,
+                        blocks: blockStyles
                     )))
         }
         // Everything below draws in displayed coordinates; callers' ranges are the projection's.
