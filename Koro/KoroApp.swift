@@ -25,6 +25,7 @@ struct KoroApp: App {
             fatalError("Failed to open the library: \(error)")
         }
         playback = PlaybackSession(context: container.mainContext)
+        playback.restoreLastEntry()
 
         // Picks up model downloads the system kept running.
         _ = ModelStore.shared
@@ -44,15 +45,24 @@ struct KoroApp: App {
         }
     }
 
+    /// One window on every platform: the app has one library and one player, so a second window would only
+    /// show the same things again. On Mac the app quits when it is closed; on iPad `Info.plist` turns off
+    /// multiple scenes.
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-                #if os(macOS)
+        #if os(macOS)
+            Window("Koro", id: "library") {
+                ContentView()
                     .frame(minWidth: 620, minHeight: 480)
                     .formStyle(.grouped)
-                #endif
-                .environment(playback)
-        }
-        .modelContainer(container)
+                    .environment(playback)
+            }
+            .modelContainer(container)
+        #else
+            WindowGroup {
+                ContentView()
+                    .environment(playback)
+            }
+            .modelContainer(container)
+        #endif
     }
 }

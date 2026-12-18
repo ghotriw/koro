@@ -215,13 +215,30 @@ nonisolated extension Entry {
 
     /// - Parameter words: the entry's timings, when the caller has them decoded already.
     func startTime(words decoded: [WordToken]? = nil) -> TimeInterval? {
-        position.start(audioHash: audioHash, words: { decoded ?? words }, text: { displayedText })
+        startTime(words: { decoded ?? words }, text: { displayedText })
+    }
+
+    /// - Parameters:
+    ///   - words: the entry's timings, asked for only when the position needs them. A caller that does this often
+    ///     keeps them decoded.
+    ///   - text: the displayed text, likewise.
+    func startTime(words: () -> [WordToken], text: () -> String) -> TimeInterval? {
+        position.start(audioHash: audioHash, words: words, text: text)
     }
 
     func recordPosition(seconds: TimeInterval, duration: TimeInterval?, at date: Date = .now) {
+        recordPosition(seconds: seconds, duration: duration, at: date, words: { words }, text: { displayedText })
+    }
+
+    /// - Parameters:
+    ///   - words: the entry's timings, asked for only when the position needs them.
+    ///   - text: the displayed text, likewise.
+    func recordPosition(
+        seconds: TimeInterval, duration: TimeInterval?, at date: Date = .now, words: () -> [WordToken],
+        text: () -> String
+    ) {
         position.record(
-            seconds: seconds, at: date, audioHash: audioHash, duration: duration, words: { words },
-            text: { displayedText })
+            seconds: seconds, at: date, audioHash: audioHash, duration: duration, words: words, text: text)
     }
 
     /// Brings the text position up to the seconds. Call only while the entry's audio, timings and text belong

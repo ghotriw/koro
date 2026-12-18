@@ -10,11 +10,16 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(PlaybackSession.self) private var session
     @Query private var entries: [Entry]
     @Query private var folders: [Folder]
 
     var body: some View {
         LibraryView()
+            .onChange(of: scenePhase) { _, phase in
+                session.sceneDidChange(to: phase)
+            }
             .task {
                 await startupMaintenance()
             }

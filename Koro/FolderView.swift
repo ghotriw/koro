@@ -35,6 +35,9 @@ struct FolderView: View {
                 listView
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            MiniPlayer(shownEntryID: nil) { entryToOpen = $0 }
+        }
         .navigationTitle(folder.name)
         .navigationDestination(item: $entryToOpen) { entry in
             ReaderView(entry: entry)

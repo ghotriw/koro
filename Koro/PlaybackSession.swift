@@ -8,8 +8,8 @@ import SwiftUI
 /// The app's one player. It holds the entry being listened to, whichever reader shows it, and publishes
 /// it to the system's Now Playing surfaces.
 ///
-/// For now playback still ends with the last reader of the entry: readers register with `readerOpened` and
-/// `readerClosed`.
+/// Playback outlives the readers. They register with `readerOpened` and `readerClosed` only so the session
+/// can tell an entry that is merely being previewed from one the user has played.
 @Observable
 final class PlaybackSession {
     enum Failure: Equatable {
@@ -37,8 +37,12 @@ final class PlaybackSession {
     /// Loaded or finished and not moved since: no word is being spoken yet.
     private(set) var isAtStart = true
 
-    /// The user has played the loaded entry, so only another Play moves the session away from it.
-    @ObservationIgnored private var hasPlayed = false
+    /// The user has played the loaded entry, so only another Play moves the session away from it. Until then
+    /// the entry is only a preview for the reader that opened it: it takes no mini-player and goes with its reader.
+    private var hasPlayed = false
+
+    /// Whether the mini-player has anything to show: an entry the user played, in any state but idle.
+    var hasMiniPlayer: Bool { state != .idle && hasPlayed }
 
     /// Places chosen in readers without the player, such as a note: the next load of the entry starts there.
     private var cues: [UUID: TimeInterval] = [:]
@@ -56,14 +60,18 @@ final class PlaybackSession {
     @ObservationIgnored private var player: AVPlayer?
     /// The loaded item, to tell one load from the next.
     var currentItem: AVPlayerItem? { player?.currentItem }
-    /// Bumped by every load and unload; work started for an earlier one is ignored.
-    @ObservationIgnored private var generation = 0
+    /// The load generation: bumped by every load and unload; work started for an earlier one is ignored.
+    @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var itemSubscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var saveObserver: NSObjectProtocol?
     @ObservationIgnored private var audioObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private var replacementObserver: NotificationCenter.ObservationToken?
+    #if os(macOS)
+        /// Quitting, including by closing the app's only window, saves the position.
+        @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    #endif
     /// Target of the latest explicit seek. Until the player reports a time near it, the periodic
     /// observer must not overwrite it with the pre-seek time. Tracked through the observer rather than
     /// a seek completion handler: one on an item that isn't `.readyToPlay` yet raises an exception.
@@ -72,6 +80,19 @@ final class PlaybackSession {
     /// The position last read from or written to the entry. Saving an unchanged one would date it now and
     /// overwrite a newer position from another device.
     @ObservationIgnored private var savedTime: TimeInterval = 0
+    /// The dates of the entry's position as the session last read or wrote it. Another date means the position
+    /// arrived from elsewhere, by sync or a restore.
+    @ObservationIgnored private var knownStamp = PositionStamp()
+    /// When the position was last considered for saving while playing.
+    @ObservationIgnored private var lastSaveDate = Date()
+    /// Decoded word timings and text of the loaded entry, so saving does not decode them every time.
+    @ObservationIgnored private let timings = TimingsCache()
+    var timingsDecodeCount: Int { timings.decodeCount }
+    /// Seconds of playback between saves; at 2× a killed app loses up to twice as much audio.
+    static let saveInterval: TimeInterval = 15
+    /// Local, never synced: the entry that played last, shown again after a relaunch.
+    static let lastEntryKey = "lastPlaybackEntryID"
+    @ObservationIgnored private let defaults: UserDefaults
     /// Entry ids of the open readers, the most recent last.
     @ObservationIgnored private var readers: [UUID] = []
 
@@ -98,14 +119,15 @@ final class PlaybackSession {
     }
     @ObservationIgnored private var publishedContent: PublishedContent?
 
-    init(context: ModelContext, publishesNowPlaying: Bool = true) {
+    init(context: ModelContext, publishesNowPlaying: Bool = true, defaults: UserDefaults = .standard) {
         self.context = context
         self.publishesNowPlaying = publishesNowPlaying
+        self.defaults = defaults
         nowPlaying.owner = self
         saveObserver = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: context, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dropDeletedEntry() }
+            MainActor.assumeIsolated { self?.contextDidSave() }
         }
         audioObserver = NotificationCenter.default.addObserver(for: AudioLibrary.Change.self) { [weak self] change in
             self?.audioDidChange(change)
@@ -117,6 +139,12 @@ final class PlaybackSession {
         }
         #if os(iOS)
             observeAudioSession()
+        #else
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.savePosition() }
+            }
         #endif
     }
 
@@ -128,6 +156,8 @@ final class PlaybackSession {
         #if os(iOS)
             for observer in sessionObservers { NotificationCenter.default.removeObserver(observer) }
             if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        #else
+            if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
         #endif
     }
 
@@ -137,25 +167,55 @@ final class PlaybackSession {
         readers.append(id)
     }
 
-    /// Loads the entry, paused, unless the session already has it or holds one the user has listened to,
-    /// playing or paused: the system controls stay with that one.
+    /// Loads the entry, paused, unless the session already has it or holds one the user has played, playing or
+    /// paused: the system controls stay with that one.
     /// - Parameter restorePosition: start at the entry's saved position; false when the caller positions
     ///   playback itself.
     func prepare(_ id: UUID, restorePosition: Bool = true) {
-        guard !playWhenReady, player == nil || (entryID != id && !hasPlayed) else { return }
-        load(id, at: restorePosition ? nil : 0)
+        guard !playWhenReady else { return }
+        if entryID == id {
+            // Audio that failed to load gets another try.
+            if player == nil { load(id, at: restorePosition ? nil : 0) }
+        } else if !hasPlayed {
+            load(id, at: restorePosition ? nil : 0)
+        }
     }
 
+    /// A reader went away. Playback goes on; an entry that was only previewed there is let go.
     func readerClosed(_ id: UUID) {
         guard let index = readers.lastIndex(of: id) else { return }
         readers.remove(at: index)
         if !readers.contains(id) { cues[id] = nil }
-        guard entryID == id, !readers.contains(id) else { return }
-        savePosition()
+        guard entryID == id, !hasPlayed, !readers.contains(id) else { return }
         stop()
-        // Another window's reader takes the player over, paused.
+        // A reader still open below it in the navigation stack takes the player over, paused.
         if let next = readers.last { prepare(next) }
     }
+
+    /// Brings back the entry that played last, paused, after a launch.
+    func restoreLastEntry() {
+        guard entryID == nil, let text = defaults.string(forKey: Self.lastEntryKey), let id = UUID(uuidString: text)
+        else { return }
+        guard let entry = entry(with: id) else {
+            defaults.removeObject(forKey: Self.lastEntryKey)
+            return
+        }
+        guard let url = entry.audioFileURL.map(AudioLibrary.file(of:)),
+            FileManager.default.fileExists(atPath: url.path)
+        else { return }
+        load(id)
+        hasPlayed = true
+    }
+
+    /// The mini-player's close button: an error the user has seen is let go.
+    func dismiss() {
+        guard case .failed = state else { return }
+        forgetLastEntry()
+        stop()
+    }
+
+    /// The entry the session holds, for screens that show it.
+    var currentEntry: Entry? { entry }
 
     func cue(_ id: UUID, at time: TimeInterval) {
         cues[id] = time
@@ -185,10 +245,14 @@ final class PlaybackSession {
     }
 
     func play() {
-        if player == nil, let entryID { load(entryID) }
+        guard let entryID else { return }
+        if player == nil { load(entryID) }
+        // The user chose this entry, even if its audio fails.
+        hasPlayed = true
         guard let player, !playWhenReady else { return }
         playWhenReady = true
-        hasPlayed = true
+        lastSaveDate = .now
+        defaults.set(entryID.uuidString, forKey: Self.lastEntryKey)
         isAtStart = false
         #if os(iOS)
             let activation = AudioSessionController.shared.acquire(audioSessionToken)
@@ -213,6 +277,8 @@ final class PlaybackSession {
         guard playWhenReady else { return }
         player?.pause()
         playWhenReady = false
+        // A position that arrived while playing loses to this save, however little was played since.
+        savePosition(force: entry.map { $0.positionStamp != knownStamp } ?? false)
         updateNowPlaying()
     }
 
@@ -229,15 +295,47 @@ final class PlaybackSession {
         guard let player else { return }
         seek(player, to: max(0, min(time, duration ?? .infinity)))
         isAtStart = false
+        savePosition()
         updateNowPlaying()
     }
 
     /// Writes the position to the loaded entry, if it moved since it was last read or written.
-    func savePosition() {
+    /// - Parameter expected: the load generation the caller started with; a save that outlived it is dropped, so
+    ///   a late one from earlier audio cannot land on the current one.
+    /// - Parameter force: write even when the position did not move.
+    func savePosition(generation expected: Int? = nil, force: Bool = false) {
+        if let expected, expected != generation { return }
         // The player lands within a fraction of a second of where it was sent: that is not a move.
-        guard player != nil, abs(currentTime - savedTime) > 0.1, let entry else { return }
-        entry.recordPosition(seconds: currentTime, duration: duration)
+        guard player != nil, force || abs(currentTime - savedTime) > 0.1, let entry else { return }
+        entry.recordPosition(
+            seconds: currentTime, duration: duration, words: { timings.words(of: entry) },
+            text: { timings.text(of: entry) })
         savedTime = currentTime
+        knownStamp = entry.positionStamp
+        // Not left to autosave: a killed app must not lose what was saved here.
+        do {
+            try context.save()
+        } catch {
+            print("❌ PlaybackSession: couldn't save the position: \(error)")
+        }
+    }
+
+    /// The periodic save while playing: once `saveInterval` of wall time has passed since the last one.
+    func savePositionIfDue(at now: Date = .now, generation expected: Int) {
+        guard playWhenReady, now.timeIntervalSince(lastSaveDate) >= Self.saveInterval else { return }
+        savePosition(generation: expected)
+        lastSaveDate = now
+    }
+
+    /// The app moved between foreground and background.
+    func sceneDidChange(to phase: ScenePhase) {
+        switch phase {
+        case .background: savePosition()
+        #if os(iOS)
+            case .active: sceneDidBecomeActive()
+        #endif
+        default: break
+        }
     }
 
     // MARK: - Loading
@@ -305,7 +403,9 @@ final class PlaybackSession {
             .store(in: &itemSubscriptions)
 
         let chosen = time ?? cue
-        let saved = entry.startTime()
+        knownStamp = entry.positionStamp
+        lastSaveDate = .now
+        let saved = entry.startTime(words: { timings.words(of: entry) }, text: { timings.text(of: entry) })
         let start = max(0, chosen ?? saved ?? 0)
         savedTime = chosen == nil ? start : saved ?? 0
         if start > 0 || cue != nil {
@@ -325,6 +425,7 @@ final class PlaybackSession {
                 }
                 self.currentTime = time.seconds
                 self.correctNowPlayingDrift()
+                self.savePositionIfDue(generation: current)
             }
         }
         endObserver = NotificationCenter.default.addObserver(
@@ -358,6 +459,8 @@ final class PlaybackSession {
         player?.seek(to: .zero)
         currentTime = 0
         isAtStart = true
+        // Until finishing is recorded, an entry that ended looks unstarted.
+        savePosition()
         updateNowPlaying()
     }
 
@@ -407,9 +510,33 @@ final class PlaybackSession {
 
     // MARK: - Changes to the entry
 
-    private func dropDeletedEntry() {
-        guard entryID != nil, entry == nil else { return }
-        stop()
+    /// After every save of the main context, which is where sync, deletion and restores write.
+    private func contextDidSave() {
+        guard let entryID else { return }
+        guard let loaded = self.entry(with: entryID) else {
+            if defaults.string(forKey: Self.lastEntryKey) == entryID.uuidString { forgetLastEntry() }
+            stop()
+            return
+        }
+        adoptArrivedPosition(of: loaded)
+    }
+
+    /// A position that arrived from elsewhere moves a session that is loaded but not playing, without starting
+    /// it. A playing one ignores it: its next save wins.
+    private func adoptArrivedPosition(of entry: Entry) {
+        guard entry.positionStamp != knownStamp, !playWhenReady, let player else { return }
+        knownStamp = entry.positionStamp
+        let start = max(
+            0, entry.startTime(words: { timings.words(of: entry) }, text: { timings.text(of: entry) }) ?? 0)
+        guard abs(start - currentTime) > 0.1 else { return }
+        seek(player, to: start)
+        savedTime = start
+        if start > 0 { isAtStart = false }
+        updateNowPlaying()
+    }
+
+    private func forgetLastEntry() {
+        defaults.removeObject(forKey: Self.lastEntryKey)
     }
 
     private func audioDidChange(_ change: AudioLibrary.Change) {
@@ -601,5 +728,55 @@ final class PlaybackSession {
         if abs(expected - currentTime) > 0.5 {
             updateNowPlayingSnapshot()
         }
+    }
+}
+
+// MARK: - Support
+
+/// The dates of an entry's position, which change when another device's or a backup's position is taken.
+private struct PositionStamp: Equatable {
+    var seconds: Date?
+    var text: Date?
+}
+
+nonisolated extension Entry {
+    fileprivate var positionStamp: PositionStamp {
+        PositionStamp(seconds: lastPositionUpdatedAt, text: textOffsetUpdatedAt)
+    }
+}
+
+/// The decoded word timings and displayed text of one entry. Saving the position needs them every few seconds,
+/// and decoding an hour of timings takes far longer than the save should.
+///
+/// A copy is valid for the entry's current audio, timings and body; any change decodes again.
+private final class TimingsCache {
+    private(set) var decodeCount = 0
+    private var entryID: UUID?
+    private var revision = 0
+    private var tokens: Data?
+    private var decoded: [WordToken] = []
+    private var body: String?
+    private var displayed = ""
+
+    func words(of entry: Entry) -> [WordToken] {
+        let revision = AudioLibrary.revision(of: entry.id)
+        if entryID == entry.id, self.revision == revision, tokens == entry.tokens { return decoded }
+        entryID = entry.id
+        self.revision = revision
+        tokens = entry.tokens
+        decoded = []
+        if let tokens {
+            decodeCount += 1
+            decoded = (try? JSONDecoder().decode([WordToken].self, from: tokens)) ?? []
+        }
+        return decoded
+    }
+
+    func text(of entry: Entry) -> String {
+        if body != entry.body {
+            body = entry.body
+            displayed = entry.displayedText
+        }
+        return displayed
     }
 }

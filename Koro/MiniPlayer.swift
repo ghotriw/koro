@@ -1,0 +1,100 @@
+import SwiftUI
+
+/// The session's controls on screens that do not show the session's entry: the library, a folder and the reader
+/// of another entry. Tapping it opens the entry that plays.
+struct MiniPlayer: View {
+    @Environment(PlaybackSession.self) private var session
+    /// The entry the screen shows, if it shows one.
+    var shownEntryID: UUID?
+    let open: (Entry) -> Void
+
+    var body: some View {
+        if session.hasMiniPlayer, session.entryID != shownEntryID, let entry = session.currentEntry {
+            HStack(spacing: 12) {
+                Button {
+                    open(entry)
+                } label: {
+                    HStack(spacing: 12) {
+                        CoverArtwork(
+                            title: entry.title, imageName: entry.folder?.coverImageName, size: 44, isFolder: false,
+                            iconName: nil
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.title)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            if let folder = entry.folder?.name {
+                                Text(folder)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let message = failureMessage {
+                                Text(message)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open \(entry.title)")
+
+                control
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder private var control: some View {
+        switch session.state {
+        case .failed:
+            Button {
+                session.dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+        case .idle:
+            EmptyView()
+        case .preparing, .ready:
+            Button {
+                session.togglePlayback()
+            } label: {
+                if session.state == .preparing && session.playWhenReady {
+                    ProgressView()
+                        .frame(width: 44, height: 44)
+                } else {
+                    Image(systemName: session.playWhenReady ? "pause.fill" : "play.fill")
+                        .font(.title2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(session.playWhenReady ? "Pause" : "Play")
+        }
+    }
+
+    private var failureMessage: String? {
+        guard case .failed(let failure) = session.state else { return nil }
+        switch failure {
+        case .missing: return "The audio file is missing"
+        case .removed: return "The audio was removed"
+        case .unplayable: return "The audio can't be played"
+        }
+    }
+}

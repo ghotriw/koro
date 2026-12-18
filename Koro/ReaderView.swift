@@ -34,7 +34,6 @@ private enum ReaderBackground {
 }
 
 struct ReaderView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
     @Bindable var entry: Entry
@@ -51,6 +50,8 @@ struct ReaderView: View {
     @State private var noteNavigationID = 0
     @State private var noteNavigationRange: NSRange?
     @State private var toast: ToastMessage?
+    /// The entry the mini-player opened.
+    @State private var sessionEntry: Entry?
 
     init(entry: Entry, startRange: NSRange? = nil) {
         self.entry = entry
@@ -257,6 +258,10 @@ struct ReaderView: View {
                             .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                             .padding(.horizontal, 16)
                     }
+                    MiniPlayer(shownEntryID: entry.id) { sessionEntry = $0 }
+                        #if os(iOS)
+                            .environment(\.colorScheme, readerScheme)
+                        #endif
                     if hasAudio {
                         playerBar
                             #if os(iOS)
@@ -288,19 +293,8 @@ struct ReaderView: View {
             .onChange(of: entry.tokens) {
                 viewModel.loadTokens()
             }
-            .onDisappear {
-                session.savePosition()
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background {
-                    session.savePosition()
-                }
-                #if os(iOS)
-                    if newPhase == .active {
-                        session.sceneDidBecomeActive()
-                    }
-                #endif
-            }
+            // Playback and saving the position belong to the session; leaving the reader changes neither.
+            .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
     }
 
     // MARK: - Transcript

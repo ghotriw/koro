@@ -57,7 +57,7 @@ import Testing
         #expect(session.entryID == library.entries[0].id)
     }
 
-    /// Another window must not change what the system's Play button starts.
+    /// Opening another entry's reader must not change what the system's Play button starts.
     @Test func preparingDoesNotReplaceAPausedSessionThatWasPlayed() throws {
         let library = try Library(count: 2)
         defer { library.cleanUp() }
@@ -101,8 +101,8 @@ import Testing
         #expect(session.currentTime == 0.5)
     }
 
-    /// Closing the other window hands the player to the note's reader, which must still be at the note.
-    @Test func noteSurvivesTheOtherReaderClosing() throws {
+    /// Closing the reader of the playing entry leaves the session alone; the note's reader stays at its note.
+    @Test func noteSurvivesTheListenersReaderClosing() throws {
         let library = try Library(count: 2)
         defer { library.cleanUp() }
         let session = library.session
@@ -119,15 +119,36 @@ import Testing
 
         session.readerClosed(listened.id)
 
-        #expect(session.entryID == noted.id)
-        #expect(!session.playWhenReady)
+        #expect(session.entryID == listened.id)
+        #expect(session.playWhenReady)
         #expect(reader.currentTime == 0.5)
         #expect(reader.activeRange == NSRange(location: 0, length: 4))
 
         reader.togglePlayback()
 
+        #expect(session.entryID == noted.id)
         #expect(session.playWhenReady)
         #expect(session.currentTime == 0.5)
+    }
+
+    /// Opening a reader does not take the session from an entry the user started, playing or paused.
+    @Test(arguments: [true, false])
+    func openingAReaderKeepsTheEntryTheUserStarted(sessionIsPlaying: Bool) throws {
+        let library = try Library(count: 2)
+        defer { library.cleanUp() }
+        let session = library.session
+        let (started, other) = (library.entries[0], library.entries[1])
+        session.play(started.id)
+        if !sessionIsPlaying { session.pause() }
+        let reader = PlaybackViewModel(entry: other)
+
+        reader.attach(to: session, restorePosition: true)
+        session.readerClosed(other.id)
+
+        #expect(session.entryID == started.id)
+        #expect(session.playWhenReady == sessionIsPlaying)
+        #expect(session.hasMiniPlayer)
+        #expect(!reader.isPlaying)
     }
 
     @Test func skippingInAnInactiveReaderDoesNotTakeThePlayer() throws {
@@ -233,22 +254,221 @@ import Testing
         #expect(library.entries[1].lastPosition == nil)
     }
 
-    @Test func lastReaderLeavingStopsPlayback() throws {
+    @Test func leavingTheReaderKeepsPlaying() throws {
         let library = try Library(count: 1)
         defer { library.cleanUp() }
         let session = library.session
         let id = library.entries[0].id
         session.readerOpened(id)
-        session.readerOpened(id)
         session.play(id, at: 0.5)
 
         session.readerClosed(id)
+
         #expect(session.playWhenReady)
+        #expect(session.entryID == id)
+        #expect(session.hasMiniPlayer)
+    }
+
+    /// An entry that a reader only previewed goes with the reader and takes no mini-player.
+    @Test func previewedEntryGoesWithItsReader() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let id = library.entries[0].id
+        session.readerOpened(id)
+        session.prepare(id)
+        #expect(!session.hasMiniPlayer)
+
         session.readerClosed(id)
 
         #expect(session.state == .idle)
         #expect(session.entryID == nil)
-        #expect(library.entries[0].lastPosition == 0.5)
+    }
+
+    // MARK: Saving the position
+
+    @Test func playingPositionIsSavedEveryIntervalOnly() throws {
+        let library = try Library(count: 2)
+        defer { library.cleanUp() }
+        let session = library.session
+        let (first, second) = (library.entries[0], library.entries[1])
+        session.play(first.id)
+
+        // Unchanged: nothing to write even when the interval has passed.
+        session.savePositionIfDue(at: .now + 16, generation: session.generation)
+        #expect(first.lastPositionUpdatedAt == nil)
+
+        // A load starting away from the saved place has not saved it yet.
+        session.play(second.id, at: 0.7)
+        session.savePositionIfDue(at: .now + 1, generation: session.generation)
+        #expect(second.lastPosition == nil)
+        session.savePositionIfDue(at: .now + 16, generation: session.generation)
+        #expect(second.lastPosition == 0.7)
+    }
+
+    @Test func pausingSavesThePosition() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id, at: 0.7)
+
+        session.pause()
+
+        #expect(library.entries[0].lastPosition == 0.7)
+    }
+
+    @Test func savingFromASupersededLoadIsDropped() throws {
+        let library = try Library(count: 2)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.prepare(library.entries[0].id)
+        let stale = session.generation
+        session.play(library.entries[1].id, at: 0.7)
+
+        session.savePosition(generation: stale)
+        #expect(library.entries[1].lastPosition == nil)
+
+        session.savePosition(generation: session.generation)
+        #expect(library.entries[1].lastPosition == 0.7)
+    }
+
+    @Test func timingsAreNotDecodedForEveryPeriodicSave() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        entry.tokens = try JSONEncoder().encode([
+            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.4)
+        ])
+        session.play(entry.id)
+        let generation = session.generation
+
+        for step in 1...5 {
+            session.seek(to: Double(step) * 0.15)
+            session.savePositionIfDue(at: .now + Double(step) * 16, generation: generation)
+        }
+
+        #expect(session.timingsDecodeCount == 1)
+        // Past the last timed word, with no text left after it: the end of the text.
+        #expect(entry.textOffset == 4)
+        #expect(entry.lastPosition == 0.75)
+
+        // New timings from sync are decoded again.
+        entry.tokens = try JSONEncoder().encode([
+            WordToken(word: "body", nsRange: NSRange(location: 0, length: 4), startTime: 0.1, endTime: 0.9)
+        ])
+        session.seek(to: 0.9)
+        #expect(session.timingsDecodeCount == 2)
+    }
+
+    // MARK: Positions arriving by sync
+
+    @Test func pausedSessionMovesToANewerSyncedPositionWithoutPlaying() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        session.play(entry.id, at: 0.2)
+        session.pause()
+
+        entry.lastPosition = 0.8
+        entry.lastPositionUpdatedAt = .distantFuture
+        try library.context.save()
+
+        #expect(session.currentTime == 0.8)
+        #expect(!session.playWhenReady)
+        #expect(entry.lastPosition == 0.8)
+
+        // Pausing again or leaving does not write the old place back.
+        session.prepare(entry.id)
+        #expect(entry.lastPositionUpdatedAt == .distantFuture)
+    }
+
+    @Test func playingSessionIgnoresASyncedPosition() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        session.play(entry.id)
+
+        entry.lastPosition = 0.8
+        entry.lastPositionUpdatedAt = .distantFuture
+        try library.context.save()
+
+        #expect(session.currentTime < 0.5)
+        #expect(session.playWhenReady)
+    }
+
+    /// Its next save wins, however short the time played since the position arrived.
+    @Test func pausingRightAfterASyncedPositionWritesThePlayingOne() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        session.play(entry.id)
+        entry.lastPosition = 0.8
+        entry.lastPositionUpdatedAt = .distantFuture
+        try library.context.save()
+
+        session.pause()
+        try library.context.save()
+
+        #expect(session.currentTime < 0.5)
+        #expect(entry.lastPosition == session.currentTime)
+        #expect(entry.lastPositionUpdatedAt != .distantFuture)
+    }
+
+    // MARK: Relaunch
+
+    @Test func relaunchShowsTheLastPlayedEntryPaused() throws {
+        let library = try Library(count: 2)
+        defer { library.cleanUp() }
+        library.session.play(library.entries[1].id, at: 0.5)
+        library.session.pause()
+
+        let relaunched = library.makeSession()
+        relaunched.restoreLastEntry()
+
+        #expect(relaunched.entryID == library.entries[1].id)
+        #expect(!relaunched.playWhenReady)
+        #expect(relaunched.hasMiniPlayer)
+        #expect(relaunched.currentTime == 0.5)
+        // A reader of another entry does not take it either.
+        relaunched.prepare(library.entries[0].id)
+        #expect(relaunched.entryID == library.entries[1].id)
+    }
+
+    @Test func relaunchDoesNotRestoreAnEntryThatIsGone() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        library.session.play(library.entries[0].id)
+        library.session.pause()
+        DeletionService.delete(library.entries[0], in: library.context)
+        try library.context.save()
+
+        let relaunched = library.makeSession()
+        relaunched.restoreLastEntry()
+
+        #expect(relaunched.state == .idle)
+    }
+
+    @Test func closingTheMiniPlayerAfterAFailureEmptiesTheSession() throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        try FileManager.default.removeItem(at: try #require(entry.audioFileURL))
+        session.play(entry.id)
+        #expect(session.hasMiniPlayer)
+        #expect(session.state == .failed(.missing))
+
+        session.dismiss()
+
+        #expect(session.state == .idle)
+        #expect(!session.hasMiniPlayer)
+        let relaunched = library.makeSession()
+        relaunched.restoreLastEntry()
+        #expect(relaunched.state == .idle)
     }
 
     @Test func newAudioKeepsThePauseAndRemovedAudioFails() throws {
@@ -344,6 +564,8 @@ import Testing
 private final class Library {
     let context: ModelContext
     let session: PlaybackSession
+    /// Stands in for the app's local storage; one per library, so tests do not share a last entry.
+    private let defaults = UserDefaults(suiteName: "koro-tests-\(UUID().uuidString)")!
     private(set) var entries: [Entry] = []
     private var files: [URL] = []
 
@@ -352,7 +574,7 @@ private final class Library {
             for: Folder.self, Entry.self, Tombstone.self, Note.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         context = ModelContext(container)
-        session = PlaybackSession(context: context, publishesNowPlaying: false)
+        session = PlaybackSession(context: context, publishesNowPlaying: false, defaults: defaults)
         for index in 0..<count {
             let entry = Entry(title: "\(index)", body: "body")
             let file = newFile()
@@ -362,6 +584,11 @@ private final class Library {
             entries.append(entry)
         }
         try context.save()
+    }
+
+    /// A session as after a relaunch: the same library and local storage, nothing loaded.
+    func makeSession() -> PlaybackSession {
+        PlaybackSession(context: context, publishesNowPlaying: false, defaults: defaults)
     }
 
     func newFile() -> URL {

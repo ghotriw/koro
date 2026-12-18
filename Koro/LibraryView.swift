@@ -28,6 +28,8 @@ struct LibraryView: View {
     @State private var folderToEdit: Folder?
     @State private var showingSettings = false
     @State private var showingSync = false
+    /// The entry the mini-player opened.
+    @State private var sessionEntry: Entry?
 
     let columns = [
         GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20)
@@ -42,6 +44,10 @@ struct LibraryView: View {
                     listView
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
+            }
+            .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
             .navigationTitle("Library")
             .sheet(isPresented: $showingSettings) {
                 LibrarySettingsView()

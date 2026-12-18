@@ -34,7 +34,7 @@ for existing folders, such as podcasts, before books exist.
 ## Decisions to review
 
 1. **One playback session for the whole app.** It outlives the reader screen. Only one entry plays at a time, on
-   iOS and on Mac; starting playback in another Mac window moves the session there.
+   iOS and on Mac. The app has one window on every platform, so one window shows the session.
 2. **Playback continues after leaving the reader.** A mini-player shows the session wherever the screen is not
    the session's own entry; tapping it opens that entry's reader.
 3. **The reader's player bar always belongs to the open entry.** For the session's entry it drives the session.
@@ -251,7 +251,7 @@ A save writes only when the position changed since the session's last save or lo
 the background therefore keeps a newer synced position. Saves of a superseded load generation are dropped, so a
 late save from the previous audio cannot land on new audio.
 
-At 2× speed a killed app can lose up to 30 seconds of audio; tests use that bound.
+At the fastest speed, 1.75×, a killed app can lose up to about 26 seconds of audio; tests use that bound.
 
 ### Positions arriving by sync
 
@@ -335,9 +335,9 @@ later, the book screen. It changes no stored data.
 
 ## Mac
 
-- One session per app, shared by all windows. A reader in another window shows the session's entry live when it
-  is the same entry.
-- The mini-player appears in every window where the screen is not the session's entry.
+- One window: the app's scene is a `Window`, not a `WindowGroup`, so there is no New Window and no window tabs.
+  Closing it quits the app, which saves the position first. On iPad `Info.plist` turns off multiple scenes.
+- The mini-player appears wherever the screen is not the session's entry, as on iOS.
 - The menu bar Now Playing follows the session.
 
 ## Implementation steps
@@ -360,6 +360,26 @@ Each step builds, passes tests and keeps the app usable.
    of `main` are no longer required (plan decision 9).
 4. **Playback outlives the reader.** Mini-player, resume after relaunch, position saving rules. Every save decodes
    the entry's word timings; cache them before saving periodically.
+   Built 2026-12-18; unit tests pass on Mac and the iOS build succeeds. Checked on Mac (Release build, real
+   library, 2026-12-18): the mini-player after Play and its absence for a previewed entry, reading another entry
+   while one plays, `kill -9` at 1× (4–6 s lost) and 1.75× (6 s of audio), Quit and closing the window (0–1 s),
+   pause and seek saved at once, one window, word taps and highlighting. Not checked: the failed state and its
+   close button (needs the audio file renamed). Checked on an iPhone (2026-12-18): playback and saving with the
+   screen locked, a kill from the app switcher while playing in the background, the mini-player after Play.
+   Decisions taken:
+   - The mini-player shows only an entry the user played (or the one restored after a relaunch), never one a reader
+     merely previewed. A previewed entry goes with its reader.
+   - At a natural end the session still resets to zero and saves that, as before, until step 5 records `finishedAt`
+     and the duration.
+   - A sync arriving while the session is playing is ignored; a paused one moves when the main context saves a
+     position with a newer date than the one the session last read or wrote. Pausing a playing session writes its
+     position even if it hardly moved, when another one arrived meanwhile.
+   - Every save of the position also saves the main context, so autosave is not relied on.
+   - After a relaunch the restored entry does not claim Now Playing until the first Play in the app, so the Lock
+     Screen and headphone buttons do not start it. If its audio file is missing the session stays idle and the key
+     stays, as the file may arrive by sync.
+   - One window on every platform (2026-12-18): a `Window` scene on Mac, which quits when closed and saves the
+     position on quitting, and no multiple scenes on iPad.
 5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check
    marks, "Mark as unfinished".
 6. **Previous and next** in the app and in system controls.
@@ -388,10 +408,10 @@ Unit tests (Swift Testing):
 On a physical iPhone:
 
 - A folder plays through with the screen locked.
-- Kill the app during playback at 1× and 2×; relaunch: at most 15 seconds of wall time lost.
+- Kill the app during playback at 1× and 1.75×; relaunch: at most 15 seconds of wall time lost.
 - Interruptions: call, Siri, headphones disconnected; no playback starts by itself afterwards unless the system
   recommends resuming.
 - Lock Screen and headphone controls, including next and previous.
 - Reading another entry while one plays: the reader does not move; the mini-player pauses the playing entry.
 
-On Mac: two windows, one playing; play from the other moves the session.
+On Mac: closing the window or quitting during playback keeps the position; relaunching shows the entry paused.
