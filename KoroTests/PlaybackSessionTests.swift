@@ -98,7 +98,7 @@ import Testing
 
         #expect(session.entryID == noted.id)
         #expect(session.playWhenReady)
-        #expect(session.currentTime == 0.5)
+        #expect(abs(session.currentTime - 0.5) < Self.positionTolerance)
     }
 
     /// Closing the reader of the playing entry leaves the session alone; the note's reader stays at its note.
@@ -128,7 +128,7 @@ import Testing
 
         #expect(session.entryID == noted.id)
         #expect(session.playWhenReady)
-        #expect(session.currentTime == 0.5)
+        #expect(abs(session.currentTime - 0.5) < Self.positionTolerance)
     }
 
     /// Opening a reader does not take the session from an entry the user started, playing or paused.
@@ -170,7 +170,7 @@ import Testing
         reader.togglePlayback()
 
         #expect(session.entryID == other.id)
-        #expect(session.currentTime == 0.7)
+        #expect(abs(session.currentTime - 0.7) < Self.positionTolerance)
     }
 
     @Test func skippingPastTheEndInAnInactiveReaderKeepsTheEnd() async throws {
@@ -201,7 +201,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
         }
 
-        #expect(session.currentTime == 1)
+        #expect(abs(session.currentTime - 1) < Self.positionTolerance)
     }
 
     /// The player reports the position it could seek to, not the saved one to the last digit.
@@ -375,7 +375,7 @@ import Testing
         entry.lastPositionUpdatedAt = .distantFuture
         try library.context.save()
 
-        #expect(session.currentTime == 0.8)
+        #expect(abs(session.currentTime - 0.8) < Self.positionTolerance)
         #expect(!session.playWhenReady)
         #expect(entry.lastPosition == 0.8)
 
@@ -432,7 +432,7 @@ import Testing
         #expect(relaunched.entryID == library.entries[1].id)
         #expect(!relaunched.playWhenReady)
         #expect(relaunched.hasMiniPlayer)
-        #expect(relaunched.currentTime == 0.5)
+        #expect(abs(relaunched.currentTime - 0.5) < Self.positionTolerance)
         // A reader of another entry does not take it either.
         relaunched.prepare(library.entries[0].id)
         #expect(relaunched.entryID == library.entries[1].id)
@@ -485,7 +485,7 @@ import Testing
         ) { _ in }
 
         #expect(session.currentItem !== previous)
-        #expect(session.currentTime == 0)
+        #expect(abs(session.currentTime - 0) < Self.positionTolerance)
         #expect(!session.playWhenReady)
 
         session.play()
@@ -508,7 +508,7 @@ import Testing
         ) { $0.lastPosition = 0.5 }
         session.savePosition()
 
-        #expect(session.currentTime == 0.5)
+        #expect(abs(session.currentTime - 0.5) < Self.positionTolerance)
         #expect(entry.lastPosition == 0.5)
     }
 
@@ -719,7 +719,7 @@ import Testing
         #expect(session.entryID == first.id)
         #expect(session.state == .finished)
         #expect(!session.playWhenReady)
-        #expect(session.currentTime == 1)
+        #expect(abs(session.currentTime - 1) < Self.positionTolerance)
         #expect(session.skippedTitle == broken.title)
         #expect(first.finishedAt != nil)
         let relaunched = library.makeSession()
@@ -728,7 +728,7 @@ import Testing
 
         // Play starts the entry that ended over.
         session.play()
-        #expect(session.currentTime == 0)
+        #expect(abs(session.currentTime - 0) < Self.positionTolerance)
         #expect(session.playWhenReady)
     }
 
@@ -761,7 +761,7 @@ import Testing
 
         #expect(session.state == .ready)
         #expect(session.playWhenReady)
-        #expect(session.currentTime == 0)
+        #expect(abs(session.currentTime - 0) < Self.positionTolerance)
         // Starting over does not unfinish it.
         #expect(entry.finishedAt != nil)
     }
@@ -794,7 +794,7 @@ import Testing
         }
 
         // The audio lasts one second: from 0.5 on it is within half a second of the end.
-        #expect(library.session.currentTime == 0)
+        #expect(abs(library.session.currentTime - 0) < Self.positionTolerance)
         // Reading the position this way is not a move to save.
         library.session.savePosition()
         #expect(entry.lastPosition == position)
@@ -813,7 +813,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
         }
 
-        #expect(library.session.currentTime == 0.3)
+        #expect(abs(library.session.currentTime - 0.3) < Self.positionTolerance)
         // Neither opening nor seeking unfinishes it.
         library.session.seek(to: 0.4)
         #expect(entry.finishedAt != nil)
@@ -971,7 +971,7 @@ import Testing
         try await settle(session)
 
         #expect(session.entryID == library.entries[0].id)
-        #expect(session.currentTime == 3)
+        #expect(abs(session.currentTime - 3) < Self.positionTolerance)
     }
 
     @Test(arguments: [true, false])
@@ -995,7 +995,7 @@ import Testing
 
         #expect(session.entryID == first.id)
         #expect(session.currentItem === item)
-        #expect(session.currentTime == 4)
+        #expect(abs(session.currentTime - 4) < Self.positionTolerance)
         #expect(first.lastPosition == 4)
         #expect(session.playWhenReady == playing)
     }
@@ -1143,7 +1143,7 @@ import Testing
         #expect(session.entryID == first.id)
         #expect(session.state == .ready)
         #expect(session.playWhenReady == playing)
-        #expect(session.currentTime == 4)
+        #expect(abs(session.currentTime - 4) < Self.positionTolerance)
         #expect(first.lastPosition == 4)
         #expect(session.skippedTitle != nil)
         #expect(first.finishedAt == nil)
@@ -1171,7 +1171,7 @@ import Testing
         #expect(session.entryID == last.id)
         #expect(session.state == .ready)
         #expect(session.playWhenReady == playing)
-        #expect(session.currentTime == 5)
+        #expect(abs(session.currentTime - 5) < Self.positionTolerance)
         #expect(session.skippedTitle != nil)
     }
 
@@ -1281,9 +1281,7 @@ import Testing
         session.play(first.id)
         try await settle(session)
         try await endCurrentItem(of: session)
-        for _ in 0..<500 where session.skippedTitle == nil || session.entryID != first.id {
-            await Task.yield()
-        }
+        try await wait { session.skippedTitle != nil && session.entryID == first.id }
         #expect(session.entryID == first.id)
 
         session.seek(to: 1)
@@ -1299,17 +1297,34 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
     }
 
-    /// Waits until a Next or Previous has settled: nothing is preparing any more, and a skipped entry was noted.
-    private func settleMove(_ session: PlaybackSession) async throws {
-        for _ in 0..<300 where session.skippedTitle == nil || session.state == .preparing || session.duration == nil {
-            try await Task.sleep(for: .milliseconds(20))
+    /// The playing test sessions run at a rate of 0.01, so a position drifts a little once the player reports it.
+    private static let positionTolerance = 0.05
+
+    /// Polls until `condition` holds. Fails the test, instead of carrying on, when it does not within `timeout`.
+    private func wait(
+        timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation,
+        until condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Timed out waiting for a condition", sourceLocation: sourceLocation)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 
-    private func settle(_ session: PlaybackSession) async throws {
-        for _ in 0..<100 where session.state == .preparing || session.duration == nil {
-            try await Task.sleep(for: .milliseconds(20))
+    /// Waits until a Next or Previous has settled: nothing is preparing any more, and a skipped entry was noted.
+    private func settleMove(_ session: PlaybackSession, sourceLocation: SourceLocation = #_sourceLocation) async throws
+    {
+        try await wait(sourceLocation: sourceLocation) {
+            session.skippedTitle != nil && session.state != .preparing && session.duration != nil
         }
+    }
+
+    private func settle(_ session: PlaybackSession, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await wait(sourceLocation: sourceLocation) { session.state != .preparing && session.duration != nil }
     }
 }
 
