@@ -198,6 +198,14 @@ private struct ReaderScreen: View {
                             .disabled(ttsService.isGenerating)
 
                             Button {
+                                showingAlignmentSheet = true
+                            } label: {
+                                Label("Realign with Audio File…", systemImage: "waveform")
+                            }
+                            // Generation would overwrite the alignment of the entry it is working on.
+                            .disabled(ttsService.generatingEntryID == entry.id)
+
+                            Button {
                                 exportData()
                             } label: {
                                 Label("Share…", systemImage: "square.and.arrow.up")

@@ -371,6 +371,7 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 - [ ] More importers (candidates: FB2, HTML articles, long plain text, DOCX).
 - [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
   - Done: aligning one chapter to an audio file (`Align with Audio File…`). The transcript is the chapter's main-flow text, so word ranges are its UTF-16 coordinates; the text is never replaced. Audio installs with the text identity. Not checked on a device: seeking and word highlighting after alignment.
+  - Done: realigning an entry that already has audio (`Realign with Audio File…` in More). The service remembers the entry's audio at the start and refuses to save if it changed meanwhile. The old file is replaced by `AudioLibrary.install`. Not checked on a device.
   - Left: whole-book alignment of one audiobook across chapters, EPUB 3 media overlays.
 
 ### Later: background generation

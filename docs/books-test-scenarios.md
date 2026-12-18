@@ -82,6 +82,7 @@ Required:
 - Seconds for new audio arrive before the file, then the file installs: playback resumes at those exact seconds.
 - New text and a position in it arrive in one sync: the old position is cleared and the new one stays.
 - Realigning the same audio file keeps the exact seconds, even if the words are split differently.
+- Realign with other audio (More, Realign with Audio File…): the place in the text carries over and no old audio file stays in Documents. If the audio changes (sync, regeneration) while aligning, the result is refused with "The entry changed".
 - Regenerating during playback keeps the place the player had reached.
 - Several voice changes in a row without listening do not move the text position.
 - An invalid range, stale timings or damaged contents: the chapter still opens. A document that cannot be decoded shows an error for that chapter; the others open.

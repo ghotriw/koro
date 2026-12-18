@@ -65,6 +65,8 @@ final class AlignmentBookCreationService: ObservableObject {
         }
         // A chapter's text lives in its document and is never replaced: align to the projection read now. If the
         // chapter changes meanwhile, the check below refuses the result.
+        let audioBefore: CurrentAudio?
+        if case .existing(let entry) = target { audioBefore = CurrentAudio(of: entry) } else { audioBefore = nil }
         var chapter: TextProjection?
         if case .existing(let entry) = target, entry.contentKind == .document { chapter = entry.projection }
         let chapterProjection = chapter
@@ -93,7 +95,8 @@ final class AlignmentBookCreationService: ObservableObject {
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let storedAudioURL = documents.appendingPathComponent("\(UUID().uuidString).m4a")
             if case .existing(let entry) = target {
-                try Self.requireUnchanged(entry, markdown: markdown, chapter: chapter, in: modelContext)
+                try Self.requireUnchanged(
+                    entry, markdown: markdown, chapter: chapter, audio: audioBefore, in: modelContext)
             }
             // Keep unrelated pending changes safe if saving the alignment fails.
             try modelContext.save()
@@ -200,15 +203,30 @@ final class AlignmentBookCreationService: ObservableObject {
             transcript: transcript, projection: projection, body: chapter == nil ? transcript.displayMarkdown : nil)
     }
 
-    /// The entry must still be the one that was aligned: same store, same text, still without audio.
+    /// The audio an entry had when alignment started, or none. Aligning replaces it, so it must not have changed
+    /// (realigned, regenerated, synced, removed or added) meanwhile: the new audio would overwrite a newer one.
+    struct CurrentAudio: Equatable {
+        var hash: String?
+        var file: String?
+
+        /// Nil when the entry has no audio.
+        init?(of entry: Entry) {
+            guard entry.audioFileURL != nil || entry.audioHash != nil else { return nil }
+            hash = entry.audioHash
+            file = entry.audioFileURL?.lastPathComponent
+        }
+    }
+
+    /// The entry must still be the one that was aligned: same store, same text, the same audio (or still none).
     static func requireUnchanged(
-        _ entry: Entry, markdown: String, chapter: TextProjection?, in modelContext: ModelContext
+        _ entry: Entry, markdown: String, chapter: TextProjection?, audio: CurrentAudio?,
+        in modelContext: ModelContext
     ) throws {
         let unchanged =
             if let chapter { entry.projection.identity == chapter.identity } else {
                 entry.body.utf8.elementsEqual(markdown.utf8)
             }
-        guard entry.modelContext === modelContext, !entry.isDeleted, unchanged, entry.audioFileURL == nil else {
+        guard entry.modelContext === modelContext, !entry.isDeleted, unchanged, CurrentAudio(of: entry) == audio else {
             throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
         }
     }
