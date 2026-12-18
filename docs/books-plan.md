@@ -300,8 +300,8 @@ Done when: a folder plays through on a locked iPhone when its audio exists, resu
 Design: [books-data-model.md](books-data-model.md).
 
 - [ ] Specify `BookDocument`, the chapter document v1, contents, detached notes and source references, with their versions.
-- [ ] `TextProjection` v1 and fixtures (surrogate pairs, combining characters, right-to-left text, whitespace, ordered lists with a start number, repeated note references, image-only chapters), before the importer.
-- [ ] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
+- [x] `TextProjection` v1 and fixtures (surrogate pairs, combining characters, right-to-left text, whitespace, ordered lists with a start number, repeated note references, image-only chapters), before the importer.
+- [x] Versioned JSON codec through `Codable`; documents round-trip to identical text, ranges and anchors.
 - [ ] Choose the physical storage of documents after a short measurement on one or two real books.
 - [ ] EPUB importer with small fixtures, including marked and unmarked `<aside>`.
 - [ ] Try several real books early and record what broke.

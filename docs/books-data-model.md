@@ -241,23 +241,38 @@ logical format; it is also the starting codec (see [Storage](#storage)).
 |---|---|---|
 | Containers | Section, quotation, list, list item | Nesting, list kind and start number |
 | Text blocks | Heading, paragraph, verse, code, caption | Heading level, intentional breaks, preserved whitespace |
-| Inline content | Text, link, note reference, hard break | Literal text, target, label and language |
+| Inline content | Text, link, note reference, hard break, anchor | Literal text, target, label, language and anchor ID |
 | Marks | Emphasis, strong, superscript, subscript | Independent traits on a run |
 | Figures | Image, caption | Resource ID, alternative description, caption blocks |
 | Tables | Row, cell | Header role, row and column spans, cell blocks |
 | Breaks | Scene break | A semantic boundary even if it has no printable text |
 
 These are extension points. The first importer implements heading, paragraph,
-quotation, list and list item, emphasis and strong, link, note reference and
-detached note, image (anchor and alternative text) and scene break. For other
+quotation, list and list item with numbering style, emphasis and strong, link,
+note reference and detached note, inline anchor, image (anchor and alternative
+text) and scene break. For other
 structures, retain readable descendants in order and report losses during
 import. The original is needed to recover discarded information.
 
-A list stores its kind and start number, not generated labels:
+A list stores its kind, numbering style and start number, not generated labels.
+`style` is `decimal` (the default and omitted), `lowerAlpha`, `upperAlpha`,
+`lowerRoman` or `upperRoman`; the importer reads it from the source `type`.
+A number a style cannot show, such as 0 in roman, uses decimal.
 
 ```json
-{ "kind": "list", "ordered": true, "start": 3, "items": [ … ] }
+{ "kind": "list", "ordered": true, "start": 3, "style": "lowerAlpha", "items": [ … ] }
 ```
+
+An inline anchor, `{ "kind": "anchor", "id": "a17" }`, marks a place inside a
+text block without text of its own. Contents entries and note targets in the
+source often point at an `<a id>` or `<span id>` inside a paragraph; the importer
+turns each into an inline anchor.
+
+Anchor and note IDs are short ASCII IDs issued by the importer (`a17`, `n3`),
+not copied from the source. Swift compares canonically equivalent strings as
+equal, so non-ASCII IDs could merge. The source fragment of each ID is kept in
+the source references. After import a duplicate anchor means a bug; the
+projection still keeps the first in reading order as a safeguard.
 
 Language and writing direction inherit from the nearest ancestor. Split runs
 where marks change. Overlapping marks are represented by their combined set on
@@ -362,13 +377,22 @@ when new audio arrives before its timings.
    whitespace or normalize Unicode during projection. Importers resolve source
    whitespace before creating runs.
 3. An ordered list item emits its number and delimiter followed by one space,
-   for example `3. `, at the start of its first text block. The label is part
-   of the text: copying includes it, and speech may skip or read it through the
-   speech plan. Unordered bullets emit nothing.
+   for example `3. `, at the start of its first text block. The number follows
+   the list's style (`3.`, `c.`, `III.`) and starts at its `start` (default 1).
+   The label is part of the text and of that block's range: copying includes
+   it, and speech may skip or read it through the speech plan. It also has its
+   own inline range of kind `listLabel`, under the item's path, so the reader
+   can style it and speech can skip it without recomputing. Unordered bullets
+   emit nothing. If the first text block of an item lies in a nested ordered
+   list, the labels follow each other (`5. 1. x`). An item without any text
+   block emits no label but still takes its number.
 4. Emit visible link and note labels once. Project detached notes in their own
    scopes. Exclude image descriptions and decorative content. Captions are
    ordinary text blocks. Anchor non-text objects at the current offset and
-   distinguish coincident objects by node identity.
+   distinguish coincident objects by node identity. An object without text
+   (image, scene break, empty container) sits at the end of the text so far,
+   before the separator of the next text block, so it belongs to no block. An
+   inline anchor records its offset and an empty inline range.
 5. Record block and inline ranges during the same traversal. The separator
    between blocks belongs to neither leaf. A container spans its descendants.
    Wraps, font changes and hiding a note popup never shift coordinates.
@@ -426,8 +450,13 @@ subsystem first supports notes.
 | audioHash | Exact audio bytes to which seconds and timings belong |
 
 Define deterministic field ordering and encoding before exchanging document
-hashes. A change of emphasis can leave all text ranges valid. Changing the
-language can invalidate speech while preserving those same ranges.
+hashes. The codec writes compact JSON with sorted keys. `documentHash` is the
+hash of the stored bytes, never of a fresh serialization: the encoder's output
+for the same tree may differ between OS versions, and the bytes are what travel
+by sync and backup. `renderedTextHash` is SHA-256 of the UTF-8 text in lowercase
+hex, the same as `bodyHash`; the projection version is stored beside it. A
+change of emphasis can leave all text ranges valid. Changing the language can
+invalidate speech while preserving those same ranges.
 
 An imported document is immutable in the MVP. Its chapters cannot be edited,
 and no merge of two edited trees is needed. Re-conversion or a fix of a
