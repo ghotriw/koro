@@ -1,0 +1,241 @@
+# Continuous reading of a book
+
+Status: **draft for review** (2026-12-19, revised after the first review). Part of
+[the book support plan](books-plan.md), Phase 3, after [books-library.md](books-library.md) step 4. The measurements
+behind it were made on the throwaway branch `spike/whole-book-reader` (commit 1e9b69c, not merged).
+
+A book reads as one scroll: the end of a chapter is followed by the start of the next one, as in a printed book.
+Storage, generation, sync, alignment, notes and positions stay per chapter, as today. Only the reader changes.
+
+## Measurements
+
+macOS and an iPhone 14 Pro, both Debug builds; the iPhone display ran at 60 Hz, so frame times there say nothing
+about the 8.3 ms budget at 120 Hz. Real EPUBs of 67–82k words and synthetic text of 30k–300k words. One to three
+runs per point: enough for typical costs, not for the rate of rare failures. Times run from the change until the
+main run loop next goes to sleep (a `CFRunLoopObserver` at `beforeWaiting`): an indirect estimate that includes all
+main-thread work of that turn, not one operation's CPU time, and does not confirm that a frame reached the display.
+
+| | Mac | iPhone |
+|---|---|---|
+| Open (first frame) | real books 67–82k: 150–190 ms | synthetic 100k: 116 ms; 300k: 189 ms |
+| Font size change | real books: 145–210 ms | synthetic 100k: 83 ms; 300k: 152 ms |
+| Far jump to 88 %, exact | real book 82k: 147–149 ms | real book 82k: 164–205 ms; synthetic 300k: 515 ms |
+| Footprint after open / peak while scrolling | real book 82k: 58 MB / —; synthetic 300k: 88 / 161 MB | synthetic 100k: 35 / 121 MB; 300k: 64 / 91 MB |
+| Following the spoken word at 88 %, prefix layout (today) | real book: 12 ms median, 126 ms after fast scrolling | real book: 25 ms median, max 188; synthetic 300k: max 409 |
+| Same, layout by reason (step 1) | real book: 6 ms median, max 12 | real book: 13 ms median, max 17 |
+
+Confirmed:
+
+- The cost of opening is our own preparation of the attributed string (`MarkdownTextHelper.attributedString` and
+  `DisplayMap.decorate`), linear, about 0.6 ms per 1000 UTF-16 units on the Mac. `setAttributedString` takes about
+  1 ms: TextKit 2 lays out lazily.
+- Scripted scrolling through the whole book: no frame over 33 ms, at most one hitch per run.
+- The estimated document height swings by hundreds of thousands of points on real books, so the system scroll
+  indicator is unreliable. A full layout does not keep it stable.
+- Standing still and scrolling slowly, the text under the reading line stays put, in our reader and in a bare text
+  view.
+- A single far jump or restore lands exactly only when the text before it is laid out (`ensureLayoutThrough`, added
+  in 7b00d3c): exact in all runs with it, wrong by 46k–441k points without it or with `relocateViewport(to:)`.
+- The prefix layout on every followed word causes the following spikes; laying out only the word when it is near
+  the viewport removes them and keeps single jumps exact.
+
+Open (answered by the device check, step 5, before the reader is turned on):
+
+- **Text moving on fast scrolling.** Scripted fast scrolling deep in the book (88 %) moved the text once or twice
+  per run by about 185k points on the Mac, and intermittently on the iPhone; a bare `NSTextView`/`UITextView` with
+  the same string does the same. Whether a person sees it with a finger is not known.
+- **Accuracy of jump series.** Series of 50 random jumps missed by more than a line in 4 of 36 jumps on the Mac and
+  7–17 of 36 on the iPhone (19–47 %); all Mac misses were backward jumps from deep in the book. The harness compared
+  against a reference layout taken once before the series, which may have gone stale, and its restore row was
+  broken, so the numbers may be wrong either way. Until checked, positioning after repeated jumps is not confirmed.
+  Neither `settleReveal` alternative (correction on `textViewportLayoutControllerDidLayout`, none) removed a large
+  miss.
+- **Books larger than measured** (over about 2,000,000 UTF-16 units) and one huge document in a book.
+
+## Decisions to review
+
+1. **Books only, primary chapters only.** The continuous reader opens for a primary chapter (`isPrimary`) of a folder
+   of kind `book` whose chapters are documents. It holds the book's primary chapters in reading order, the order of
+   `NextEntry.readingNeighbours`. An auxiliary chapter, a Markdown entry and every collection open in today's
+   one-entry reader.
+2. **One text view holds the whole book, with no size limit.** No window of chapters, no custom
+   `NSTextContentManager` and no second book reader for large books: the measurements give no reason for any of
+   them, and a limit would only restate where measuring stopped. The real limits of this design are still to be
+   found: the largest book available is part of the device check, and a limit or a window comes only from what that
+   shows.
+3. **The book text exists only in memory.** It is built from the chapters' projections and never stored, synced or
+   backed up. No format, model or version changes. Every coordinate that leaves the reader is a chapter's own:
+   notes, positions, word timings, contents anchors.
+4. **Between chapters is a separator** of one paragraph break that belongs to no chapter. A chapter whose document
+   cannot be read appears as a short placeholder paragraph ("This chapter cannot be opened"), which belongs to no
+   chapter either; the others read normally.
+5. **Caching follows the chapter rule.** A book text with every chapter readable is cached for the open book. One
+   that holds a placeholder is never cached, as the empty projection of an unreadable chapter is not
+   (`Entry.projection`): a document that arrives or is repaired with the same hash shows on the next build.
+6. **The current chapter** gives the title, the menu (player settings, regenerate, realign, share), the notes sheet,
+   the bottom bar, and the chapter passed to `session.noteReading` (the `lastEntryID` rules do not change). It is
+   set by the last of these events:
+   - The user chose a chapter or a place in it (the book screen, Resume, contents, the chapter list, a note,
+     previous or next chapter): that chapter is current, even when it is too short to reach the reading line or
+     sits at the end of the book. A dedication of two lines opened from the contents is current, so its audio can
+     be generated.
+   - The reader starts following playback (decision 8), or follows it into another chapter: the chapter of the
+     spoken word is current. Open chapter 3 from the contents, press Play, and when playback moves on to chapter 4,
+     chapter 4 is current.
+   - A manual scroll stops: the chapter at the reading line is current.
+
+   The text view reports two events for this: the shown place after every move, whatever caused it (current
+   chapter), and the place the user scrolled to (reading place, decision 7). Today only the second exists.
+7. **The reading place is saved per chapter**, only for chapters without audio; nothing here moves the position of
+   a chapter with audio. It is saved when the user reads or names a place, never when the reader only shows one:
+
+   | Event | Saves the reading place |
+   |---|---|
+   | A manual scroll stops | yes, the place at the reading line |
+   | A contents item with an anchor | yes, the anchor |
+   | Previous or next chapter | yes, the chapter's start |
+   | A note | yes, the note's start |
+   | Resume, a contents item without an anchor, a row of the chapter list | no: they open at the saved place |
+   | Opening after a relaunch, a font change, following playback | no |
+
+   The rows that save are exactly the openings that carry a place (`ChapterOpening.range`, a note's range) and the
+   reader's own moves, so the reader needs no separate reason for opening: one without a range opens at the
+   chapter's saved place and has nothing new to save.
+8. **Highlighting, scrolling and following are separate.**
+   - *Highlight:* the session's word, mapped into the book, whenever the session holds a chapter of this book. It
+     never moves the view by itself.
+   - *Where to scroll*, in this order: an explicit navigation by the user (a note, contents, previous or next
+     chapter); the place the reader opens at; the spoken word, only while the reader follows playback.
+   - *Following* is a state of the reader, not a timeout:
+
+     | State | Behaviour |
+     |---|---|
+     | Following playback | The view keeps the spoken word in sight, across chapter boundaries. |
+     | Free reading | Playback goes on and the word stays highlighted; the view moves only by the user. |
+
+     The reader opens following when it opens at the session's chapter (Resume while it plays or is paused there,
+     the mini-player), and free otherwise. It becomes following when the user presses Play or taps a word, or goes
+     back to playback (below). It becomes free when the user chooses a place (a contents item, a note, previous or
+     next chapter) or when a manual scroll stops with the spoken word off screen. A manual scroll that leaves the
+     word on screen keeps following, with today's three seconds of pause after the touch.
+
+   - *Going back to playback* works while the session holds a chapter of this book, playing or paused, and never
+     changes the player's state: it scrolls to the session's word (or its paused place) and makes the reader
+     follow.
+
+     | Situation | Control |
+     |---|---|
+     | The current chapter is not the session's | The existing mini-player. In a book, tapping it scrolls this reader instead of opening another one (today `ReaderView` pushes a new reader). |
+     | The current chapter is the session's, the reader is free | A compact "Back to playback" button. |
+     | The reader follows playback | Nothing extra. |
+9. **A note stays inside one chapter.** "Add Note" is not offered for a selection that crosses a chapter boundary.
+10. **The reveal chooses its layout by reason.** Following a word that is in or within one viewport of the laid-out
+    text lays out only that word; every other reveal (opening, restore, note, contents, font change, a word far from
+    the viewport) lays out the text before it. No distance constant and no shared state: the reason comes from
+    `render`, the viewport from the text view's own layout manager. This also helps today's reader in long chapters.
+11. **Known limits** in this phase: the system scroll indicator jumps on real books, and a font change rebuilds the
+    whole string on the main thread (up to about 200 ms measured). The open questions above are not accepted
+    limits: step 5 answers them before the reader is turned on.
+
+## Implementation steps
+
+Each step builds on both platforms, keeps the tests green and is committed on its own. Steps 3 and 4 stay behind a
+setting that is off by default: a `UserDefaults` key (`ContinuousReading`), set with a launch argument
+(`-ContinuousReading YES`), read in Debug and Release alike so the device check runs on an optimized build. It has no
+interface; step 6 removes it.
+
+### 1. Reveal by reason, and its accuracy
+
+- `RevealReason` (`jump`, `follow`) chosen in `TranscriptTextView.render`: `follow` when only the active word moved
+  and nothing was rebuilt, opened or navigated; `jump` otherwise. The coordinator carries it to `scrollToRange` (iOS)
+  and `reveal` (macOS).
+- `ensureLayoutThrough(_:reason:)`: for `follow` with the word inside or within one viewport length of
+  `textViewportLayoutController.viewportRange`, `ensureLayout(for: word)`; otherwise the prefix, as today.
+- `settleReveal` stays as it is: no measurement favoured an alternative.
+- Tests: the choice as a pure function of reason, word offset and viewport range. On a device, in today's reader:
+  following through a long chapter; a note and a contents jump deep in a chapter with line spacing 2.0, backward and
+  forward, several in a row; restoring a place on opening. A miss is checked by the word at the reading line, not by
+  geometry.
+
+### 2. Book text and its map
+
+- `BookText` (nonisolated, `Sendable`, in `Koro/Books/`): built from the primary chapters in reading order, each
+  given as its entry ID, text identity, projection, image placements and block styles, or as unreadable. It holds
+  one `TextProjection` of the whole book, made with the public initializer from the shifted blocks and inlines
+  (anchors are left out: they are resolved in the chapter), the shifted image placements and block styles, and the
+  map.
+- `BookTextMap`: the pieces with their start offsets. Book offset → (chapter, local offset) by binary search, and
+  back; a range → the chapter range it lies in, or nil when it crosses a boundary or lies in a separator or
+  placeholder; the chapter at an offset (a separator belongs to the chapter after it).
+- Building: the chapters' documents are read on the main actor, decoded and projected off it, without filling the
+  chapter document and projection caches, whose bounds stay as they are. Cached by decision 5, keyed by folder ID,
+  projection version and the ordered pairs of entry ID and `documentHash`, one book at a time.
+- Tests: round trips at every boundary (start, end, the separator, empty and image-only chapters, an unreadable one,
+  the first and last chapter); surrogate pairs and combining characters at a chapter's start and end; a range across
+  a boundary; shifted images and block styles; the book text equals the concatenation of the chapters' texts and
+  separators; the key changes when a chapter's document or the order changes; a book text with a placeholder is not
+  cached and the next build after the document arrives has none.
+
+### 3. The continuous reader, reading only
+
+- `BookReaderView`: one `TranscriptTextView` on the book text, the chrome of the current chapter around it, no
+  `.id(entry)` rebuild when the current chapter changes. `ReaderView` decides which reader opens, by decision 1.
+- `TranscriptTextView` separates what it highlights, where it scrolls and whether it follows (decision 8): the
+  scroll target comes from the caller's navigation, the opening place or, while following, the word, never from the
+  highlight. It reports the shown place after every move and the user's reading place separately (decision 6).
+  Today's reader passes the same values it uses now and behaves as before.
+- Opening at a chapter: its `startRange` (a note or a contents anchor) or its reading place, else its start, mapped
+  to the book; that chapter is current by decision 6.
+- Notes of every chapter of the book, mapped to the book for underlining; the notes sheet shows the current
+  chapter's. "Add Note" by decision 9. A tap on a note reference resolves in its chapter.
+- Previous and next chapter buttons scroll to the chapter's start (a `jump`) and make it current.
+- Tests: which reader opens; the current chapter after a choice, a manual scroll, a short chapter opened from the
+  contents and the last chapter of the book; every row of the table in decision 7; a note in chapter 3 underlined
+  at the right book range. A test book with a dedication and a short poem before chapter 1, so that
+  several chapters fit on one screen.
+
+### 4. Playback in the continuous reader
+
+- View models for the current chapter (player bar, Play, skip, the cued position) and for the session's chapter
+  (word timings for the highlight), created on demand and kept only while needed. `readerOpened`/`readerClosed`
+  follow the current chapter; `prepare` runs only on opening and on Play, not while the user scrolls past chapters.
+- The highlight, the scroll target and the following state by decision 8, with the reason of step 1: the "Back to
+  playback" button, and the mini-player scrolling this reader when the session holds a chapter of the same book.
+- A word tap seeks in its chapter (`session.play(chapter, at:)`) and makes the reader follow; a tap in a chapter
+  without current timings does nothing, as today.
+- The waiting label, the mini-player and the generation and alignment sheets work on the current chapter.
+- Tests: the session's word in chapter 10 is highlighted but does not move a reader opened at chapter 3 from the
+  contents; a following reader follows after the automatic advance and a free one does not; a manual scroll that
+  hides the word makes the reader free and "Back to playback" makes it follow, also while paused, without changing
+  the player's state; playing chapter 3 from the contents to its end makes chapter 4 current; the mini-player of a
+  chapter of the same book scrolls the reader and pushes no new one; a word tap in chapter 5 plays chapter 5 at that
+  word.
+
+### 5. Device check
+
+On an iPhone (120 Hz, Release) and the Mac, with real books of 60–100k words, the largest book available and the
+test book of step 3:
+
+- Scroll through the whole book by finger, slowly and fast, deep in the book included; record whether the text
+  visibly moves. Open, change the font size, and make series of contents and note jumps backward and forward from
+  deep in the book; record each miss by the word at the reading line.
+- Listen across two chapter boundaries with the screen on and locked; scroll away and back with "Back to
+  playback", also while paused; return through the mini-player from another chapter; open another chapter from the
+  contents while playing.
+- Short chapters: open the dedication from the contents and generate its audio; open the last chapter.
+- Notes in two chapters, a note reference into another chapter, reading places of chapters without audio after
+  relaunch, Resume from the book screen.
+- Decide from this: whether visible text movement or missed jumps need work before turning the reader on; a limit
+  or a window for large books; a custom chapter progress instead of the scroll indicator; building the attributed
+  string off the main thread.
+
+### 6. Turning it on
+
+- Fix what step 5 requires, remove the `ContinuousReading` setting, and open books in the continuous reader.
+- Update [books-library.md](books-library.md) and [books-plan.md](books-plan.md) with what was built and checked.
+
+## Not in this phase
+
+- A window of chapters or lazy content: only if step 5 shows a need.
+- Notes that span chapters.
+- Continuous reading of collections or of Markdown entries.
