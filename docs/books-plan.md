@@ -296,7 +296,7 @@ The same visible text can need new audio, for example when headings gain pauses 
 | Notes, position | always | always |
 | Source file | not in the MVP; decided with re-conversion | when the device has it |
 | Imported audiobook | always | always |
-| Generated audio | transferable; freed per device | the user chooses |
+| Generated audio | always; freed per device | always |
 | Word timings | with their audio | with their audio |
 | Temporary generation files | never | never |
 
@@ -320,7 +320,7 @@ Rules:
 - Freeing space sets `evicted`. It does not bump the entry version, change `audioHash` or send a tombstone.
 - A device never offers audio it does not have. A peer that needs the file and gets it from no one keeps the chapter readable as text and shows the audio as unavailable, instead of waiting.
 - An entry update from a peer never deletes or fetches audio on an `evicted` device unless `audioHash` changed. If it changed, the old file is gone anyway and the state stays `evicted`.
-- Restoring a backup without generated audio sets `missing` for those chapters; their text and position stay.
+- A backup holds a chapter's audio when the device that made it has the file. Restoring a backup without the file of a chapter that has audio (`audioHash`), freed or not yet received there, sets `missing` for that chapter; its text and position stay. A chapter that never had audio stays without audio.
 
 Today `SyncEngine.stageOrApplyUpdate` fetches audio whenever hashes disagree and deletes local audio when an edited record has no hash and no size. Both paths must learn the states above before freeing space ships.
 
@@ -467,7 +467,6 @@ The largest risk. Design it separately, using the Phase 0 results, in its own do
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.
 - [ ] `localAudioState` and the sync changes in "Audio on each device".
 - [ ] Transfer of generated audio between devices.
-- [ ] Backup option for generated audio.
 - [ ] Check audio file naming. `TTSService` names files after `persistentModelID.hashValue`, which appears to differ between launches and may leave orphaned files.
 
 Done when: with the app active, listening on an iPhone meets the Phase 0 targets for each engine, a book generated on Mac plays on iPhone, and a book aligned chapter by chapter with the user's files plays with highlighting.
@@ -597,3 +596,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-19: a book has one reading place (chapter, offset, text identity, one date) in place of `lastEntryID` and the chapters' own positions; reading writes only it, a chapter's position stays the audio's; Play in a freely read reader starts at the reading place; progress is that place in the book. A book is always an imported document: conversion between folder and book is removed.
 - 2026-12-19: a book's audio gets a screen of its own (decision 12): chapter states, generation of several chapters, freeing audio, and alignment with the user's files, a file picked for each chapter, never matched automatically. Phase 4 splits into 4a (queue and that screen, in the MVP) and 4b (speaking on the fly in chunks, after the MVP, after measuring speech without the GPU). Book alignment moves from Phase 6 to 4a; a design document for Phase 4 is written when the phase starts.
 - 2026-12-19: after review of decision 12: a chapter's source is the book's speech settings or a file chosen for it, with no per-chapter voice in the MVP; a book takes the global speech settings at import and keeps them (closes "One voice per book"); a chapter's source, its current audio (recorded with what made it), its queue job and its local file are independent; queue rules for files, priority and duplicates; chosen files are copied when chosen and only generated audio can be freed; jobs and chosen files stay local. 4b may schedule work apart from the 4a queue.
+- 2026-12-19: no backup choice for generated audio: a chapter has one current audio or none, generated or the user's, and it syncs and is backed up always, with its word timings, as the audio of other entries is today. The choice was added in the review of 2026-12-17 (40db741) with no stated need. Freeing audio on a device stays in Phase 4a, to be reviewed on its own.

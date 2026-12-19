@@ -135,4 +135,4 @@ Required:
 - Free audio on iPhone, then rename the entry on Mac so its version changes: iPhone does not fetch the audio, Mac does not lose it.
 - Free audio on iPhone, then a third device that has no audio syncs only with iPhone: it shows the audio as unavailable and does not wait for it.
 - Restore a backup over a newer and an older library.
-- Restore a backup made without generated audio: chapters open as text, audio shows as missing and can be fetched or generated.
+- Restore a backup made on a device that had freed a chapter's audio: the chapter opens as text, its audio shows as missing and can be fetched or generated.

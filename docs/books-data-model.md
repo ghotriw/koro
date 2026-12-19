@@ -664,9 +664,9 @@ re-conversion, which is the first feature that needs them on every device.
   only onto the same identity, merged by date as other positions are.
 - Notes are saved with their text identity and re-anchored on restore when it
   differs.
-- Word timings travel with their audio and their text identity. Generated audio
-  follows the user's backup choice. Projections and other derived data are never
-  saved.
+- Word timings travel with their audio and their text identity. A chapter's
+  audio, generated or the user's, is saved whenever the device has its file.
+  Projections and other derived data are never saved.
 
 Markdown entries keep the Phase 1 backup rule (`bodyHash` with `textOffset`)
 until `renderedTextHash` is stored; then both kinds use the text identity.
