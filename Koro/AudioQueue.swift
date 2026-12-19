@@ -363,7 +363,7 @@ final class AudioQueue {
                 space = { @Sendable in
                     let duration = (try? await AVURLAsset(url: copy).load(.duration).seconds) ?? 0
                     let size = (try? FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? Int64) ?? 0
-                    return SpeechSpace.alignment(duration: duration.isFinite ? duration : 0, fileSize: size ?? 0)
+                    return SpeechSpace.alignment(duration: duration.isFinite ? duration : 0, fileSize: size)
                 }
             }
             return SpeechWork.Request(
@@ -467,7 +467,7 @@ final class AudioQueue {
     func chooseFile(for chapter: Entry, from url: URL, name: String? = nil) async throws -> ChosenAudioFile {
         guard let context else { throw ResultDiscarded() }
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-        let needed = SpeechSpace.copy(fileSize: size ?? 0)
+        let needed = SpeechSpace.copy(fileSize: size)
         let available = work.availableSpace()
         guard available >= needed else { throw SpeechWork.Failure.notEnoughSpace(needed: needed, available: available) }
 

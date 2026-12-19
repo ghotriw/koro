@@ -8,6 +8,8 @@ struct AudioSpeedSection: View {
 
     @Binding var speed: Double
     var speeds = Self.continuousSpeeds
+    /// Told when a drag of the slider starts (true) and ends (false), for a caller that saves only the end.
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
     private var index: Int {
         speeds.indices.min { abs(speeds[$0] - speed) < abs(speeds[$1] - speed) } ?? 0
@@ -20,6 +22,8 @@ struct AudioSpeedSection: View {
                 in: 0...Double(speeds.count - 1), step: 1
             ) {
                 Text("Audio speed")
+            } onEditingChanged: {
+                onEditingChanged($0)
             }
         } header: {
             Text("Audio speed: \(speeds[index], format: .number.precision(.fractionLength(1...2)))×")

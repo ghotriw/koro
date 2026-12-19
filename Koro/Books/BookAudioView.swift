@@ -7,15 +7,30 @@ import UniformTypeIdentifiers
 /// audio, and its job; generating selected chapters, all of them or from a chapter to the end; cancelling queued
 /// jobs. Opened from the book screen.
 ///
-/// A long book has hundreds of chapters, so what each needs is worked out once per evaluation of the body: the
-/// status of every chapter (it hashes the speech input) and the speech rate for the estimates. A running job's
-/// progress is read by its own row, so a progress update does not re-evaluate the list.
+/// The navigation stack makes this view again on every one of its updates, and scrolling the list updates it on
+/// every frame. This view holds only the book, and the content is compared by the book, so making it again does not
+/// evaluate the content's body, which would hand the list all its rows to compare.
 struct BookAudioView: View {
+    let folder: Folder
+
+    var body: some View {
+        BookAudioContent(folder: folder).equatable()
+    }
+}
+
+/// A long book has hundreds of chapters, so the screen's data is worked out outside the body, by
+/// `BookAudioModel`, only when the book changes; the body hands plain row values to rows that are skipped when
+/// theirs are the same. A running job's progress is read by its own row, so a progress update does not re-evaluate
+/// the list. The body still follows what it observes: being equal only spares it its parent's updates.
+private struct BookAudioContent: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.folder.id == rhs.folder.id }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
     let folder: Folder
     @State private var queue = AudioQueue.shared
-    @ObservedObject private var tts = TTSService.shared
+    @State private var model = BookAudioModel()
+    /// Only to learn when a job is added or removed: a change of a job's own fields the model sees itself.
     @Query private var jobs: [AudioJob]
 
     @State private var selection: Set<UUID> = []
@@ -41,46 +56,21 @@ struct BookAudioView: View {
     private func modelVersion(_ kind: SpeechEngineKind) -> String { kind.modelVersion }
 
     var body: some View {
-        let chapters = folder.primaryChapters
-        let settings = settings
-        // Once for the whole body.
-        let versions = Dictionary(uniqueKeysWithValues: SpeechEngineKind.allCases.map { ($0, $0.modelVersion) })
-        let statuses = Dictionary(
-            chapters.map { chapter in
-                (chapter.id, chapter.audioStatus(settings: settings, modelVersion: { versions[$0] ?? "" }))
-            }, uniquingKeysWith: { first, _ in first })
-        let jobsByChapter = Dictionary(jobs.map { ($0.entryID, $0) }, uniquingKeysWith: { first, _ in first })
-        let needsEstimate = statuses.values.contains(.none)
-        let charactersPerSecond =
-            needsEstimate
-            ? SpeechSpace.charactersPerSecond(in: modelContext) : SpeechSpace.defaultCharactersPerSecond
-        let outdated = chapters.filter { $0.audioSource == .book && statuses[$0.id] == .outdated }.count
-
+        let chapters = model.chapters
         List {
-            BookVoiceSection(folder: folder, outdatedChapters: outdated)
+            BookVoiceSection(folder: folder, outdatedChapters: model.outdatedCount)
             Section {
-                ForEach(chapters) { chapter in
+                ForEach(model.rows) { row in
                     BookAudioRow(
-                        chapter: chapter, status: statuses[chapter.id] ?? .none, job: jobsByChapter[chapter.id],
-                        speed: settings?.speed ?? 1, charactersPerSecond: charactersPerSecond,
-                        isSelected: selection.contains(chapter.id),
-                        toggle: {
-                            if selection.contains(chapter.id) {
-                                selection.remove(chapter.id)
-                            } else {
-                                selection.insert(chapter.id)
-                            }
-                        },
-                        menu: {
-                            rowMenu(
-                                for: chapter, status: statuses[chapter.id] ?? .none, job: jobsByChapter[chapter.id],
-                                chapters: chapters)
-                        })
+                        data: row, isSelected: selection.contains(row.id),
+                        toggle: { toggleSelection(row.id) }, perform: { perform($0, row.id) }
+                    )
+                    .equatable()
                 }
             } header: {
                 Text("Chapters")
             } footer: {
-                Text(summary)
+                Text(model.summary)
             }
         }
         .navigationTitle("Audio")
@@ -88,6 +78,8 @@ struct BookAudioView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbarContent(chapters: chapters) }
+        .task { model.start(folder: folder, context: modelContext) }
+        .onChange(of: jobs.map(\.persistentModelID)) { model.invalidate() }
         // The importer clears `isPresented` before it calls the completion, so the chapter is kept apart from it.
         .fileImporter(
             isPresented: $fileChoice.isPresented, allowedContentTypes: [.audio], allowsMultipleSelection: false
@@ -121,50 +113,30 @@ struct BookAudioView: View {
 
     // MARK: Menus and commands
 
-    @ViewBuilder private func rowMenu(
-        for chapter: Entry, status: ChapterAudioStatus, job: AudioJob?, chapters: [Entry]
-    ) -> some View {
-        if let job {
-            if job.state == .failed {
-                Button("Retry", systemImage: "arrow.clockwise") { queue.retry(chapter.id) }
-            }
-            Button("Cancel Job", systemImage: "xmark", role: .destructive) { queue.cancel(chapter.id) }
-        } else if chapter.audioSource == .book {
-            switch status {
-            case .none:
-                Button("Generate", systemImage: "waveform.badge.plus") { start([chapter], in: chapters) }
-            case .outdated, .current, .missing, .freed:
-                Button("Generate Again", systemImage: "arrow.clockwise") { queue.regenerate(chapter) }
-            }
-        }
-        Button("Generate from Here to the End", systemImage: "arrow.down.to.line") {
-            start(BookAudioCommands.chapters(from: chapter.id, in: chapters), in: chapters)
-        }
-        Divider()
-        if status == .freed {
-            Button("Fetch from Another Device", systemImage: "arrow.down.circle") { fetch([chapter]) }
-        }
-        if status == .current || status == .outdated, chapter.audioOrigin?.generated != nil {
-            Button("Free Audio on This Device", systemImage: "trash") { free([chapter]) }
-        }
-        Button("Choose File…", systemImage: "doc.badge.plus") { fileChoice.begin(for: chapter) }
-        if job == nil, chapter.audioSource == .userFile, queue.chosenFile(for: chapter.id) != nil {
-            Button("Align with the Chosen File", systemImage: "waveform") { align([chapter]) }
-        }
-        if chapter.audioSource == .userFile {
-            Button("Use the Book's Voice", systemImage: "person.wave.2") { queue.useBookVoice(for: chapter) }
+    private func toggleSelection(_ id: UUID) {
+        if selection.contains(id) {
+            selection.remove(id)
+        } else {
+            selection.insert(id)
         }
     }
 
-    private var summary: String {
-        let queued = jobs.filter { $0.state == .queued || $0.state == .blocked }.count
-        let running = jobs.filter { $0.state == .running }.count
-        let failed = jobs.filter { $0.state == .failed }.count
-        var parts: [String] = []
-        if running > 0 { parts.append("\(running) in progress") }
-        if queued > 0 { parts.append("\(queued) queued") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        return parts.isEmpty ? "Audio is made while the app is open." : parts.joined(separator: " · ")
+    /// Carries out a command of a row's menu on its chapter.
+    private func perform(_ command: BookAudioRowCommand, _ id: UUID) {
+        guard let chapter = model.chapter(id) else { return }
+        let chapters = model.chapters
+        switch command {
+        case .retry: queue.retry(id)
+        case .cancelJob: queue.cancel(id)
+        case .generate: start([chapter], in: chapters)
+        case .generateAgain: queue.regenerate(chapter)
+        case .generateFromHere: start(BookAudioCommands.chapters(from: id, in: chapters), in: chapters)
+        case .fetch: fetch([chapter])
+        case .free: free([chapter])
+        case .chooseFile: fileChoice.begin(for: chapter)
+        case .align: align([chapter])
+        case .useBookVoice: queue.useBookVoice(for: chapter)
+        }
     }
 
     @ToolbarContentBuilder private func toolbarContent(chapters: [Entry]) -> some ToolbarContent {
@@ -192,7 +164,7 @@ struct BookAudioView: View {
                 Button("Cancel Queued Jobs", systemImage: "xmark", role: .destructive) {
                     queue.cancelQueuedJobs(inBook: folder)
                 }
-                .disabled(!jobs.contains { $0.state != .running })
+                .disabled(!model.hasJobsToCancel)
             } label: {
                 Label("Generate", systemImage: "waveform.badge.plus")
             }
@@ -224,6 +196,7 @@ struct BookAudioView: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
                     try await queue.chooseFile(for: chapter, from: url)
+                    model.invalidate()
                     if hadAlignment {
                         notice =
                             "The alignment queued with the earlier file was removed. Press Align to queue it with this one."
@@ -276,19 +249,19 @@ struct BookAudioView: View {
     }
 }
 
-/// One chapter. It reads its running job's progress itself.
-private struct BookAudioRow<MenuContent: View>: View {
-    let chapter: Entry
-    let status: ChapterAudioStatus
-    let job: AudioJob?
-    let speed: Double
-    let charactersPerSecond: Double
+/// One chapter. It is compared by its values only (the closures are not part of them), and reads its running
+/// job's progress itself.
+private struct BookAudioRow: View, Equatable {
+    let data: BookAudioRowData
     let isSelected: Bool
     let toggle: () -> Void
-    @ViewBuilder let menu: () -> MenuContent
+    let perform: (BookAudioRowCommand) -> Void
 
-    @State private var queue = AudioQueue.shared
     @State private var work = SpeechWork.shared
+
+    static func == (lhs: BookAudioRow, rhs: BookAudioRow) -> Bool {
+        lhs.data == rhs.data && lhs.isSelected == rhs.isSelected
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -300,18 +273,18 @@ private struct BookAudioRow<MenuContent: View>: View {
             .accessibilityLabel(isSelected ? "Deselect" : "Select")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(chapter.title).lineLimit(2)
-                Text(audioLine)
+                Text(data.title).lineLimit(2)
+                Text(data.audioLine)
                     .font(.caption)
-                    .foregroundStyle(status == .outdated ? .orange : .secondary)
-                Text(sourceLine)
+                    .foregroundStyle(data.status == .outdated ? .orange : .secondary)
+                Text(data.sourceLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let job { jobLine(job) }
+                if let job = data.job { jobLine(job) }
             }
             Spacer(minLength: 0)
             Menu {
-                menu()
+                BookAudioRowMenu(data: data, perform: perform)
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 32, height: 32)
             }
@@ -321,35 +294,12 @@ private struct BookAudioRow<MenuContent: View>: View {
         }
     }
 
-    private var audioLine: String {
-        let made = chapter.audioOrigin.map(BookAudioText.describe) ?? "No audio"
-        switch status {
-        case .none:
-            let seconds = SpeechSpace.estimatedDuration(
-                characters: chapter.renderedTextLength ?? 0, speed: speed, charactersPerSecond: charactersPerSecond)
-            return "No audio · about \(BookAudioText.minutes(seconds))"
-        case .current: return made
-        case .outdated: return "Outdated · \(made)"
-        case .missing: return "Not on this device · \(made)"
-        case .freed: return "Freed on this device · \(made)"
-        }
-    }
-
-    private var sourceLine: String {
-        switch chapter.audioSource {
-        case .book: return "Source: the book's voice"
-        case .userFile:
-            if let chosen = queue.chosenFile(for: chapter.id) { return "Source: \(chosen.originalName)" }
-            return "Source: an audio file · choose a file on this device"
-        }
-    }
-
-    @ViewBuilder private func jobLine(_ job: AudioJob) -> some View {
+    @ViewBuilder private func jobLine(_ job: BookAudioRowData.JobInfo) -> some View {
         switch job.state {
         case .queued:
             Label("Queued", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
         case .running:
-            let fraction = work.progress(of: chapter.id)?.fraction ?? 0
+            let fraction = work.progress(of: data.id)?.fraction ?? 0
             VStack(alignment: .leading, spacing: 2) {
                 Label(
                     "\(job.intent == .align ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %",
@@ -371,6 +321,43 @@ private struct BookAudioRow<MenuContent: View>: View {
     }
 }
 
+/// The commands of a chapter's menu, chosen from the row's values.
+private struct BookAudioRowMenu: View {
+    let data: BookAudioRowData
+    let perform: (BookAudioRowCommand) -> Void
+
+    var body: some View {
+        if let job = data.job {
+            if job.state == .failed {
+                Button("Retry", systemImage: "arrow.clockwise") { perform(.retry) }
+            }
+            Button("Cancel Job", systemImage: "xmark", role: .destructive) { perform(.cancelJob) }
+        } else if data.source == .book {
+            switch data.status {
+            case .none:
+                Button("Generate", systemImage: "waveform.badge.plus") { perform(.generate) }
+            case .outdated, .current, .missing, .freed:
+                Button("Generate Again", systemImage: "arrow.clockwise") { perform(.generateAgain) }
+            }
+        }
+        Button("Generate from Here to the End", systemImage: "arrow.down.to.line") { perform(.generateFromHere) }
+        Divider()
+        if data.status == .freed {
+            Button("Fetch from Another Device", systemImage: "arrow.down.circle") { perform(.fetch) }
+        }
+        if data.status == .current || data.status == .outdated, data.hasGeneratedAudio {
+            Button("Free Audio on This Device", systemImage: "trash") { perform(.free) }
+        }
+        Button("Choose File…", systemImage: "doc.badge.plus") { perform(.chooseFile) }
+        if data.job == nil, data.source == .userFile, data.hasChosenFile {
+            Button("Align with the Chosen File", systemImage: "waveform") { perform(.align) }
+        }
+        if data.source == .userFile {
+            Button("Use the Book's Voice", systemImage: "person.wave.2") { perform(.useBookVoice) }
+        }
+    }
+}
+
 /// The book's voice and speed. Unlike the settings of a new entry it never changes them by itself: a stored voice
 /// that is not in the list is shown as unavailable and kept, and the app's per-engine memory of last voices is
 /// only read. Only the user's choice sets the voice, with a new date that syncs and outdates generated audio.
@@ -379,6 +366,9 @@ private struct BookVoiceSection: View {
     let folder: Folder
     let outdatedChapters: Int
     @ObservedObject private var tts = TTSService.shared
+    /// The speed shown while the slider is dragged, not yet the book's.
+    @State private var draftSpeed: Double?
+    @State private var isDraggingSpeed = false
 
     private var settings: BookSpeechSettings {
         folder.speechSettings ?? BookSpeechSettings.lastSelected(now: .distantPast)
@@ -423,9 +413,22 @@ private struct BookVoiceSection: View {
         }
         .onDisappear { tts.scheduleIdleUnload() }
 
+        // While the slider is dragged its speed stays here: each step written to the book would be a new dated
+        // setting to sync, a save, and a rebuild of the whole book's rows. The book takes the speed when the drag
+        // ends; a change made without a drag (the keyboard, VoiceOver) is taken at once.
         AudioSpeedSection(
-            speed: Binding(get: { settings.speed }, set: { change(voice: nil, speed: $0) }),
-            speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds)
+            speed: Binding(
+                get: { draftSpeed ?? settings.speed },
+                set: { speed in
+                    if isDraggingSpeed { draftSpeed = speed } else { change(voice: nil, speed: speed) }
+                }),
+            speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds,
+            onEditingChanged: { editing in
+                isDraggingSpeed = editing
+                guard !editing, let speed = draftSpeed else { return }
+                draftSpeed = nil
+                change(voice: nil, speed: speed)
+            })
 
         Section {
             EmptyView()

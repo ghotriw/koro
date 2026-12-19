@@ -175,12 +175,12 @@ final class SpeechWork {
                 release(id)
                 throw CancellationError()
             }
-            let task = Task { @MainActor in
+            let task = Task { @MainActor [self] in
                 // The result goes through a box: `Task` of a throwing body would need `T` in its signature.
                 do {
-                    let value = try await operation { [weak self] progress in
-                        guard let self, let index = self.items.firstIndex(where: { $0.id == id }) else { return }
-                        self.items[index].progress = progress
+                    let value = try await operation { [self] progress in
+                        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+                        items[index].progress = progress
                     }
                     outcomes[id] = .success(value)
                 } catch {
@@ -334,8 +334,8 @@ final class SpeechWork {
         watchingModels = true
         withObservationTracking {
             for kind in SpeechEngineKind.allCases { _ = modelAvailable(kind) }
-        } onChange: {
-            Task { @MainActor [weak self] in
+        } onChange: { [weak self] in
+            Task { @MainActor in
                 self?.watchingModels = false
                 self?.schedule()
             }
