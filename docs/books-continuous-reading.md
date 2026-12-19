@@ -1,6 +1,7 @@
 # Continuous reading of a book
 
-Status: **built** (2026-12-19): steps 1–4 are committed (817293e, df42a29, cadb7bb, f70cb54); see
+Status: **built** (2026-12-19): steps 1–4 are committed (817293e, df42a29, cadb7bb, f70cb54), step 7 in
+1b9d425, a6c35e8, 0a08a91 and 832271e; see
 [Progress](#progress). Part of [the book support plan](books-plan.md), Phase 3, after
 [books-library.md](books-library.md) step 4. The measurements behind it were made on the throwaway branch
 `spike/whole-book-reader` (commit 1e9b69c, not merged).
@@ -336,8 +337,10 @@ build). Not checked on a device.
 - Model: `Folder.readingPlace` (`BookReadingPlace`: chapter, offset, text identity, one date), set by
   `setReadingPlace` (dated after the stored one, the same place again changes nothing, never an auxiliary chapter)
   and taken whole by `mergeReadingPlace` (newer date, a primary chapter here, the same text identity). It is in the
-  sync manifest's folder record and in the backup's folder item. The merge needs the chapter's text, so a chapter
-  that has not arrived yet leaves the place for the next merge, and a restore merges it after the entries. No
+  sync manifest's folder record and in the backup's folder item. The merge needs the chapter's text, so sync and
+  restore merge the place after the entries (832271e): sync in a second pass over the folder records, and a place
+  whose chapter is still staged waits (`pendingReadingPlaces`) until that entry is applied, then is judged against
+  the identity it has; a discarded entry drops its waiting place. No
   version was raised.
 - Reader: `ReadingPlaceSaving.saves(_:playbackHoldsBook:)` has no exception for audio and saves nothing while
   `session.intendsToPlay(in:)`; a save writes only the folder, never a chapter's `textOffset`. The reader is

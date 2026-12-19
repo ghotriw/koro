@@ -433,7 +433,7 @@ Design and steps: [books-library.md](books-library.md).
 - [x] From Phase 1: `lastEntryID` and `lastEntryUpdatedAt`, updated by playback, and by reading only when nothing plays. Done in step 4; not checked on a device.
 - [x] From Phase 1: the `waiting` session state, and the session passes the `book` policy (`NextEntry.choose`, already tested as a function) for books. Done in step 4; not checked on a device.
 - [ ] From Phase 1: check on devices that the place survives regeneration from the middle of an entry, here and on a second device after sync (step 2 of [books-library.md](books-library.md)).
-- [x] Continuous reading: a book reads as one scroll across its primary chapters (auxiliary ones open in a read-only sheet), with storage, positions, notes and audio still per chapter. Design and steps: [books-continuous-reading.md](books-continuous-reading.md). Built 2026-12-19 (steps 1–4); used on a device by the developer with nothing found, the step 5 list not worked through item by item.
+- [x] Continuous reading: a book reads as one scroll across its primary chapters (auxiliary ones open in a read-only sheet), with storage, notes and audio still per chapter and one reading place for the book (step 7). Design and steps: [books-continuous-reading.md](books-continuous-reading.md). Built 2026-12-19 (steps 1–4); used on a device by the developer with nothing found, the step 5 list not worked through item by item.
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
 
