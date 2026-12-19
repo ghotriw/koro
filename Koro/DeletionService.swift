@@ -26,6 +26,7 @@ enum DeletionService {
                 writeEntryTombstone(entry, in: context)
                 removeEntryFiles(entry)
                 deleteNotes(ofEntry: entry.id, in: context)
+                AudioQueue.forget(entryID: entry.id, in: context)
             }
             writeFolderTombstone(folder, in: context)
             if let imageName = folder.coverImageName {
@@ -48,6 +49,7 @@ enum DeletionService {
             _ = entry.content?.tokens
             if tombstones { writeEntryTombstone(entry, in: context) }
             deleteNotes(ofEntry: entry.id, in: context)
+            AudioQueue.forget(entryID: entry.id, in: context)
         }
         if tombstones { writeFolderTombstone(folder, in: context) }
         context.delete(folder)
@@ -68,6 +70,7 @@ enum DeletionService {
         writeEntryTombstone(entry, in: context)
         removeEntryFiles(entry)
         deleteNotes(ofEntry: entry.id, in: context)
+        AudioQueue.forget(entryID: entry.id, in: context)
         context.delete(entry)
     }
 

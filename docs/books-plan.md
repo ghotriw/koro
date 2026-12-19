@@ -451,7 +451,7 @@ The largest risk. Design it separately, using the Phase 0 results, in its own do
 
 Design: [books-speech.md](books-speech.md).
 
-- [ ] Persistent queue that survives relaunch and retries only what failed. Generation and alignment of chapters go through it. It is local: neither jobs nor chosen files sync; their result, the audio, does. Rules:
+- [ ] Persistent queue that survives relaunch and retries only what failed. Generation and alignment of chapters go through it. It is local: neither jobs nor chosen files sync; their result, the audio, does. Rules: Step 3 (2026-12-19) built `AudioJob` and `AudioQueue` with intents, origins, priorities, the check before start, install checks, relaunch, background and the ahead window; unit-tested with fake speech. Not yet used by Play or any screen (steps 4 and 5); alignment jobs run through a stub until step 6; the background hook on iOS and a real interruption of generation are not checked on a device.
   - A job follows the chapter's source (decision 12).
   - A chapter with a file chosen for it is never generated automatically, by generating ahead or by Play.
   - Play in a chapter whose file is being aligned waits for it; one whose file cannot be read shows the error.

@@ -1,0 +1,417 @@
+import Foundation
+import Observation
+import SwiftData
+
+/// The local queue of a book's chapters to generate or align (docs/books-speech.md, decisions 1 to 8, 14, 15, 21).
+/// It keeps one `AudioJob` per chapter, hands each to `SpeechWork` to run, checks before every start that the job
+/// is still needed and, before saving, that the chapter is as it was when the job started. Never synced.
+@MainActor @Observable
+final class AudioQueue {
+    static let shared = AudioQueue()
+
+    /// What the queue does with a chapter; replaced in tests.
+    struct Hooks {
+        /// Makes the speech for a chapter with the book's settings. Touches nothing in the library.
+        var makeSpeech:
+            (Entry, BookSpeechSettings, @escaping @MainActor (WorkProgress) -> Void) async throws ->
+                TTSService.StagedSpeech
+        /// Puts made speech in place as the chapter's audio.
+        var installSpeech: (TTSService.StagedSpeech, Entry) throws -> Void
+        /// Aligns a chapter with its chosen file and installs the result, inside the job's turn.
+        var align: (Entry, ChosenAudioFile, @escaping @MainActor (WorkProgress) -> Void) async throws -> Void
+        var modelVersion: (SpeechEngineKind) -> String
+
+        struct AlignmentUnavailable: LocalizedError {
+            var errorDescription: String? { "Aligning with a chosen file is not available yet." }
+        }
+
+        @MainActor static var live: Hooks {
+            Hooks(
+                makeSpeech: { entry, settings, report in
+                    try await TTSService.shared.makeAudio(
+                        for: entry, voiceName: settings.voice, speed: settings.speed, report: report)
+                },
+                installSpeech: { staged, entry in try TTSService.shared.install(staged, in: entry) },
+                align: { _, _, _ in throw AlignmentUnavailable() },
+                modelVersion: { $0.modelVersion })
+        }
+    }
+
+    struct MissingSettings: LocalizedError {
+        var errorDescription: String? { "The book has no voice and speed to speak with." }
+    }
+
+    /// Why a result was thrown away; the job is looked at again.
+    private enum Attempt {
+        case notNeeded
+        case generated(TTSService.StagedSpeech, AudioJobBasis)
+        case aligned
+    }
+
+    @ObservationIgnored var hooks: Hooks
+    let work: SpeechWork
+    private(set) var context: ModelContext?
+
+    /// The chapters in the ahead window (decision 5), as last computed.
+    private(set) var aheadWindow: Set<UUID> = []
+    /// The chapter the session waits at, which has *listen* priority.
+    private(set) var listeningEntryID: UUID?
+
+    @ObservationIgnored private var drivers: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var suspended = false
+
+    init(work: SpeechWork = .shared, hooks: Hooks? = nil) {
+        self.work = work
+        self.hooks = hooks ?? .live
+        work.onStatusChange = { [weak self] key, status in self?.mirror(key, status) }
+    }
+
+    // MARK: Lifecycle
+
+    /// Opens the queue on a library. Call `resume()` to start the jobs.
+    func configure(context: ModelContext) {
+        self.context = context
+    }
+
+    /// On launch and when the app becomes active: a running job nobody runs becomes queued, jobs whose chapter is gone are
+    /// dropped, and every queued or blocked job is started. Failed jobs wait for the user.
+    func resume() {
+        guard let context else { return }
+        suspended = false
+        for job in jobs() {
+            guard entry(job.entryID) != nil else {
+                context.delete(job)
+                continue
+            }
+            // Only a job nobody runs is left over from a launch or a suspend: iOS also becomes active again
+            // after Control Center or a system alert, with generation still running.
+            if job.state == .running, drivers[job.entryID] == nil { job.state = .queued }
+        }
+        save()
+        for job in jobs() where job.state != .failed { startDriver(job.entryID) }
+    }
+
+    /// In the background on iOS (decision 15): the running job is cancelled and queued again, and nothing runs
+    /// until `resume()`.
+    func suspend() {
+        suspended = true
+        for (_, driver) in drivers { driver.task.cancel() }
+        drivers.removeAll()
+        for job in jobs() where job.state == .running || job.state == .blocked { job.state = .queued }
+        save()
+    }
+
+    /// Stops everything and lets go of the library, before it is erased.
+    func shutDown() {
+        suspend()
+        context = nil
+        aheadWindow = []
+        listeningEntryID = nil
+    }
+
+    // MARK: Reading
+
+    func job(for entryID: UUID) -> AudioJob? { jobs(of: entryID).first }
+
+    func jobs() -> [AudioJob] {
+        guard let context else { return [] }
+        return (try? context.fetch(FetchDescriptor<AudioJob>())) ?? []
+    }
+
+    private func jobs(of entryID: UUID) -> [AudioJob] {
+        guard let context else { return [] }
+        return (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID }))) ?? []
+    }
+
+    // MARK: Queueing
+
+    /// Queues a job for `entry`, or raises the one it has: a chapter never gets a second job. Returns nil when
+    /// the chapter does not need one (the check of decision 8 applied now) or there is no library.
+    /// - A job that exists keeps its intent, rises to `priority` if that is higher, and becomes *user* when asked
+    ///   by the user. A failed job is queued again.
+    @discardableResult
+    func enqueue(
+        _ entry: Entry, intent: AudioJobIntent, origin: AudioJobOrigin, priority: SpeechPriority
+    ) -> AudioJob? {
+        guard let context else { return nil }
+        if let existing = job(for: entry.id) {
+            raise(existing, to: priority, origin: origin)
+            if existing.state == .failed { retry(entry.id) }
+            return existing
+        }
+        let chosen = intent == .align ? chosenFile(for: entry.id) : nil
+        let new = AudioJob(
+            entry: entry, intent: intent, origin: origin, priority: priority, chosenFileID: chosen?.fileID)
+        guard
+            new.isStillNeeded(
+                entry: entry, settings: entry.folder?.speechSettings, chosen: chosen, modelVersion: hooks.modelVersion)
+        else { return nil }
+        context.insert(new)
+        save()
+        startDriver(entry.id)
+        return new
+    }
+
+    /// Raises a job's priority, and makes it the user's when the user asks. Never lowers; see `lower`.
+    func raise(_ job: AudioJob, to priority: SpeechPriority, origin: AudioJobOrigin) {
+        if origin == .user, job.origin != .user { job.origin = .user }
+        if priority > job.priority { setPriority(priority, of: job) }
+        save()
+    }
+
+    /// Queues a failed job again. The user's action: only it retries.
+    func retry(_ entryID: UUID) {
+        guard let job = job(for: entryID), job.state == .failed else { return }
+        job.state = .queued
+        job.message = nil
+        job.revision += 1
+        save()
+        startDriver(entryID)
+    }
+
+    /// The chapter changed in a way a result of the job in progress would not fit (a chosen file, the source):
+    /// its revision rises, so that result is discarded, and a running job starts over.
+    func invalidate(_ entryID: UUID) {
+        guard let job = job(for: entryID) else { return }
+        job.revision += 1
+        save()
+        if job.state == .running { work.cancel(entryID) }
+    }
+
+    /// Removes the chapter's job, stopping it if it runs. Its result, if one arrives, is discarded.
+    func cancel(_ entryID: UUID) {
+        guard let job = job(for: entryID) else { return }
+        context?.delete(job)
+        save()
+        work.cancel(entryID)
+        drivers[entryID]?.task.cancel()
+        drivers[entryID] = nil
+    }
+
+    /// Removes a deleted chapter's job and chosen file, with the copy on disk. Called by `DeletionService`.
+    static func forget(entryID: UUID, in context: ModelContext) {
+        shared.drivers[entryID]?.task.cancel()
+        shared.drivers[entryID] = nil
+        shared.work.cancel(entryID)
+        for job in (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })))
+            ?? []
+        {
+            context.delete(job)
+        }
+        for file
+            in (try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })))
+            ?? []
+        {
+            try? FileManager.default.removeItem(at: file.copyURL())
+            context.delete(file)
+        }
+    }
+
+    // MARK: Priorities and the ahead window
+
+    /// The chapter the session waits at (`nil` when it waits at none). Its job has *listen* priority and
+    /// becomes the user's; the job of the chapter the session left drops to *ahead* if that chapter is in the
+    /// ahead window, else to *batch* (decision 3). Playing does not queue anything by itself.
+    func setListening(_ entryID: UUID?) {
+        let previous = listeningEntryID
+        listeningEntryID = entryID
+        if let previous, previous != entryID, let left = job(for: previous), left.priority == .listen {
+            setPriority(aheadWindow.contains(previous) ? .ahead : .batch, of: left)
+        }
+        if let entryID, let waiting = job(for: entryID) { raise(waiting, to: .listen, origin: .user) }
+        save()
+    }
+
+    /// The ahead window: the next `count` primary chapters after `entry`, while the session intends to play a
+    /// chapter of `book` and the app is active (decisions 5 and 6). Chapters with no audio at all whose source is
+    /// the book get *ahead* jobs. Queued jobs of origin *ahead* outside the window are removed and a running one
+    /// is cancelled; jobs of origin *user* stay. An empty window follows from not playing or being inactive.
+    func updateAheadWindow(after entry: Entry?, in book: Folder?, intendsToPlay: Bool, active: Bool, count: Int = 2) {
+        var window: [Entry] = []
+        if let entry, let book, intendsToPlay, active {
+            let chapters = book.entries.filter(\.isPrimary).inLibraryOrder()
+            if let index = chapters.firstIndex(where: { $0.id == entry.id }) {
+                window = Array(chapters[(index + 1)...].prefix(count))
+            }
+        }
+        aheadWindow = Set(window.map(\.id))
+        for chapter in window where chapter.audioHash == nil && chapter.audioSource == .book {
+            enqueue(chapter, intent: .create, origin: .ahead, priority: .ahead)
+        }
+        for job in jobs() where job.origin == .ahead && job.state != .failed && !aheadWindow.contains(job.entryID) {
+            cancel(job.entryID)
+        }
+    }
+
+    private func setPriority(_ priority: SpeechPriority, of job: AudioJob) {
+        job.priority = priority
+        work.setPriority(priority, for: job.entryID)
+    }
+
+    // MARK: Running
+
+    private func startDriver(_ entryID: UUID) {
+        guard !suspended, context != nil, drivers[entryID] == nil else { return }
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            await self?.drive(entryID)
+            if self?.drivers[entryID]?.token == token { self?.drivers[entryID] = nil }
+        }
+        drivers[entryID] = (token, task)
+    }
+
+    private func drive(_ entryID: UUID) async {
+        while !Task.isCancelled {
+            guard let job = job(for: entryID), job.state != .failed else { return }
+            guard let entry = entry(entryID) else {
+                context?.delete(job)
+                save()
+                return
+            }
+            let request: SpeechWork.Request
+            do {
+                request = try makeRequest(for: job, entry: entry)
+            } catch {
+                fail(job, error)
+                return
+            }
+            do {
+                let attempt = try await work.run(request) { [self] report in
+                    try await self.attempt(entryID, report: report)
+                }
+                switch attempt {
+                case .notNeeded:
+                    if let job = self.job(for: entryID) { context?.delete(job) }
+                    save()
+                    return
+                case .aligned:
+                    finish(entryID, deletingChosenFile: true)
+                    return
+                case .generated(let staged, let basis):
+                    guard let entry = self.entry(entryID), let job = self.job(for: entryID) else {
+                        staged.discard()
+                        return
+                    }
+                    if resultFits(staged, basis: basis, entry: entry, job: job) {
+                        do {
+                            try hooks.installSpeech(staged, entry)
+                            finish(entryID, deletingChosenFile: false)
+                        } catch {
+                            staged.discard()
+                            fail(job, error)
+                        }
+                        return
+                    }
+                    // The chapter changed meanwhile: nothing is saved, and the chapter is judged again.
+                    staged.discard()
+                    job.state = .queued
+                    save()
+                }
+            } catch is CancellationError {
+                // Cancelled by the user: the job is gone. Suspended: the whole driver is cancelled. Otherwise
+                // the job was invalidated, and it starts over.
+                if Task.isCancelled || self.job(for: entryID) == nil { return }
+            } catch {
+                if let job = self.job(for: entryID) { fail(job, error) }
+                return
+            }
+        }
+    }
+
+    private func makeRequest(for job: AudioJob, entry: Entry) throws -> SpeechWork.Request {
+        guard job.intent.isGeneration else {
+            return SpeechWork.Request(
+                key: entry.id, kind: .align, priority: job.priority, order: job.chapterOrder)
+        }
+        guard let settings = entry.folder?.speechSettings else { throw MissingSettings() }
+        let characters = entry.renderedTextLength ?? 0
+        let charactersPerSecond = SpeechSpace.charactersPerSecond(in: context)
+        return SpeechWork.Request(
+            key: entry.id, kind: .generate, priority: job.priority, order: job.chapterOrder,
+            engine: settings.engine,
+            spaceNeeded: {
+                SpeechSpace.generation(
+                    duration: SpeechSpace.estimatedDuration(
+                        characters: characters, speed: settings.speed, charactersPerSecond: charactersPerSecond))
+            })
+    }
+
+    /// Runs in the job's turn, every time it starts: checks that it is still needed (decision 8), records what
+    /// the chapter is now (decision 14) and makes the result.
+    private func attempt(_ entryID: UUID, report: @escaping @MainActor (WorkProgress) -> Void) async throws -> Attempt {
+        guard let job = job(for: entryID) else { return .notNeeded }
+        let entry = entry(entryID)
+        let chosen = job.intent == .align ? chosenFile(for: entryID) : nil
+        guard
+            job.isStillNeeded(
+                entry: entry, settings: entry?.folder?.speechSettings, chosen: chosen, modelVersion: hooks.modelVersion),
+            let entry
+        else { return .notNeeded }
+        let basis = AudioJobBasis(entry: entry, job: job)
+        if job.intent == .align, let chosen {
+            try await hooks.align(entry, chosen, report)
+            return .aligned
+        }
+        guard let settings = entry.folder?.speechSettings else { throw MissingSettings() }
+        let staged = try await hooks.makeSpeech(entry, settings, report)
+        return .generated(staged, basis)
+    }
+
+    /// Whether a result may be saved: the chapter's text, audio, source, revision and chosen file are as they were,
+    /// and the speech was made for the settings the book has now.
+    private func resultFits(_ staged: TTSService.StagedSpeech, basis: AudioJobBasis, entry: Entry, job: AudioJob)
+        -> Bool
+    {
+        guard !entry.isDeleted, AudioJobBasis(entry: entry, job: job) == basis,
+            let settings = entry.folder?.speechSettings
+        else { return false }
+        let expected = SpeechInput.hash(
+            textIdentity: entry.textIdentity, voice: settings.voice, speed: settings.speed,
+            modelVersion: hooks.modelVersion(settings.engine))
+        return staged.origin.generated?.speechInputHash == expected
+    }
+
+    private func finish(_ entryID: UUID, deletingChosenFile: Bool) {
+        if let job = job(for: entryID) { context?.delete(job) }
+        if deletingChosenFile, let chosen = chosenFile(for: entryID) {
+            try? FileManager.default.removeItem(at: chosen.copyURL())
+            context?.delete(chosen)
+        }
+        save()
+    }
+
+    private func fail(_ job: AudioJob, _ error: Error) {
+        job.state = .failed
+        job.message = error.localizedDescription
+        save()
+    }
+
+    /// Mirrors what `SpeechWork` does with a request into its job.
+    private func mirror(_ key: UUID, _ status: SpeechWork.Status) {
+        guard let job = job(for: key), job.state != .failed else { return }
+        switch status {
+        case .waiting: job.state = .queued
+        case .running: job.state = .running
+        case .blocked(let reason):
+            job.state = .blocked
+            job.message = reason
+            return
+        }
+        job.message = nil
+    }
+
+    // MARK: Lookups
+
+    private func entry(_ id: UUID) -> Entry? {
+        guard let context else { return nil }
+        return try? context.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    private func chosenFile(for entryID: UUID) -> ChosenAudioFile? {
+        guard let context else { return nil }
+        return try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID }))
+            .first
+    }
+
+    private func save() { try? context?.save() }
+}

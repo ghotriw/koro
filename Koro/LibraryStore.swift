@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 nonisolated enum LibrarySchema {
     static let models: [any PersistentModel.Type] = [
         Folder.self, Entry.self, Tombstone.self, Note.self, BookManifest.self, EntryContent.self,
-        ChosenAudioFile.self,
+        ChosenAudioFile.self, AudioJob.self,
     ]
 }
 
@@ -52,6 +52,8 @@ nonisolated enum StoreLayout: Equatable {
 nonisolated struct LibraryFiles {
     var documents: URL = .documentsDirectory
     var books: URL = .applicationSupportDirectory.appending(path: "Books")
+    /// The copies of the files chosen for chapters, next to the books' directory.
+    var audioJobs: URL { books.deletingLastPathComponent().appending(path: "AudioJobs") }
 
     /// Removes the library's audio (any audio file directly in Documents, and any file named like the library names
     /// its own: by an entry's UUID, or `tts-…`), the covers and the books' directory, leaving other files, the
@@ -69,6 +71,7 @@ nonisolated struct LibraryFiles {
             if name == "Covers" || type?.conforms(to: .audio) == true || Self.isNamedByLibrary(name) { remove(url) }
         }
         if fm.fileExists(atPath: books.path) { remove(books) }
+        if fm.fileExists(atPath: audioJobs.path) { remove(audioJobs) }
         if let firstError { throw firstError }
     }
 }

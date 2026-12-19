@@ -19,6 +19,12 @@ struct ContentView: View {
         LibraryView()
             .onChange(of: scenePhase) { _, phase in
                 session.sceneDidChange(to: phase)
+                #if os(iOS)
+                    // The running job is cancelled and queued again before the background task expires; the queue
+                    // resumes when the app is active again.
+                    if phase == .background { AudioQueue.shared.suspend() }
+                    if phase == .active { AudioQueue.shared.resume() }
+                #endif
             }
             .task {
                 await startupMaintenance()

@@ -238,7 +238,7 @@ final class AlignmentBookCreationService: ObservableObject {
 
     /// The audio an entry had when alignment started, or none. Aligning replaces it, so it must not have changed
     /// (realigned, regenerated, synced, removed or added) meanwhile: the new audio would overwrite a newer one.
-    struct CurrentAudio: Equatable {
+    nonisolated struct CurrentAudio: Equatable, Sendable {
         var hash: String?
         var file: String?
 

@@ -10,6 +10,14 @@ nonisolated struct WorkProgress: Equatable, Sendable {
     var remaining: TimeInterval?
 }
 
+/// In increasing urgency: *batch* (the audio screen), *ahead* (generating ahead of the listener) and *listen*
+/// (the chapter the user waits for, or an ordinary entry's own command).
+nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
+    case batch, ahead, listen
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
 /// The only way to run a generation or an alignment: one at a time in the whole app, for book chapters and for
 /// ordinary entries (docs/books-speech.md, decisions 2 to 4, 16 and 17).
 ///
@@ -24,11 +32,7 @@ final class SpeechWork {
 
     /// In increasing urgency: *batch* (the audio screen), *ahead* (generating ahead of the listener) and *listen*
     /// (the chapter the user waits for, or an ordinary entry's own command).
-    enum Priority: Int, Comparable, Sendable {
-        case batch, ahead, listen
-
-        static func < (lhs: Priority, rhs: Priority) -> Bool { lhs.rawValue < rhs.rawValue }
-    }
+    typealias Priority = SpeechPriority
 
     enum Kind: Sendable { case generate, align }
 
@@ -76,6 +80,9 @@ final class SpeechWork {
             ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
         }
     }
+
+    /// Told when a request's status changes: waiting, running or blocked. Not told when it ends.
+    @ObservationIgnored var onStatusChange: ((UUID, Status) -> Void)?
 
     /// The requests waiting, blocked or running, in no particular order.
     private(set) var items: [Item] = []
@@ -249,6 +256,11 @@ final class SpeechWork {
         }
     }
 
+    private func setStatus(_ status: Status, at index: Int) {
+        items[index].status = status
+        onStatusChange?(items[index].request.key, status)
+    }
+
     /// The running request has ended; its slot is free.
     private func release(_ id: UUID) {
         if runningID == id { runningID = nil }
@@ -258,7 +270,7 @@ final class SpeechWork {
     /// An interrupted request waits again with its current priority.
     private func requeue(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].status = .waiting
+        setStatus(.waiting, at: index)
         items[index].progress = nil
         holds[id]?.interrupted = false
         holds[id]?.task = nil
@@ -287,7 +299,7 @@ final class SpeechWork {
         guard let index = items.firstIndex(where: { $0.id == next.id }), let turn = holds[next.id]?.turn else {
             return
         }
-        items[index].status = .running
+        setStatus(.running, at: index)
         runningID = next.id
         holds[next.id]?.turn = nil
         turn.resume()
@@ -300,7 +312,7 @@ final class SpeechWork {
                 modelAvailable(kind) ? nil : "\(kind.title) is not installed"
             }
             let status: Status = reason.map { .blocked($0) } ?? .waiting
-            if items[index].status != status { items[index].status = status }
+            if items[index].status != status { setStatus(status, at: index) }
         }
         watchModelsIfBlocked()
     }

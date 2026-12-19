@@ -103,6 +103,7 @@ final class LibraryLauncher {
     func erase() -> Task<Void, Never>? {
         guard case .ready(_, let playback) = state else { return nil }
         playback.shutDown()
+        AudioQueue.shared.shutDown()
         P2PManager.shared.shutDown()
         state = .erasing
         return Task { @MainActor in
@@ -126,6 +127,8 @@ final class LibraryLauncher {
             let playback = PlaybackSession(
                 context: container.mainContext, publishesNowPlaying: publishesNowPlaying)
             playback.restoreLastEntry()
+            AudioQueue.shared.configure(context: container.mainContext)
+            AudioQueue.shared.resume()
             state = .ready(container, playback)
         } catch {
             state = failure(error.localizedDescription)
