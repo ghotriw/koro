@@ -39,23 +39,64 @@ nonisolated extension Entry {
     }
 }
 
-nonisolated extension Folder {
-    /// The book's progress, from the chapters' own fields only.
-    var bookProgress: Double { ReadProgress.weighted(entries.map(\.chapterProgress)) }
+/// Where a book opens by its reading place (the plan's "Where the book opens when the place does not apply").
+nonisolated enum BookPlaceResolution: Equatable {
+    /// The place applies: its chapter and the offset in it.
+    case place(chapter: UUID, offset: Int)
+    /// The chapter exists but its text is not the one the place was made in: the chapter's start.
+    case chapterStart(UUID)
+    /// No place, or its chapter is gone: the book's start.
+    case bookStart
+}
 
-    /// The chapter "Resume" opens: the one the user last played or read, or the first chapter when none is
-    /// recorded or the recorded one is gone. Its own saved position is applied when it opens. An auxiliary chapter
-    /// is never one: it opens in a sheet and holds no place.
-    var resumeEntry: Entry? {
-        if let id = lastEntryID, let entry = entries.first(where: { $0.id == id && $0.isPrimary }) { return entry }
-        return entries.inLibraryOrder().first { $0.isPrimary }
+nonisolated extension Folder {
+    /// The primary chapters in reading order: what the reading place and the progress of a book count.
+    var primaryChapters: [Entry] { entries.inLibraryOrder().filter(\.isPrimary) }
+
+    /// How the book's reading place applies to the chapters here.
+    var placeResolution: BookPlaceResolution {
+        guard let place = readingPlace, let chapter = primaryChapters.first(where: { $0.id == place.entryID }) else {
+            return .bookStart
+        }
+        guard chapter.textIdentity == place.identity else { return .chapterStart(chapter.id) }
+        return .place(chapter: chapter.id, offset: place.offset)
     }
 
-    /// Turning a folder into a book and back changes only the kind (decisions 9 and 10 of docs/books-library.md):
-    /// the manifest, protection, read-only chapters and `continuousPlayback` stay as they are.
-    func convert(to newKind: FolderKind) {
-        guard kind != newKind else { return }
-        kind = newKind
+    /// The progress of the folder. A book: its reading place in the book, (the text of the primary chapters before
+    /// the place's chapter + the offset) / the text of the primary chapters; where the place does not apply, the
+    /// place the book opens at. A collection: weighted by the chapters' own positions.
+    var bookProgress: Double {
+        guard kind == .book else { return ReadProgress.weighted(entries.map(\.chapterProgress)) }
+        let chapters = primaryChapters
+        let total = chapters.reduce(0) { $0 + max($1.renderedTextLength ?? 0, 0) }
+        guard total > 0 else { return 0 }
+        let target: (UUID, Int)
+        switch placeResolution {
+        case .place(let chapter, let offset): target = (chapter, offset)
+        case .chapterStart(let chapter): target = (chapter, 0)
+        case .bookStart: return 0
+        }
+        var before = 0
+        for chapter in chapters {
+            let length = max(chapter.renderedTextLength ?? 0, 0)
+            if chapter.id == target.0 { return min(Double(before + min(max(target.1, 0), length)) / Double(total), 1) }
+            before += length
+        }
+        return 0
+    }
+
+    /// The chapter "Resume" opens. A book: the chapter of its reading place (the chapter's start when its text
+    /// changed), else the first primary chapter. A collection: the one the user last played or read, or the first
+    /// when none is recorded or the recorded one is gone. An auxiliary chapter is never one: it opens in a sheet.
+    var resumeEntry: Entry? {
+        if kind == .book {
+            switch placeResolution {
+            case .place(let id, _), .chapterStart(let id): return primaryChapters.first { $0.id == id }
+            case .bookStart: return primaryChapters.first
+            }
+        }
+        if let id = lastEntryID, let entry = entries.first(where: { $0.id == id && $0.isPrimary }) { return entry }
+        return entries.inLibraryOrder().first { $0.isPrimary }
     }
 }
 

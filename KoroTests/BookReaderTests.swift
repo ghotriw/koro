@@ -152,21 +152,21 @@ func theBookReaderOpensOnlyForAPrimaryDocumentChapterOfABook(
     (.opening(range: NSRange(location: 4, length: 3)), true),  // a contents item with an anchor, a note
     (.neighbouringChapter, true),
     (.note, true),
-    // Resume, a contents item without an anchor, a row of the chapter list: no range, so the saved place is used.
-    (.opening(range: nil), false),
-    // After a relaunch, a font change, following playback.
+    // A contents item without an anchor, a row of the chapter list: the chapter's start is named.
+    (.opening(range: nil), true),
+    // Resume, after a relaunch, a font change, following playback.
     (.restoringOrFollowing, false),
 ])
 func eachRowOfTheReadingPlaceTableSavesOrNot(cause: ReadingPlaceSaving.Cause, saves: Bool) {
-    #expect(ReadingPlaceSaving.saves(cause, chapterHasAudio: false) == saves)
+    #expect(ReadingPlaceSaving.saves(cause, playbackHoldsBook: false) == saves)
 }
 
 @Test(arguments: [
     ReadingPlaceSaving.Cause.manualScroll, .opening(range: NSRange(location: 4, length: 3)), .opening(range: nil),
     .neighbouringChapter, .note, .restoringOrFollowing,
 ])
-func aChapterWithAudioNeverSavesAReadingPlace(cause: ReadingPlaceSaving.Cause) {
-    #expect(!ReadingPlaceSaving.saves(cause, chapterHasAudio: true))
+func nothingIsSavedWhilePlaybackIntendsToPlayAChapterOfTheBook(cause: ReadingPlaceSaving.Cause) {
+    #expect(!ReadingPlaceSaving.saves(cause, playbackHoldsBook: true))
 }
 
 @Test func aChapterOpensAtItsRangeThenItsSavedPlaceThenItsStart() throws {
@@ -518,18 +518,19 @@ private func bookWithAnAsideBetweenChapters() -> TestEPUB {
     let folder = try await library.importBook(bookWithAnAsideBetweenChapters())
     let aside = try #require(folder.entries.first { !$0.isPrimary })
     let first = try #require(BookTextBuilder.readingOrder(of: folder).first)
-    folder.setLastEntry(first.id)
-    let before = (folder.lastEntryID, aside.readingPlace, aside.position)
+    folder.setReadingPlace(chapter: first, offset: 0)
+    let before = (folder.readingPlace, aside.readingPlace, aside.position)
 
     // What the sheet and the screen show.
     #expect(aside.readerKind == .sheet)
     #expect(AuxiliaryChapterText.text(of: aside).contains("Appendix text."))
 
-    #expect(folder.lastEntryID == before.0)
+    #expect(folder.readingPlace == before.0)
     #expect(aside.readingPlace == before.1)
     #expect(aside.position == before.2)
-    // Resume never leads into it, even when it was recorded.
-    folder.setLastEntry(aside.id)
+    // The reading place never points into it, so Resume never leads there.
+    folder.setReadingPlace(chapter: aside, offset: 0)
+    #expect(folder.readingPlace == before.0)
     #expect(folder.resumeEntry?.id == first.id)
 }
 

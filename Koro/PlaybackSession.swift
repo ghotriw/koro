@@ -332,7 +332,8 @@ final class PlaybackSession {
         player?.pause()
         playWhenReady = false
         // A position that arrived while playing loses to this save, however little was played since.
-        savePosition(force: entry.map { $0.positionStamp != knownStamp } ?? false)
+        // The pause is the last save of the listening that held the book's place, though the wish to play is gone.
+        savePosition(force: entry.map { $0.positionStamp != knownStamp } ?? false, movesBookPlace: true)
         updateNowPlaying()
     }
 
@@ -429,13 +430,21 @@ final class PlaybackSession {
     /// - Parameter expected: the load generation the caller started with; a save that outlived it is dropped, so
     ///   a late one from earlier audio cannot land on the current one.
     /// - Parameter force: write even when the position did not move.
-    func savePosition(generation expected: Int? = nil, force: Bool = false) {
+    /// - Parameter movesBookPlace: whether the save also moves the book's reading place; by default while the
+    ///   session intends to play (`playWhenReady`). A chapter without current timings has no place in its text to
+    ///   give, so only entering it moves the place (`noteListened`).
+    func savePosition(generation expected: Int? = nil, force: Bool = false, movesBookPlace: Bool? = nil) {
         if let expected, expected != generation { return }
         // The player lands within a fraction of a second of where it was sent: that is not a move.
         guard player != nil, force || abs(currentTime - savedTime) > 0.1, let entry else { return }
         entry.recordPosition(
             seconds: currentTime, duration: duration, words: { timings.words(of: entry) },
             text: { timings.text(of: entry) })
+        if movesBookPlace ?? playWhenReady, let folder = entry.folder, folder.kind == .book, entry.isPrimary,
+            let offset = entry.position.textOffset, !timings.words(of: entry).isEmpty
+        {
+            folder.setReadingPlace(chapter: entry, offset: offset)
+        }
         savedTime = currentTime
         knownStamp = entry.positionStamp
         // Not left to autosave: a killed app must not lose what was saved here.
@@ -621,6 +630,7 @@ final class PlaybackSession {
             // One date for both fields, in one save with the position.
             entry.markFinished()
             savePosition(force: true)
+            if wanted { placeBookAtEnd(after: entry) }
         }
         guard entry?.folder?.continuousPlayback == true, let entryID else {
             finish()
@@ -690,6 +700,60 @@ final class PlaybackSession {
     private func noteListened(_ id: UUID) {
         defaults.set(id.uuidString, forKey: Self.lastEntryKey)
         setLastEntry(id, in: entry(with: id)?.folder)
+        enterBookPlace(of: id)
+    }
+
+    /// Playback enters a chapter of a book: the book's reading place goes where the audio is in its text, or to the
+    /// chapter's start without current timings. Only while the session intends to play.
+    private func enterBookPlace(of id: UUID) {
+        guard playWhenReady, entryID == id, let entry, entry.isPrimary, let folder = entry.folder,
+            folder.kind == .book
+        else { return }
+        folder.setReadingPlace(chapter: entry, offset: audioTextOffset(of: entry, at: currentTime))
+        saveContext("the book's reading place")
+    }
+
+    /// The last primary chapter of a book played to its end: the reading place is the end of the book, with or
+    /// without word timings.
+    private func placeBookAtEnd(after entry: Entry) {
+        guard entry.isPrimary, let folder = entry.folder, folder.kind == .book,
+            folder.primaryChapters.last?.id == entry.id
+        else { return }
+        folder.setReadingPlace(chapter: entry, offset: .max)
+        saveContext("the book's reading place")
+    }
+
+    private func saveContext(_ what: String) {
+        do {
+            try context.save()
+        } catch {
+            print("❌ PlaybackSession: couldn't save \(what): \(error)")
+        }
+    }
+
+    /// Whether the session intends to play a chapter of the book: playing, or waiting for a chapter's audio. While
+    /// it does, reading elsewhere in the book does not move the book's reading place.
+    func intendsToPlay(in folder: Folder) -> Bool {
+        playWhenReady && entry?.folder?.id == folder.id
+    }
+
+    /// The text coordinate of `time` in the audio of `entry`: the word spoken then, or the end of the text when the
+    /// audio has played through; the chapter's start without current timings. The same place a save gives the
+    /// reading place.
+    func audioTextOffset(of entry: Entry, at time: TimeInterval) -> Int {
+        let words = timings.words(of: entry)
+        guard !words.isEmpty else { return 0 }
+        var place = ReadingPosition()
+        place.record(
+            seconds: time, at: .now, audioHash: nil, duration: entryID == entry.id ? duration : nil,
+            words: { words }, text: { timings.text(of: entry) })
+        return place.textOffset ?? 0
+    }
+
+    /// Where the audio position lies in the text of the chapter the session holds. Nil when it holds none.
+    var audioTextPlace: BookPlace? {
+        guard let entry else { return nil }
+        return BookPlace(chapter: entry.id, offset: audioTextOffset(of: entry, at: currentTime))
     }
 
     /// The user opened the entry to read it. It becomes the folder's place to resume only while nothing plays:
@@ -701,7 +765,8 @@ final class PlaybackSession {
     }
 
     private func setLastEntry(_ id: UUID, in folder: Folder?) {
-        guard let folder, folder.lastEntryID != id else { return }
+        // A book resumes at its reading place, which `savePosition` and `enterBookPlace` keep.
+        guard let folder, folder.kind != .book, folder.lastEntryID != id else { return }
         folder.setLastEntry(id)
         do {
             try context.save()

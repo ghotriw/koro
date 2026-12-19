@@ -176,10 +176,16 @@ final class BookPlayback {
     }
 
     /// Play or Pause of the current chapter's player. Starting to play makes the reader follow.
-    func togglePlayback() {
+    /// - Parameter shownOffset: the place the reader shows in the current chapter. A free reader starts playing
+    ///   there; a following one continues the session at its exact seconds.
+    func togglePlayback(startingAt shownOffset: Int? = nil) {
         guard let player else { return }
         let starts = !player.isPlaying
-        player.togglePlayback()
+        if starts, !isFollowing, let shownOffset {
+            player.play(fromTextOffset: shownOffset)
+        } else {
+            player.togglePlayback()
+        }
         if starts { apply(.pressedPlay) }
     }
 }

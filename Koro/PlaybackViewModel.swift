@@ -117,6 +117,19 @@ final class PlaybackViewModel {
         }
     }
 
+    /// Plays from the place at `offset` in the entry's text, which the reader shows: the seconds of the word there
+    /// from current timings. Without them it continues at the entry's own seconds when the session holds the entry,
+    /// else starts it from its beginning.
+    func play(fromTextOffset offset: Int) {
+        if let time = ReadingPosition.time(of: offset, in: wordTokens) {
+            session?.play(entryID, at: time)
+        } else if let active {
+            active.play()
+        } else {
+            session?.play(entryID, at: 0)
+        }
+    }
+
     func skip(by seconds: TimeInterval) {
         if let active {
             active.skip(by: seconds)

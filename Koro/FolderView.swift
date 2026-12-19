@@ -64,7 +64,7 @@ struct FolderView: View {
             ReaderView(entry: entry)
         }
         .navigationDestination(item: $chapterToOpen) { opening in
-            ReaderView(entry: opening.entry, startRange: opening.range)
+            ReaderView(entry: opening.entry, startRange: opening.range, bookEntry: opening.bookEntry)
         }
         .sheet(item: $auxiliaryToShow) { AuxiliaryChapterSheet(entry: $0) }
         .alert("Delete Entry", isPresented: $showingDeleteConfirmation, presenting: entryToDelete) { entry in
@@ -214,7 +214,7 @@ struct FolderView: View {
         return List {
             Section {
                 BookHeader(folder: folder) {
-                    if let entry = folder.resumeEntry { chapterToOpen = ChapterOpening(entry) }
+                    if let entry = folder.resumeEntry { chapterToOpen = ChapterOpening(entry, bookEntry: .resume) }
                 }
             }
             Section {
@@ -296,7 +296,9 @@ struct FolderView: View {
             range = BookContents.openingRange(
                 at: BookContents.offset(of: node.anchor, in: projection), in: projection)
         }
-        chapterToOpen = ChapterOpening(entry, range: range)
+        // An item without an anchor, or whose anchor the chapter no longer knows, opens the chapter's start, not an
+        // older place inside it.
+        chapterToOpen = ChapterOpening(entry, range: range, bookEntry: .chapterStart)
     }
 
     @ViewBuilder private var chapterRows: some View {
@@ -492,7 +494,7 @@ private struct ChapterLink<Label: View>: View {
             .buttonStyle(.plain)
         } else {
             NavigationLink {
-                ReaderView(entry: entry)
+                ReaderView(entry: entry, bookEntry: .chapterStart)
             } label: {
                 label()
             }
@@ -504,10 +506,13 @@ private struct ChapterLink<Label: View>: View {
 struct ChapterOpening: Hashable {
     let entry: Entry
     let range: NSRange?
+    /// How a book's reader is entered when `range` names no place.
+    let bookEntry: BookEntryPoint?
 
-    init(_ entry: Entry, range: NSRange? = nil) {
+    init(_ entry: Entry, range: NSRange? = nil, bookEntry: BookEntryPoint? = nil) {
         self.entry = entry
         self.range = range
+        self.bookEntry = bookEntry
     }
 }
 

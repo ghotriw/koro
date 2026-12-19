@@ -12,8 +12,10 @@ struct BookReaderView: View {
     @ObservedObject private var ttsService = TTSService.shared
 
     private let folder: Folder
+    /// How the reader was entered: the book's place, a chapter's start, a named place or the session's.
+    private let entryPoint: BookEntryPoint
     /// A place of the first chapter to open at (a note, a contents anchor), in that chapter's own offsets.
-    private let startRange: NSRange?
+    private var startRange: NSRange? { entryPoint.namedRange }
 
     /// The current chapter (decision 6). Everything outside the text follows it; the text is never rebuilt for it.
     @State private var current: Entry
@@ -29,6 +31,11 @@ struct BookReaderView: View {
     /// The word of the opening chapter that audio rests at, in the chapter's own offsets, from before the session
     /// loaded it.
     @State private var listeningAtOpen: NSRange?
+    /// The shown place (docs/books-plan.md, "Three coordinates"): where the reader is, in memory only. Play in a
+    /// free reader starts here, which can differ from the stored reading place after reading while playback had
+    /// priority. Set by the events of decision 6: the place the book opened at, a named place, previous or next
+    /// chapter, and the place at the reading line after a manual scroll.
+    @State private var shownPlace: BookPlace?
 
     @Query private var notes: [Note]
     @State private var showingNotes = false
@@ -71,9 +78,9 @@ struct BookReaderView: View {
     private var readerBackground: Color { ReaderBackground.color(for: readerScheme, softness: backgroundSoftness) }
     private var hasAudio: Bool { current.audioFileURL != nil }
 
-    init(folder: Folder, entry: Entry, startRange: NSRange? = nil) {
+    init(folder: Folder, entry: Entry, entryPoint: BookEntryPoint = .session) {
         self.folder = folder
-        self.startRange = startRange
+        self.entryPoint = entryPoint
         _current = State(initialValue: entry)
         let ids = BookTextBuilder.readingOrder(of: folder).map(\.id)
         _notes = Query(filter: #Predicate<Note> { ids.contains($0.entryId) })
@@ -146,14 +153,12 @@ struct BookReaderView: View {
                 .scrollEdgeEffectStyle(.hard, for: .bottom)
             #endif
             .onAppear {
-                session.noteReading(current)
                 session.rate = Float(playbackRate)
                 startPlayback()
             }
             .onChange(of: playbackRate) { _, newValue in session.rate = Float(newValue) }
-            // The chapter to resume is the current one, however it became current.
+            // The current chapter follows what the user chose, read or listened to.
             .onChange(of: current.id) {
-                session.noteReading(current)
                 playback?.show(current)
             }
             // The session moved, by itself at the end of a chapter or by the user: the highlight goes with it, and a
@@ -206,7 +211,9 @@ struct BookReaderView: View {
                 blockStyles: book.blockStyles,
                 restoreOffset: openingOffset,
                 onVisibleOffset: { scrolled(to: $0, in: map) },
-                onScrollStopped: { playback?.apply(.scrollStopped(wordOnScreen: $0)) },
+                onScrollStopped: {
+                    playback?.apply(.scrollStopped(wordOnScreen: $0, playing: session.playWhenReady))
+                },
                 allowsNote: { map.chapterRange(of: $0) != nil },
                 onAddNote: { addNote(range: $0, quote: $1, in: map) },
                 onPlaybackKey: { key in
@@ -427,15 +434,27 @@ struct BookReaderView: View {
         do {
             let text = try await BookTextBuilder.bookText(for: folder)
             if openingOffset == nil {
-                // A chapter with audio opens where it is listened to; one without, at its reading place.
+                let saved = savedPlaceInCurrentChapter
                 openingOffset = BookOpening.offset(
-                    chapter: current.id, startRange: startRange, listening: hasAudio ? listeningAtOpen : nil,
-                    savedPlace: hasAudio ? nil : current.readingPlace, in: text.map)
-                // A note or a contents anchor is a navigation: it saves the place (decision 7).
-                if let startRange, let range = text.map.bookRange(chapter: current.id, range: startRange) {
-                    navigationRange = range
-                    navigationID += 1
-                    savePlace(of: current, offset: startRange.location, cause: .opening(range: startRange))
+                    chapter: current.id, startRange: startRange,
+                    listening: entryPoint == .session ? listeningAtOpen : nil, savedPlace: saved,
+                    in: text.map)
+                shownPlace = BookPlace(
+                    chapter: current.id,
+                    offset: startRange?.location ?? (entryPoint == .session ? listeningAtOpen?.location : nil) ?? saved
+                        ?? 0)
+                // A contents item or a note names a place: it is a navigation and saves the place (decision 7).
+                switch entryPoint {
+                case .place(let range):
+                    if let target = text.map.bookRange(chapter: current.id, range: range) {
+                        navigationRange = target
+                        navigationID += 1
+                        savePlace(of: current, offset: range.location, cause: .opening(range: range))
+                    }
+                case .chapterStart:
+                    savePlace(of: current, offset: 0, cause: .opening(range: nil))
+                case .resume, .session:
+                    break
                 }
             }
             book = text
@@ -469,6 +488,7 @@ struct BookReaderView: View {
             navigationRange = target
             navigationID += 1
         }
+        shownPlace = BookPlace(chapter: entry.id, offset: range?.location ?? 0)
         savePlace(of: entry, offset: range?.location ?? 0, cause: cause)
     }
 
@@ -489,24 +509,36 @@ struct BookReaderView: View {
         if let place = map.chapterPlace(atReadingLine: offset),
             let entry = BookTextBuilder.readingOrder(of: folder).first(where: { $0.id == place.entryID })
         {
+            shownPlace = BookPlace(chapter: place.entryID, offset: place.offset)
             savePlace(of: entry, offset: place.offset, cause: .manualScroll)
         }
     }
 
-    /// Saves a chapter's reading place when decision 7 says so. A manual scroll waits until the user has been still
-    /// for a moment.
+    /// Saves the book's reading place when decision 7 says so: never while playback intends to play a chapter of this
+    /// book, and never a chapter's own position. A manual scroll waits until the user has been still for a moment.
     private func savePlace(of entry: Entry, offset: Int, cause: ReadingPlaceSaving.Cause) {
-        guard ReadingPlaceSaving.saves(cause, chapterHasAudio: entry.audioFileURL != nil) else { return }
+        guard entry.isPrimary,
+            ReadingPlaceSaving.saves(cause, playbackHoldsBook: session.intendsToPlay(in: folder))
+        else { return }
         readingSave?.cancel()
         guard cause == .manualScroll else {
-            entry.recordReadingPlace(offset: offset)
+            folder.setReadingPlace(chapter: entry, offset: offset)
             return
         }
         readingSave = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, entry.audioFileURL == nil else { return }
-            entry.recordReadingPlace(offset: offset)
+            // Playback may have started during the pause.
+            guard !Task.isCancelled, !session.intendsToPlay(in: folder) else { return }
+            folder.setReadingPlace(chapter: entry, offset: offset)
         }
+    }
+
+    /// The offset in the current chapter of the book's reading place, when it applies there.
+    private var savedPlaceInCurrentChapter: Int? {
+        guard entryPoint == .resume, case .place(let chapter, let offset) = folder.placeResolution,
+            chapter == current.id
+        else { return nil }
+        return offset
     }
 
     // MARK: - Playback
@@ -516,15 +548,32 @@ struct BookReaderView: View {
     /// scrolls past chapters.
     private func startPlayback() {
         guard playback == nil else { return }
-        let following = PlaybackFollowing.opens(
-            chapter: current.id, sessionChapter: session.entryID, sessionIsPlayed: session.hasMiniPlayer,
-            atNamedPlace: startRange != nil)
+        let following = opensFollowing()
         let model = BookPlayback(session: session, following: following) { chapter($0) }
         model.show(current)
         // Before the session loads the chapter, which moves its position.
         listeningAtOpen = model.listeningPlace
         if hasAudio { model.prepareCurrent(restorePosition: true) }
         playback = model
+    }
+
+    /// Whether the reader opens following playback (decision 8). Resume compares the reading place with the audio
+    /// position in text; the mini-player always follows the session it shows.
+    private func opensFollowing() -> Bool {
+        switch entryPoint {
+        case .session:
+            return session.hasMiniPlayer && session.entryID == current.id
+        case .chapterStart, .place:
+            return false
+        case .resume:
+            let chapters = BookTextBuilder.readingOrder(of: folder).map(\.id)
+            guard session.hasMiniPlayer, let held = session.entryID, chapters.contains(held) else { return false }
+            // The reading place is as recent as the audio position while the session plays.
+            if session.intendsToPlay(in: folder) { session.savePosition() }
+            return PlaybackFollowing.opens(
+                opensAt: BookPlace(chapter: current.id, offset: savedPlaceInCurrentChapter ?? 0),
+                audioPlace: session.audioTextPlace, sessionIsPlayed: true, atNamedPlace: false)
+        }
     }
 
     /// The session moved to another chapter, or stopped holding one.
@@ -549,7 +598,9 @@ struct BookReaderView: View {
     private func togglePlayback(in map: BookTextMap?) {
         guard let playback else { return }
         let wasFollowing = playback.isFollowing
-        playback.togglePlayback()
+        // A free reader plays from the place it shows, in its chapter; a following one continues the session.
+        let shown = shownPlace.flatMap { $0.chapter == current.id ? $0.offset : nil }
+        playback.togglePlayback(startingAt: shown)
         if playback.isFollowing, !wasFollowing, let map, let target = playback.returnTarget(in: map),
             session.entryID == current.id
         {

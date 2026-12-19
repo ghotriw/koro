@@ -35,7 +35,8 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
 
         // The reader opened at chapter 3 by a choice of the user while chapter 10 plays.
         let following = PlaybackFollowing.opens(
-            chapter: ids[3], sessionChapter: ids[10], sessionIsPlayed: true, atNamedPlace: false)
+            opensAt: BookPlace(chapter: ids[3], offset: 0), audioPlace: BookPlace(chapter: ids[10], offset: 10),
+            sessionIsPlayed: true, atNamedPlace: false)
         let highlight = map.bookRange(chapter: ids[10], range: word)
 
         #expect(!following)
@@ -76,32 +77,41 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
         (.movedPlayer, false, true),
         (.chosePlace, true, false),
         // A scroll that hides the word frees the reader; one that leaves it keeps the state either way.
-        (.scrollStopped(wordOnScreen: false), true, false),
-        (.scrollStopped(wordOnScreen: true), true, true),
-        (.scrollStopped(wordOnScreen: true), false, false),
+        (.scrollStopped(wordOnScreen: false, playing: true), true, false),
+        (.scrollStopped(wordOnScreen: true, playing: true), true, true),
+        (.scrollStopped(wordOnScreen: true, playing: true), false, false),
         // Without a word there is nothing to lose.
-        (.scrollStopped(wordOnScreen: nil), true, true),
-        (.scrollStopped(wordOnScreen: nil), false, false),
+        (.scrollStopped(wordOnScreen: nil, playing: true), true, true),
+        (.scrollStopped(wordOnScreen: nil, playing: true), false, false),
+        // Paused or stopped, a manual scroll makes the reader free even with the word on screen.
+        (.scrollStopped(wordOnScreen: true, playing: false), true, false),
+        (.scrollStopped(wordOnScreen: nil, playing: false), true, false),
+        (.scrollStopped(wordOnScreen: true, playing: false), false, false),
     ])
     func followingChangesOnlyByDecisionEight(event: PlaybackFollowing.Event, before: Bool, after: Bool) {
         #expect(PlaybackFollowing.after(event, following: before) == after)
     }
 
     @Test(arguments: [
-        // (opened at the session's chapter, the session is played, a named place, follows)
-        (true, true, false, true),
-        (false, true, false, false),
-        (true, false, false, false),
-        (true, true, true, false),
+        // (same chapter, same offset, the session is played, a named place, follows)
+        (true, true, true, false, true),
+        (false, true, true, false, false),
+        // The session's chapter, but another place in it: free reading.
+        (true, false, true, false, false),
+        (true, true, false, false, false),
+        (true, true, true, true, false),
     ])
-    func theReaderOpensFollowingOnlyAtThePlayedChapterOfTheSession(
-        atSession: Bool, played: Bool, named: Bool, follows: Bool
+    func theReaderOpensFollowingOnlyWhereTheReadingPlaceIsTheAudioPosition(
+        sameChapter: Bool, sameOffset: Bool, played: Bool, named: Bool, follows: Bool
     ) {
         let chapter = UUID()
+        let audio = BookPlace(chapter: chapter, offset: 40)
+        let opening = BookPlace(chapter: sameChapter ? chapter : UUID(), offset: sameOffset ? 40 : 41)
         #expect(
             PlaybackFollowing.opens(
-                chapter: chapter, sessionChapter: atSession ? chapter : UUID(), sessionIsPlayed: played,
-                atNamedPlace: named) == follows)
+                opensAt: opening, audioPlace: audio, sessionIsPlayed: played, atNamedPlace: named) == follows)
+        #expect(
+            !PlaybackFollowing.opens(opensAt: opening, audioPlace: nil, sessionIsPlayed: true, atNamedPlace: false))
     }
 
     @Test(arguments: [
@@ -269,7 +279,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
         let playback = playback(library)
         playback.show(library.entries[0])
         session.play(library.entries[0].id)
-        playback.apply(.scrollStopped(wordOnScreen: false))
+        playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
         #expect(!playback.isFollowing)
 
         try await library.endCurrentItem()
@@ -298,7 +308,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
         let time = session.currentTime
 
         // The user scrolls so that the word leaves the screen, then goes back.
-        playback.apply(.scrollStopped(wordOnScreen: false))
+        playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
         #expect(!playback.isFollowing)
         #expect(
             PlaybackReturn.control(
@@ -414,7 +424,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let to = direction == .forward ? chapters[1] : chapters[0]
             playback.show(from)
             session.play(from.id)
-            playback.apply(.scrollStopped(wordOnScreen: false))
+            playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
             #expect(!playback.isFollowing)
             let book = try await BookTextBuilder.bookText(for: folder)
 

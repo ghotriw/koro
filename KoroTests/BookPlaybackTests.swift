@@ -127,7 +127,9 @@ final class BookLibrary {
         #expect(session.entryID == library.entries[1].id)
         #expect(session.playWhenReady)
         #expect(session.hasMiniPlayer)
-        #expect(library.folder.lastEntryID == library.entries[1].id)
+        #expect(library.folder.readingPlace?.entryID == library.entries[1].id)
+        #expect(library.folder.readingPlace?.offset == 0)
+        #expect(library.folder.lastEntryID == nil)
     }
 
     @Test func audioInstalledForTheAwaitedChapterStartsItWhileTheWishToPlayHolds() async throws {
@@ -227,7 +229,7 @@ final class BookLibrary {
 
         #expect(session.state == .waiting)
         #expect(session.playWhenReady)
-        #expect(library.folder.lastEntryID == library.entries[1].id)
+        #expect(library.folder.readingPlace?.entryID == library.entries[1].id)
     }
 
     @Test func aCollectionStillSkipsEntriesWithoutAudioAndAuxiliaryOnesPlay() async throws {
@@ -314,8 +316,8 @@ final class BookLibrary {
         #expect(!session.hasMiniPlayer)
     }
 
-    @Test func readingABookWhileAnotherFolderPlaysStillMovesItsResume() throws {
-        let library = try BookLibrary(chapters: [.audio, .audio])
+    @Test func readingAFolderWhileAnotherFolderPlaysStillMovesItsResume() throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
         defer { library.cleanUp() }
         let podcast = Folder(name: "Podcast")
         library.context.insert(podcast)
@@ -333,7 +335,7 @@ final class BookLibrary {
     }
 
     @Test func readingWhilePlayingInTheSameFolderLeavesResumeAlone() throws {
-        let library = try BookLibrary(chapters: [.audio, .audio])
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
         defer { library.cleanUp() }
         library.session.play(library.entries[0].id)
 
@@ -363,19 +365,6 @@ final class BookLibrary {
         try await library.wait { library.session.state == .finished }
 
         #expect(library.session.entryID == library.entries[0].id)
-    }
-
-    @Test func convertingAFolderToABookAndBackKeepsPlayingInARow() async throws {
-        let library = try BookLibrary(chapters: [.audio, .audio, .audio], kind: .collection)
-        defer { library.cleanUp() }
-        library.folder.convert(to: .book)
-        library.session.play(library.entries[0].id)
-        try await library.endCurrentItem()
-        #expect(library.session.entryID == library.entries[1].id)
-
-        library.folder.convert(to: .collection)
-        try await library.endCurrentItem()
-        #expect(library.session.entryID == library.entries[2].id)
     }
 
     @Test func theChoiceInThePropertiesWritesOnlyWhenItDiffersFromOn() {

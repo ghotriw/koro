@@ -43,14 +43,18 @@ struct ReaderView: View {
     @State private var shown: Entry
     private let firstEntryID: UUID
     private let startRange: NSRange?
+    private let bookEntry: BookEntryPoint?
     /// A move from the player bar is loading: the screen goes where the session goes, including past an entry
     /// that does not load, until the load settles.
     @State private var followsSession = false
 
-    init(entry: Entry, startRange: NSRange? = nil) {
+    /// - Parameter bookEntry: for a chapter of a book, how the reader is entered when no place is named. Without it
+    ///   (the mini-player) the reader opens at the session's place.
+    init(entry: Entry, startRange: NSRange? = nil, bookEntry: BookEntryPoint? = nil) {
         _shown = State(initialValue: entry)
         firstEntryID = entry.id
         self.startRange = startRange
+        self.bookEntry = bookEntry
     }
 
     private struct SessionPlace: Equatable {
@@ -61,7 +65,8 @@ struct ReaderView: View {
     var body: some View {
         if shown.readerKind == .book, let folder = shown.folder {
             // The whole book in one text view: the current chapter changes without rebuilding the screen.
-            BookReaderView(folder: folder, entry: shown, startRange: startRange)
+            BookReaderView(
+                folder: folder, entry: shown, entryPoint: startRange.map(BookEntryPoint.place) ?? bookEntry ?? .session)
         } else if shown.readerKind == .sheet {
             // Reached by a way other than the book screen's sheet: the same read-only text, no reading state.
             AuxiliaryChapterScreen(entry: shown)

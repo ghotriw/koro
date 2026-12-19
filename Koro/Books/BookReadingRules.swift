@@ -66,29 +66,51 @@ nonisolated enum CurrentChapter {
     }
 }
 
-/// When the reader saves a chapter's reading place (decision 7). Only for chapters without audio, and only when the
-/// user reads or names a place, never when the reader only shows one.
+/// A place in a book's text as the chapter and the offset in it. Two places are equal when both are.
+nonisolated struct BookPlace: Equatable, Hashable, Sendable {
+    var chapter: UUID
+    var offset: Int
+}
+
+/// How the reader of a book is entered (docs/books-plan.md, "Which control does what").
+nonisolated enum BookEntryPoint: Hashable {
+    /// Resume on the book screen: the book's reading place.
+    case resume
+    /// A contents item without an anchor, a row of the chapter list: the chapter's start.
+    case chapterStart
+    /// A contents anchor or a note: the place, in the chapter's own offsets.
+    case place(NSRange)
+    /// The mini-player: the session's place, following it.
+    case session
+
+    var namedRange: NSRange? {
+        if case .place(let range) = self { return range }
+        return nil
+    }
+}
+
+/// When the reader saves the book's reading place (decision 7). Whether the chapter has audio makes no difference.
+/// The user reads or names a place, never when the reader only shows one, and nothing while playback intends to play
+/// a chapter of this book: playback has priority.
 nonisolated enum ReadingPlaceSaving {
     enum Cause: Equatable {
         /// A manual scroll stopped.
         case manualScroll
-        /// A chapter opened: from a contents anchor or a note, `range` is the place; from the book screen, Resume,
-        /// a contents item without an anchor or a row of the chapter list there is none, and the chapter opens at
-        /// its saved place.
+        /// A chapter opened at a place the user named: from a contents anchor or a note, `range` is the place; from a
+        /// contents item without an anchor or a row of the chapter list there is none, and it is the chapter's start.
         case opening(range: NSRange?)
         /// Previous or next chapter.
         case neighbouringChapter
         /// A note chosen in the notes sheet.
         case note
-        /// Opening after a relaunch, restoring the place after a font change, following playback.
+        /// Resume, opening after a relaunch, restoring the place after a font change, following playback.
         case restoringOrFollowing
     }
 
-    static func saves(_ cause: Cause, chapterHasAudio: Bool) -> Bool {
-        guard !chapterHasAudio else { return false }
+    static func saves(_ cause: Cause, playbackHoldsBook: Bool) -> Bool {
+        guard !playbackHoldsBook else { return false }
         switch cause {
-        case .manualScroll, .neighbouringChapter, .note: return true
-        case .opening(let range): return range != nil
+        case .manualScroll, .opening, .neighbouringChapter, .note: return true
         case .restoringOrFollowing: return false
         }
     }
@@ -167,24 +189,31 @@ nonisolated enum PlaybackFollowing {
         case movedPlayer
         /// The user chose a place: a contents item, a note, previous or next chapter.
         case chosePlace
-        /// A manual scroll stopped. `wordOnScreen` is nil when no word is highlighted.
-        case scrollStopped(wordOnScreen: Bool?)
+        /// A manual scroll stopped. `wordOnScreen` is nil when no word is highlighted; `playing` is whether playback
+        /// intends to play.
+        case scrollStopped(wordOnScreen: Bool?, playing: Bool)
     }
 
-    /// Whether the reader opens following: it opens at the chapter the session holds (the user has played it, so it
-    /// is playing or paused there: Resume, the mini-player), and not at a place the user named (a note or a contents
-    /// anchor), which is a choice of place.
-    static func opens(chapter: UUID, sessionChapter: UUID?, sessionIsPlayed: Bool, atNamedPlace: Bool) -> Bool {
-        sessionIsPlayed && sessionChapter == chapter && !atNamedPlace
+    /// Whether the reader opens following: the session holds a chapter of the book the user has played, and the place
+    /// the reader opens at equals the text coordinate of its audio position (`audioPlace`: the chapter and the
+    /// offset; the chapter's start without current timings). A place the user named (a note, a contents item, a
+    /// chapter) is a choice of place, so it never follows. Free otherwise, even in the session's chapter.
+    static func opens(opensAt place: BookPlace?, audioPlace: BookPlace?, sessionIsPlayed: Bool, atNamedPlace: Bool)
+        -> Bool
+    {
+        guard sessionIsPlayed, !atNamedPlace, let place, let audioPlace else { return false }
+        return place == audioPlace
     }
 
-    /// The state after `event`. A manual scroll that leaves the word on screen, or has no word to lose, changes
-    /// nothing: a following reader keeps following and a free one stays free.
+    /// The state after `event`. A manual scroll while paused or stopped makes the reader free, with the word on
+    /// screen or not: the user reads on. While playing, one that leaves the word on screen, or has no word to lose,
+    /// changes nothing: a following reader keeps following and a free one stays free.
     static func after(_ event: Event, following: Bool) -> Bool {
         switch event {
         case .pressedPlay, .tappedWord, .wentBack, .movedPlayer: true
         case .chosePlace: false
-        case .scrollStopped(let wordOnScreen): wordOnScreen == false ? false : following
+        case .scrollStopped(let wordOnScreen, let playing):
+            !playing || wordOnScreen == false ? false : following
         }
     }
 }

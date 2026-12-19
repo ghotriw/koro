@@ -27,8 +27,7 @@ import Testing
 @MainActor
 @Test func aChapterIsReadAsFarAsItsPlaceAndFinishedMeansAllOfIt() throws {
     let context = try bookContext()
-    let folder = Folder(name: "Book")
-    folder.kind = .book
+    let folder = Folder(name: "Podcast")
     context.insert(folder)
     let text = String(repeating: "x", count: 100)
     let half = Entry(title: "Half", body: text, sortOrder: 0, folder: folder)
@@ -50,49 +49,59 @@ import Testing
 // MARK: - Resume
 
 @MainActor
-@Test func resumeOpensTheChapterLastPlayedOrReadAndOtherwiseTheFirst() throws {
+@Test func resumeOpensTheChapterOfTheReadingPlaceAndOtherwiseTheFirst() throws {
     let library = try BookLibrary(chapters: [.audio, .audio, .audio])
     defer { library.cleanUp() }
     let (folder, entries) = (library.folder, library.entries)
 
     #expect(folder.resumeEntry?.id == entries[0].id)
 
-    folder.setLastEntry(entries[2].id)
+    folder.setReadingPlace(chapter: entries[2], offset: 2)
     #expect(folder.resumeEntry?.id == entries[2].id)
+    #expect(folder.placeResolution == .place(chapter: entries[2].id, offset: 2))
 
-    // A chapter that is gone falls back to the first.
+    // A chapter whose text is not the one the place was made in opens at its start.
+    entries[2].body = "another text"
+    entries[2].recordBodyIdentity()
+    #expect(folder.resumeEntry?.id == entries[2].id)
+    #expect(folder.placeResolution == .chapterStart(entries[2].id))
+
+    // A place whose chapter is gone opens the book's start.
+    folder.readingEntryID = UUID()
+    #expect(folder.resumeEntry?.id == entries[0].id)
+    #expect(folder.placeResolution == .bookStart)
+}
+
+@MainActor
+@Test func aCollectionStillResumesTheEntryLastPlayedOrRead() throws {
+    let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
+    defer { library.cleanUp() }
+    let (folder, entries) = (library.folder, library.entries)
+
+    folder.setLastEntry(entries[1].id)
+    #expect(folder.resumeEntry?.id == entries[1].id)
     folder.setLastEntry(UUID())
     #expect(folder.resumeEntry?.id == entries[0].id)
 }
 
 @MainActor
-@Test func readingAChapterWhileSomethingPlaysDoesNotMoveResumeButReadingWhenNothingPlaysDoes() throws {
+@Test func aBooksResumeIsItsReadingPlaceNotTheLastEntryAndPlaybackMovesIt() async throws {
     let library = try BookLibrary(chapters: [.audio, .audio, .audio])
     defer { library.cleanUp() }
     let (session, folder, entries) = (library.session, library.folder, library.entries)
 
-    session.play(entries[1].id)
-    #expect(folder.lastEntryID == entries[1].id)
-
-    session.noteReading(entries[0])
-    #expect(folder.lastEntryID == entries[1].id)
-
-    session.pause()
-    session.noteReading(entries[0])
-    #expect(folder.lastEntryID == entries[0].id)
-}
-
-@MainActor
-@Test func playbackMovingOnWhileAnEarlierChapterIsReadResumesWhereItPlays() async throws {
-    let library = try BookLibrary(chapters: [.audio, .audio, .audio])
-    defer { library.cleanUp() }
-    let (session, folder, entries) = (library.session, library.folder, library.entries)
-    session.play(entries[0].id)
+    // Reading is not played: noting it does not touch the folder.
     session.noteReading(entries[2])
+    #expect(folder.lastEntryID == nil)
+
+    session.play(entries[0].id)
+    #expect(folder.readingPlace?.entryID == entries[0].id)
     try await library.endCurrentItem()
 
+    // Playback moved on to the second chapter: the place follows it, wherever the user reads.
     #expect(session.entryID == entries[1].id)
     #expect(folder.resumeEntry?.id == entries[1].id)
+    #expect(folder.lastEntryID == nil)
 }
 
 // MARK: - Contents
@@ -137,7 +146,7 @@ import Testing
     folder.kind = .book
     context.insert(folder)
 
-    // A converted folder has no manifest: the chapter list is all there is.
+    // A folder without a manifest has no contents: the chapter list is all there is.
     #expect(BookContents.items(in: folder.bookManifest).isEmpty)
     #expect(BookContents.nodes(BookContents.items(in: folder.bookManifest), chapters: [UUID()]) == nil)
 
@@ -155,48 +164,7 @@ import Testing
     #expect(BookContents.items(in: manifest).isEmpty)
 }
 
-// MARK: - Conversion
-
-@MainActor
-@Test func convertingChangesOnlyTheKindAndAnImportedBookKeepsItsProtection() async throws {
-    let library = try ImportedLibrary()
-    defer { library.cleanUp() }
-    let folder = try await library.importBook()
-    let entryIDs = folder.entries.map(\.id)
-    let manifest = folder.bookManifest
-    let continuous = folder.continuousPlayback
-
-    folder.convert(to: .collection)
-
-    #expect(folder.kind == .collection)
-    #expect(folder.bookManifest === manifest)
-    #expect(folder.protectsStructure)
-    #expect(folder.entries.allSatisfy { $0.isReadOnly })
-    #expect(folder.entries.map(\.id) == entryIDs)
-    #expect(folder.continuousPlayback == continuous)
-
-    folder.convert(to: .book)
-
-    #expect(folder.kind == .book)
-    #expect(folder.protectsStructure)
-}
-
-@MainActor
-@Test func anOrdinaryFolderTurnedIntoABookStaysEditableAndHasNoManifest() throws {
-    let context = try bookContext()
-    let folder = Folder(name: "Notes")
-    context.insert(folder)
-    let entry = Entry(title: "A", body: "text", folder: folder)
-    context.insert(entry)
-
-    folder.convert(to: .book)
-
-    #expect(folder.kind == .book)
-    #expect(folder.bookManifest == nil)
-    #expect(!folder.protectsStructure)
-    #expect(!entry.isReadOnly)
-    #expect(folder.continuousPlayback)
-}
+// MARK: - Imported books
 
 @MainActor
 @Test func anImportedBookPlaysContinuouslyByDefault() async throws {
