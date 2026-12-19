@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koro · AAC and Opus</title>
+<style>
+body{font:16px system-ui;background:#f6f6f2;color:#183437;max-width:780px;margin:3vh auto;padding:0 18px}
+h1{letter-spacing:-1px;margin-bottom:8px}h2{font-size:18px;margin:22px 0 10px}
+p{line-height:1.45}select,audio{width:100%;margin:4px 0}
+header{position:sticky;top:0;background:#f6f6f2;padding:6px 0;border-bottom:1px solid #bbc7be}
+button,select{font:inherit;padding:9px;border:1px solid #bbc7be;border-radius:9px;background:white;color:inherit}
+button{cursor:pointer;text-align:left}main button{display:flex;width:100%;margin:5px 0;justify-content:space-between;align-items:center;gap:6px}
+[aria-pressed=true]{background:#12675b;color:white}small{font-variant-numeric:tabular-nums;white-space:nowrap}
+#now{font-weight:600;margin-left:10px}#error{color:#98371f}
+</style>
+<h1>AAC and Opus</h1>
+<p>Choose a phrase and switch versions during playback. The keys 1–9 and A–H keep the position. Use headphones to compare stereo.</p>
+<header>
+<select aria-label="Recording"></select>
+<audio controls preload="metadata"></audio>
+<button id="back">↶ 5 s</button><span id="now"></span>
+<div id="error" role="alert"></div>
+</header>
+<main></main>
+<p>Next to each profile are its encoding time and file size. For Opus the CAF is measured; the player plays the same stream in Ogg. Bitrates are targets.</p>
+<script src="outputs/inputs.js"></script>
+<script src="outputs/profiles.js"></script>
+<script>
+const player=document.querySelector('audio'), list=document.querySelector('select')
+const main=document.querySelector('main'), keys='123456789abcdefgh'
+const errorBox=document.querySelector('#error')
+sources.forEach(name=>list.add(new Option(name)))
+let versions=[], buttons=[]
+function render(){
+  const id=list.selectedIndex
+  const rows=(window.profiles||[]).filter(r=>r.id===id)
+  versions=[
+    {label:'Original MP3',src:'../../.tmp/audio_tmp/'+encodeURIComponent(sources[id])},
+    {label:'Koro · stereo 96 kbps',src:'outputs/'+id+'-koro.m4a'},
+    ...rows.map(r=>({...r,src:'outputs/'+r.preview})),
+    ...Object.entries({direct:'Koro direct',export:'Apple M4A',file:'AVAudioFile High',medium:'AVAudioFile Medium',mono:'AVAudioFile mono 96 kbps'})
+      .map(([mode,label])=>({label,src:'outputs/'+id+'-'+mode+'.m4a'}))
+  ]
+  main.replaceChildren()
+  buttons=versions.map((v,i)=>{
+    if(i===2 || v.mode?.startsWith('opus') && !versions[i-1].mode?.startsWith('opus') || i===2+rows.length){
+      const heading=document.createElement('h2')
+      heading.textContent=v.mode ? (v.mode.startsWith('aac')?'AAC · M4A':'Opus · CAF') : 'Other ways of writing AAC'
+      main.append(heading)
+    }
+    const b=document.createElement('button')
+    b.textContent=keys[i].toUpperCase()+'　'+v.label
+    if(v.bytes){
+      const stats=document.createElement('small')
+      stats.textContent=v.seconds.toFixed(2)+' s · '+(v.bytes/1e6).toFixed(2)+' MB'
+      b.append(stats)
+    }
+    b.onclick=()=>choose(i)
+    main.append(b)
+    return b
+  })
+  choose(0,true)
+}
+function choose(i,reset=false){
+  const time=reset?0:player.currentTime, play=!reset&&!player.paused
+  errorBox.textContent=''
+  player.src=versions[i].src
+  player.currentTime=time
+  document.querySelector('#now').textContent=versions[i].label
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+  if(play)player.play().catch(e=>{if(e.name!=='AbortError')console.error(e)})
+}
+player.onerror=()=>errorBox.textContent='The recording could not be opened. For Ogg Opus try Chrome or Firefox.'
+list.onchange=render
+document.onkeydown=e=>{
+  const index=keys.indexOf(e.key.toLowerCase())
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&index>=0&&index<versions.length)choose(index)
+}
+document.getElementById('back').onclick=()=>player.currentTime=Math.max(0,player.currentTime-5)
+render()
+</script>
+</html>
