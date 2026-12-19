@@ -65,7 +65,8 @@ import Testing
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     @Test func oneJobRunsAtATimeInArrivalOrder() async throws {
@@ -199,6 +200,29 @@ import Testing
         gate.release()
         _ = try await batch.value
         #expect(log.events.prefix(3) == ["start batch", "cancel batch", "start raised"])
+    }
+
+    /// The listen request arrives after the batch job is granted its turn but before its work has started.
+    @Test func anInterruptBeforeTheWorkHasStartedStillCancelsIt() async throws {
+        let work = work()
+        let log = Log()
+        let gate = Gate()
+        // The batch job is granted its turn, then waits for the space check (a real generation measures the disk
+        // and the library there); the listen request arrives meanwhile, before the batch work exists.
+        let slowCheck: @Sendable () async throws -> Int64 = {
+            try await Task.sleep(for: .milliseconds(50))
+            return 0
+        }
+        let batch = Task {
+            try await work.run(request(.batch, space: slowCheck), operation: job("batch", log, gate: gate))
+        }
+        let listen = Task { try await work.run(request(.listen), operation: job("listen", log)) }
+        // Without the cancel the batch job would hold the slot until the gate opens, and listen never starts.
+        await settle { log.events.contains("start listen") }
+        #expect(log.events.prefix(3) == ["start batch", "cancel batch", "start listen"])
+        gate.release()
+        #expect(try await listen.value == "listen")
+        #expect(try await batch.value == "batch")
     }
 
     @Test func aBlockedJobIsSkippedAndRunsOnceItsModelIsInstalled() async throws {

@@ -37,10 +37,10 @@ struct MiniPlayer: View {
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
                             } else if session.state == .waiting {
-                                Text("No audio for this chapter yet")
+                                Text(session.waitingStatus?.text ?? "No audio for this chapter yet")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             } else if session.state == .finished {
                                 Text("Finished")
                                     .font(.caption)

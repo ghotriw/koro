@@ -213,10 +213,11 @@ final class AudioQueue {
     /// becomes the user's; the job of the chapter the session left drops to *ahead* if that chapter is in the
     /// ahead window, else to *batch* (decision 3). Playing does not queue anything by itself.
     func setListening(_ entryID: UUID?) {
-        let previous = listeningEntryID
         listeningEntryID = entryID
-        if let previous, previous != entryID, let left = job(for: previous), left.priority == .listen {
-            setPriority(aheadWindow.contains(previous) ? .ahead : .batch, of: left)
+        // At most one book job has *listen*: any other that has it is one the session left, even one it left
+        // before this queue was told it waited there.
+        for left in jobs() where left.priority == .listen && left.entryID != entryID {
+            setPriority(aheadWindow.contains(left.entryID) ? .ahead : .batch, of: left)
         }
         if let entryID, let waiting = job(for: entryID) { raise(waiting, to: .listen, origin: .user) }
         save()
@@ -407,7 +408,7 @@ final class AudioQueue {
         return try? context.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == id })).first
     }
 
-    private func chosenFile(for entryID: UUID) -> ChosenAudioFile? {
+    func chosenFile(for entryID: UUID) -> ChosenAudioFile? {
         guard let context else { return nil }
         return try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID }))
             .first

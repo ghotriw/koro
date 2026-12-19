@@ -329,11 +329,7 @@ struct BookReaderView: View {
                 #endif
             if returnControl == .backButton { backToPlaybackButton }
             if session.state == .waiting, session.entryID == current.id {
-                Label("Waiting for this chapter's audio", systemImage: "hourglass")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: Capsule())
+                WaitingStatusView()
             }
             if hasAudio, let player = playback?.player {
                 // As in the reader of one entry. Its Previous and Next move the session, not the reading.

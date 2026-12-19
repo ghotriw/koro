@@ -125,7 +125,7 @@ final class LibraryLauncher {
             // A failure here removes nothing and changes no book.
             _ = try? BookStorage(root: store.files.books).resolveStaging(in: container.mainContext)
             let playback = PlaybackSession(
-                context: container.mainContext, publishesNowPlaying: publishesNowPlaying)
+                context: container.mainContext, publishesNowPlaying: publishesNowPlaying, queue: .shared)
             playback.restoreLastEntry()
             AudioQueue.shared.configure(context: container.mainContext)
             AudioQueue.shared.resume()

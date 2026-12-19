@@ -364,11 +364,7 @@ private struct ReaderScreen: View {
                 #endif
             if session.state == .waiting, session.entryID == entry.id {
                 // The session stopped on this chapter: there is nothing to play yet, and it will start by itself.
-                Label("Waiting for this chapter's audio", systemImage: "hourglass")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: Capsule())
+                WaitingStatusView()
             }
             if hasAudio {
                 playerBar

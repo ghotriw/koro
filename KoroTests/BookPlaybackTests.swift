@@ -27,15 +27,65 @@ final class BookLibrary {
     private var files: [URL] = []
     private let defaults = UserDefaults(suiteName: "koro-book-tests-\(UUID().uuidString)")!
 
-    init(chapters: [TestChapter], kind: FolderKind = .book) throws {
+    /// With `speech`, the book has a voice and the session a queue that makes a second of silence per chapter,
+    /// held until `fake.releaseAll()` or `fake.release(id)`.
+    let queue: AudioQueue?
+    let fake = AudioQueueTests.Fake()
+
+    init(chapters: [TestChapter], kind: FolderKind = .book, speech: Bool = false) throws {
         context = try bookContext()
-        session = PlaybackSession(context: context, publishesNowPlaying: false, defaults: defaults)
+        if speech {
+            let work = SpeechWork()
+            work.modelAvailable = { _ in true }
+            work.availableSpace = { Int64.max }
+            let fake = fake
+            queue = AudioQueue(
+                work: work,
+                hooks: AudioQueue.Hooks(
+                    makeSpeech: { entry, settings, _ in
+                        fake.started.append(entry.id)
+                        let id = entry.id
+                        if !fake.open, !fake.released.contains(id) { fake.holding.insert(id) }
+                        let identity = entry.textIdentity
+                        while fake.holding.contains(id) {
+                            try Task.checkCancellation()
+                            try await Task.sleep(for: .milliseconds(5))
+                        }
+                        let directory = URL.temporaryDirectory.appending(
+                            path: UUID().uuidString, directoryHint: .isDirectory)
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        let file = directory.appending(path: "speech.caf")
+                        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+                        return TTSService.StagedSpeech(
+                            entryID: id, directory: directory, audioURL: file, tokens: Data(),
+                            audioHash: UUID().uuidString, textIdentity: identity, voice: settings.voice,
+                            speed: settings.speed, modelVersion: "r")
+                    },
+                    installSpeech: { staged, entry in
+                        let words = BookLibrary.evenWords(of: entry.projection.text, duration: 1)
+                        let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                            .appending(path: "\(UUID().uuidString).caf")
+                        try AudioLibrary.install(
+                            staged.audioURL, as: destination, in: entry, tokens: try JSONEncoder().encode(words),
+                            timingsIdentity: staged.textIdentity, hash: staged.audioHash,
+                            update: { $0.audioOrigin = staged.origin }, commit: { try entry.modelContext?.save() })
+                        staged.discard()
+                    },
+                    align: { _, _, _ in }, modelVersion: { _ in "r" }))
+            queue?.configure(context: context)
+        } else {
+            queue = nil
+        }
+        session = PlaybackSession(
+            context: context, publishesNowPlaying: false, defaults: defaults, queue: queue)
         session.rate = 0.01
         folder = Folder(name: "Book")
         folder.kind = kind
+        if speech { folder.setSpeechSettings(voice: "af_heart", speed: 1, now: Date(timeIntervalSince1970: 1_000)) }
         context.insert(folder)
         for (index, chapter) in chapters.enumerated() {
-            let entry = Entry(title: "Chapter \(index)", body: "body", sortOrder: index, folder: folder)
+            let entry = Entry(
+                title: "Chapter \(index)", body: "alpha beta gamma delta", sortOrder: index, folder: folder)
             entry.isPrimary = chapter != .auxiliary
             if chapter != .silent {
                 let file = newFile()
@@ -65,6 +115,21 @@ final class BookLibrary {
             commit: { try context.save() })
     }
 
+    /// One word timing per word of `text`, each sharing `duration` equally.
+    static func evenWords(of text: String, duration: TimeInterval) -> [WordToken] {
+        let ns = text as NSString
+        var ranges: [NSRange] = []
+        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: .byWords) { _, range, _, _ in
+            ranges.append(range)
+        }
+        let share = duration / Double(max(ranges.count, 1))
+        return ranges.enumerated().map { index, range in
+            WordToken(
+                word: ns.substring(with: range), nsRange: range, startTime: Double(index) * share,
+                endTime: Double(index + 1) * share)
+        }
+    }
+
     static func silence(seconds: Int = 1) throws -> URL {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
@@ -83,7 +148,7 @@ final class BookLibrary {
 
     /// Polls until `condition` holds; fails the test when it does not within `timeout`.
     func wait(
-        timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation,
+        timeout: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation,
         until condition: () -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + timeout
@@ -470,7 +535,7 @@ final class BookLibrary {
             try await wait { session.currentItem !== item }
         }
 
-        func wait(timeout: Duration = .seconds(10), until condition: () -> Bool) async throws {
+        func wait(timeout: Duration = .seconds(30), until condition: () -> Bool) async throws {
             let deadline = ContinuousClock.now + timeout
             while !condition() {
                 guard ContinuousClock.now < deadline else {

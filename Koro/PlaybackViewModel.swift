@@ -123,8 +123,11 @@ final class PlaybackViewModel {
     func play(fromTextOffset offset: Int) {
         if let time = ReadingPosition.time(of: offset, in: wordTokens) {
             session?.play(entryID, at: time)
-        } else if let active {
+        } else if let active, active.state != .waiting {
             active.play()
+        } else if entry.audioFileURL == nil {
+            // No audio yet: the session waits for it with this place, and starts there when it arrives.
+            session?.play(entryID, fromTextOffset: offset)
         } else {
             session?.play(entryID, at: 0)
         }

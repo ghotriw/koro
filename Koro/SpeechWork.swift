@@ -183,6 +183,8 @@ final class SpeechWork {
                 }
             }
             hold?.task = task
+            // An interrupt that came between the grant and this task's start had nothing to cancel.
+            if hold?.interrupted == true { task.cancel() }
             await withTaskCancellationHandler {
                 await task.value
             } onCancel: {

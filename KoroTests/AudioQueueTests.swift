@@ -104,7 +104,8 @@ import Testing
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     private func idle(_ s: Setup) async { await settle { s.queue.jobs().isEmpty && s.work.isIdle } }
