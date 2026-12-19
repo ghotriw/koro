@@ -509,6 +509,11 @@ book to a folder and back keeping its protection; an ordinary folder with contin
   resource verified by hash before restore, positions and notes with their text identity, the source file when
   present, never removing a local one.
 - Remove the limits of [Intermediate builds](#intermediate-builds). No version is raised.
+- Revisit `DeletionService.delete` for books before sync deletes one. A failed save now rolls the whole context back
+  (`context.rollback()`), after loading everything the deletion cascades to, because SwiftData traps when it rolls
+  back objects it has not loaded. That is safe only while the book and its notes are the context's sole unsaved
+  changes; a merge would have tombstones and other records pending, which the rollback would discard. Deleting a
+  book from sync needs its own save on a clean context, or another way that touches nothing else.
 - Check on two devices: import on Mac, read and listen on iPhone, positions and notes moving both ways; restore a
   backup with a book into an empty store; interrupt a sync in the middle of a book (no partial book appears).
 

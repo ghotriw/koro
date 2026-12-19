@@ -632,13 +632,27 @@ private let imageChapter = """
     let outcome = try await library.importBook()
     let folder = try #require(try library.folders().first)
     let directory = library.storage.directory(of: outcome.folderID)
+    let entryCount = try library.entries().count
+    let noteCount = try library.context.fetch(FetchDescriptor<Note>()).count
 
     #expect(throws: Failure.self) {
         try DeletionService.delete(folder, in: library.context, books: library.storage, save: { _ in throw Failure() })
     }
     #expect(FileManager.default.fileExists(atPath: directory.appending(path: "source.epub").path))
 
-    // Saved, the files go.
-    try DeletionService.delete(folder, in: library.context, books: library.storage)
+    // An ordinary save afterwards finishes nothing: the book, its chapters and notes stay.
+    try library.context.save()
+    #expect(try library.folders().count == 1)
+    #expect(try library.entries().count == entryCount)
+    #expect(try library.context.fetch(FetchDescriptor<Note>()).count == noteCount)
+    #expect(FileManager.default.fileExists(atPath: directory.appending(path: "source.epub").path))
+
+    // Saved, the files and the records go.
+    let again = try #require(try library.folders().first)
+    try DeletionService.delete(again, in: library.context, books: library.storage)
     #expect(!FileManager.default.fileExists(atPath: directory.path))
+    #expect(try library.folders().isEmpty)
+    #expect(try library.entries().isEmpty)
+    try library.context.save()
+    #expect(try library.folders().isEmpty)
 }

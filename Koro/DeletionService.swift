@@ -34,9 +34,21 @@ enum DeletionService {
         let id = folder.id
         let coverName = folder.coverImageName
         let afterSave = folder.entries.map { entryFileRemoval($0) }
-        for entry in folder.entries { deleteNotes(ofEntry: entry.id, in: context) }
+        // Everything the deletion cascades to is loaded first: a rollback of unloaded objects traps in SwiftData.
+        _ = folder.bookManifest?.contents
+        for entry in folder.entries {
+            _ = entry.content?.tokens
+            deleteNotes(ofEntry: entry.id, in: context)
+        }
         context.delete(folder)
-        try save(context)
+        do {
+            try save(context)
+        } catch {
+            // Nothing of the deletion may stay pending: a later save or an autosave would finish it and the
+            // files would never be removed.
+            context.rollback()
+            throw error
+        }
         afterSave.forEach { $0() }
         books.removeFiles(of: id)
         if let coverName { CoverImageManager.shared.deleteImage(named: coverName) }
