@@ -30,6 +30,8 @@ nonisolated struct SyncManifest: Codable {
         var folderDescription: String? = nil
         var lastEntryID: UUID? = nil
         var lastEntryUpdatedAt: Date? = nil
+        /// A book's one reading place, whole; it carries its own date.
+        var readingPlace: BookReadingPlace? = nil
     }
 
     struct EntryRecord: Codable {
@@ -134,7 +136,8 @@ nonisolated struct SyncManifest: Codable {
                 language: f.language,
                 folderDescription: f.folderDescription,
                 lastEntryID: f.lastEntryID,
-                lastEntryUpdatedAt: f.lastEntryUpdatedAt
+                lastEntryUpdatedAt: f.lastEntryUpdatedAt,
+                readingPlace: f.readingPlace
             )
         }
 

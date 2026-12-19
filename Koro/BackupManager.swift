@@ -104,6 +104,13 @@ class BackupManager {
             if let lastEntryAt = folder.lastEntryUpdatedAt {
                 item["lastEntryUpdatedAt"] = lastEntryAt.timeIntervalSince1970
             }
+            if let place = folder.readingPlace {
+                item["readingPlace"] = [
+                    "entryID": place.entryID.uuidString, "offset": place.offset,
+                    "projectionVersion": place.projectionVersion, "textHash": place.textHash,
+                    "updatedAt": place.updatedAt.timeIntervalSince1970,
+                ]
+            }
 
             if let coverName = folder.coverImageName {
                 if let coverURL = CoverImageManager.shared.getURL(for: coverName), fm.fileExists(atPath: coverURL.path)
@@ -442,6 +449,15 @@ class BackupManager {
         }
     }
 
+    private static func readingPlace(from data: [String: Any]) -> BookReadingPlace? {
+        guard let entryID = (data["entryID"] as? String).flatMap(UUID.init(uuidString:)),
+            let offset = data["offset"] as? Int, let version = data["projectionVersion"] as? Int,
+            let hash = data["textHash"] as? String, let date = date(data["updatedAt"])
+        else { return nil }
+        return BookReadingPlace(
+            entryID: entryID, offset: offset, projectionVersion: version, textHash: hash, updatedAt: date)
+    }
+
     private static func date(_ value: Any?) -> Date? {
         (value as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
     }
@@ -740,6 +756,14 @@ class BackupManager {
             else { continue }
             entryMap[id]?.mergeFinished(
                 at: Self.date(item["finishedAt"]), updatedAt: Self.date(item["finishedUpdatedAt"]))
+        }
+
+        // The reading place of a book needs its chapter and the chapter's text, so it merges once the entries are in.
+        for item in manifestItems where item["type"] as? String == "folder" {
+            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
+                let data = item["readingPlace"] as? [String: Any]
+            else { continue }
+            folderMap[id]?.mergeReadingPlace(Self.readingPlace(from: data))
         }
 
         // 3. Process Notes

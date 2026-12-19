@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import SwiftData
 
@@ -85,6 +86,14 @@ nonisolated final class Folder: Versionable, Orderable {
     var lastEntryID: UUID?
     var lastEntryUpdatedAt: Date?
 
+    /// A book's one reading place, stored as the fields of `BookReadingPlace`; use `readingPlace`. A collection
+    /// does not use it.
+    var readingEntryID: UUID?
+    var readingOffset: Int?
+    var readingProjectionVersion: Int?
+    var readingTextHash: String?
+    var readingUpdatedAt: Date?
+
     @Relationship(deleteRule: .cascade)
     var entries: [Entry] = []
 
@@ -132,12 +141,77 @@ nonisolated final class Folder: Versionable, Orderable {
         lastEntryUpdatedAt = date
     }
 
+    /// The book's reading place, whole: chapter, offset, the chapter's text identity and one date. Nil until the
+    /// book has one. Set only through `setReadingPlace` and `mergeReadingPlace`, so its parts never come apart.
+    var readingPlace: BookReadingPlace? {
+        guard let readingEntryID, let readingOffset, let readingProjectionVersion, let readingTextHash,
+            let readingUpdatedAt
+        else { return nil }
+        return BookReadingPlace(
+            entryID: readingEntryID, offset: readingOffset, projectionVersion: readingProjectionVersion,
+            textHash: readingTextHash, updatedAt: readingUpdatedAt)
+    }
+
+    private func store(_ place: BookReadingPlace?) {
+        if readingEntryID != place?.entryID { readingEntryID = place?.entryID }
+        if readingOffset != place?.offset { readingOffset = place?.offset }
+        if readingProjectionVersion != place?.projectionVersion { readingProjectionVersion = place?.projectionVersion }
+        if readingTextHash != place?.textHash { readingTextHash = place?.textHash }
+        if readingUpdatedAt != place?.updatedAt { readingUpdatedAt = place?.updatedAt }
+    }
+
+    /// The user read, named or listened to `offset` of the primary chapter `chapter`. Made in the chapter's text as
+    /// it is now, and dated after the stored place even when this clock is behind the device that set it. The
+    /// same place again changes nothing, so it does not move the date.
+    func setReadingPlace(chapter: Entry, offset: Int, now: Date = .now) {
+        // It never points to an auxiliary chapter: those open in a sheet and hold no place.
+        guard chapter.isPrimary else { return }
+        let identity = chapter.textIdentity
+        let length = chapter.renderedTextLength ?? chapter.projection.text.utf16.count
+        let offset = max(0, min(offset, length))
+        if let stored = readingPlace, stored.entryID == chapter.id, stored.offset == offset,
+            stored.identity == identity
+        {
+            return
+        }
+        store(
+            BookReadingPlace(
+                entryID: chapter.id, offset: offset, projectionVersion: identity.version, textHash: identity.hash,
+                updatedAt: dateOfChange(now, after: readingUpdatedAt)))
+    }
+
+    /// Takes another copy's reading place whole when it is newer, and only when it means something here: its
+    /// chapter is a primary chapter of this book and has the text identity the place was made in. Otherwise the
+    /// local place stays. Returns whether it was taken.
+    @discardableResult
+    func mergeReadingPlace(_ other: BookReadingPlace?) -> Bool {
+        guard let other, other.updatedAt > (readingUpdatedAt ?? .distantPast),
+            let chapter = entries.first(where: { $0.id == other.entryID }), chapter.isPrimary,
+            chapter.textIdentity == other.identity
+        else { return false }
+        store(other)
+        return true
+    }
+
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
     func mergeContinuousPlayback(_ value: Bool, updatedAt date: Date?) {
         guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }
         continuousPlayback = value
         continuousPlaybackUpdatedAt = date
     }
+}
+
+/// A book's one reading place: a primary chapter, a UTF-16 offset in that chapter's main-flow projection, the text
+/// identity the offset was made in, and one date. One value: sync and backup carry it whole and the newer date wins
+/// whole. See "A book's reading place" in docs/books-plan.md.
+nonisolated struct BookReadingPlace: Codable, Equatable, Sendable {
+    var entryID: UUID
+    var offset: Int
+    var projectionVersion: Int
+    var textHash: String
+    var updatedAt: Date
+
+    var identity: TextIdentity { TextIdentity(version: projectionVersion, hash: textHash) }
 }
 
 /// The date for the user's change of a dated field: `now`, or a millisecond after `stored` if that is later, so a

@@ -282,6 +282,9 @@ enum SyncEngine {
             }
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
             l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
+            // Whole, and only for a chapter that is here with the text the place was made in. A chapter that has not
+            // arrived yet is met again by the next merge.
+            l.mergeReadingPlace(r.readingPlace)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -399,6 +402,7 @@ enum SyncEngine {
         applyBookMetadata(r, to: f)
         f.lastEntryID = r.lastEntryID
         f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
+        // Its chapter is not here yet: the next merge takes the place.
 
         // Cover dedup on insert (plan §4 step 3).
         // Only set coverImageName if the file is already present locally — otherwise wait for
