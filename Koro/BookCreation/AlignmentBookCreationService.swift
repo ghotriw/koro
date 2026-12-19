@@ -121,7 +121,7 @@ final class AlignmentBookCreationService: ObservableObject {
                             entry.replaceBody(body)
                             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
                         }
-                        entry.importedAudio = true
+                        entry.audioOrigin = .userFile(name: artifact.sourceName)
                         entry.recordBodyIdentity()
                         entry.markAsUpdated()
                     },
@@ -271,6 +271,7 @@ final class AlignmentBookCreationService: ObservableObject {
             return AlignmentBookArtifact(
                 workingDirectory: workingDirectory,
                 audioURL: finalAudioURL,
+                sourceName: audioURL.lastPathComponent,
                 body: text.body,
                 title: bookTitle,
                 tokens: tokenData,
@@ -288,6 +289,8 @@ final class AlignmentBookCreationService: ObservableObject {
 private struct AlignmentBookArtifact: Sendable {
     let workingDirectory: URL
     let audioURL: URL
+    /// The name of the file the user chose, which the aligned copy does not keep.
+    let sourceName: String
     /// Nil for a chapter: its text is never replaced.
     let body: String?
     let title: String

@@ -90,6 +90,11 @@ nonisolated final class Folder: Versionable, Orderable {
     var lastEntryID: UUID?
     var lastEntryUpdatedAt: Date?
 
+    /// The book's voice and speed with one date, stored as these fields; use `speechSettings`. Nil for a collection.
+    var speechVoice: String?
+    var speechSpeed: Double?
+    var speechUpdatedAt: Date?
+
     /// The hash of the book's shared data (`BookDataPayload`): contents, resources, source descriptor and the
     /// chapters' source references. What sync compares to tell whether a peer holds the same book, so a sync with no
     /// changes never loads `bookManifest`. Nil for a folder without an imported book.
@@ -241,14 +246,13 @@ nonisolated final class Entry: Versionable, Orderable {
     var sortOrder: Int = 0
     var lastPosition: TimeInterval?
     var audioFileURL: URL?
-    var importedAudio: Bool?
-
-    var preservesAudioOnEdit: Bool {
-        guard let audioFileURL else { return false }
-        // Legacy imports used UUIDs, local Kokoro renders used numeric filenames.
-        // Older backups and sync also used UUIDs, so preserve ambiguous recordings.
-        return importedAudio ?? (UUID(uuidString: audioFileURL.deletingPathExtension().lastPathComponent) != nil)
-    }
+    /// What the audio was made with, JSON; use `audioOrigin`. Set in the same save as `audioHash`.
+    var audioOriginData: Data?
+    /// Where the chapter's audio is meant to come from, with its own date (`mergeAudioSource`).
+    var audioSource: AudioSource = AudioSource.book
+    var audioSourceUpdatedAt: Date?
+    /// Whether this device has the file of `audioHash`. Never sent.
+    var localAudioState: LocalAudioState = LocalAudioState.none
 
     // Sync fields
     var version: Int64 = 0

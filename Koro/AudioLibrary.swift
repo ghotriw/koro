@@ -80,6 +80,7 @@ final class AudioLibrary {
             entry.tokens = tokens
         }
         entry.audioHash = hash
+        entry.localAudioState = .available
         entry.fileSize = (try? fm.attributesOfItem(atPath: destination.path))?[.size] as? Int64
 
         entry.position.settle(audioHash: hash, words: { entry.words }, text: { entry.projection })
@@ -107,6 +108,8 @@ final class AudioLibrary {
         try? FileManager.default.removeItem(at: file(of: url))
         entry.audioFileURL = nil
         entry.audioHash = nil
+        entry.audioOrigin = nil
+        entry.localAudioState = .none
         entry.fileSize = nil
         entry.position.clearSeconds()
         supersede(entry.id)

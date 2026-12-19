@@ -480,7 +480,7 @@ struct FolderView: View {
                         try AudioLibrary.install(
                             audioURL, as: destinationURL, in: newEntry, tokens: newEntry.tokens,
                             timingsIdentity: newEntry.projection.identity, hash: try FileHashing.sha256(url: audioURL)
-                        ) { _ in }
+                        ) { $0.audioOrigin = .userFile(name: audioFile) }
                     }
                 }
 

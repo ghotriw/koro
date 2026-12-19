@@ -85,7 +85,7 @@
             let tokens = try JSONEncoder().encode(evenTimings(of: projection.text, duration: duration))
             try AudioLibrary.install(
                 staged, as: destination, in: entry, tokens: tokens, timingsIdentity: projection.identity,
-                hash: try FileHashing.sha256(url: staged), update: { $0.importedAudio = true },
+                hash: try FileHashing.sha256(url: staged), update: { $0.audioOrigin = .userFile(name: name) },
                 commit: { try entry.modelContext?.save() })
         }
 

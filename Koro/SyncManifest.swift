@@ -35,6 +35,8 @@ nonisolated struct SyncManifest: Codable {
         /// The hash of the book's shared data; nil for a folder that is not an imported book. A peer without the
         /// book asks for the data, the documents and the resources; with the same hash it asks for nothing.
         var bookDataHash: String? = nil
+        /// The book's voice and speed with their date; nil for a folder that has none.
+        var speechSettings: BookSpeechSettings? = nil
     }
 
     struct EntryRecord: Codable {
@@ -50,7 +52,11 @@ nonisolated struct SyncManifest: Codable {
         let audioHash: String?
         // A missing key identifies older peers. Empty data represents absent timings.
         let tokensHash: String?
-        let importedAudio: Bool?
+        /// What the audio was made with; present with `audioHash`, never without it.
+        let audioOrigin: AudioOrigin?
+        /// Where the chapter's audio is meant to come from, dated by its own date.
+        var audioSource: AudioSource = .book
+        var audioSourceUpdatedAt: Date? = nil
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
@@ -137,7 +143,8 @@ nonisolated struct SyncManifest: Codable {
                 lastEntryID: f.lastEntryID,
                 lastEntryUpdatedAt: f.lastEntryUpdatedAt,
                 readingPlace: f.readingPlace,
-                bookDataHash: f.bookDataHash
+                bookDataHash: f.bookDataHash,
+                speechSettings: f.speechSettings
             )
         }
 
@@ -156,7 +163,9 @@ nonisolated struct SyncManifest: Codable {
                 fileSize: e.fileSize,
                 audioHash: e.audioHash,
                 tokensHash: e.tokensHash,
-                importedAudio: e.preservesAudioOnEdit,
+                audioOrigin: e.audioOrigin,
+                audioSource: e.audioSource,
+                audioSourceUpdatedAt: e.audioSourceUpdatedAt,
                 bodyHash: e.bodyHash,
                 lastPosition: sendsSeconds ? e.lastPosition : nil,
                 lastPositionUpdatedAt: sendsSeconds ? e.lastPositionUpdatedAt : nil,

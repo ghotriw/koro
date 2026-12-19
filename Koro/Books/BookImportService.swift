@@ -96,7 +96,7 @@ nonisolated enum BookImportService {
     @MainActor
     static func importBook(
         from url: URL, into context: ModelContext, storage: BookStorage = BookStorage(),
-        hooks: BookImportHooks = BookImportHooks(),
+        hooks: BookImportHooks = BookImportHooks(), speech: BookSpeechSettings = .lastSelected(),
         progress: @escaping @Sendable (BookImportProgress) -> Void = { _ in }
     ) async throws -> BookImportOutcome {
         let folderID = UUID()
@@ -125,7 +125,7 @@ nonisolated enum BookImportService {
         var coverName: String?
         do {
             coverName = installCover(of: prepared)
-            _ = try insertModels(for: prepared, coverName: coverName, in: work)
+            _ = try insertModels(for: prepared, coverName: coverName, speech: speech, in: work)
             try hooks.beforeSave()
             try hooks.save(work)
         } catch {
@@ -242,7 +242,9 @@ nonisolated enum BookImportService {
 
     @MainActor
     @discardableResult
-    static func insertModels(for book: PreparedBook, coverName: String?, in context: ModelContext) throws -> Folder {
+    static func insertModels(
+        for book: PreparedBook, coverName: String?, speech: BookSpeechSettings, in context: ModelContext
+    ) throws -> Folder {
         let folders = try context.fetch(FetchDescriptor<Folder>())
         let folder = Folder(
             id: book.folderID, name: book.title, sortOrder: (folders.map(\.sortOrder).max() ?? -1) + 1,
@@ -250,6 +252,7 @@ nonisolated enum BookImportService {
         folder.kind = .book
         folder.credits = book.credits
         folder.language = book.language
+        folder.setSpeechSettings(voice: speech.voice, speed: speech.speed, now: speech.updatedAt)
         if let coverName, let url = CoverImageManager.shared.getURL(for: coverName) {
             folder.coverHash = try? FileHashing.sha256(url: url)
         }

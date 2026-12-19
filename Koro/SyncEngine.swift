@@ -620,9 +620,10 @@ enum SyncEngine {
         entry.observedVersion = max(r.observedVersion, r.version)
         if !waitsForMedia {
             entry.audioHash = r.audioHash
-            entry.importedAudio = r.importedAudio
+            entry.audioOrigin = r.audioOrigin
             entry.fileSize = r.fileSize
         }
+        entry.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
         entry.bodyHash = r.bodyHash
         entry.finishedAt = r.finishedAt
         entry.finishedUpdatedAt = r.finishedUpdatedAt
@@ -710,6 +711,7 @@ enum SyncEngine {
             }
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
             l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
+            l.mergeSpeechSettings(r.speechSettings)
             if r.bookDataHash != l.bookDataHash {
                 // A book's data is never merged: it stays as it is here.
                 syncLog(.skipped, "Folder \(id) [\(l.name)]: the book's data differs from the peer's — kept as it is")
@@ -840,6 +842,7 @@ enum SyncEngine {
         applyBookMetadata(r, to: f)
         f.lastEntryID = r.lastEntryID
         f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
+        f.mergeSpeechSettings(r.speechSettings)
 
         // Cover dedup on insert (plan §4 step 3).
         // Only set coverImageName if the file is already present locally — otherwise wait for
@@ -915,6 +918,7 @@ enum SyncEngine {
             // A staged update has not touched the entry yet, so its audio, timings and text still agree.
             l.keepPlaceAsText()
             l.mergeFinished(at: r.finishedAt, updatedAt: r.finishedUpdatedAt)
+            l.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -996,7 +1000,7 @@ enum SyncEngine {
 
         let needsTokens =
             r.tokensHash.map { $0 != l.tokensHash }
-            ?? (needsAudio || (needsBody && r.importedAudio == true))
+            ?? (needsAudio || (needsBody && r.audioOrigin?.isUserFile == true))
 
         if !needsBody && !needsDocument && !needsAudio && !needsTokens {
             applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
@@ -1050,7 +1054,7 @@ enum SyncEngine {
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
         l.audioHash = r.audioHash
-        if let imported = r.importedAudio { l.importedAudio = imported }
+        l.audioOrigin = r.audioOrigin
         l.fileSize = r.fileSize
         l.bodyHash = r.bodyHash
         // A chapter keeps the document it has, and the fields that describe it.
@@ -1574,7 +1578,8 @@ enum SyncEngine {
                 entry.version = r.version
                 entry.observedVersion = max(r.observedVersion, r.version)
                 entry.audioHash = r.audioHash
-                entry.importedAudio = r.importedAudio
+                entry.audioOrigin = r.audioOrigin
+                entry.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
                 entry.bodyHash =
                     r.contentKind == .document ? r.bodyHash : r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 entry.fileSize = r.fileSize

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 nonisolated enum LibrarySchema {
     static let models: [any PersistentModel.Type] = [
         Folder.self, Entry.self, Tombstone.self, Note.self, BookManifest.self, EntryContent.self,
+        ChosenAudioFile.self,
     ]
 }
 

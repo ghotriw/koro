@@ -32,7 +32,7 @@ import Testing
                     id: entry.id, folderId: nil, title: "Edited", createdAt: entry.createdAt, version: 2,
                     observedVersion: 2, updatedAt: Date(timeIntervalSince1970: 200), sortOrder: 0,
                     fileSize: fileSize, audioHash: audioHash, tokensHash: FileHashing.sha256(data: Data()),
-                    importedAudio: false, bodyHash: FileHashing.sha256(string: "edited"), lastPosition: nil,
+                    audioOrigin: nil, bodyHash: FileHashing.sha256(string: "edited"), lastPosition: nil,
                     lastPositionUpdatedAt: nil)
             ],
             tombstones: [], notes: [])

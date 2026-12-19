@@ -457,19 +457,19 @@ Design: [books-speech.md](books-speech.md).
   - Play in a chapter whose file is being aligned waits for it; one whose file cannot be read shows the error.
   - The chapter the user is about to listen to goes before the rest of the queue.
   - A chapter has at most one job: pressing Play or Generate again does not add another.
-- [ ] Book speech settings (engine, voice, speed), taken from the global ones at import and synced.
-- [ ] Store what a chapter's audio was made with (engine, voice and speed, or the user's file) with the audio, and sync it with the audio.
+- [x] Book speech settings (engine, voice, speed), taken from the global ones at import and synced. Built 2026-12-19 (step 1): `Folder.speechSettings`, one date, merged in sync and backup. Unit-tested; not yet checked between two devices.
+- [x] Store what a chapter's audio was made with (engine, voice and speed, or the user's file) with the audio, and sync it with the audio. Built 2026-12-19 (step 1): `Entry.audioOrigin` replaces `importedAudio`, set by generation, alignment, archive import and the test book; synced and backed up. Unit-tested; not yet checked between two devices.
 - [ ] The book's audio screen: the book's settings at the top; for each primary chapter its source, its current audio and the job or local state (queued, generating or aligning with progress, outdated, freed on this device, failed). Select chapters; generate the selected ones, all of them, or from a chapter to the end; free audio on this device. Only generated audio can be freed: the user's audio may exist in one copy only.
 - [ ] Alignment with the user's files: each chapter row has its own file picker; the user picks the file for each chapter, nothing is matched or sorted automatically. The file is copied into Koro's storage when chosen, so a queued job does not depend on Files or iCloud after a relaunch. "Align" queues every chapter with a chosen file through the existing single-chapter alignment. Files that do not match the chapters are not supported.
 - [ ] Remove "Generate Audio…" and "Align with Audio File…" from the book reader once the screen exists; the reader keeps Play.
-- [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
+- [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted. Step 1 (2026-12-19) stores the hash in the origin and decides outdated audio (`Entry.hasOutdatedAudio`); unit-tested. Nothing shows it yet: that comes with the audio screen.
 - [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP.
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
 - [ ] Generate ahead of the listening position, not the whole book, while the app is active: a policy of the same queue, not a mechanism of its own. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1).
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.
-- [ ] `localAudioState` and the sync changes in "Audio on each device".
+- [ ] `localAudioState` and the sync changes in "Audio on each device". Step 1 (2026-12-19) added the field, set by install and removal; the sync changes and freeing are step 7.
 - [ ] Transfer of generated audio between devices.
 - [x] Check audio file naming. `TTSService` named files after `persistentModelID.hashValue`, which differs between launches; no file was orphaned (the replaced file is discarded) but the names were unstable. Fixed 2026-12-19: `tts-<entry id>-<first 8 hex of the audio hash>.m4a`.
 

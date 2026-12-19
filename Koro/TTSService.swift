@@ -462,7 +462,9 @@ final class TTSService: ObservableObject {
             stagedAudioURL, as: finalAudioURL, in: entry, tokens: encodedTokens, timingsIdentity: spoken.identity,
             hash: audioHash
         ) { entry in
-            entry.importedAudio = false
+            entry.audioOrigin = SpeechInput.origin(
+                textIdentity: spoken.identity, voice: voiceName, speed: Double(speed),
+                modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
             entry.recordBodyIdentity()
             entry.markAsUpdated()
         }

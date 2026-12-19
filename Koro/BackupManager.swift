@@ -94,6 +94,11 @@ class BackupManager {
                 item["continuousPlaybackUpdatedAt"] = continuousAt.timeIntervalSince1970
             }
             item["kind"] = folder.kind.rawValue
+            if let speech = folder.speechSettings {
+                item["speech"] = [
+                    "voice": speech.voice, "speed": speech.speed, "updatedAt": speech.updatedAt.timeIntervalSince1970,
+                ]
+            }
             item["credits"] = folder.credits.map { ["name": $0.name, "role": $0.role] }
             if let language = folder.language { item["language"] = language }
             if let description = folder.folderDescription { item["folderDescription"] = description }
@@ -229,6 +234,11 @@ class BackupManager {
                 item["text_filename"] = textName
             }
 
+            item["audioSource"] = entry.audioSource.rawValue
+            if let sourceAt = entry.audioSourceUpdatedAt {
+                item["audioSourceUpdatedAt"] = sourceAt.timeIntervalSince1970
+            }
+
             if let tokens = entry.tokens {
                 let tokenName = "\(entry.id.uuidString)_tokens.json"
                 files.append(ArchiveFile(data: tokens, path: "tokens/\(tokenName)"))
@@ -247,7 +257,7 @@ class BackupManager {
                     let newName = "\(entry.id.uuidString).\(ext)"
                     if addSnapshot(of: currentAudioURL, at: "audio/\(newName)") {
                         item["audio_filename"] = newName
-                        item["imported_audio"] = entry.preservesAudioOnEdit
+                        if let origin = entry.audioOrigin?.jsonObject { item["audio_origin"] = origin }
                     }
                 }
             }
@@ -594,6 +604,13 @@ class BackupManager {
         }
     }
 
+    private static func speechSettings(from data: [String: Any]?) -> BookSpeechSettings? {
+        guard let data, let voice = data["voice"] as? String, let speed = data["speed"] as? Double,
+            let updatedAt = date(data["updatedAt"])
+        else { return nil }
+        return BookSpeechSettings(voice: voice, speed: speed, updatedAt: updatedAt)
+    }
+
     private static func readingPlace(from data: [String: Any]) -> BookReadingPlace? {
         guard let entryID = (data["entryID"] as? String).flatMap(UUID.init(uuidString:)),
             let offset = data["offset"] as? Int, let version = data["projectionVersion"] as? Int,
@@ -846,6 +863,7 @@ class BackupManager {
                 continuousPlayback, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
             folderMap[id]?.mergeLastEntry(
                 (item["lastEntryID"] as? String).flatMap(UUID.init), updatedAt: Self.date(item["lastEntryUpdatedAt"]))
+            folderMap[id]?.mergeSpeechSettings(Self.speechSettings(from: item["speech"] as? [String: Any]))
         }
 
         // 2. Process Entries
@@ -901,7 +919,7 @@ class BackupManager {
                     audio.url, as: audio.url, in: entry, tokens: tokens, hash: audio.hash,
                     discard: { replacedAudio.append($0) }
                 ) { entry in
-                    entry.importedAudio = item["imported_audio"] as? Bool
+                    entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
                     takeTimings(entry)
                     update(entry)
                 }
@@ -969,6 +987,9 @@ class BackupManager {
             else { continue }
             entryMap[id]?.mergeFinished(
                 at: Self.date(item["finishedAt"]), updatedAt: Self.date(item["finishedUpdatedAt"]))
+            entryMap[id]?.mergeAudioSource(
+                (item["audioSource"] as? String).flatMap(AudioSource.init) ?? .book,
+                updatedAt: Self.date(item["audioSourceUpdatedAt"]))
         }
 
         // The reading place of a book needs its chapter and the chapter's text, so it merges once the entries are in.
