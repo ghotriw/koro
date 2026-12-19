@@ -264,6 +264,7 @@ final class AudioQueue {
     private func drive(_ entryID: UUID) async {
         while !Task.isCancelled {
             guard let job = job(for: entryID), job.state != .failed else { return }
+            let token = job.token
             guard let entry = entry(entryID) else {
                 context?.delete(job)
                 save()
@@ -278,18 +279,20 @@ final class AudioQueue {
             }
             do {
                 let attempt = try await work.run(request) { [self] report in
-                    try await self.attempt(entryID, report: report)
+                    try await self.attempt(entryID, token: token, report: report)
                 }
+                // The job this run was for may be gone, or replaced by a newer one for the same chapter.
+                let current = self.job(for: entryID)
                 switch attempt {
                 case .notNeeded:
-                    if let job = self.job(for: entryID) { context?.delete(job) }
+                    if let current, current.token == token { context?.delete(current) }
                     save()
                     return
                 case .aligned:
-                    finish(entryID, deletingChosenFile: true)
+                    if current?.token == token { finish(entryID, deletingChosenFile: true) }
                     return
                 case .generated(let staged, let basis):
-                    guard let entry = self.entry(entryID), let job = self.job(for: entryID) else {
+                    guard let entry = self.entry(entryID), let job = current, job.token == token else {
                         staged.discard()
                         return
                     }
@@ -339,8 +342,10 @@ final class AudioQueue {
 
     /// Runs in the job's turn, every time it starts: checks that it is still needed (decision 8), records what
     /// the chapter is now (decision 14) and makes the result.
-    private func attempt(_ entryID: UUID, report: @escaping @MainActor (WorkProgress) -> Void) async throws -> Attempt {
-        guard let job = job(for: entryID) else { return .notNeeded }
+    private func attempt(
+        _ entryID: UUID, token: UUID, report: @escaping @MainActor (WorkProgress) -> Void
+    ) async throws -> Attempt {
+        guard let job = job(for: entryID), job.token == token else { return .notNeeded }
         let entry = entry(entryID)
         let chosen = job.intent == .align ? chosenFile(for: entryID) : nil
         guard

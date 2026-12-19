@@ -788,7 +788,9 @@ final class PlaybackSession {
             queue.retry(entry.id)
             if let job = queue.job(for: entry.id) { queue.raise(job, to: .listen, origin: .user) }
         case .generate:
-            queue.enqueue(entry, intent: .regenerate, origin: .user, priority: .listen)
+            // A chapter with no audio is created; one that has audio is made anew.
+            queue.enqueue(
+                entry, intent: entry.audioHash == nil ? .create : .regenerate, origin: .user, priority: .listen)
         case .align:
             queue.enqueue(entry, intent: .align, origin: .user, priority: .listen)
         }

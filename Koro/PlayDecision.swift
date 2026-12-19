@@ -77,8 +77,7 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
             return "\(aligning ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %"
         case .blocked(let reason): return reason
         case .failed(let message): return "Failed: \(message)"
-        case .generate: return "Preparing to generate"
-        case .align: return "Preparing to align"
+        case .generate, .align: return "This chapter has no audio yet."
         case .missing: return "The audio is not on this device. It comes with the next sync."
         case .freed: return "The audio was freed on this device."
         case .chooseFile: return "Choose an audio file for this chapter."
@@ -89,6 +88,9 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
     var actions: [Action] {
         switch decision {
         case .failed: return [.retry]
+        // No job: it was cancelled, or has not been queued yet. The user decides.
+        case .generate: return [.generate]
+        case .align: return [.align]
         case .missing(let offer), .freed(let offer):
             switch offer {
             case .align: return [.align]

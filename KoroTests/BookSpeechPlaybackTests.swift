@@ -150,6 +150,33 @@ import Testing
         queue.cancel(library.entries[1].id)
     }
 
+    /// The user cancels the waited-for chapter's job on the audio screen: the session shows what to do, and does
+    /// not queue the chapter again by itself.
+    @Test func cancellingTheWaitedForJobLeavesTheSessionOfferingGenerate() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        defer { library.cleanUp() }
+        let session = library.session
+        let queue = try #require(library.queue)
+        let chapter = library.entries[0]
+        session.play(chapter.id)
+        try await library.wait { queue.job(for: chapter.id)?.state == .running }
+
+        queue.cancel(chapter.id)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(queue.job(for: chapter.id) == nil)
+        #expect(session.state == .waiting)
+        #expect(session.waitingStatus?.decision == .generate)
+        #expect(session.waitingStatus?.actions == [.generate])
+
+        library.fake.releaseAll()
+        session.performWaitingAction(.generate)
+        let job = try #require(queue.job(for: chapter.id))
+        #expect(job.intent == .create && job.priority == .listen)
+        // The audio arrived and the session left the wait; whether the player then loads it is checked elsewhere.
+        try await library.wait { chapter.audioHash != nil && session.state != .waiting }
+        #expect(chapter.audioHash != nil)
+    }
+
     @Test func aChapterWhoseSourceIsAFileIsNeverGenerated() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         defer { library.cleanUp() }

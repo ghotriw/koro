@@ -1,0 +1,139 @@
+import Foundation
+import SwiftData
+
+// Phase 4a, step 5 (docs/books-speech.md, decisions 12 and 22): what the book's audio screen shows for each
+// chapter, and which chapters its generate commands choose. Plain values and functions, so they are tested without
+// the screen.
+
+/// Where a chapter's audio stands on this device.
+nonisolated enum ChapterAudioStatus: Equatable, Sendable {
+    /// The chapter has no audio.
+    case none
+    /// The file is here and made with the book's settings, or from the user's file.
+    case current
+    /// Generated with other settings or for other text: it plays until the user generates it again.
+    case outdated
+    /// The chapter has audio whose file is not on this device.
+    case missing
+    /// The user freed the file on this device.
+    case freed
+}
+
+extension Entry {
+    /// The status of the chapter's audio. Decided from the stored `localAudioState`, not from the disk.
+    func audioStatus(
+        settings: BookSpeechSettings?, modelVersion: (SpeechEngineKind) -> String
+    ) -> ChapterAudioStatus {
+        guard audioHash != nil else { return .none }
+        switch localAudioState {
+        case .evicted: return .freed
+        case .none, .missing: return .missing
+        case .available:
+            return hasOutdatedAudio(settings: settings, modelVersion: modelVersion) ? .outdated : .current
+        }
+    }
+}
+
+/// What a command of the audio screen does to a set of chapters.
+nonisolated struct GenerationPlan: Equatable, Sendable {
+    /// Chapters with no audio: queued with intent *create*.
+    var create: [UUID] = []
+    /// Chapters with outdated audio: queued with intent *replace*. The user is told how many files this replaces.
+    var replace: [UUID] = []
+
+    var count: Int { create.count + replace.count }
+    var isEmpty: Bool { count == 0 }
+}
+
+nonisolated enum BookAudioCommands {
+    /// The chapters among `chapters`, in book order, that Generate selected, Generate all and Generate from here
+    /// queue (decision 22): source *book* with no audio, or with outdated audio. Chapters with current audio,
+    /// missing or freed audio and chapters whose source is a user file are skipped.
+    @MainActor
+    static func generationPlan(
+        for chapters: [Entry], settings: BookSpeechSettings?, modelVersion: (SpeechEngineKind) -> String
+    ) -> GenerationPlan {
+        var plan = GenerationPlan()
+        for chapter in chapters where chapter.audioSource == .book {
+            switch chapter.audioStatus(settings: settings, modelVersion: modelVersion) {
+            case .none: plan.create.append(chapter.id)
+            case .outdated: plan.replace.append(chapter.id)
+            case .current, .missing, .freed: break
+            }
+        }
+        return plan
+    }
+
+    /// The chapters from `start` to the end of the book.
+    @MainActor
+    static func chapters(from start: UUID, in chapters: [Entry]) -> [Entry] {
+        guard let index = chapters.firstIndex(where: { $0.id == start }) else { return [] }
+        return Array(chapters[index...])
+    }
+
+    /// The selected chapters, in book order.
+    @MainActor
+    static func chapters(selected: Set<UUID>, in chapters: [Entry]) -> [Entry] {
+        chapters.filter { selected.contains($0.id) }
+    }
+}
+
+extension AudioQueue {
+    /// What queueing a plan did.
+    struct QueueResult: Equatable {
+        /// Chapters that got a job now.
+        var queued = 0
+        /// Chapters that had a job already. It is the user's now, as the command asked for the chapter, and it
+        /// keeps its priority if that is higher.
+        var alreadyQueued = 0
+    }
+
+    /// Queues a plan as *batch* jobs of the user. A chapter that already has a job never gets a second one: its
+    /// job becomes the user's (decision 3), so generating ahead no longer removes it when playback stops.
+    @discardableResult
+    func queue(_ plan: GenerationPlan, in chapters: [Entry]) -> QueueResult {
+        let byID = Dictionary(chapters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = QueueResult()
+        for (ids, intent) in [(plan.create, AudioJobIntent.create), (plan.replace, .replace)] {
+            for id in ids {
+                guard let chapter = byID[id] else { continue }
+                let had = job(for: id) != nil
+                guard enqueue(chapter, intent: intent, origin: .user, priority: .batch) != nil else { continue }
+                if had { result.alreadyQueued += 1 } else { result.queued += 1 }
+            }
+        }
+        return result
+    }
+
+    /// "Generate Again": the chapter's audio is made anew, whatever it is. Only for a source *book*.
+    @discardableResult
+    func regenerate(_ chapter: Entry) -> Bool {
+        guard chapter.audioSource == .book else { return false }
+        return enqueue(chapter, intent: .regenerate, origin: .user, priority: .batch) != nil
+    }
+
+    /// Removes the book's jobs that are not running: queued, blocked and failed. A running job is left to finish.
+    /// Returns how many were removed.
+    @discardableResult
+    func cancelQueuedJobs(inBook folder: Folder) -> Int {
+        let ids = Set(folder.entries.map(\.id))
+        var removed = 0
+        for job in jobs() where ids.contains(job.entryID) && job.state != .running {
+            cancel(job.entryID)
+            removed += 1
+        }
+        return removed
+    }
+
+    /// "Use the Book's Voice": the chapter's source goes back to the book. A job queued for the file is no longer
+    /// needed, and the file chosen for the chapter is deleted with its copy (decision 13).
+    func useBookVoice(for chapter: Entry) {
+        chapter.setAudioSource(.book)
+        if let chosen = chosenFile(for: chapter.id) {
+            try? FileManager.default.removeItem(at: chosen.copyURL())
+            context?.delete(chosen)
+        }
+        invalidate(chapter.id)
+        try? context?.save()
+    }
+}

@@ -10,6 +10,8 @@ struct FolderView: View {
     @AppStorage("entryDisplayMode") private var displayMode: DisplayMode = .grid
 
     @State private var showingAddEntrySheet = false
+    /// The book's audio screen, opened from the toolbar.
+    @State private var showingBookAudio = false
     /// The book screen's first appearance has been timed; later ones and re-evaluations of the body are not.
     @State private var openMeasured = false
     @State private var entryToEdit: Entry?
@@ -65,6 +67,7 @@ struct FolderView: View {
         .navigationDestination(item: $entryToOpen) { entry in
             ReaderView(entry: entry)
         }
+        .navigationDestination(isPresented: $showingBookAudio) { BookAudioView(folder: folder) }
         .navigationDestination(item: $chapterToOpen) { opening in
             ReaderView(entry: opening.entry, startRange: opening.range, bookEntry: opening.bookEntry)
         }
@@ -80,6 +83,15 @@ struct FolderView: View {
             Text("Are you sure you want to delete '\(entry.title)'? This action cannot be undone.")
         }
         .toolbar {
+            if folder.kind == .book {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingBookAudio = true
+                    } label: {
+                        Label("Audio", systemImage: "waveform")
+                    }
+                }
+            }
             // An imported book keeps its chapters as they are: nothing to add, reorder or remove.
             if !folder.protectsStructure {
                 #if os(iOS)

@@ -170,6 +170,11 @@ final class SpeechWork {
                 throw error
             }
             let hold = holds[id]
+            // Cancelled while the space was checked: there is no task to cancel yet, so none is made.
+            if hold?.cancelled == true || Task.isCancelled {
+                release(id)
+                throw CancellationError()
+            }
             let task = Task { @MainActor in
                 // The result goes through a box: `Task` of a throwing body would need `T` in its signature.
                 do {
@@ -218,6 +223,9 @@ final class SpeechWork {
     func cancel(_ key: UUID) {
         guard let item = item(for: key), let hold = holds[item.id] else { return }
         hold.cancelled = true
+        // The request is over for everyone who looks it up by `key`, while its work unwinds: a Retry or Generate
+        // right after the cancel starts a new request instead of colliding with this one.
+        if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].request.key = UUID() }
         if let turn = hold.turn {
             hold.turn = nil
             turn.resume(throwing: CancellationError())

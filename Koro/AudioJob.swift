@@ -39,6 +39,9 @@ nonisolated enum AudioJobState: String, Codable, Sendable {
 @Model
 nonisolated final class AudioJob {
     @Attribute(.unique) var entryID: UUID
+    /// Tells this job from an earlier one of the same chapter, such as one that was cancelled while its work was
+    /// still unwinding.
+    var token = UUID()
     /// The book, so that deleting it can remove its jobs.
     var folderID: UUID?
     var intent: AudioJobIntent

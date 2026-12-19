@@ -293,6 +293,40 @@ import Testing
         #expect(work.isIdle)
     }
 
+    /// Retry or Generate right after a cancel: the cancelled work is still unwinding.
+    /// Cancelled after its turn was granted, while the space is checked: its work must never start.
+    @Test func aCancelDuringTheSpaceCheckStopsTheWorkBeforeItStarts() async throws {
+        let work = work()
+        let log = Log()
+        let key = UUID()
+        let slowCheck: @Sendable () async throws -> Int64 = {
+            try await Task.sleep(for: .milliseconds(50))
+            return 0
+        }
+        let task = Task {
+            try await work.run(request(key, .listen, space: slowCheck), operation: job("work", log))
+        }
+        await settle { work.status(of: key) == .running }
+        work.cancel(key)
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(log.events.isEmpty)
+        #expect(work.isIdle)
+    }
+
+    @Test func aChapterCancelledWhileRunningCanBeQueuedAgainAtOnce() async throws {
+        let work = work()
+        let log = Log()
+        let gate = Gate()
+        let key = UUID()
+        let first = Task { try await work.run(request(key, .listen), operation: job("first", log, gate: gate)) }
+        await settle { log.events == ["start first"] }
+        work.cancel(key)
+        let second = Task { try await work.run(request(key, .listen), operation: job("second", log)) }
+        #expect(try await second.value == "second")
+        await #expect(throws: CancellationError.self) { try await first.value }
+        #expect(work.isIdle)
+    }
+
     @Test func cancellingTheCallerLeavesTheQueue() async throws {
         let work = work()
         let log = Log()
