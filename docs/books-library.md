@@ -485,7 +485,9 @@ Known limits:
 
 - The contents row of a heading with children but no target is plain text. Contents rows do not mark finished chapters.
 - Opening a contents anchor puts playback at that word through the reader's note navigation; with the fixture's even
-  timings this is approximate.
+  timings this is approximate. Superseded for books by continuous reading (2026-12-19): a contents anchor scrolls the
+  book's reader there and never moves the audio ([books-continuous-reading.md](books-continuous-reading.md),
+  decision 8).
 - The Mac has no separate Lock Screen; Now Playing shows the same "No audio yet" line in the menu bar.
 - The Edit sheet applies the conversion on Save, not at once.
 - A waiting session lets the audio session go (`playWhenReady` stays) and takes it again in `load` when audio arrives,

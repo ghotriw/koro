@@ -1,8 +1,9 @@
 # Continuous reading of a book
 
-Status: **draft for review** (2026-12-19, revised after the first review). Part of
-[the book support plan](books-plan.md), Phase 3, after [books-library.md](books-library.md) step 4. The measurements
-behind it were made on the throwaway branch `spike/whole-book-reader` (commit 1e9b69c, not merged).
+Status: **built** (2026-12-19): steps 1–4 are committed (817293e, df42a29, cadb7bb, f70cb54); see
+[Progress](#progress). Part of [the book support plan](books-plan.md), Phase 3, after
+[books-library.md](books-library.md) step 4. The measurements behind it were made on the throwaway branch
+`spike/whole-book-reader` (commit 1e9b69c, not merged).
 
 A book reads as one scroll: the end of a chapter is followed by the start of the next one, as in a printed book.
 Storage, generation, sync, alignment, notes and positions stay per chapter, as today. Only the reader changes.
@@ -258,6 +259,30 @@ test book of step 3:
 
 - Fix what step 5 requires.
 - Update [books-library.md](books-library.md) and [books-plan.md](books-plan.md) with what was built and checked.
+
+## Progress
+
+**2026-12-19.** Steps 1–4 are built and covered by unit tests (macOS app tests, `SpeechAlignment` package tests,
+macOS Debug and Release builds, the iOS IPA build):
+
+- Step 1 (817293e): the reveal lays out by reason; a followed word just after the viewport lays out the text from the
+  viewport's end, not the word alone.
+- Step 2 (df42a29): `BookText`, `BookTextMap`, `BookTextBuilder` and `BookTextCache` in `Koro/Books/BookText.swift`.
+  The separator is `"\n"`, the placeholder "This chapter cannot be opened"; node paths in the book's projection are
+  prefixed with the chapter's index; the book passes its own `displayMap`.
+- Step 3 (cadb7bb): `BookReaderView` for every primary chapter of a book, with no setting; auxiliary chapters open
+  in a read-only sheet (`AuxiliaryChapterView`), and Resume never leads to one. The scroll target is chosen apart
+  from the highlight (`ScrollTarget`); the rules of decisions 1, 6, 7 and 9 are pure functions in
+  `BookReadingRules.swift`.
+- Step 4 (f70cb54): `BookPlayback` keeps a model for the current chapter and one for the session's; every chapter
+  the reader visits stays registered with the session until the reader closes, the session's chapter last, so
+  scrolling never stops a preview or drops a cue. Following, free reading, "Back to playback", the mini-player
+  scrolling the same reader, Previous and Next following the session, and choosing a place never moving the audio,
+  by decision 8.
+
+Device check (step 5): the developer used the reader on a device and found nothing wrong. The list of step 5 was
+not worked through item by item, and nothing was measured, so the open questions under
+[Measurements](#measurements) stay open; problems are expected to show in use and are fixed as they come (step 6).
 
 ## Not in this phase
 
