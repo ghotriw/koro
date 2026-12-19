@@ -587,8 +587,8 @@ empty store with place, notes, positions and source file; a restore refuses a mi
 resource or payload and changes nothing; a restore never removes or replaces a local source file and keeps a newer local
 place; a restore over the same book keeps its documents.
 
-Not checked on a device: the two-device scenarios above (import on Mac then read and listen on iPhone, positions and
-notes both ways, restore into an empty store, a sync cut in the middle of a book over the real network), the time and
+Checked on two devices by the developer (2026-12-19): sync of a book, after erasing both libraries. Not recorded as
+checked: restore of a backup with a book into an empty store, a sync cut in the middle of a book over the real network, the time and
 memory of a sync of a 200–300 chapter book (step 6; each chapter is its own resource and every resource is hashed on
 the main actor when it arrives), and a restore of a large book's files.
 
