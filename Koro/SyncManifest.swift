@@ -32,6 +32,9 @@ nonisolated struct SyncManifest: Codable {
         var lastEntryUpdatedAt: Date? = nil
         /// A book's one reading place, whole; it carries its own date.
         var readingPlace: BookReadingPlace? = nil
+        /// The hash of the book's shared data; nil for a folder that is not an imported book. A peer without the
+        /// book asks for the data, the documents and the resources; with the same hash it asks for nothing.
+        var bookDataHash: String? = nil
     }
 
     struct EntryRecord: Codable {
@@ -56,7 +59,7 @@ nonisolated struct SyncManifest: Codable {
         var textOffsetUpdatedAt: Date?
         var finishedAt: Date?
         var finishedUpdatedAt: Date?
-        // Content. The document itself and its source references travel with documents (step 5), not here.
+        // Content. The document itself travels as a resource, and the source references with the book's data.
         var contentKind: EntryContentKind = .markdown
         var documentHash: String? = nil
         var renderedTextLength: Int? = nil
@@ -108,16 +111,10 @@ nonisolated struct SyncManifest: Codable {
         guard let folders = try? context.fetch(folderDesc),
             let entries = try? context.fetch(entryDesc),
             let tombstones = try? context.fetch(tombstoneDesc),
-            let notes = try? context.fetch(FetchDescriptor<Note>()),
-            let books = try? BookExclusion(in: context)
+            let notes = try? context.fetch(FetchDescriptor<Note>())
         else { return nil }
 
-        // Books do not sync yet (step 5): their folders, entries and notes are not in the manifest.
-        let syncedFolders = folders.filter { !books.excludes(folder: $0.id) }
-        let syncedEntries = entries.filter { !books.excludes(entry: $0.id, folder: $0.folder?.id) }
-        let syncedNotes = notes.filter { !books.entries.contains($0.entryId) }
-
-        let folderRecords = syncedFolders.map { f in
+        let folderRecords = folders.map { f in
             FolderRecord(
                 id: f.id,
                 name: f.name,
@@ -137,11 +134,12 @@ nonisolated struct SyncManifest: Codable {
                 folderDescription: f.folderDescription,
                 lastEntryID: f.lastEntryID,
                 lastEntryUpdatedAt: f.lastEntryUpdatedAt,
-                readingPlace: f.readingPlace
+                readingPlace: f.readingPlace,
+                bookDataHash: f.bookDataHash
             )
         }
 
-        let entryRecords = syncedEntries.map { e in
+        let entryRecords = entries.map { e in
             // Seconds of other audio are not passed on: a peer that doesn't check the hash would use them.
             let sendsSeconds = e.lastPosition == nil || e.position.secondsBelong(to: e.audioHash)
             return EntryRecord(
@@ -183,7 +181,7 @@ nonisolated struct SyncManifest: Codable {
             TombstoneRecord(id: t.id, entityType: t.entityType, version: t.version, deletedAt: t.deletedAt)
         }
 
-        let noteRecords = syncedNotes.map { n in
+        let noteRecords = notes.map { n in
             NoteRecord(
                 id: n.id,
                 entryId: n.entryId,

@@ -131,7 +131,9 @@ private func library() throws -> ModelContext {
     folder.setLastEntry(resume, now: Date(timeIntervalSince1970: 500))
     let entry = Entry(title: "Chapter", body: "text", folder: folder)
     entry.contentKind = .document
-    entry.documentHash = "doc hash"
+    let document = Data("a document".utf8)
+    entry.documentHash = FileHashing.sha256(data: document)
+    entry.content = EntryContent(document: document)
     entry.renderedTextLength = 4
     entry.isPrimary = false
     entry.projectionVersion = 1
@@ -155,7 +157,7 @@ private func library() throws -> ModelContext {
     let target = try library()
     let peer = UUID()
     SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: target, manager: P2PManager.shared)
-    for (kind, data) in [("body", Data("text".utf8)), ("tokens", Data("[]".utf8))] {
+    for (kind, data) in [("doc", document), ("tokens", Data("[]".utf8))] {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try data.write(to: url)
         SyncEngine.handleReceivedResource(
@@ -173,7 +175,8 @@ private func library() throws -> ModelContext {
 
     let chapter = try #require(try target.fetch(FetchDescriptor<Entry>()).first)
     #expect(chapter.contentKind == .document)
-    #expect(chapter.documentHash == "doc hash")
+    #expect(chapter.documentHash == FileHashing.sha256(data: document))
+    #expect(chapter.content?.document == document)
     #expect(chapter.renderedTextLength == 4)
     #expect(chapter.isPrimary == false)
     #expect(chapter.projectionVersion == 1)

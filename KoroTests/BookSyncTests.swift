@@ -1,0 +1,785 @@
+import Foundation
+import SwiftData
+import Testing
+import ZIPFoundation
+
+@testable import Koro
+
+/// A device: an in-memory store and a `Books` directory of its own. Sync keeps its pending state and the books'
+/// directory in statics, so these suites run one at a time.
+@MainActor
+private final class Device {
+    let context: ModelContext
+    let storage: BookStorage
+    private var extra: [URL] = []
+
+    init() throws {
+        context = ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        storage = BookStorage(
+            root: FileManager.default.temporaryDirectory.appending(path: "Books-\(UUID().uuidString)"))
+    }
+
+    func cleanUp() {
+        try? FileManager.default.removeItem(at: storage.root)
+        extra.forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+
+    func track(_ url: URL) -> URL {
+        extra.append(url)
+        return url
+    }
+
+    /// A two-chapter book with an image, no cover (a cover is a shared file outside the book's directory).
+    @discardableResult
+    func importBook() async throws -> Folder {
+        var epub = TestEPUB.standard()
+        epub.cover = nil
+        let url = try epub.write()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let outcome = try await BookImportService.importBook(from: url, into: context, storage: storage)
+        return try #require(try folders().first { $0.id == outcome.folderID })
+    }
+
+    func folders() throws -> [Folder] { try context.fetch(FetchDescriptor<Folder>()) }
+    func entries() throws -> [Koro.Entry] { try context.fetch(FetchDescriptor<Koro.Entry>()).inLibraryOrder() }
+    func notes() throws -> [Note] { try context.fetch(FetchDescriptor<Note>()) }
+    func tombstones() throws -> [Tombstone] { try context.fetch(FetchDescriptor<Tombstone>()) }
+
+    /// The manifest this device sends, as it goes over the wire.
+    func manifest() throws -> SyncManifest {
+        let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: context)))
+        return try JSONDecoder().decode(SyncManifest.self, from: wire)
+    }
+
+    /// This device merges the peer's manifest. Returns the names of the resources it would send in answer.
+    @discardableResult
+    func merge(_ peer: SyncManifest, from peerID: UUID) -> [String] {
+        SyncEngine.bookStorage = storage
+        var sent: [String] = []
+        SyncEngine.onSend = { sent.append($0) }
+        defer { SyncEngine.onSend = nil }
+        SyncEngine.merge(remote: peer, remotePeerUUID: peerID, context: context, manager: P2PManager.shared)
+        return sent
+    }
+
+    /// The bytes of a resource this device would send, as a file.
+    func resource(named name: String) throws -> URL {
+        let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+        let data: Data
+        switch parts[0] {
+        case "bookdata":
+            let folder = try #require(try folders().first { $0.id.uuidString == parts[1] })
+            data = try #require(try folder.bookDataPayload()).encoded()
+        case "bookres":
+            let ids = parts[1].split(separator: ":").map(String.init)
+            let folderID = try #require(UUID(uuidString: ids[0]))
+            return try copy(try #require(storage.file(named: ids[1], of: folderID)))
+        case "audio":
+            let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
+            return try copy(AudioLibrary.file(of: try #require(entry.audioFileURL)))
+        case "tokens":
+            let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
+            data = entry.tokens ?? Data()
+        case "body":
+            let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
+            data = Data(entry.body.utf8)
+        case "doc":
+            let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
+            data = try #require(entry.content?.document)
+        default:
+            throw Skipped()
+        }
+        let url = track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try data.write(to: url)
+        return url
+    }
+
+    private func copy(_ source: URL) throws -> URL {
+        let url = track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try FileManager.default.copyItem(at: source, to: url)
+        return url
+    }
+
+    /// This device receives the resources the peer sent.
+    func receive(_ names: [String], from peer: Device, peerID: UUID) throws {
+        SyncEngine.bookStorage = storage
+        for name in names {
+            guard let url = try? peer.resource(named: name) else { continue }
+            SyncEngine.handleReceivedResource(
+                name: name, at: url, fromPeerUUID: peerID, context: context, manager: P2PManager.shared)
+        }
+    }
+}
+
+private struct Skipped: Error {}
+private struct Failure: Error {}
+
+/// The peer ends of one sync from `sender` to `receiver`: the receiver merges the sender's manifest, the sender
+/// merges the receiver's and answers with resources.
+@MainActor
+private func sync(from sender: Device, to receiver: Device, peer: UUID = UUID(), deliver: Bool = true) throws
+    -> [String]
+{
+    let receiverManifest = try receiver.manifest()
+    let senderManifest = try sender.manifest()
+    // The sender goes first: the engine's pending state is one per process, and the receiver's would otherwise be
+    // taken for the sender's.
+    let sent = sender.merge(receiverManifest, from: UUID())
+    receiver.merge(senderManifest, from: peer)
+    if deliver { try receiver.receive(sent, from: sender, peerID: peer) }
+    return sent
+}
+
+private func isBookData(_ name: String) -> Bool {
+    name.hasPrefix("bookdata:") || name.hasPrefix("bookres:") || name.hasPrefix("doc:")
+}
+
+// MARK: - Sync
+
+@MainActor
+@Suite(.serialized) struct BookSyncTests {
+    @Test func aBookArrivesWholeWithItsDocumentsResourcesAndNoSourceFile() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let sent = try sync(from: a, to: b)
+
+        #expect(sent.filter { $0.hasPrefix("doc:") }.count == 2)
+        #expect(sent.contains { $0.hasPrefix("bookdata:") })
+        #expect(sent.contains { $0.hasPrefix("bookres:") })
+        let received = try #require(try b.folders().first)
+        #expect(received.id == book.id && received.kind == .book && received.hasImportedBook)
+        #expect(received.bookDataHash == book.bookDataHash)
+        #expect(try b.entries().map(\.title) == ["One", "Two"])
+        for (mine, theirs) in zip(try a.entries(), try b.entries()) {
+            #expect(theirs.documentHash == mine.documentHash)
+            #expect(theirs.content?.document == mine.content?.document)
+            #expect(theirs.sourceRefs == mine.sourceRefs)
+            #expect(theirs.documentProblem == nil)
+        }
+        let manifest = try #require(received.bookManifest)
+        #expect(manifest.sourceFileName == nil)
+        #expect(try received.bookDataPayload() == (try book.bookDataPayload()))
+        // The resources are files named by their hash; the source file stays where it was imported.
+        for resource in try #require(try book.bookDataPayload()).resources {
+            #expect(b.storage.file(named: resource.hash, of: book.id) != nil)
+        }
+        #expect(b.storage.file(named: BookImportService.sourceFileName, of: book.id) == nil)
+        #expect(a.storage.file(named: BookImportService.sourceFileName, of: book.id) != nil)
+        #expect(!FileManager.default.fileExists(atPath: b.storage.staging.path + "/\(book.id.uuidString)"))
+    }
+
+    @Test func aBookThatIsNotCompleteLeavesNothingAndAnInterruptedSyncStartsAgain() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let peer = UUID()
+        let sent = try sync(from: a, to: b, peer: peer, deliver: false)
+        let needed = sent.filter(isBookData)
+        #expect(needed.count >= 4)
+
+        // Everything but one document: the folder is not there, no chapter, no file.
+        let last = try #require(needed.last { $0.hasPrefix("doc:") })
+        try b.receive(needed.filter { $0 != last }, from: a, peerID: peer)
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        #expect(try b.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
+
+        // The connection ends: what was staged is dropped, and a later arrival of the last one is not taken.
+        SyncEngine.peerDisconnected(peer)
+        try b.receive([last], from: a, peerID: peer)
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+
+        // The next sync brings it whole.
+        _ = try sync(from: a, to: b, peer: peer)
+        #expect(try b.folders().count == 1 && b.entries().count == 2)
+    }
+
+    @Test func aDocumentOrResourceThatDoesNotMatchItsHashDropsTheWholeBook() async throws {
+        for damaged in ["doc:", "bookres:", "bookdata:"] {
+            let a = try Device()
+            let b = try Device()
+            defer {
+                a.cleanUp()
+                b.cleanUp()
+            }
+            let book = try await a.importBook()
+            let peer = UUID()
+            let sent = try sync(from: a, to: b, peer: peer, deliver: false)
+            for name in sent.filter(isBookData) {
+                if name.hasPrefix(damaged) {
+                    let url = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+                    try Data("not what the hash names".utf8).write(to: url)
+                    SyncEngine.handleReceivedResource(
+                        name: name, at: url, fromPeerUUID: peer, context: b.context, manager: P2PManager.shared)
+                } else {
+                    try b.receive([name], from: a, peerID: peer)
+                }
+            }
+            #expect(try b.folders().isEmpty && b.entries().isEmpty, "damaged \(damaged)")
+            #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
+            // Nothing is left waiting: a good copy later is not applied to a book that was dropped.
+            try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+            #expect(try b.folders().isEmpty, "damaged \(damaged)")
+        }
+    }
+
+    @Test func aResourceThePeerCannotSendDropsTheBook() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let peer = UUID()
+        let sent = try sync(from: a, to: b, peer: peer, deliver: false)
+        let resource = try #require(sent.first { $0.hasPrefix("bookres:") })
+        try b.receive(sent.filter { isBookData($0) && $0 != resource }, from: a, peerID: peer)
+        SyncEngine.handleReceivedResource(
+            name: "unavailable:\(resource)", at: try writeEmpty(in: b), fromPeerUUID: peer, context: b.context,
+            manager: P2PManager.shared)
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
+    }
+
+    private func writeEmpty(in device: Device) throws -> URL {
+        let url = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try Data().write(to: url)
+        return url
+    }
+
+    @Test func anUnchangedBookIsNotSentAgainInEitherDirection() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        try await a.importBook()
+        let first = try sync(from: a, to: b)
+        #expect(first.contains(where: isBookData))
+
+        let again = try sync(from: a, to: b)
+        #expect(!again.contains(where: isBookData))
+        let back = try sync(from: b, to: a)
+        #expect(!back.contains(where: isBookData))
+        #expect(try b.folders().count == 1 && b.entries().count == 2)
+        #expect(try a.folders().count == 1 && a.entries().count == 2)
+    }
+
+    @Test func aChapterThatChangedHereIsTheOnlyDocumentSentAndTheBookIsNotSentAgain() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        try await a.importBook()
+        _ = try sync(from: a, to: b)
+
+        // A chapter of the receiver is lost: only that chapter's document is asked for again, by hash.
+        let lost = try #require(try b.entries().first)
+        let others = try b.entries().dropFirst().map(\.id)
+        b.context.delete(try #require(lost.content))
+        b.context.delete(lost)
+        try b.context.save()
+        let sent = try sync(from: a, to: b)
+        #expect(sent.contains("doc:\(lost.id.uuidString)"))
+        for id in others { #expect(!sent.contains("doc:\(id.uuidString)")) }
+        #expect(!sent.contains { $0.hasPrefix("bookdata:") || $0.hasPrefix("bookres:") })
+        #expect(try b.entries().count == 2)
+    }
+
+    @Test func notesAndTheReadingPlaceReachTheOtherDeviceWithTheirTextIdentity() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let chapters = try a.entries()
+        let identity = chapters[0].textIdentity
+        let note = Note(entryId: chapters[0].id, quote: "One", comment: "title", range: NSRange(location: 0, length: 3))
+        note.projectionVersion = identity.version
+        note.renderedTextHash = identity.hash
+        a.context.insert(note)
+        book.setReadingPlace(chapter: chapters[1], offset: 3, now: Date(timeIntervalSince1970: 5_000))
+        chapters[0].textOffset = 2
+        chapters[0].textOffsetUpdatedAt = Date(timeIntervalSince1970: 4_000)
+        chapters[0].textOffsetProjectionVersion = identity.version
+        chapters[0].textOffsetTextHash = identity.hash
+        try a.context.save()
+
+        _ = try sync(from: a, to: b)
+        let received = try #require(try b.folders().first)
+        #expect(received.readingPlace == book.readingPlace)
+        #expect(received.readingPlace?.entryID == chapters[1].id)
+        let receivedNote = try #require(try b.notes().first)
+        #expect(receivedNote.id == note.id && receivedNote.entryId == chapters[0].id)
+        #expect(receivedNote.range == NSRange(location: 0, length: 3))
+        #expect(receivedNote.projectionVersion == identity.version && receivedNote.renderedTextHash == identity.hash)
+        let received0 = try #require(try b.entries().first)
+        #expect(received0.textOffset == 2)
+        #expect(received0.textOffsetTextHash == identity.hash)
+    }
+
+    @Test func aPlaceInAChapterWhoseTextIdentityDiffersIsNotTaken() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        book.setReadingPlace(chapter: try a.entries()[1], offset: 3, now: Date(timeIntervalSince1970: 5_000))
+        book.readingTextHash = "another text"
+        try a.context.save()
+        _ = try sync(from: a, to: b)
+        #expect(try #require(try b.folders().first).readingPlace == nil)
+        #expect(try b.entries().count == 2)
+    }
+
+    @Test func deletingABookOnAnyDeviceRemovesItsFilesAndTheSourceFileOnTheImportingOne() async throws {
+        UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
+        defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        _ = try sync(from: a, to: b)
+        #expect(a.storage.file(named: BookImportService.sourceFileName, of: book.id) != nil)
+
+        // b deletes the book, and a an ordinary folder with a change not saved yet; the book goes from a at the sync.
+        try DeletionService.delete(try #require(try b.folders().first), in: b.context, books: b.storage)
+        let ordinary = Folder(name: "Mine")
+        let entry = Entry(title: "E", body: "text", folder: ordinary)
+        a.context.insert(ordinary)
+        a.context.insert(entry)
+        try a.context.save()
+        entry.title = "Edited, not saved"
+
+        _ = try sync(from: b, to: a)
+        #expect(try a.folders().map(\.id) == [ordinary.id])
+        #expect(try a.entries().map(\.id) == [entry.id])
+        #expect(entry.title == "Edited, not saved")
+        #expect(try a.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
+        #expect(try a.context.fetch(FetchDescriptor<EntryContent>()).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: a.storage.directory(of: book.id).path))
+        #expect(!FileManager.default.fileExists(atPath: a.storage.stagingDirectory(of: book.id).path))
+        // The peer's tombstones came along, so a third device deletes it too.
+        let ids = Set(try a.tombstones().map(\.id))
+        #expect(ids.contains(book.id))
+
+        // And it does not come back.
+        _ = try sync(from: a, to: b)
+        _ = try sync(from: b, to: a)
+        #expect(try a.folders().map(\.id) == [ordinary.id] && b.folders().map(\.id) == [ordinary.id])
+        #expect(try b.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
+    }
+
+    @Test func aBookKeptBecauseItsDeletionCannotBeSavedKeepsItsFilesAndChapters() async throws {
+        UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
+        defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
+        let a = try Device()
+        defer { a.cleanUp() }
+        let book = try await a.importBook()
+        let other = Entry(title: "Mine", body: "text")
+        a.context.insert(other)
+        try a.context.save()
+        other.title = "Changed before the deletion"
+
+        var saves = 0
+        #expect(throws: Failure.self) {
+            try DeletionService.delete(
+                book, in: a.context, books: a.storage, tombstones: false,
+                save: { context in
+                    saves += 1
+                    if saves > 1 { throw Failure() }
+                    try context.save()
+                })
+        }
+        // The failed deletion rolled back itself and nothing else: the other change was saved before it began.
+        #expect(other.title == "Changed before the deletion")
+        #expect(!a.context.hasChanges)
+        #expect(try a.folders().count == 1 && a.entries().filter(\.isInImportedBook).count == 2)
+        #expect(a.storage.file(named: BookImportService.sourceFileName, of: book.id) != nil)
+        #expect(try a.tombstones().isEmpty)
+    }
+
+    @Test func aChapterOfABookTakesItsAudioAndTimingsAsOnEveryEntryWhicheverArrivesFirst() async throws {
+        let fm = FileManager.default
+        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let a = try Device()
+        let b = try Device()
+        let audio = documents.appending(path: "\(UUID().uuidString).m4a")
+        let bytes = Data("some audio".utf8)
+        try bytes.write(to: audio)
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+            try? fm.removeItem(at: audio)
+        }
+        try await a.importBook()
+        let chapter = try #require(try a.entries().first)
+        let timings = Data(#"[{"word":"One"}]"#.utf8)
+        try AudioLibrary.install(
+            audio, as: audio, in: chapter, tokens: timings, timingsIdentity: chapter.textIdentity,
+            hash: FileHashing.sha256(data: bytes), update: { _ in })
+        try a.context.save()
+
+        let peer = UUID()
+        let sent = try sync(from: a, to: b, peer: peer, deliver: false)
+        #expect(sent.contains("audio:\(chapter.id.uuidString)") && sent.contains("tokens:\(chapter.id.uuidString)"))
+        // The audio comes before the book is complete: it waits, and the book is not in yet.
+        try b.receive(sent.filter { $0.hasPrefix("audio:") || $0.hasPrefix("tokens:") }, from: a, peerID: peer)
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+
+        let received = try #require(try b.entries().first { $0.id == chapter.id })
+        defer { received.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
+        #expect(received.audioHash == chapter.audioHash && received.tokens == timings)
+        #expect(try Data(contentsOf: AudioLibrary.file(of: #require(received.audioFileURL))) == bytes)
+        #expect(received.version == chapter.version)
+        // The other chapter has none and is applied with the book.
+        #expect(try b.entries().count == 2)
+    }
+
+    @Test func aChapterWhoseAudioDoesNotComeKeepsAnOlderVersionSoTheNextSyncAsksAgain() async throws {
+        let fm = FileManager.default
+        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let a = try Device()
+        let b = try Device()
+        let audio = documents.appending(path: "\(UUID().uuidString).m4a")
+        try Data("some audio".utf8).write(to: audio)
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+            try? fm.removeItem(at: audio)
+        }
+        try await a.importBook()
+        let chapter = try #require(try a.entries().first)
+        try AudioLibrary.install(
+            audio, as: audio, in: chapter, tokens: nil, hash: FileHashing.sha256(data: Data("some audio".utf8)),
+            update: { _ in })
+        chapter.version = 3
+        try a.context.save()
+
+        let peer = UUID()
+        let sent = try sync(from: a, to: b, peer: peer, deliver: false)
+        try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+        SyncEngine.handleReceivedResource(
+            name: "unavailable:audio:\(chapter.id.uuidString)", at: try writeEmpty(in: b), fromPeerUUID: peer,
+            context: b.context, manager: P2PManager.shared)
+
+        // The book is whole and readable; the chapter without its audio is older than the peer's.
+        #expect(try b.entries().count == 2)
+        let received = try #require(try b.entries().first { $0.id == chapter.id })
+        #expect(received.audioHash == nil && received.version < chapter.version)
+        let again = try sync(from: a, to: b, peer: peer, deliver: false)
+        #expect(again.contains("audio:\(chapter.id.uuidString)"))
+        #expect(!again.contains { $0.hasPrefix("bookdata:") || $0.hasPrefix("doc:") })
+        try b.receive(again.filter { $0.hasPrefix("audio:") }, from: a, peerID: peer)
+        let completed = try #require(try b.entries().first { $0.id == chapter.id })
+        defer { completed.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
+        #expect(completed.audioHash == chapter.audioHash && completed.version == 3)
+    }
+
+    @Test func aChapterDocumentOfAnotherHashIsKeptLocalAndNothingIsTaken() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        try await a.importBook()
+        _ = try sync(from: a, to: b)
+        let mine = try #require(try a.entries().first)
+        let theirs = try #require(try b.entries().first { $0.id == mine.id })
+        let kept = (theirs.content?.document, theirs.documentHash, theirs.renderedTextHash)
+
+        let changed = Data("changed".utf8)
+        mine.content?.document = changed
+        mine.documentHash = FileHashing.sha256(data: changed)
+        mine.renderedTextHash = "other text"
+        mine.title = "Renamed"
+        mine.markAsUpdated()
+        try a.context.save()
+        _ = try sync(from: a, to: b)
+        #expect(theirs.content?.document == kept.0 && theirs.documentHash == kept.1)
+        #expect(theirs.renderedTextHash == kept.2)
+
+        // A backup of the other document changes nothing of it either.
+        let archive = try await BackupManager.shared.createBackup(modelContext: a.context, books: a.storage)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        theirs.updatedAt = Date(timeIntervalSince1970: 1)
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: b.context, books: b.storage)
+        #expect(theirs.content?.document == kept.0 && theirs.documentHash == kept.1)
+        #expect(theirs.renderedTextHash == kept.2)
+    }
+
+    @Test func aBookWhoseContentsNameAChapterThePeerDidNotListIsDroppedWhole() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let peer = UUID()
+        // The test book has no contents of its own: name both chapters in them.
+        let items = try a.entries().map { BookContentsItem(label: $0.title, entryID: $0.id, anchor: nil) }
+        try #require(book.bookManifest).contents = try JSONEncoder().encode(items)
+        book.bookDataHash = try #require(try book.bookDataPayload()).hash
+        try a.context.save()
+        var manifest = try a.manifest()
+        let missing = try #require(try a.entries().last)
+        manifest.entries.removeAll { $0.id == missing.id }
+        let sent = a.merge(try b.manifest(), from: UUID())
+        b.merge(manifest, from: peer)
+        try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
+    }
+
+    @Test func aMarkdownEntryInABookKindFolderStillSyncsAsBefore() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let folder = Folder(name: "Reading list")
+        folder.kind = .book
+        let entry = Entry(title: "E", body: "text", folder: folder)
+        a.context.insert(folder)
+        a.context.insert(entry)
+        entry.recordBodyIdentity()
+        try a.context.save()
+        let sent = try sync(from: a, to: b)
+        #expect(sent.contains("body:\(entry.id.uuidString)"))
+        #expect(try b.entries().map(\.body) == ["text"])
+        #expect(try #require(try b.folders().first).bookManifest == nil)
+    }
+}
+
+// MARK: - Backup
+
+@MainActor
+@Suite(.serialized) struct BookBackupTests {
+    /// A library with a book that has notes, positions, a reading place and its source file.
+    private func library() async throws -> (Device, Folder, [Koro.Entry], Note) {
+        let a = try Device()
+        let book = try await a.importBook()
+        let chapters = try a.entries()
+        let identity = chapters[0].textIdentity
+        let note = Note(entryId: chapters[0].id, quote: "One", comment: "title", range: NSRange(location: 0, length: 3))
+        note.projectionVersion = identity.version
+        note.renderedTextHash = identity.hash
+        a.context.insert(note)
+        book.setReadingPlace(chapter: chapters[1], offset: 3, now: Date(timeIntervalSince1970: 5_000))
+        chapters[0].textOffset = 2
+        chapters[0].textOffsetUpdatedAt = Date(timeIntervalSince1970: 4_000)
+        chapters[0].textOffsetProjectionVersion = identity.version
+        chapters[0].textOffsetTextHash = identity.hash
+        try a.context.save()
+        return (a, book, chapters, note)
+    }
+
+    private func backup(of device: Device) async throws -> URL {
+        let archive = try await BackupManager.shared.createBackup(modelContext: device.context, books: device.storage)
+        return device.track(archive)
+    }
+
+    @Test func aBookRoundTripsIntoAnEmptyStoreWithItsPlaceNotesAndSource() async throws {
+        let (a, book, chapters, note) = try await library()
+        let empty = try Device()
+        defer {
+            a.cleanUp()
+            empty.cleanUp()
+        }
+        let archive = try await backup(of: a)
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: empty.context, books: empty.storage)
+
+        let restored = try #require(try empty.folders().first)
+        #expect(restored.id == book.id && restored.kind == .book && restored.hasImportedBook)
+        #expect(restored.bookDataHash == book.bookDataHash)
+        #expect(try restored.bookDataPayload() == (try book.bookDataPayload()))
+        #expect(restored.readingPlace == book.readingPlace)
+        let entries = try empty.entries()
+        #expect(entries.map(\.id) == chapters.map(\.id))
+        for (mine, theirs) in zip(chapters, entries) {
+            #expect(theirs.contentKind == .document)
+            #expect(theirs.content?.document == mine.content?.document)
+            #expect(theirs.documentHash == mine.documentHash && theirs.textIdentity == mine.textIdentity)
+            #expect(theirs.sourceRefs == mine.sourceRefs)
+            #expect(theirs.documentProblem == nil)
+        }
+        #expect(entries[0].textOffset == 2 && entries[0].textOffsetTextHash == chapters[0].textIdentity.hash)
+        let restoredNote = try #require(try empty.notes().first)
+        #expect(restoredNote.id == note.id && restoredNote.range == note.range)
+        #expect(restoredNote.projectionVersion == note.projectionVersion)
+        for resource in try #require(try book.bookDataPayload()).resources {
+            #expect(
+                try Data(contentsOf: #require(empty.storage.file(named: resource.hash, of: book.id)))
+                    == Data(contentsOf: #require(a.storage.file(named: resource.hash, of: book.id))))
+        }
+        // The device that made the backup had the source file, so the restore brings it.
+        let source = try #require(empty.storage.file(named: BookImportService.sourceFileName, of: book.id))
+        #expect(
+            try Data(contentsOf: source)
+                == Data(contentsOf: #require(a.storage.file(named: "source.epub", of: book.id))))
+        #expect(restored.bookManifest?.sourceFileName == BookImportService.sourceFileName)
+        #expect(!FileManager.default.fileExists(atPath: empty.storage.stagingDirectory(of: book.id).path))
+    }
+
+    @Test func aRestoreNeverRemovesOrReplacesALocalSourceFileAndAbackupWithoutOneKeepsIt() async throws {
+        let (a, book, _, _) = try await library()
+        defer { a.cleanUp() }
+        // A backup made where the source file is absent.
+        let receiver = try Device()
+        defer { receiver.cleanUp() }
+        _ = try sync(from: a, to: receiver)
+        #expect(receiver.storage.file(named: BookImportService.sourceFileName, of: book.id) == nil)
+        let without = try await backup(of: receiver)
+        let with = try await backup(of: a)
+
+        // Into the importing device, which has the source: the backup without it removes nothing.
+        let local = try #require(a.storage.file(named: BookImportService.sourceFileName, of: book.id))
+        try Data("the local copy".utf8).write(to: local)
+        try await BackupManager.shared.restoreBackup(from: without, modelContext: a.context, books: a.storage)
+        #expect(try Data(contentsOf: local) == Data("the local copy".utf8))
+        // And one with it restores it only where there is none.
+        try await BackupManager.shared.restoreBackup(from: with, modelContext: a.context, books: a.storage)
+        #expect(try Data(contentsOf: local) == Data("the local copy".utf8))
+
+        // Into a device without one, a backup that has it brings it, and one without it brings none.
+        let third = try Device()
+        defer { third.cleanUp() }
+        try await BackupManager.shared.restoreBackup(from: without, modelContext: third.context, books: third.storage)
+        #expect(third.storage.file(named: BookImportService.sourceFileName, of: book.id) == nil)
+        #expect(try #require(try third.folders().first).bookManifest?.sourceFileName == nil)
+        try await BackupManager.shared.restoreBackup(from: with, modelContext: third.context, books: third.storage)
+        #expect(third.storage.file(named: BookImportService.sourceFileName, of: book.id) != nil)
+        #expect(try #require(try third.folders().first).bookManifest?.sourceFileName == "source.epub")
+    }
+
+    /// Unpacks the archive, changes it, and packs it again.
+    private func tampered(_ archive: URL, in device: Device, _ change: (URL) throws -> Void) throws -> URL {
+        let fm = FileManager.default
+        let directory = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try fm.unzipItem(at: archive, to: directory)
+        var root = directory
+        let items = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        if items.count == 1, items[0].hasDirectoryPath { root = items[0] }
+        try change(root)
+        let result = device.track(URL.temporaryDirectory.appending(path: "\(UUID().uuidString).korobackup"))
+        try fm.zipItem(at: root, to: result, shouldKeepParent: false)
+        return result
+    }
+
+    @Test func aRestoreRefusesABookWhoseDocumentResourceOrDataDoesNotMatchItsHash() async throws {
+        let (a, book, _, _) = try await library()
+        let empty = try Device()
+        defer {
+            a.cleanUp()
+            empty.cleanUp()
+        }
+        let archive = try await backup(of: a)
+        let fm = FileManager.default
+        let damages: [(String, (URL) throws -> Void)] = [
+            (
+                "document",
+                { root in
+                    let file = try #require(
+                        try fm.contentsOfDirectory(
+                            at: root.appending(path: "documents"), includingPropertiesForKeys: nil
+                        )
+                        .first)
+                    try Data("{}".utf8).write(to: file)
+                }
+            ),
+            (
+                "resource",
+                { root in
+                    let folder = root.appending(path: "books/\(book.id.uuidString)/resources")
+                    let file = try #require(
+                        try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+                    try Data("changed".utf8).write(to: file)
+                }
+            ),
+            (
+                "missing resource",
+                { root in
+                    let folder = root.appending(path: "books/\(book.id.uuidString)/resources")
+                    try fm.removeItem(
+                        at: try #require(try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first))
+                }
+            ),
+            (
+                "book data",
+                { root in
+                    try Data("{}".utf8).write(to: root.appending(path: "books/\(book.id.uuidString)/data.json"))
+                }
+            ),
+            (
+                "missing document",
+                { root in
+                    let file = try #require(
+                        try fm.contentsOfDirectory(
+                            at: root.appending(path: "documents"), includingPropertiesForKeys: nil
+                        )
+                        .first)
+                    try fm.removeItem(at: file)
+                }
+            ),
+        ]
+        for (name, change) in damages {
+            let damaged = try tampered(archive, in: empty, change)
+            await #expect(throws: (any Error).self, "\(name)") {
+                try await BackupManager.shared.restoreBackup(
+                    from: damaged, modelContext: empty.context, books: empty.storage)
+            }
+            // Nothing changed: no folder, chapter, note or file.
+            #expect(try empty.folders().isEmpty && empty.entries().isEmpty && empty.notes().isEmpty, "\(name)")
+            #expect(!empty.context.hasChanges, "\(name)")
+            #expect(!FileManager.default.fileExists(atPath: empty.storage.root.path), "\(name)")
+        }
+        // The archive itself restores.
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: empty.context, books: empty.storage)
+        #expect(try empty.folders().count == 1 && empty.entries().count == 2)
+    }
+
+    @Test func aRestoreOverTheSameBookKeepsItsDocumentsAndMergesPositionsAndNotes() async throws {
+        let (a, book, chapters, note) = try await library()
+        defer { a.cleanUp() }
+        let archive = try await backup(of: a)
+
+        // Here: a newer place and a note the backup lacks.
+        book.setReadingPlace(chapter: chapters[0], offset: 1, now: Date(timeIntervalSince1970: 9_000))
+        let extra = Note(entryId: chapters[1].id, quote: "Second", range: NSRange(location: 0, length: 6))
+        a.context.insert(extra)
+        try a.context.save()
+        let document = chapters[0].content
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: a.context, books: a.storage)
+
+        #expect(chapters[0].content === document)
+        #expect(book.readingPlace?.entryID == chapters[0].id && book.readingPlace?.offset == 1)
+        #expect(Set(try a.notes().map(\.id)) == [note.id, extra.id])
+        #expect(try a.folders().count == 1 && a.entries().count == 2)
+    }
+}

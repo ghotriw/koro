@@ -391,11 +391,6 @@ final class TTSService: ObservableObject {
         let fileManager = FileManager.default
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
-        // A new draft has no permanent SwiftData identifier yet. Reuse its path on regeneration.
-        let draftName = "tts-\(entry.id.uuidString)"
-        let usesDraftName = entry.modelContext == nil || entry.audioFileURL?.lastPathComponent == "\(draftName).m4a"
-        let filename = usesDraftName ? draftName : String(entry.persistentModelID.hashValue)
-        let finalAudioURL = documentsURL.appendingPathComponent("\(filename).m4a")
         let scratch = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: scratch) }
@@ -456,6 +451,11 @@ final class TTSService: ObservableObject {
             try FileHashing.sha256(url: stagedAudioURL)
         }.value
 
+        // Named by the entry and the audio, so the name is stable but new audio never lands on the current file:
+        // if the save fails, the old audio is still there.
+        let finalAudioURL = documentsURL.appendingPathComponent(
+            Self.audioFileName(entryID: entry.id, audioHash: audioHash))
+
         // Publish only after all cancellable work has succeeded.
         try Task.checkCancellation()
         try AudioLibrary.install(
@@ -468,6 +468,12 @@ final class TTSService: ObservableObject {
         }
 
         progress = 1.0
+    }
+
+    /// `tts-<entry id>-<first 8 hex of the audio's hash>.m4a`. The entry's id is stable across launches (unlike
+    /// `persistentModelID.hashValue`, which is seeded per run) and the hash tells different audio apart.
+    nonisolated static func audioFileName(entryID: UUID, audioHash: String) -> String {
+        "tts-\(entryID.uuidString)-\(audioHash.prefix(8)).m4a"
     }
 
     /// Phonon takes the Markdown-cleaned text as it is; `speed` picks the nearest `PhononSpeed` step.

@@ -36,26 +36,28 @@ class BackupManager {
     }
 
     /// Reads the library and snapshots its files on the main actor; writing and zipping run off it.
-    func createBackup(modelContext: ModelContext) async throws -> URL {
-        try await Self.writeArchive(prepareBackup(modelContext: modelContext))
+    func createBackup(modelContext: ModelContext, books: BookStorage = BookStorage()) async throws -> URL {
+        try await Self.writeArchive(prepareBackup(modelContext: modelContext, books: books))
     }
 
     /// Runs without suspending, so the snapshots match the library it reads: a sync may replace audio or a
     /// cover as soon as the main actor is free.
-    func prepareBackup(modelContext: ModelContext) throws -> PreparedBackup {
+    func prepareBackup(modelContext: ModelContext, books: BookStorage = BookStorage()) throws -> PreparedBackup {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do {
-            return try prepareBackup(modelContext: modelContext, in: tempDir)
+            return try prepareBackup(modelContext: modelContext, books: books, in: tempDir)
         } catch {
             try? fm.removeItem(at: tempDir)
             throw error
         }
     }
 
-    private func prepareBackup(modelContext: ModelContext, in tempDir: URL) throws -> PreparedBackup {
+    private func prepareBackup(modelContext: ModelContext, books: BookStorage, in tempDir: URL) throws
+        -> PreparedBackup
+    {
         let fm = FileManager.default
-        for dir in ["audio", "covers", "texts", "tokens"] {
+        for dir in ["audio", "covers", "texts", "tokens", "documents", "books"] {
             try fm.createDirectory(at: tempDir.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
         var files: [ArchiveFile] = []
@@ -67,16 +69,11 @@ class BackupManager {
             return (try? fm.copyItem(at: source, to: destination)) != nil
         }
 
-        // Books are not backed up yet (step 5): neither their folders and entries nor their notes and files.
-        let books = try BookExclusion(in: modelContext)
-
         let folderDescriptor = FetchDescriptor<Folder>()
-        let folders = try modelContext.fetch(folderDescriptor).filter { !books.excludes(folder: $0.id) }
+        let folders = try modelContext.fetch(folderDescriptor)
 
         let entryDescriptor = FetchDescriptor<Entry>()
-        let entries = try modelContext.fetch(entryDescriptor).filter {
-            !books.excludes(entry: $0.id, folder: $0.folder?.id)
-        }
+        let entries = try modelContext.fetch(entryDescriptor)
 
         var manifestItems: [[String: Any]] = []
 
@@ -110,6 +107,56 @@ class BackupManager {
                     "projectionVersion": place.projectionVersion, "textHash": place.textHash,
                     "updatedAt": place.updatedAt.timeIntervalSince1970,
                 ]
+            }
+
+            // A book is saved whole: its data, every resource and, when this device has it, the source file.
+            if folder.hasImportedBook {
+                guard let hash = folder.bookDataHash, let payload = try folder.bookDataPayload() else {
+                    throw NSError(
+                        domain: "Backup", code: 6,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "The book \"\(folder.name)\" has no data to save. Nothing was backed up."
+                        ])
+                }
+                let data = try payload.encoded()
+                guard FileHashing.sha256(data: data) == hash else {
+                    throw NSError(
+                        domain: "Backup", code: 6,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "The data of the book \"\(folder.name)\" does not match its hash. Nothing was backed up."
+                        ])
+                }
+                let directory = "books/\(folder.id.uuidString)"
+                try fm.createDirectory(
+                    at: tempDir.appendingPathComponent("\(directory)/resources"), withIntermediateDirectories: true)
+                files.append(ArchiveFile(data: data, path: "\(directory)/data.json"))
+                item["bookDataHash"] = hash
+                var saved: Set<String> = []
+                for resource in payload.resources where saved.insert(resource.hash).inserted {
+                    // A resource this device lacks stays out; restore then refuses the book rather than half of it.
+                    guard let url = books.file(named: resource.hash, of: folder.id) else {
+                        throw NSError(
+                            domain: "Backup", code: 6,
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "A file of the book \"\(folder.name)\" is missing on this device. Nothing was backed up."
+                            ])
+                    }
+                    guard addSnapshot(of: url, at: "\(directory)/resources/\(resource.hash)") else {
+                        throw NSError(
+                            domain: "Backup", code: 6,
+                            userInfo: [
+                                NSLocalizedDescriptionKey: "A file of the book \"\(folder.name)\" could not be saved."
+                            ])
+                    }
+                }
+                if let name = folder.bookManifest?.sourceFileName, let url = books.file(named: name, of: folder.id),
+                    addSnapshot(of: url, at: "\(directory)/source")
+                {
+                    item["bookSourceSaved"] = true
+                }
             }
 
             if let coverName = folder.coverImageName {
@@ -163,9 +210,24 @@ class BackupManager {
             item["audioHash"] = Self.audioIdentity(of: entry) ?? Self.unknownAudio
             Self.writeContentFields(of: entry, to: &item)
 
-            let textName = "\(entry.id.uuidString).txt"
-            files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
-            item["text_filename"] = textName
+            if entry.contentKind == .document {
+                // The document, verified against `documentHash` on restore. An entry without one is not a chapter.
+                guard let document = entry.content?.document else {
+                    throw NSError(
+                        domain: "Backup", code: 6,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "The chapter \"\(entry.title)\" has no document to save. Nothing was backed up."
+                        ])
+                }
+                let documentName = "\(entry.id.uuidString).json"
+                files.append(ArchiveFile(data: document, path: "documents/\(documentName)"))
+                item["doc_filename"] = documentName
+            } else {
+                let textName = "\(entry.id.uuidString).txt"
+                files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
+                item["text_filename"] = textName
+            }
 
             if let tokens = entry.tokens {
                 let tokenName = "\(entry.id.uuidString)_tokens.json"
@@ -193,7 +255,7 @@ class BackupManager {
             manifestItems.append(item)
         }
 
-        let notes = try modelContext.fetch(FetchDescriptor<Note>()).filter { !books.entries.contains($0.entryId) }
+        let notes = try modelContext.fetch(FetchDescriptor<Note>())
         for note in notes {
             var item: [String: Any] = [
                 "type": "note",
@@ -275,7 +337,9 @@ class BackupManager {
 
     /// Where an entry's files sit in the unzipped archive.
     private nonisolated struct ArchivedAssets: Sendable {
-        let text: URL
+        /// A Markdown entry's text, or a document entry's document.
+        let text: URL?
+        let document: URL?
         let tokens: URL?
         let audio: URL?
     }
@@ -283,6 +347,8 @@ class BackupManager {
     /// An entry's files, read from the archive; its audio copied into Documents, hashed and measured.
     private nonisolated struct LoadedAssets: Sendable {
         let body: String
+        /// A chapter's document, verified before anything changed.
+        let document: Data?
         let tokens: Data?
         let audio: ImportedAudio?
     }
@@ -319,6 +385,76 @@ class BackupManager {
         }
     }
 
+    /// A book of the backup and the chapters it lists, as plain values to check away from the main actor.
+    private nonisolated struct BookCheck: Sendable {
+        let folderID: UUID
+        let dataHash: String
+    }
+
+    private nonisolated struct ChapterCheck: Sendable {
+        let id: UUID
+        let folderID: UUID?
+        let file: String?
+        let hash: String?
+    }
+
+    private nonisolated static func refusal(_ what: String) -> NSError {
+        NSError(
+            domain: "Backup", code: 5,
+            userInfo: [NSLocalizedDescriptionKey: "This backup cannot be restored: \(what) Nothing was changed."])
+    }
+
+    /// Checks every chapter document and every book's data and resources against their hashes. A book that does not
+    /// check out, or lacks a chapter its contents name, refuses the whole backup: a book is restored whole or not
+    /// at all. Returns the books' verified data.
+    @concurrent
+    private nonisolated static func verifyBooks(
+        _ books: [BookCheck], chapters: [ChapterCheck], in contentDir: URL
+    ) async throws -> [UUID: BookDataPayload] {
+        let fm = FileManager.default
+        func verified(_ url: URL, _ hash: String) -> Bool {
+            fm.fileExists(atPath: url.path) && (try? FileHashing.sha256(url: url)) == hash
+        }
+        for chapter in chapters {
+            guard let name = chapter.file, let hash = chapter.hash,
+                verified(try ImportArchive.file(name, in: contentDir, folder: "documents"), hash)
+            else { throw refusal("a chapter document is missing or does not match its hash.") }
+        }
+        var payloads: [UUID: BookDataPayload] = [:]
+        for book in books {
+            let id = book.folderID.uuidString
+            let dataFile = try ImportArchive.file("\(id)/data.json", in: contentDir, folder: "books")
+            guard let data = try? Data(contentsOf: dataFile),
+                let payload = try? BookDataPayload.decode(data, expectedHash: book.dataHash),
+                payload.resourceHashesAreFileNames
+            else { throw refusal("the data of a book is missing or does not match its hash.") }
+            for hash in Set(payload.resources.map(\.hash)) {
+                guard verified(try ImportArchive.file(hash, in: contentDir, folder: "books/\(id)/resources"), hash)
+                else { throw refusal("a file of a book is missing or does not match its hash.") }
+            }
+            let present = Set(chapters.filter { $0.folderID == book.folderID }.map(\.id))
+            guard payload.chapterIDs.isSubset(of: present) else {
+                throw refusal("a book lacks a chapter its contents name.")
+            }
+            payloads[book.folderID] = payload
+        }
+        return payloads
+    }
+
+    @concurrent
+    private nonisolated static func stageBookFiles(
+        _ plan: [UUID: [String: URL]], in storage: BookStorage
+    ) async throws -> [UUID: [URL]] {
+        var made: [UUID: [URL]] = [:]
+        do {
+            for (id, files) in plan { made[id] = try storage.stage(files, of: id) }
+        } catch {
+            for (id, urls) in made { storage.unstage(urls, of: id) }
+            throw error
+        }
+        return made
+    }
+
     /// Reads the files of the entries the backup will update, and copies their audio into Documents.
     /// An entry whose text cannot be read is left out, as before. Audio that cannot be copied (a full disk)
     /// fails the restore before the library is touched: the entry would otherwise keep audio that does not
@@ -332,7 +468,15 @@ class BackupManager {
         var copied: [URL] = []
         do {
             for (id, assets) in archived {
-                guard let body = try? String(contentsOf: assets.text, encoding: .utf8) else { continue }
+                var document: Data?
+                var body = ""
+                if let file = assets.document {
+                    document = try Data(contentsOf: file)
+                } else if let text = assets.text, let read = try? String(contentsOf: text, encoding: .utf8) {
+                    body = read
+                } else {
+                    continue
+                }
                 var audio: ImportedAudio?
                 if let source = assets.audio {
                     let destURL = documentsURL.appendingPathComponent("\(UUID().uuidString).\(source.pathExtension)")
@@ -344,7 +488,8 @@ class BackupManager {
                         size: (try? fm.attributesOfItem(atPath: destURL.path))?[.size] as? Int64)
                 }
                 loaded[id] = LoadedAssets(
-                    body: body, tokens: assets.tokens.flatMap { try? Data(contentsOf: $0) }, audio: audio)
+                    body: body, document: document, tokens: assets.tokens.flatMap { try? Data(contentsOf: $0) },
+                    audio: audio)
             }
         } catch {
             for url in copied {
@@ -489,7 +634,9 @@ class BackupManager {
 
     /// Unzipping, reading and copying run off the main actor, for the entries the backup will update; the
     /// merge into SwiftData runs on it without suspending, on objects fetched after the last suspension.
-    func restoreBackup(from archiveURL: URL, modelContext: ModelContext) async throws {
+    func restoreBackup(
+        from archiveURL: URL, modelContext: ModelContext, books: BookStorage = BookStorage()
+    ) async throws {
         let scoped = archiveURL.startAccessingSecurityScopedResource()
         defer { if scoped { archiveURL.stopAccessingSecurityScopedResource() } }
 
@@ -511,28 +658,13 @@ class BackupManager {
         guard let listedItems = manifest?["items"] as? [[String: Any]] else {
             throw NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
         }
-        // A backup holds no books yet (step 5), and one never changes a book on this device: a record that names
-        // a book's folder, entry or note is left out.
-        let books = try BookExclusion(in: modelContext)
-        let manifestItems = listedItems.filter { item in
-            let id = (item["id"] as? String).flatMap(UUID.init(uuidString:))
-            switch item["type"] as? String {
-            case "folder": return !(id.map(books.excludes(folder:)) ?? false)
-            case "entry":
-                let folder = (item["folderId"] as? String).flatMap(UUID.init(uuidString:))
-                return !(id.map { books.excludes(entry: $0, folder: folder) } ?? false)
-            case "note":
-                let entry = (item["entryId"] as? String).flatMap(UUID.init(uuidString:))
-                return !(entry.map(books.entries.contains) ?? false)
-            default: return true
-            }
-        }
+        let manifestItems = listedItems
         let fm = FileManager.default
 
         // A crafted archive is rejected whole, before anything is read from it or changed.
         let namedFiles = [
-            ("text_filename", "texts"), ("tokens_filename", "tokens"), ("audio_filename", "audio"),
-            ("coverImageName", "covers"),
+            ("text_filename", "texts"), ("doc_filename", "documents"), ("tokens_filename", "tokens"),
+            ("audio_filename", "audio"), ("coverImageName", "covers"),
         ]
         for item in manifestItems {
             for (key, folder) in namedFiles {
@@ -541,12 +673,61 @@ class BackupManager {
             }
         }
 
+        // Every document and resource is checked against its hash before anything changes.
+        var bookChecks: [BookCheck] = []
+        var chapterChecks: [ChapterCheck] = []
+        for item in manifestItems {
+            let id = (item["id"] as? String).flatMap(UUID.init(uuidString:))
+            if item["type"] as? String == "folder", let id, let hash = item["bookDataHash"] as? String {
+                bookChecks.append(BookCheck(folderID: id, dataHash: hash))
+            } else if item["type"] as? String == "entry", item["contentKind"] as? String == "document" {
+                guard let id else { throw Self.refusal("a chapter has no valid ID.") }
+                chapterChecks.append(
+                    ChapterCheck(
+                        id: id, folderID: (item["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+                        file: item["doc_filename"] as? String, hash: item["documentHash"] as? String))
+            }
+        }
+        let verifiedBooks = try await Self.verifyBooks(bookChecks, chapters: chapterChecks, in: contentDir)
+
+        // The files of the books this device lacks go to staging, outside the library, before the merge. What the
+        // device has is never replaced: its source file stays whatever the backup holds.
+        var plan: [UUID: [String: URL]] = [:]
+        var restoredSources: Set<UUID> = []
+        let localManifests = Dictionary(
+            uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Folder>()).map {
+                ($0.id, $0.bookManifest?.sourceFileName)
+            })
+        for item in manifestItems where item["type"] as? String == "folder" {
+            guard let id = (item["id"] as? String).flatMap(UUID.init(uuidString:)), let payload = verifiedBooks[id]
+            else { continue }
+            let directory = contentDir.appendingPathComponent("books/\(id.uuidString)")
+            var files: [String: URL] = [:]
+            for hash in Set(payload.resources.map(\.hash)) {
+                files[hash] = directory.appendingPathComponent("resources/\(hash)")
+            }
+            let source = directory.appendingPathComponent("source")
+            let localSource = localManifests[id].flatMap { $0 }
+            if item["bookSourceSaved"] as? Bool == true, fm.fileExists(atPath: source.path),
+                localSource.flatMap({ books.file(named: $0, of: id) }) == nil
+            {
+                files[BookImportService.sourceFileName] = source
+                restoredSources.insert(id)
+            }
+            plan[id] = files
+        }
+        let staged = try await Self.stageBookFiles(plan, in: books)
+        var committed = false
+        defer {
+            if !committed { for (id, made) in staged { books.unstage(made, of: id) } }
+        }
+
         // Load only what the backup will update: entries missing here, or older here than in the backup.
         // A hand-edited archive may list an entry twice: only its newest record is restored, with its own files.
         var newestRecord: [UUID: (index: Int, updatedAt: TimeInterval)] = [:]
         for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
             guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                item["title"] is String, item["text_filename"] is String,
+                item["title"] is String, item["text_filename"] is String || item["doc_filename"] is String,
                 let updatedAtTime = item["updatedAt"] as? TimeInterval
             else { continue }
             if let newest = newestRecord[id], newest.updatedAt >= updatedAtTime { continue }
@@ -561,14 +742,19 @@ class BackupManager {
             guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
                 isNewestRecord(index, of: id),
                 let updatedAtTime = item["updatedAt"] as? TimeInterval,
-                let textFileName = item["text_filename"] as? String
+                item["text_filename"] is String || item["doc_filename"] is String
             else { continue }
             if let local = localUpdatedAt[id], Date(timeIntervalSince1970: updatedAtTime) <= local { continue }
             let audio = (item["audio_filename"] as? String).map {
                 contentDir.appendingPathComponent("audio").appendingPathComponent($0)
             }
             archived[id] = ArchivedAssets(
-                text: contentDir.appendingPathComponent("texts").appendingPathComponent(textFileName),
+                text: (item["text_filename"] as? String).map {
+                    contentDir.appendingPathComponent("texts").appendingPathComponent($0)
+                },
+                document: (item["doc_filename"] as? String).map {
+                    contentDir.appendingPathComponent("documents").appendingPathComponent($0)
+                },
                 tokens: (item["tokens_filename"] as? String).map {
                     contentDir.appendingPathComponent("tokens").appendingPathComponent($0)
                 },
@@ -644,6 +830,18 @@ class BackupManager {
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
             }
+            if let folder = folderMap[id], let payload = verifiedBooks[id] {
+                if folder.bookManifest == nil {
+                    let manifest = try Folder.manifest(of: payload)
+                    manifest.sourceFileName = restoredSources.contains(id) ? BookImportService.sourceFileName : nil
+                    modelContext.insert(manifest)
+                    folder.bookManifest = manifest
+                    folder.bookDataHash = item["bookDataHash"] as? String
+                } else if restoredSources.contains(id), let manifest = folder.bookManifest {
+                    // The device had no source file: the backup's is the one it keeps now.
+                    manifest.sourceFileName = BookImportService.sourceFileName
+                }
+            }
             folderMap[id]?.mergeContinuousPlayback(
                 continuousPlayback, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
             folderMap[id]?.mergeLastEntry(
@@ -712,10 +910,21 @@ class BackupManager {
             if let existing = entryMap[id] {
                 if updatedAt > existing.updatedAt {
                     if existing.body != body { entriesToReanchor.insert(existing.id) }
+                    // Imported content is immutable: a document of the same hash is not rewritten, and one of
+                    // another hash is not taken: the chapter keeps its own and the fields that describe it.
+                    let keepsDocument =
+                        assets.document != nil && existing.documentHash != nil
+                        && existing.documentHash != item["documentHash"] as? String
+                    let documentChanges = assets.document != nil && existing.documentHash == nil
+                    if documentChanges { entriesToReanchor.insert(existing.id) }
                     try applyAssets(to: existing) { existing in
                         existing.title = title
-                        existing.replaceBody(body)
-                        Self.readContentFields(from: item, into: existing)
+                        if let document = assets.document {
+                            if documentChanges { existing.setDocument(document) }
+                        } else {
+                            existing.replaceBody(body)
+                        }
+                        if !keepsDocument { Self.readContentFields(from: item, into: existing) }
                         existing.updatedAt = updatedAt
                         existing.folder = targetFolder
                         existing.sortOrder = sortOrder
@@ -738,6 +947,10 @@ class BackupManager {
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
                 try applyAssets(to: newEntry) { newEntry in
                     newEntry.folder = targetFolder
+                    if let document = assets.document {
+                        newEntry.setDocument(document)
+                        newEntry.sourceRefs = folderId.flatMap { verifiedBooks[$0]?.sourceRefs[idString] }
+                    }
                     Self.readContentFields(from: item, into: newEntry)
                     if newEntry.contentKind == .markdown { newEntry.recordBodyIdentity() }
                     Self.mergeRestoredPosition(
@@ -832,6 +1045,8 @@ class BackupManager {
         NoteAnchoring.reanchorNotes(ofEntries: entriesToReanchor, in: modelContext)
 
         try modelContext.save()
+        committed = true
+        for id in staged.keys { books.finish(id) }
         unusedAudio += replacedAudio
     }
 }

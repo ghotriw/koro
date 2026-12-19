@@ -253,6 +253,14 @@ nonisolated enum BookImportService {
             importerVersion: book.importerVersion)
         context.insert(manifest)
         folder.bookManifest = manifest
+        folder.bookDataHash = try BookDataPayload(
+            contents: book.contents, resources: book.resources, sourceFormat: "epub", sourceHash: book.sourceHash,
+            importerVersion: book.importerVersion,
+            sourceRefs: Dictionary(
+                uniqueKeysWithValues: book.chapters.compactMap { chapter in
+                    chapter.sourceRefs.map { (chapter.id.uuidString, $0) }
+                })
+        ).hash
 
         let now = Date.now
         for (index, chapter) in book.chapters.enumerated() {

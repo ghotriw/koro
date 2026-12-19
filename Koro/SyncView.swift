@@ -11,8 +11,6 @@ struct SyncView: View {
 
     private let syncInstructions =
         "Finds and syncs with Koro on other devices on the same Wi-Fi network. Keep this screen open during sync."
-    /// Books are left out until step 5 of docs/books-library.md.
-    private let booksNotice = "Imported books do not sync yet: they stay on this device."
 
     var body: some View {
         NavigationStack {
@@ -32,10 +30,6 @@ struct SyncView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     #endif
-                    Label(booksNotice, systemImage: "books.vertical")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 } footer: {
                     #if os(iOS)
                         Text(syncInstructions)

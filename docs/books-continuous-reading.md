@@ -361,9 +361,9 @@ build). Not checked on a device.
   progress.
 - "Convert to Book" and "Convert to Folder", `Folder.convert(to:)` and their tests are removed.
 
-Left open: an imported book is still excluded from sync and backup (`BookExclusion`), so the place travels only in
-the formats and in tests with a book-kind folder without a manifest; the device checks of the new scenarios in
-[books-test-scenarios.md](books-test-scenarios.md).
+Left open: the device checks of the new scenarios in [books-test-scenarios.md](books-test-scenarios.md). An imported
+book no longer stays out of sync and backup (step 5 of [books-library.md](books-library.md)): the place travels with it
+and is merged once the book is in, in sync (`PendingBook`) and in restore.
 
 ## Not in this phase
 

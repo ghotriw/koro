@@ -364,114 +364,23 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func deletingABookRemovesItsFilesManifestAndEntriesWithoutTombstones() async throws {
+@Test func deletingABookRemovesItsFilesManifestAndEntriesAndLeavesTombstonesForPeers() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
     defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
     let outcome = try await library.importBook()
     let folder = try #require(try library.folders().first)
+    let chapterIDs = Set(try library.entries().map(\.id))
     try DeletionService.delete(folder, in: library.context, books: library.storage)
 
     #expect(try library.folders().isEmpty && library.entries().isEmpty)
     #expect(try library.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
     #expect(try library.context.fetch(FetchDescriptor<EntryContent>()).isEmpty)
-    #expect(try library.context.fetch(FetchDescriptor<Tombstone>()).isEmpty)
+    // A peer deletes the book and each chapter from these.
+    let tombstones = try library.context.fetch(FetchDescriptor<Tombstone>())
+    #expect(Set(tombstones.map(\.id)) == chapterIDs.union([outcome.folderID]))
     #expect(!FileManager.default.fileExists(atPath: library.storage.directory(of: outcome.folderID).path))
-}
-
-// MARK: - Sync and backup leave books out
-
-@MainActor
-@Test func booksAreAbsentFromTheSyncManifestAndOrdinaryFoldersStay() async throws {
-    let library = try Library()
-    defer { library.cleanUp() }
-    _ = try await library.importBook()
-    let ordinary = Folder(name: "Mine")
-    let entry = Entry(title: "E", body: "text", folder: ordinary)
-    let note = Note(entryId: entry.id, quote: "text", range: NSRange(location: 0, length: 4))
-    library.context.insert(ordinary)
-    library.context.insert(entry)
-    library.context.insert(note)
-    let bookEntry = try #require(try library.entries().first { $0.isInImportedBook })
-    library.context.insert(Note(entryId: bookEntry.id, quote: "One", range: NSRange(location: 0, length: 3)))
-    try library.context.save()
-
-    let manifest = try #require(SyncManifest.build(from: library.context))
-    #expect(manifest.folders.map(\.id) == [ordinary.id])
-    #expect(manifest.entries.map(\.id) == [entry.id])
-    #expect(manifest.notes?.map(\.entryId) == [entry.id])
-}
-
-@MainActor
-@Test func aPeersRecordsNeverReachABook() async throws {
-    let library = try Library()
-    defer { library.cleanUp() }
-    _ = try await library.importBook()
-    let book = try #require(try library.folders().first)
-    let bookEntry = try #require(try library.entries().first)
-    let books = try BookExclusion(in: library.context)
-    #expect(books.folders == [book.id] && books.entries.count == 2)
-
-    let date = Date.now
-    let folderRecord = SyncManifest.FolderRecord(
-        id: book.id, name: "Hijacked", createdAt: date, version: 99, observedVersion: 99, updatedAt: date,
-        iconName: "x", coverImageName: nil, coverHash: nil, sortOrder: 0, continuousPlayback: true)
-    func entryRecord(id: UUID, folder: UUID?) -> SyncManifest.EntryRecord {
-        SyncManifest.EntryRecord(
-            id: id, folderId: folder, title: "T", createdAt: date, version: 99, observedVersion: 99, updatedAt: date,
-            sortOrder: 0, fileSize: nil, audioHash: nil, tokensHash: nil, importedAudio: nil, bodyHash: nil,
-            lastPosition: nil, lastPositionUpdatedAt: nil)
-    }
-    let other = UUID()
-    let remote = SyncManifest(
-        folders: [folderRecord],
-        entries: [
-            entryRecord(id: bookEntry.id, folder: book.id), entryRecord(id: other, folder: book.id),
-            entryRecord(id: UUID(), folder: nil),
-        ],
-        tombstones: [SyncManifest.TombstoneRecord(id: book.id, entityType: "folder", version: 99, deletedAt: date)],
-        notes: [])
-    let filtered = remote.withoutBooks(books)
-    #expect(filtered.folders.isEmpty)
-    #expect(filtered.entries.count == 1 && filtered.entries[0].folderId == nil)
-    #expect(filtered.tombstones.isEmpty)
-}
-
-@MainActor
-@Test func aBackupHoldsNoBookAndItsRestoreLeavesBooksAlone() async throws {
-    let fm = FileManager.default
-    let library = try Library()
-    defer { library.cleanUp() }
-    _ = try await library.importBook()
-    let ordinary = Folder(name: "Mine")
-    let entry = Entry(title: "E", body: "text", folder: ordinary)
-    library.context.insert(ordinary)
-    library.context.insert(entry)
-    let bookEntry = try #require(try library.entries().first { $0.isInImportedBook })
-    library.context.insert(Note(entryId: bookEntry.id, quote: "One", range: NSRange(location: 0, length: 3)))
-    try library.context.save()
-
-    let prepared = try BackupManager.shared.prepareBackup(modelContext: library.context)
-    let archive = try await BackupManager.writeArchive(prepared)
-    defer { try? fm.removeItem(at: archive) }
-
-    // Restored into an empty library, the backup brings the ordinary folder and entry, and no book or note of one.
-    let empty = try Library()
-    defer { empty.cleanUp() }
-    try await BackupManager.shared.restoreBackup(from: archive, modelContext: empty.context)
-    #expect(try empty.folders().map(\.id) == [ordinary.id])
-    #expect(try empty.entries().map(\.id) == [entry.id])
-    #expect(try empty.context.fetch(FetchDescriptor<Note>()).isEmpty)
-    #expect(try empty.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
-
-    // Restoring it into a library that holds the book changes nothing of the book.
-    let book = try #require(try library.folders().first { $0.hasImportedBook })
-    let before = (book.name, book.version, try library.entries().filter(\.isInImportedBook).count)
-    try await BackupManager.shared.restoreBackup(from: archive, modelContext: library.context)
-    #expect(book.name == before.0 && book.version == before.1)
-    #expect(try library.entries().filter(\.isInImportedBook).count == before.2)
-    #expect(try library.folders().filter(\.hasImportedBook).count == 1)
 }
 
 // MARK: - Images and symbol labels
@@ -636,7 +545,15 @@ private let imageChapter = """
     let noteCount = try library.context.fetch(FetchDescriptor<Note>()).count
 
     #expect(throws: Failure.self) {
-        try DeletionService.delete(folder, in: library.context, books: library.storage, save: { _ in throw Failure() })
+        // The first save is the flush before the deletion; the one that carries the deletion fails.
+        var saves = 0
+        try DeletionService.delete(
+            folder, in: library.context, books: library.storage,
+            save: { context in
+                saves += 1
+                if saves > 1 { throw Failure() }
+                try context.save()
+            })
     }
     #expect(FileManager.default.fileExists(atPath: directory.appending(path: "source.epub").path))
 

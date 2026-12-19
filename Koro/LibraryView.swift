@@ -567,10 +567,7 @@ struct LibrarySettingsView: View {
                     }
                 }
 
-                Section(
-                    header: Text("Data Management"),
-                    footer: Text("Imported books are not included in backups yet.")
-                ) {
+                Section(header: Text("Data Management")) {
                     Button(action: exportBackup) {
                         HStack {
                             Label("Export Full Backup", systemImage: "square.and.arrow.up")

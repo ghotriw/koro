@@ -7,11 +7,17 @@ enum DeletionService {
 
     // MARK: - Public API
 
-    /// Deletes a folder. A book's files go only after the deletion is saved: a save that fails, or a kill before
-    /// it, leaves the book with its files, and the error is thrown. An ordinary folder is only marked in the
-    /// context, as before.
+    /// Deletes a folder. A book is deleted and saved at once, and its files (resources and source file) go only
+    /// after the save: a save that fails, or a kill before it, leaves the book with its files, and the error is
+    /// thrown. An ordinary folder is only marked in the context, as before.
+    ///
+    /// A book's save is the context's only one in progress: whatever was pending is saved first, so a failure
+    /// rolls back this deletion and nothing else. Without that, `context.rollback()` below would discard other
+    /// unsaved changes (a sync's merge holds tombstones and records pending).
+    /// - Parameter tombstones: false when the deletion comes from a peer that has its own tombstones for the book
+    ///   and its chapters, which the sync imports as they are.
     static func delete(
-        _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(),
+        _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: Bool = true,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         guard folder.hasImportedBook else {
@@ -29,8 +35,10 @@ enum DeletionService {
             return
         }
 
-        // A book never syncs yet (step 5), so no peer has anything to delete: no tombstones for it. What it owns on
-        // disk is collected now and removed after the save.
+        // Nothing of the deletion is touched when this fails.
+        try save(context)
+
+        // What the book owns on disk is collected now and removed after the save.
         let id = folder.id
         let coverName = folder.coverImageName
         let afterSave = folder.entries.map { entryFileRemoval($0) }
@@ -38,14 +46,16 @@ enum DeletionService {
         _ = folder.bookManifest?.contents
         for entry in folder.entries {
             _ = entry.content?.tokens
+            if tombstones { writeEntryTombstone(entry, in: context) }
             deleteNotes(ofEntry: entry.id, in: context)
         }
+        if tombstones { writeFolderTombstone(folder, in: context) }
         context.delete(folder)
         do {
             try save(context)
         } catch {
             // Nothing of the deletion may stay pending: a later save or an autosave would finish it and the
-            // files would never be removed.
+            // files would never be removed. The context was saved above, so this is all it holds.
             context.rollback()
             throw error
         }

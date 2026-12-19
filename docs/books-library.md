@@ -97,15 +97,10 @@ These Phase 1 items depend on books or were not recorded as checked; Phase 1 is 
 
 ## Intermediate builds
 
-Books exist from step 3, but sync and backup carry them only from step 5. Until then:
-
-- Sync leaves out every folder with an imported manifest and its entries: they are not in the manifest sent to
-  peers, and an incoming change never touches them. The sync screen says that books do not sync yet. Ordinary
-  folders sync as before.
-- A backup leaves out the same folders and their files, and the backup screen says so. A restore never creates a
-  book from part of its data.
-- Format versions are not raised before the release: a step that changes a format changes it in place, and the
-  developer deletes the store when needed.
+Books exist from step 3 and sync and backup carry them from step 5 (built 2026-12-19). The limits that stood between
+the two are gone: nothing is left out of a manifest, a merge, a backup or a restore, and the sync screen and the backup
+section no longer say that books stay on the device. Format versions are not raised before the release: a step that
+changes a format changes it in place, and the developer deletes the store when needed.
 
 ## Import on disk
 
@@ -328,7 +323,7 @@ Not verified on a device: everything in the list under this step's check.
   current text style (presentation is Phase 5). Images show their alternative text.
 - Tapping a note reference opens a read-only sheet with the note, also from another chapter. Ordinary links do
   nothing. A chapter whose document does not decode shows an error; the others open.
-- Structural protection (decision 9). Sync and backup leave books out (see [Intermediate builds](#intermediate-builds)).
+- Structural protection (decision 9).
 - Until step 4 a book opens as an ordinary folder list.
 - Check on an iPhone: import two control books, read chapters with notes, cancel an import halfway, kill the app
   during an import and relaunch. Two results are correct: no book and no staging directory, or the whole book with
@@ -375,11 +370,9 @@ package tests, macOS and iOS Simulator builds); nothing is checked on a device. 
   mode; chapters have no edit, copy or delete (`Entry.isReadOnly`, `Folder.protectsStructure`). Renaming, the cover,
   `continuousPlayback` and deleting the whole folder stay. Deleting a book saves the deletion first and only then removes
   `Books/<ID>/`, its staging directory, its chapters' audio and its cover; if the save fails or the app is killed
-  before it, the book keeps its files and the library shows the error. It writes no tombstones.
-- **Sync and backup leave books out** with one filter, `BookExclusion`: the manifest built for a peer omits book
-  folders, their entries and notes; an incoming manifest is filtered the same way before the merge, so a peer's record
-  never reaches a book; a merge does not run if the books cannot be read. A backup omits them and their notes, and a
-  restore ignores a record that names a book. The sync screen and the backup section of the settings say so.
+  before it, the book keeps its files and the library shows the error. Since step 5 it writes tombstones for the book
+  and each chapter, as for an ordinary folder.
+- Sync and backup left books out in steps 3 and 4 (`BookExclusion`); step 5 removed that.
 - **Formats:** no version was raised. Nothing the formats carry changed.
 - Not done on purpose (step 4): the book screen, `lastEntryID`, the `book` policy and `waiting`, the test book. The
   book opens as the ordinary folder list.
@@ -520,6 +513,9 @@ book to a folder and back keeping its protection; an ordinary folder with contin
   resource verified by hash before restore, positions and notes with their text identity, the source file when
   present, never removing a local one.
 - Remove the limits of [Intermediate builds](#intermediate-builds). No version is raised.
+- Audio, as for any entry: a chapter has one current audio or none, generated or the user's, and it syncs and is
+  backed up as the audio of ordinary entries is today, word timings with it. `localAudioState`, freeing space,
+  `evicted`, a backup choice for audio and audio provenance are Phase 4a.
 - Revisit `DeletionService.delete` for books before sync deletes one. A failed save now rolls the whole context back
   (`context.rollback()`), after loading everything the deletion cascades to, because SwiftData traps when it rolls
   back objects it has not loaded. That is safe only while the book and its notes are the context's sole unsaved
@@ -527,6 +523,74 @@ book to a folder and back keeping its protection; an ordinary folder with contin
   book from sync needs its own save on a clean context, or another way that touches nothing else.
 - Check on two devices: import on Mac, read and listen on iPhone, positions and notes moving both ways; restore a
   backup with a book into an empty store; interrupt a sync in the middle of a book (no partial book appears).
+
+**Progress (built 2026-12-19, not committed when written; macOS app tests, `SpeechAlignment` package tests and the iOS
+IPA build pass; nothing checked on a device).**
+
+- **Book data.** `BookDataPayload` is the part of a book that is not a chapter document or a file: contents, the
+  resource list, the source descriptor (format, hash, importer version) and the chapters' `sourceRefs`. It encodes with
+  sorted keys, and its SHA-256 is `Folder.bookDataHash`, set at import and carried in the folder's sync record, so a
+  sync with no changes never loads `BookManifest`. `sourceFileName` is local and not in it. No format version was
+  raised; the store gained one optional field.
+- **Sync, resources.** `bookdata:<folder>` (the payload), `bookres:<folder>:<hash>` (a resource file) and
+  `doc:<entry>` (a chapter document). Each is checked against its hash when it arrives: the payload against
+  `bookDataHash`, a resource against its name, a document against `documentHash`. The source file is never sent.
+  Sending is decided by hashes alone: a peer without the folder gets the payload and every resource; a document goes
+  when the peer lacks the chapter or its `documentHash` differs; a peer with the same hash gets nothing. A resource or
+  document the sender lacks is announced with `unavailable:`.
+- **A book arrives whole.** A book folder this device lacks is a `PendingBook` that holds the peer's chapter records,
+  their notes and the staged, verified files outside the library. When the payload, every document and every resource
+  are in, the files go to `Books/Staging/<folder>/` and the folder, manifest, chapters (with documents), notes and
+  the removal of local tombstones are saved in a context of their own in one save; then the directory is renamed
+  (a failed rename is finished at launch, as for an import) and the reading place is merged. A hash that does not
+  match, an `unavailable`, a failed save or the end of the connection drops the book: nothing of it is in the library.
+  The cover may arrive first and is kept for the book. The chapters' audio and word timings arrive as for any entry:
+  they are staged at once, and applied as an update after the book (a chapter that waits for them comes in with
+  version 0, so the next sync asks again for what did not arrive).
+- **A book here is never merged.** A folder or chapter that exists on both sides takes the peer's mutable fields as any
+  folder or entry does (name, credits, cover, positions, `finishedAt`, the reading place). A different `bookDataHash` is
+  logged and the local data stays. A chapter whose `documentHash` differs keeps its own document and the fields that
+  describe it, in sync and in restore (logged); only a chapter this device lacks inside a book it has is fetched by
+  hash. A book whose contents name a chapter the peer did not list is dropped whole, as restore refuses it. A chapter
+  is never deleted by itself, only with its book.
+- **Older books.** Books imported before this build have no `bookDataHash` and must be re-imported (or the store
+  deleted) on every device before syncing or backing up.
+- **Deleting a book.** A local deletion saves what is pending first, so its own save is the only change in flight and
+  `context.rollback()` after a failure discards nothing else (`DeletionService.delete`); it writes tombstones for the
+  book and its chapters. A deletion from a peer runs before anything else of the merge (`deleteBooksDeleted`), with
+  `tombstones: false` (the peer's are imported by the merge), removes `Books/<folder>/` (resources and the source
+  file) and the cover after the save; if it fails the book and its chapters are kept and none of its tombstones is
+  imported.
+- **Backup.** A book folder item carries `bookDataHash` and, in `books/<folder>/`, `data.json`, `resources/<hash>` and
+  `source` when the device has it (`bookSourceSaved`); a chapter item has `doc_filename` in `documents/`. Backing up a
+  book whose data, a resource or a document is missing or does not match its hash fails before an archive is made.
+- **Restore.** Before anything changes, every chapter document, every book's data and every resource are checked
+  against their hashes and each chapter its contents name must be in the archive; any failure refuses the whole backup
+  with a message. Missing files of books go to staging before the merge; the merge attaches the manifest only to a
+  folder that has none, keeps a local document of the same hash, and never replaces or removes a local source file (the
+  backup's is restored only where the device has none). Positions, notes and the reading place merge as before, by
+  their text identity. The files are moved into place after the save.
+- **Audio file names (found first).** `TTSService` named generated audio after `persistentModelID.hashValue`, which
+  differs between launches (Swift seeds hashing per process). Regenerating after a relaunch made a new file name and
+  discarded the old file, so nothing was orphaned; the names were only unstable. It is now
+  `tts-<entry id>-<first 8 hex of the audio hash>.m4a`: stable, but new audio never lands on the current file, so a
+  failed save keeps the previous audio playable.
+
+Tests (`KoroTests/BookSyncTests.swift`; the others updated): a book arrives whole with documents, resources and without
+the source file; an incomplete book, an interrupted sync and a damaged document, resource or payload leave nothing; an
+unchanged book is not sent again in either direction and a lost chapter alone is asked for by hash; notes, positions
+and the reading place arrive with their text identity, and a place of another identity is not taken; deletion from a peer
+removes files and the importing device's source file and leaves another folder's unsaved change; a failed deletion keeps
+the book and rolls back nothing else; chapter audio and timings arrive before or after the book and a chapter whose
+audio did not come is asked for again; a Markdown entry in a book-kind folder syncs as before; backup round trip into an
+empty store with place, notes, positions and source file; a restore refuses a mismatched or missing document,
+resource or payload and changes nothing; a restore never removes or replaces a local source file and keeps a newer local
+place; a restore over the same book keeps its documents.
+
+Not checked on a device: the two-device scenarios above (import on Mac then read and listen on iPhone, positions and
+notes both ways, restore into an empty store, a sync cut in the middle of a book over the real network), the time and
+memory of a sync of a 200–300 chapter book (step 6; each chapter is its own resource and every resource is hashed on
+the main actor when it arrives), and a restore of a large book's files.
 
 ### 6. A long book
 
@@ -564,7 +628,6 @@ Unit tests (Swift Testing):
 - Session: `waiting` transitions, the book policy end to end with the test book; `lastEntryID` is used only for
   collections; a book's reading place is saved apart from the audio positions of its chapters.
 - Versions: handshake and backup header refuse each mismatched version before anything changes.
-- Intermediate builds: books are absent from the sync manifest and from backups until step 5.
 - Sync and backup round trips of a book, with a missing resource, a mismatched hash and an interrupted transfer.
 
 On a device: the checks at the end of each step.

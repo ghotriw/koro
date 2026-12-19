@@ -831,6 +831,8 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             if let uuid = self.peerUUID, manager.activeConnections[uuid] === self {
                 manager.activeConnections.removeValue(forKey: uuid)
                 manager.peers.removeAll { $0.id == uuid }
+                // A book that was still arriving is dropped: nothing of it was applied.
+                SyncEngine.peerDisconnected(uuid)
                 syncLog(.stopped, "Disconnected: \(self.displayName)")
             }
             manager.connectionEnded(

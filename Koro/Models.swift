@@ -86,6 +86,11 @@ nonisolated final class Folder: Versionable, Orderable {
     var lastEntryID: UUID?
     var lastEntryUpdatedAt: Date?
 
+    /// The hash of the book's shared data (`BookDataPayload`): contents, resources, source descriptor and the
+    /// chapters' source references. What sync compares to tell whether a peer holds the same book, so a sync with no
+    /// changes never loads `bookManifest`. Nil for a folder without an imported book.
+    var bookDataHash: String?
+
     /// A book's one reading place, stored as the fields of `BookReadingPlace`; use `readingPlace`. A collection
     /// does not use it.
     var readingEntryID: UUID?
