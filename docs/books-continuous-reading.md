@@ -7,7 +7,7 @@ Status: **built** (2026-12-19): steps 1–4 are committed (817293e, df42a29, cad
 
 A book reads as one scroll: the end of a chapter is followed by the start of the next one, as in a printed book.
 Storage, generation, sync, alignment and notes stay per chapter, as today. The book has one reading place, a chapter
-and an offset in it (decision 7, revised 2026-12-19, step 7; not built yet).
+and an offset in it (decision 7, revised 2026-12-19; built in step 7).
 
 ## Measurements
 
@@ -329,8 +329,38 @@ Device check (step 5): the developer used the reader on a device and found nothi
 not worked through item by item, and nothing was measured, so the open questions under
 [Measurements](#measurements) stay open; problems are expected to show in use and are fixed as they come (step 6).
 
-**Revised 2026-12-19.** Decision 7 now gives the book one reading place; step 7 builds it. Until then the code
-saves a place per chapter, only for chapters without audio.
+**2026-12-19, step 7.** The book has one reading place, built as the plan describes it and covered by unit tests
+(`BookReadingPlaceTests` and the changed book tests; macOS app tests, `SpeechAlignment` package tests, the iOS IPA
+build). Not checked on a device.
+
+- Model: `Folder.readingPlace` (`BookReadingPlace`: chapter, offset, text identity, one date), set by
+  `setReadingPlace` (dated after the stored one, the same place again changes nothing, never an auxiliary chapter)
+  and taken whole by `mergeReadingPlace` (newer date, a primary chapter here, the same text identity). It is in the
+  sync manifest's folder record and in the backup's folder item. The merge needs the chapter's text, so a chapter
+  that has not arrived yet leaves the place for the next merge, and a restore merges it after the entries. No
+  version was raised.
+- Reader: `ReadingPlaceSaving.saves(_:playbackHoldsBook:)` has no exception for audio and saves nothing while
+  `session.intendsToPlay(in:)`; a save writes only the folder, never a chapter's `textOffset`. The reader is
+  entered by a `BookEntryPoint`: `resume` (the book's place), `chapterStart` (a contents item without an anchor, a
+  row of the chapter list), `place` (an anchor, a note) and `session` (the mini-player). It follows only when the
+  reading place equals `session.audioTextPlace` (`PlaybackFollowing.opens`); before comparing, a playing session saves
+  once so that its place is current. A manual scroll while paused makes the reader free.
+- Play: a free reader plays from the shown place (`BookReaderView.shownPlace`, set by the opening place, a named
+  place, previous or next chapter and the place at the reading line after a scroll): the seconds of the word there,
+  else the session's own seconds when it holds the chapter, else the chapter's start
+  (`PlaybackViewModel.play(fromTextOffset:)`). A following reader, the mini-player and the system controls
+  continue the session.
+- Session: while it intends to play a chapter of a book, saves move the book's place at the audio position in text
+  (with current timings); entering a chapter sets the audio's place or the chapter's start; the end of the last
+  primary chapter sets the end. The pause is the last save that moves it. A book no longer records `lastEntryID`.
+- Book screen: Resume and progress come from the place (`Folder.placeResolution`: the place, the chapter's start
+  when its text changed, the book's start when it is gone); a collection keeps `lastEntryID` and the weighted
+  progress.
+- "Convert to Book" and "Convert to Folder", `Folder.convert(to:)` and their tests are removed.
+
+Left open: an imported book is still excluded from sync and backup (`BookExclusion`), so the place travels only in
+the formats and in tests with a book-kind folder without a manifest; the device checks of the new scenarios in
+[books-test-scenarios.md](books-test-scenarios.md).
 
 ## Not in this phase
 

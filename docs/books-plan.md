@@ -145,7 +145,8 @@ The word at a position is found by the range that contains the offset, or the ne
 
 ### A book's reading place
 
-Decided 2026-12-19, after the continuous reader made a book read as one document. Not built yet.
+Decided 2026-12-19, after the continuous reader made a book read as one document. Built in step 7 of
+[books-continuous-reading.md](books-continuous-reading.md); not checked on a device.
 
 A book has **one reading place**, stored on the `Folder`: the chapter (`Entry` id), a UTF-16 offset in that
 chapter's main-flow projection, the text identity of that chapter (projection version and `renderedTextHash`) and
@@ -237,7 +238,7 @@ by `renderedTextLength` over its entries' own positions.
 **No conversion between folder and book.** A book is always an imported document with a manifest, from any
 supported format (EPUB today; FB2, Markdown with headings and others later, each split into chapters by the
 importer); a folder holds entries: podcasts with transcripts, one's own texts. "Convert to Book" and "Convert to
-Folder" are removed (decided 2026-12-19, not done in code yet), so the reading place needs no rules for them.
+Folder" are removed (decided and done 2026-12-19), so the reading place needs no rules for them.
 
 ### Reading and listening at once
 
@@ -418,8 +419,8 @@ Design and steps: [books-library.md](books-library.md).
 - [x] Import flow with progress, cancel and clear errors; atomic; keeps the source file. Done in step 3; not checked on a device.
 - [x] Book screen: cover, credits, contents, resume, progress. Done in step 4; not checked on a device.
 - [ ] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model.
-- [ ] A book's one reading place, as in ["A book's reading place"](#a-books-reading-place): saved while reading in any chapter, with or without audio; followed by playback; synced and backed up as one value with its text identity; progress from it. Design: decision 7 of [books-continuous-reading.md](books-continuous-reading.md); step 7 there.
-- [ ] Remove turning a folder into a book and back (built in step 4, `Folder.convert(to:)`): a book is always an imported document (decided 2026-12-19). Folds decisions 9 and 10 of [books-library.md](books-library.md) into one rule.
+- [x] A book's one reading place, as in ["A book's reading place"](#a-books-reading-place): saved while reading in any chapter, with or without audio; followed by playback; synced and backed up as one value with its text identity; progress from it. Design: decision 7 of [books-continuous-reading.md](books-continuous-reading.md); step 7 there. Built 2026-12-19 and covered by unit tests; sync and backup carry the value in the formats, but an imported book is still left out of both until the sync step; not checked on a device.
+- [x] Remove turning a folder into a book and back (built in step 4, `Folder.convert(to:)`): a book is always an imported document (decided 2026-12-19). Done in step 7. Folds decisions 9 and 10 of [books-library.md](books-library.md) into one rule.
 - [x] Protect imported books from structural edits. Done in step 3.
 - [x] Fall back to the chapter list when contents are unusable. Done in step 4.
 - [ ] Sync: documents and resources travel by hash and are never merged; the source file is not synced; mutable book fields merge as other fields do; deleting a book removes its source file wherever it exists.
