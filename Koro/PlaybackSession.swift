@@ -247,6 +247,16 @@ final class PlaybackSession {
         stop()
     }
 
+    /// Stops playback and releases the audio session and the lock-screen controls, forgetting the entry that played
+    /// last. For erasing the library: nothing of the session reads or writes the store afterwards. The position is
+    /// not saved.
+    func shutDown() {
+        forgetLastEntry()
+        stop()
+        readers.removeAll()
+        cues.removeAll()
+    }
+
     /// The entry the session holds, for screens that show it.
     var currentEntry: Entry? { entry }
 

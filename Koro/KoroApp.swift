@@ -63,13 +63,19 @@ final class LibraryLauncher {
         case ready(ModelContainer, PlaybackSession)
         case needsRecreation
         case failed(String)
+        /// The library is being erased: no view holds the old container.
+        case erasing
+        /// Erasing failed part way. The library may be partly deleted.
+        case eraseFailed(String)
     }
 
     private(set) var state: State
     private let store: LibraryStore
+    private let publishesNowPlaying: Bool
 
-    init(store: LibraryStore = LibraryStore()) {
+    init(store: LibraryStore = LibraryStore(), publishesNowPlaying: Bool = true) {
         self.store = store
+        self.publishesNowPlaying = publishesNowPlaying
         state = .failed("")
         launch()
     }
@@ -88,17 +94,40 @@ final class LibraryLauncher {
         run { try store.recreate() }
     }
 
-    private func run(_ open: () throws -> ModelContainer) {
+    /// Erases the library of this device on the user's confirmation and opens a new empty one, without a relaunch.
+    /// First everything that could write into the old library stops: playback, sync, and generation, alignment and
+    /// imports in progress. Then the views let go of the old container, and the store and the library's files are
+    /// deleted (never the downloaded models or the settings). A failure is shown, not hidden.
+    @discardableResult
+    func erase() -> Task<Void, Never>? {
+        guard case .ready(_, let playback) = state else { return nil }
+        playback.shutDown()
+        P2PManager.shared.shutDown()
+        state = .erasing
+        return Task { @MainActor in
+            await LibraryActivity.shared.cancelAllAndWait()
+            // Let the views that held the old container go before its files do.
+            await Task.yield()
+            ChapterDocumentCache.shared.removeAll()
+            ProjectionCache.shared.removeAll()
+            run(failure: { .eraseFailed($0) }) { try store.recreate() }
+        }
+    }
+
+    private func run(
+        failure: (String) -> State = { .failed($0) }, _ open: () throws -> ModelContainer
+    ) {
         do {
             let container = try open()
             // Only now that the store has opened: finish the imports that committed and drop those that did not.
             // A failure here removes nothing and changes no book.
             _ = try? BookStorage(root: store.files.books).resolveStaging(in: container.mainContext)
-            let playback = PlaybackSession(context: container.mainContext)
+            let playback = PlaybackSession(
+                context: container.mainContext, publishesNowPlaying: publishesNowPlaying)
             playback.restoreLastEntry()
             state = .ready(container, playback)
         } catch {
-            state = .failed(error.localizedDescription)
+            state = failure(error.localizedDescription)
         }
     }
 }
@@ -112,7 +141,45 @@ private struct LibraryRootView: View {
         case .ready(let container, let playback):
             ContentView()
                 .environment(playback)
+                .environment(library)
                 .modelContainer(container)
+        case .erasing:
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Erasing the library…")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(32)
+        case .eraseFailed(let message):
+            VStack(spacing: 12) {
+                Image(systemName: "xmark.octagon")
+                    .font(.largeTitle)
+                    .foregroundStyle(.red)
+                Text("The library could not be erased")
+                    .font(.title2.bold())
+                Text(message)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                Text(
+                    "Part of the library may already be deleted, and Koro cannot open it. Quit and open Koro again; "
+                        + "if that does not help, delete the library and start over. Downloaded voice models and "
+                        + "settings were not touched."
+                )
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                recreateButton
+            }
+            .padding(32)
+            .frame(maxWidth: 520)
+            .confirmationDialog(
+                "Delete the whole library?", isPresented: $confirming, titleVisibility: .visible
+            ) {
+                Button("Delete the Library", role: .destructive) { library.recreate() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The library's audio, covers and books are deleted too. This cannot be undone.")
+            }
         case .needsRecreation:
             VStack(spacing: 16) {
                 Image(systemName: "exclamationmark.triangle")

@@ -26,7 +26,7 @@ final class BookImportController {
     func start(_ url: URL, context: ModelContext, storage: BookStorage = BookStorage()) {
         guard !isRunning else { return }
         state = .running(BookImportProgress(message: "Starting", fraction: 0))
-        task = Task { [weak self] in
+        task = LibraryActivity.shared.run { [weak self] in
             do {
                 let outcome = try await BookImportService.importBook(
                     from: url, into: context, storage: storage,

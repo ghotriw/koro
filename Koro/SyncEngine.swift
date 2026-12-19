@@ -384,6 +384,18 @@ enum SyncEngine {
         pendingFolderCovers.removeValue(forKey: id)
     }
 
+    /// Drops everything staged or counted by any sync, with the files received for it. For erasing the library:
+    /// nothing of an earlier sync is applied afterwards.
+    static func discardAll() {
+        for id in Array(pendingBooks.keys) { discardPendingBook(id) }
+        for id in Array(pendingEntryResources.keys) { discardPending(entryId: id) }
+        pendingFolderCovers.removeAll()
+        pendingReadingPlaces.removeAll()
+        inFlightSends.removeAll()
+        totalWork.removeAll()
+        completedWork.removeAll()
+    }
+
     /// The connection to the peer ended: what it was sending of a book is dropped, nothing of it was applied.
     static func peerDisconnected(_ peerUUID: UUID) {
         for (id, book) in pendingBooks where book.peerUUID == peerUUID {

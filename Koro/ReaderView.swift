@@ -593,7 +593,7 @@ private struct ReaderScreen: View {
 
     private func generateAudio(voice: String, speed: Double) {
         errorMessage = nil
-        Task {
+        LibraryActivity.shared.run {
             do {
                 try await ttsService.generateAudio(
                     for: entry,

@@ -271,6 +271,14 @@ final class P2PManager: NSObject, ObservableObject {
         }
     }
 
+    /// Stops sync for good, as for erasing the library: disconnects every peer, forgets the store it was started
+    /// with and drops what was staged for it.
+    func shutDown() {
+        stop()
+        modelContext = nil
+        SyncEngine.discardAll()
+    }
+
     func stop() {
         listeners.forEach { $0.cancel() }
         listeners.removeAll()

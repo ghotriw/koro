@@ -320,7 +320,7 @@ struct BookCreationView: View {
     }
 
     private func startCreation(replaceText: Bool = false) {
-        creation = Task {
+        creation = LibraryActivity.shared.run {
             defer {
                 creation = nil
                 cancelling = false

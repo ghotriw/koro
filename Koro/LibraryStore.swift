@@ -52,9 +52,9 @@ nonisolated struct LibraryFiles {
     var documents: URL = .documentsDirectory
     var books: URL = .applicationSupportDirectory.appending(path: "Books")
 
-    /// Removes the library's audio (any audio file directly in Documents), the covers and the books' directory,
-    /// leaving other files, the downloaded models and the settings alone. Attempts everything, then reports the
-    /// first failure.
+    /// Removes the library's audio (any audio file directly in Documents, and any file named like the library names
+    /// its own: by an entry's UUID, or `tts-…`), the covers and the books' directory, leaving other files, the
+    /// downloaded models and the settings alone. Attempts everything, then reports the first failure.
     func removeAll() throws {
         let fm = FileManager.default
         var firstError: Error?
@@ -63,11 +63,19 @@ nonisolated struct LibraryFiles {
         }
         let contents = (try? fm.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? []
         for url in contents {
+            let name = url.lastPathComponent
             let type = UTType(filenameExtension: url.pathExtension)
-            if url.lastPathComponent == "Covers" || type?.conforms(to: .audio) == true { remove(url) }
+            if name == "Covers" || type?.conforms(to: .audio) == true || Self.isNamedByLibrary(name) { remove(url) }
         }
         if fm.fileExists(atPath: books.path) { remove(books) }
         if let firstError { throw firstError }
+    }
+}
+
+nonisolated extension LibraryFiles {
+    /// Audio is saved as `<UUID>.<extension>` (generation, alignment, restore, sync) or `tts-<entry ID>-<hash>.m4a`.
+    fileprivate static func isNamedByLibrary(_ name: String) -> Bool {
+        name.hasPrefix("tts-") || UUID(uuidString: String(name.prefix(36))) != nil
     }
 }
 
@@ -90,7 +98,11 @@ nonisolated struct LibraryStore {
 
     /// The store's files: the database and its write-ahead log.
     private var storeFiles: [URL] {
-        [url, URL(fileURLWithPath: url.path + "-shm"), URL(fileURLWithPath: url.path + "-wal")]
+        [
+            url, URL(fileURLWithPath: url.path + "-shm"), URL(fileURLWithPath: url.path + "-wal"),
+            // SwiftData's support directory next to the store, if it made one.
+            url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent)_SUPPORT"),
+        ]
     }
 
     /// Names the format the store on disk was made in.

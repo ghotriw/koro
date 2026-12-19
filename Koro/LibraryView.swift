@@ -540,9 +540,11 @@ struct LibrarySettingsView: View {
     @AppStorage("libraryDisplayMode") private var libraryDisplayMode: DisplayMode = .grid
     @AppStorage("entryDisplayMode") private var entryDisplayMode: DisplayMode = .grid
 
+    @Environment(LibraryLauncher.self) private var launcher: LibraryLauncher?
     @State private var isExporting = false
     @State private var exportItems: [URL] = []
     @State private var isSharing = false
+    @State private var confirmingErase = false
 
     @State private var showingImporter = false
     @State private var isImporting = false
@@ -598,10 +600,15 @@ struct LibrarySettingsView: View {
                         }
                     }
                 }
+
+                Section {
+                    Button("Erase Library…", role: .destructive) { confirmingErase = true }
+                        .disabled(isExporting || isImporting || launcher == nil)
+                }
             }
             #if os(macOS)
                 .formStyle(.grouped)
-                .frame(width: 410, height: 400)
+                .frame(width: 410, height: 460)
             #endif
             .navigationTitle("Settings")
             .inlineTitle()
@@ -614,6 +621,12 @@ struct LibrarySettingsView: View {
             }
             .sheet(isPresented: $isSharing) {
                 ShareSheet(activityItems: exportItems)
+            }
+            .sheet(isPresented: $confirmingErase) {
+                EraseLibraryConfirmation {
+                    confirmingErase = false
+                    launcher?.erase()
+                }
             }
             .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.korobackup]) { result in
                 switch result {
@@ -665,6 +678,59 @@ struct LibrarySettingsView: View {
                 await MainActor.run {
                     self.actionError = error.localizedDescription
                     self.isImporting = false
+                }
+            }
+        }
+    }
+}
+
+/// Asks the user to type `word` before the library of this device is erased.
+struct EraseLibraryConfirmation: View {
+    static let word = "DELETE"
+
+    /// Exactly the word: case-sensitive, nothing around it.
+    static func accepts(_ typed: String) -> Bool { typed == word }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+    let erase: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(
+                        "This deletes the whole library on this device: every folder, entry, note, book and "
+                            + "reading position, and the audio, covers and imported books. It cannot be undone."
+                    )
+                    Text(
+                        "Downloaded voice models and the app's settings stay. Other devices are not affected: "
+                            + "syncing with one afterwards brings its library back to this device."
+                    )
+                    Text("If this data matters, export a full backup first.")
+                        .fontWeight(.semibold)
+                }
+                Section("Type \(Self.word) to confirm") {
+                    TextField(Self.word, text: $typed)
+                        #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                }
+                Section {
+                    Button("Erase Library", role: .destructive, action: erase)
+                        .disabled(!Self.accepts(typed))
+                }
+            }
+            #if os(macOS)
+                .formStyle(.grouped)
+                .frame(width: 410, height: 460)
+            #endif
+            .navigationTitle("Erase Library")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
             }
         }
