@@ -283,7 +283,7 @@ private struct BookAudioRow: View, Equatable {
                 Text(data.title).lineLimit(2)
                 Text(data.audioLine)
                     .font(.caption)
-                    .foregroundStyle(data.status == .outdated ? .orange : .secondary)
+                    .foregroundStyle(audioLineStyle)
                 Text(data.sourceLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -298,6 +298,15 @@ private struct BookAudioRow: View, Equatable {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
+        }
+    }
+
+    /// Audio that plays on this device stands out in blue, outdated audio in orange; the rest stays quiet.
+    private var audioLineStyle: Color {
+        switch data.status {
+        case .current: .accentColor
+        case .outdated: .orange
+        case .none, .missing, .freed: .secondary
         }
     }
 
