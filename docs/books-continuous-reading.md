@@ -39,7 +39,7 @@ Confirmed:
 - The prefix layout on every followed word causes the following spikes; laying out only the word when it is near
   the viewport removes them and keeps single jumps exact.
 
-Open (answered by the device check, step 5, before the reader is turned on):
+Open (answered by the device check, step 5):
 
 - **Text moving on fast scrolling.** Scripted fast scrolling deep in the book (88 %) moved the text once or twice
   per run by about 185k points on the Mac, and intermittently on the iPhone; a bare `NSTextView`/`UITextView` with
@@ -54,10 +54,16 @@ Open (answered by the device check, step 5, before the reader is turned on):
 
 ## Decisions to review
 
-1. **Books only, primary chapters only.** The continuous reader opens for a primary chapter (`isPrimary`) of a folder
-   of kind `book` whose chapters are documents. It holds the book's primary chapters in reading order, the order of
-   `NextEntry.readingNeighbours`. An auxiliary chapter, a Markdown entry and every collection open in today's
-   one-entry reader.
+1. **Books only; auxiliary chapters stay out of the flow.** The continuous reader opens for a primary chapter
+   (`isPrimary`) of a folder of kind `book` whose chapters are documents. It holds the book's primary chapters in
+   reading order, the order of `NextEntry.readingNeighbours`; previous and next chapter move through the same order.
+   An auxiliary chapter (`isPrimary == false`, EPUB `linear="no"`) is meant to be reached by a link, not read in
+   sequence, so it is never part of the flow (decided 2026-12-19, superseding an earlier draft that put it there):
+   - a note reference into it opens the note in the read-only sheet, as today (`NoteReferenceText`);
+   - choosing it in the contents or the chapter list opens its whole text in the same kind of read-only sheet;
+   - playback skips it, as today, and it is not spoken in this phase.
+   Ordinary links into an auxiliary chapter still do nothing; opening them in the sheet is a later step. A Markdown
+   entry and every collection open in today's one-entry reader.
 2. **One text view holds the whole book, with no size limit.** No window of chapters, no custom
    `NSTextContentManager` and no second book reader for large books: the measurements give no reason for any of
    them, and a limit would only restate where measuring stopped. The real limits of this design are still to be
@@ -137,14 +143,14 @@ Open (answered by the device check, step 5, before the reader is turned on):
     manager. This also helps today's reader in long chapters.
 11. **Known limits** in this phase: the system scroll indicator jumps on real books, and a font change rebuilds the
     whole string on the main thread (up to about 200 ms measured). The open questions above are not accepted
-    limits: step 5 answers them before the reader is turned on.
+    limits: step 5 answers them, and step 6 fixes what it finds.
 
 ## Implementation steps
 
-Each step builds on both platforms, keeps the tests green and is committed on its own. Steps 3 and 4 stay behind a
-setting that is off by default: a `UserDefaults` key (`ContinuousReading`), set with a launch argument
-(`-ContinuousReading YES`), read in Debug and Release alike so the device check runs on an optimized build. It has no
-interface; step 6 removes it.
+Each step builds on both platforms, keeps the tests green and is committed on its own. There is no setting and no
+second way to read a book (decided 2026-12-19): from step 3 on, every primary chapter of a book opens in the
+continuous reader, and an auxiliary one in the read-only sheet of decision 1. Until step 4 is done, a chapter with
+audio shows no player bar there; that intermediate state is accepted, as Koro has no users besides its developer.
 
 ### 1. Reveal by reason, and its accuracy
 
@@ -240,9 +246,9 @@ test book of step 3:
   or a window for large books; a custom chapter progress instead of the scroll indicator; building the attributed
   string off the main thread.
 
-### 6. Turning it on
+### 6. Fixes from the device check
 
-- Fix what step 5 requires, remove the `ContinuousReading` setting, and open books in the continuous reader.
+- Fix what step 5 requires.
 - Update [books-library.md](books-library.md) and [books-plan.md](books-plan.md) with what was built and checked.
 
 ## Not in this phase

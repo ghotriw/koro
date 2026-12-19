@@ -44,10 +44,11 @@ nonisolated extension Folder {
     var bookProgress: Double { ReadProgress.weighted(entries.map(\.chapterProgress)) }
 
     /// The chapter "Resume" opens: the one the user last played or read, or the first chapter when none is
-    /// recorded or the recorded one is gone. Its own saved position is applied when it opens.
+    /// recorded or the recorded one is gone. Its own saved position is applied when it opens. An auxiliary chapter
+    /// is never one: it opens in a sheet and holds no place.
     var resumeEntry: Entry? {
-        if let id = lastEntryID, let entry = entries.first(where: { $0.id == id }) { return entry }
-        return entries.inLibraryOrder().first
+        if let id = lastEntryID, let entry = entries.first(where: { $0.id == id && $0.isPrimary }) { return entry }
+        return entries.inLibraryOrder().first { $0.isPrimary }
     }
 
     /// Turning a folder into a book and back changes only the kind (decisions 9 and 10 of docs/books-library.md):

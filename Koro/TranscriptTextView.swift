@@ -53,6 +53,33 @@ enum RevealReason: Equatable {
     }
 }
 
+/// Where the view scrolls. Highlighting a word never moves the view by itself: the target comes from the caller's
+/// navigation, from the place the view opens at or, only while it follows playback, from the spoken word.
+enum ScrollTarget: Equatable {
+    /// An explicit navigation by the user: a note, a contents item, a neighbouring chapter.
+    case navigation(NSRange)
+    /// The place the view opens at.
+    case place(NSRange)
+    /// The spoken word, while following.
+    case word(NSRange)
+
+    var range: NSRange {
+        switch self {
+        case .navigation(let range), .place(let range), .word(let range): range
+        }
+    }
+
+    /// The first of: a navigation, the opening place, the word when following. Each is nil when there is none now:
+    /// a navigation only on the render that announces it, a place only on the render that opens, a word only on the
+    /// render that moves it.
+    static func choose(navigation: NSRange?, place: NSRange?, word: NSRange?, following: Bool) -> ScrollTarget? {
+        if let navigation { return .navigation(navigation) }
+        if let place { return .place(place) }
+        if following, let word { return .word(word) }
+        return nil
+    }
+}
+
 /// The layout a reveal needs first (`RevealReason.layout`).
 enum RevealLayout: Equatable {
     /// Lay out this range only.
@@ -79,6 +106,12 @@ struct TranscriptTextView {
     var noteNavigationRange: NSRange?
     /// Ranges of saved notes, drawn underlined.
     var noteRanges: [NSRange] = []
+    /// Whether the view keeps the spoken word in sight. Without it the word is highlighted and the view stays where it
+    /// is. Today's reader always follows; the pause after a touch (`render`) applies on top of it.
+    var following = true
+    /// The displayed text of a caller that has its own rules for image lines (a book built of chapters). Nil: derived
+    /// from `imagePlacements` as for a single chapter.
+    var displayMap: DisplayMap?
     var onWordTapped: (NSRange) -> Void
     /// A tap at a character of the text (a projection offset, with a small tolerance around the glyph), asked before
     /// the tap looks for a word. True when it was used, for instance by a note reference whose label has no word.
@@ -95,6 +128,13 @@ struct TranscriptTextView {
     /// The text offset at the reveal line (a third of the way down) once the user has scrolled. A restored place
     /// is revealed at the same line, so saving and restoring do not drift.
     var onVisibleOffset: (Int) -> Void = { _ in }
+    /// The text offset at the reveal line once the view has been still after any move, whatever caused it: the
+    /// user's scrolling, a jump, a restore, following. Not a reading place: it also reports a place the user only
+    /// was taken to.
+    var onShownOffset: (Int) -> Void = { _ in }
+    /// Whether a selection, as the note it would become (projection offsets, trimmed of white space), may be added.
+    /// "Add to Notes" is not offered otherwise.
+    var allowsNote: (NSRange) -> Bool = { _ in true }
     /// Called from the selection menu with the selected range (projection offsets) and its text.
     var onAddNote: (NSRange, String) -> Void = { _, _ in }
     /// Playback keys pressed while the transcript has keyboard focus (macOS).
@@ -107,7 +147,7 @@ struct TranscriptTextView {
     }
 
     /// The mapping between the projection's text and the displayed one.
-    var display: DisplayMap { DisplayMap(imagePlacements, textLength: projection.text.utf16.count) }
+    var display: DisplayMap { displayMap ?? DisplayMap(imagePlacements, textLength: projection.text.utf16.count) }
 
     /// A tap on a word, in displayed coordinates; a tap on an image line is ignored.
     func wordTapped(_ range: NSRange) {
@@ -127,21 +167,36 @@ struct TranscriptTextView {
     /// The offset at the reveal line, reported in projection coordinates.
     func visibleOffset(_ offset: Int) { onVisibleOffset(display.clampedProjectionOffset(offset)) }
 
+    /// The same offset, for the shown place.
+    func shownOffset(_ offset: Int) { onShownOffset(display.clampedProjectionOffset(offset)) }
+
     /// Selected text becomes a note over projected text only: an image line in the selection is left out.
     func addNote(displayedRange range: NSRange) {
         let text = projection.text as NSString
         addNote(in: text, range: display.projection(range))
     }
 
+    /// Whether "Add to Notes" is offered for a selection in displayed coordinates.
+    func canAddNote(displayedRange range: NSRange) -> Bool {
+        let text = projection.text as NSString
+        guard let note = Self.noteRange(in: text, range: display.projection(range)) else { return false }
+        return allowsNote(note)
+    }
+
     func addNote(in text: NSString, range: NSRange) {
-        guard range.fits(in: text.length) else { return }
+        guard let trimmed = Self.noteRange(in: text, range: range), allowsNote(trimmed) else { return }
+        onAddNote(trimmed, text.substring(with: trimmed))
+    }
+
+    /// The selection without the white space around it; nil when nothing else is left or it does not fit the text.
+    static func noteRange(in text: NSString, range: NSRange) -> NSRange? {
+        guard range.fits(in: text.length) else { return nil }
         let selected = text.substring(with: range) as NSString
         let content = CharacterSet.whitespacesAndNewlines.inverted
         let first = selected.rangeOfCharacter(from: content)
-        guard first.location != NSNotFound else { return }
+        guard first.location != NSNotFound else { return nil }
         let last = selected.rangeOfCharacter(from: content, options: .backwards)
-        let trimmed = NSRange(location: range.location + first.location, length: NSMaxRange(last) - first.location)
-        onAddNote(trimmed, text.substring(with: trimmed))
+        return NSRange(location: range.location + first.location, length: NSMaxRange(last) - first.location)
     }
 
     @MainActor
@@ -178,7 +233,8 @@ struct TranscriptTextView {
             !coordinator.hasRendered || previous.fontSize != fontSize || previous.lineSpacing != lineSpacing
             || previous.fontDesign != fontDesign || previous.fontWeight != fontWeight
             || previous.textOpacity != textOpacity || previous.projection != projection
-            || previous.imagePlacements != imagePlacements || previous.blockStyles != blockStyles
+            || previous.imagePlacements != imagePlacements || previous.displayMap != displayMap
+            || previous.blockStyles != blockStyles
         if previous.projection != projection { coordinator.hasRevealedWord = false }
         // A note opened before the first render has no ID change to announce it.
         let navigateToNote =
@@ -282,17 +338,21 @@ struct TranscriptTextView {
         let placeTarget: NSRange? =
             opening && storage.length > 0
             ? shownRestore.map { NSRange(location: max(0, min($0, storage.length - 1)), length: 1) } : nil
-        guard updateHighlight || navigateToNote || placeTarget != nil,
-            let range = coordinator.highlightedRange ?? noteTarget ?? placeTarget
-        else { return }
+        // The highlight is drawn above; where to scroll is a separate choice and never comes from it.
+        let target = ScrollTarget.choose(
+            navigation: noteTarget, place: placeTarget, word: updateHighlight ? coordinator.highlightedRange : nil,
+            following: following)
+        guard let target else { return }
 
         // Selections and manual scrolling pause only automatic playback following.
         let canFollow =
             allowsPlaybackFollowing && !coordinator.isInteracting
             && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
-        if navigateToNote || canFollow || (placeTarget != nil && coordinator.highlightedRange == nil) {
+        var reveals = true
+        if case .word = target { reveals = canFollow }
+        if reveals {
             reveal(
-                range,
+                target.range,
                 RevealReason.choose(
                     rebuilt: rebuild, opening: opening, navigatedToNote: navigateToNote,
                     activeWordMoved: previous.activeRange != activeRange))

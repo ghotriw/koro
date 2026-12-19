@@ -332,7 +332,7 @@ Design and steps: [books-library.md](books-library.md).
 - [x] From Phase 1: `lastEntryID` and `lastEntryUpdatedAt`, updated by playback, and by reading only when nothing plays. Done in step 4; not checked on a device.
 - [x] From Phase 1: the `waiting` session state, and the session passes the `book` policy (`NextEntry.choose`, already tested as a function) for books. Done in step 4; not checked on a device.
 - [ ] From Phase 1: check on devices that the place survives regeneration from the middle of an entry, here and on a second device after sync (step 2 of [books-library.md](books-library.md)).
-- [ ] Continuous reading: a book reads as one scroll across its primary chapters, with storage, positions, notes and audio still per chapter. Design and steps: [books-continuous-reading.md](books-continuous-reading.md) (draft).
+- [ ] Continuous reading: a book reads as one scroll across its primary chapters (auxiliary ones open in a read-only sheet), with storage, positions, notes and audio still per chapter. Design and steps: [books-continuous-reading.md](books-continuous-reading.md) (draft).
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
 
@@ -344,7 +344,7 @@ The largest risk. Design it separately, using the Phase 0 results.
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
 - [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP.
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
-- [ ] Generate ahead of the listening position, not the whole book, while the app is active. Auxiliary chapters (`isPrimary == false`) are skipped; one is generated only when the user chooses it.
+- [ ] Generate ahead of the listening position, not the whole book, while the app is active. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1).
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.

@@ -68,6 +68,10 @@
             view.autoresizingMask = [.width]
             view.textContainer?.widthTracksTextView = true
             scroll.documentView = view
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                view, selector: #selector(TranscriptView.boundsChanged(_:)),
+                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
             NotificationCenter.default.addObserver(
                 view, selector: #selector(TranscriptView.liveScroll(_:)),
                 name: NSScrollView.willStartLiveScrollNotification, object: scroll)
@@ -306,16 +310,31 @@
                         content.offset(from: content.documentRange.location, to: content.documentRange.endLocation)))
             }
 
+            private var pendingShownReport: Task<Void, Never>?
+
+            /// Any move of the visible area, the user's or ours: reports the shown place once it is still.
+            @objc func boundsChanged(_ notification: Notification) {
+                pendingShownReport?.cancel()
+                pendingShownReport = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled, let self, let offset = self.readingLineOffset() else { return }
+                    self.renderer?.parent.shownOffset(offset)
+                }
+            }
+
             /// The text at the reveal line, a third of the way down: where `reveal` puts a place.
-            private func reportVisibleOffset() {
-                guard let scroll = enclosingScrollView else { return }
+            private func readingLineOffset() -> Int? {
+                guard let scroll = enclosingScrollView else { return nil }
                 let bounds = scroll.contentView.bounds
                 let height = max(0, bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
                 let point = NSPoint(
                     x: textContainerOrigin.x + 1, y: bounds.minY + scroll.contentInsets.top + height / 3 + 1)
-                if let offset = nearestOffset(to: point) ?? word(at: point)?.location {
-                    renderer?.parent.visibleOffset(offset)
-                }
+                return nearestOffset(to: point) ?? word(at: point)?.location
+            }
+
+            /// The place the user scrolled to.
+            private func reportVisibleOffset() {
+                if let offset = readingLineOffset() { renderer?.parent.visibleOffset(offset) }
             }
 
             override func scrollWheel(with event: NSEvent) {
@@ -393,7 +412,9 @@
             override func menu(for event: NSEvent) -> NSMenu? {
                 pendingClick?.cancel()
                 let menu = super.menu(for: event) ?? NSMenu()
-                guard selectedRanges.count == 1, selectedRange().length > 0 else { return menu }
+                guard selectedRanges.count == 1, selectedRange().length > 0,
+                    renderer?.parent.canAddNote(displayedRange: selectedRange()) == true
+                else { return menu }
                 let item = menu.insertItem(
                     withTitle: "Add to Notes", action: #selector(addNote(_:)),
                     keyEquivalent: "", at: 0)

@@ -186,7 +186,7 @@
                 _ textView: UITextView, editMenuForTextIn range: NSRange,
                 suggestedActions: [UIMenuElement]
             ) -> UIMenu? {
-                guard range.length > 0 else { return nil }
+                guard range.length > 0, self.parent.canAddNote(displayedRange: range) else { return nil }
                 let addNote = UIAction(title: "Add to Notes", image: UIImage(systemName: "note.text.badge.plus")) {
                     [weak self, weak textView] _ in
                     guard let self, let textView else { return }
@@ -252,6 +252,20 @@
                     || otherGestureRecognizer is TouchObserverGestureRecognizer
             }
 
+            private var pendingShownReport: Task<Void, Never>?
+
+            /// Any move of the visible area, the user's or ours: reports the shown place once it is still.
+            func scrollViewDidScroll(_ scrollView: UIScrollView) {
+                pendingShownReport?.cancel()
+                pendingShownReport = Task { @MainActor [weak self, weak scrollView] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled, let self, let textView = scrollView as? UITextView,
+                        let offset = self.readingLineOffset(of: textView)
+                    else { return }
+                    self.parent.shownOffset(offset)
+                }
+            }
+
             // Detect manual scrolling
             func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
                 lastUserInteraction = Date()
@@ -268,13 +282,20 @@
             }
 
             /// The text at the reveal line, a third of the way down: where `scrollToRange` puts a place.
-            private func reportVisibleOffset(of scrollView: UIScrollView) {
-                guard let textView = scrollView as? UITextView else { return }
+            private func readingLineOffset(of textView: UITextView) -> Int? {
                 let point = CGPoint(
                     x: textView.textContainerInset.left + 1,
                     y: textView.contentOffset.y + textView.bounds.height / 3 + 1)
-                guard let position = textView.closestPosition(to: point) else { return }
-                parent.visibleOffset(textView.offset(from: textView.beginningOfDocument, to: position))
+                guard let position = textView.closestPosition(to: point) else { return nil }
+                return textView.offset(from: textView.beginningOfDocument, to: position)
+            }
+
+            /// The place the user scrolled to.
+            private func reportVisibleOffset(of scrollView: UIScrollView) {
+                guard let textView = scrollView as? UITextView, let offset = readingLineOffset(of: textView) else {
+                    return
+                }
+                parent.visibleOffset(offset)
             }
         }
     }

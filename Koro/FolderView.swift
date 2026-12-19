@@ -14,6 +14,8 @@ struct FolderView: View {
     @State private var entryToOpen: Entry?
     /// A chapter opened from the book screen, at a contents target's place.
     @State private var chapterToOpen: ChapterOpening?
+    /// An auxiliary chapter of a book, shown in a read-only sheet.
+    @State private var auxiliaryToShow: Entry?
     @State private var entryToDelete: Entry?
     @State private var showingDeleteConfirmation = false
 
@@ -64,6 +66,7 @@ struct FolderView: View {
         .navigationDestination(item: $chapterToOpen) { opening in
             ReaderView(entry: opening.entry, startRange: opening.range)
         }
+        .sheet(item: $auxiliaryToShow) { AuxiliaryChapterSheet(entry: $0) }
         .alert("Delete Entry", isPresented: $showingDeleteConfirmation, presenting: entryToDelete) { entry in
             Button("Delete", role: .destructive) {
                 deleteEntry(entry)
@@ -233,9 +236,7 @@ struct FolderView: View {
     /// The chapters of a book without usable contents: a title and the finished mark.
     @ViewBuilder private var bookChapterRows: some View {
         ForEach(sortedEntries) { entry in
-            NavigationLink {
-                ReaderView(entry: entry)
-            } label: {
+            ChapterLink(entry: entry, auxiliary: $auxiliaryToShow) {
                 HStack {
                     Text(entry.title)
                     if entry.finishedAt != nil {
@@ -284,6 +285,11 @@ struct FolderView: View {
     /// Opens the target's chapter at its anchor, or at its start when the chapter no longer knows the anchor.
     private func openContents(_ node: ContentsNode) {
         guard let id = node.entryID, let entry = folder.entries.first(where: { $0.id == id }) else { return }
+        // An auxiliary chapter shows from its start; the anchor is not used.
+        if entry.readerKind == .sheet {
+            auxiliaryToShow = entry
+            return
+        }
         var range: NSRange?
         if node.anchor != nil {
             let projection = entry.projection
@@ -295,9 +301,7 @@ struct FolderView: View {
 
     @ViewBuilder private var chapterRows: some View {
         ForEach(sortedEntries) { entry in
-            NavigationLink {
-                ReaderView(entry: entry)
-            } label: {
+            ChapterLink(entry: entry, auxiliary: $auxiliaryToShow) {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(entry.title)
@@ -468,6 +472,30 @@ struct FolderView: View {
         guard !folder.protectsStructure else { return }
         withAnimation {
             DeletionService.delete(entry, in: modelContext)
+        }
+    }
+}
+
+/// A row that opens a chapter: the reader, or for an auxiliary chapter of a book a read-only sheet.
+private struct ChapterLink<Label: View>: View {
+    let entry: Entry
+    @Binding var auxiliary: Entry?
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if entry.readerKind == .sheet {
+            Button {
+                auxiliary = entry
+            } label: {
+                label().contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                ReaderView(entry: entry)
+            } label: {
+                label()
+            }
         }
     }
 }
