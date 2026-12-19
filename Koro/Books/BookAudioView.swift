@@ -1,6 +1,7 @@
 import KoroModels
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The book's audio screen (decision 12): the book's voice and speed, and for each primary chapter its source, its
 /// audio, and its job; generating selected chapters, all of them or from a chapter to the end; cancelling queued
@@ -19,6 +20,8 @@ struct BookAudioView: View {
     @State private var selection: Set<UUID> = []
     @State private var confirmation: Confirmation?
     @State private var notice: String?
+    /// The chapter a file is being chosen for, and whether the picker shows.
+    @State private var fileChoice = ChapterFileChoice()
 
     init(folder: Folder) {
         self.folder = folder
@@ -84,6 +87,15 @@ struct BookAudioView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbarContent(chapters: chapters) }
+        // The importer clears `isPresented` before it calls the completion, so the chapter is kept apart from it.
+        .fileImporter(
+            isPresented: $fileChoice.isPresented, allowedContentTypes: [.audio], allowsMultipleSelection: false
+        ) { result in
+            guard let chapter = fileChoice.finish() else { return }
+            choose(result.map { $0.first }, for: chapter)
+        } onCancellation: {
+            fileChoice.cancel()
+        }
         .confirmationDialog(
             "Replace existing audio?",
             isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
@@ -127,6 +139,11 @@ struct BookAudioView: View {
         Button("Generate from Here to the End", systemImage: "arrow.down.to.line") {
             start(BookAudioCommands.chapters(from: chapter.id, in: chapters), in: chapters)
         }
+        Divider()
+        Button("Choose File…", systemImage: "doc.badge.plus") { fileChoice.begin(for: chapter) }
+        if job == nil, chapter.audioSource == .userFile, queue.chosenFile(for: chapter.id) != nil {
+            Button("Align with the Chosen File", systemImage: "waveform") { align([chapter]) }
+        }
         if chapter.audioSource == .userFile {
             Button("Use the Book's Voice", systemImage: "person.wave.2") { queue.useBookVoice(for: chapter) }
         }
@@ -151,6 +168,7 @@ struct BookAudioView: View {
                 }
                 .disabled(selection.isEmpty)
                 Button("Generate All", systemImage: "waveform.badge.plus") { start(chapters, in: chapters) }
+                Button("Align Chapters with Their Files", systemImage: "waveform") { align(chapters) }
                 Divider()
                 Button("Select All", systemImage: "checkmark.circle") { selection = Set(chapters.map(\.id)) }
                 Button("Clear Selection", systemImage: "circle") { selection = [] }
@@ -174,6 +192,42 @@ struct BookAudioView: View {
             return
         }
         if plan.replace.isEmpty { run(plan, in: chapters) } else { confirmation = Confirmation(plan: plan) }
+    }
+
+    /// Copies the chosen file into the app and makes it the chapter's source. No alignment starts: "Align" does.
+    private func choose(_ result: Result<URL?, Error>, for chapter: Entry) {
+        switch result {
+        case .failure(let error):
+            notice = error.localizedDescription
+        case .success(nil):
+            break
+        case .success(let url?):
+            // An alignment queued with the earlier file does not fit the new one.
+            let hadAlignment = queue.job(for: chapter.id)?.intent == .align
+            Task {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    try await queue.chooseFile(for: chapter, from: url)
+                    if hadAlignment {
+                        notice =
+                            "The alignment queued with the earlier file was removed. Press Align to queue it with this one."
+                    }
+                } catch {
+                    notice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// Queues every chapter that has a file chosen on this device.
+    private func align(_ candidates: [Entry]) {
+        let result = queue.queueAlignment(of: candidates)
+        if result.queued + result.alreadyQueued == 0 {
+            notice = "No chapter has an audio file chosen on this device. Choose a file for a chapter first."
+        } else if result.alreadyQueued > 0 {
+            notice = "\(result.queued) chapters queued. \(result.alreadyQueued) already had a job, which is now yours."
+        }
     }
 
     private func run(_ plan: GenerationPlan, in chapters: [Entry]) {
@@ -400,5 +454,33 @@ nonisolated enum BookAudioText {
         let minutes = Int((seconds / 60).rounded())
         return minutes < 1
             ? "under a minute" : minutes < 90 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+}
+
+/// Which chapter a file is being chosen for. The picker clears its own flag before it reports a result, so the
+/// chapter lives here and is let go only when the result or a cancellation arrives.
+struct ChapterFileChoice {
+    private(set) var chapter: Entry?
+    /// The picker's flag; the picker sets it to false by itself.
+    var isPresented = false
+
+    mutating func begin(for chapter: Entry) {
+        self.chapter = chapter
+        isPresented = true
+    }
+
+    /// The picker reported a result: the chapter it was for.
+    mutating func finish() -> Entry? {
+        defer {
+            chapter = nil
+            isPresented = false
+        }
+        return chapter
+    }
+
+    /// The picker was dismissed without a result.
+    mutating func cancel() {
+        chapter = nil
+        isPresented = false
     }
 }

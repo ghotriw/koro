@@ -28,7 +28,19 @@ final class AlignmentBookCreationService: ObservableObject {
 
     @Published private(set) var stage: Stage = .idle
     var canCancel: Bool { isRunning && stage != .saving && stage != .cancelling }
-    @Published private(set) var progress = 0.0
+    @Published private(set) var progress = 0.0 {
+        didSet { onProgress?(progress, stage.rawValue) }
+    }
+    /// Told the progress and the stage's name as they change, for a queue that shows them.
+    var onProgress: ((Double, String) -> Void)?
+
+    /// Who waits for the turn in `SpeechWork`.
+    enum Scheduling {
+        /// The service asks for the turn itself, as the reader's own command does.
+        case own
+        /// The caller already holds the turn, as a job of `AudioQueue` does.
+        case inSlot
+    }
 
     private var worker: Task<AlignmentBookArtifact, Error>?
     /// The token of the run in progress, or of the last one.
@@ -49,7 +61,8 @@ final class AlignmentBookCreationService: ObservableObject {
 
     func create(
         audioURL: URL, markdown: String, title: String, tempo: Double = 1,
-        target: BookTarget, replaceText: Bool = false, modelContext: ModelContext
+        target: BookTarget, replaceText: Bool = false, modelContext: ModelContext,
+        scheduling: Scheduling = .own, displayName: String? = nil, beforeInstall: (() throws -> Void)? = nil
     ) async throws -> Entry {
         guard !isRunning else { throw CancellationError() }
         isRunning = true
@@ -82,8 +95,16 @@ final class AlignmentBookCreationService: ObservableObject {
             })
 
         do {
-            let artifact = try await SpeechWork.shared.run(request) { _ in
-                try await self.buildArtifact(
+            let artifact: AlignmentBookArtifact
+            switch scheduling {
+            case .own:
+                artifact = try await SpeechWork.shared.run(request) { _ in
+                    try await self.buildArtifact(
+                        audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title,
+                        tempo: tempo, preserveText: preserveText)
+                }
+            case .inSlot:
+                artifact = try await buildArtifact(
                     audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title, tempo: tempo,
                     preserveText: preserveText)
             }
@@ -99,6 +120,8 @@ final class AlignmentBookCreationService: ObservableObject {
             if case .existing(let entry) = target {
                 try Self.requireUnchanged(
                     entry, markdown: markdown, chapter: chapter, audio: audioBefore, in: modelContext)
+                // What the caller also needs unchanged, such as the job and the file it was queued with.
+                try beforeInstall?()
             }
             // Keep unrelated pending changes safe if saving the alignment fails.
             try modelContext.save()
@@ -123,7 +146,7 @@ final class AlignmentBookCreationService: ObservableObject {
                             entry.replaceBody(body)
                             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
                         }
-                        entry.audioOrigin = .userFile(name: artifact.sourceName)
+                        entry.audioOrigin = .userFile(name: displayName ?? artifact.sourceName)
                         entry.recordBodyIdentity()
                         entry.markAsUpdated()
                     },

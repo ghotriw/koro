@@ -13,6 +13,8 @@ import Testing
         var installed: [UUID] = []
         var discarded = 0
         var aligned: [UUID] = []
+        /// Runs inside an alignment job before it counts as done; may hold it or call `validate`.
+        var onAlign: (@MainActor (AudioQueue.Hooks.AlignmentRun) async throws -> Void)?
         var voices: [String] = []
         var failure: Error?
         /// Entries whose making waits for `release`.
@@ -94,7 +96,10 @@ import Testing
                 entry.localAudioState = .available
                 staged.discard()
             },
-            align: { entry, _, _ in fake.aligned.append(entry.id) },
+            align: { run in
+                try await fake.onAlign?(run)
+                fake.aligned.append(run.entry.id)
+            },
             modelVersion: { _ in "r" })
         let queue = AudioQueue(work: work, hooks: hooks)
         queue.configure(context: context)

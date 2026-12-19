@@ -128,6 +128,7 @@ final class LibraryLauncher {
                 context: container.mainContext, publishesNowPlaying: publishesNowPlaying, queue: .shared)
             playback.restoreLastEntry()
             AudioQueue.shared.configure(context: container.mainContext)
+            AudioQueue.shared.sweepOrphanedCopies()
             AudioQueue.shared.resume()
             state = .ready(container, playback)
         } catch {

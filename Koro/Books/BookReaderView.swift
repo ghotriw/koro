@@ -45,14 +45,13 @@ struct BookReaderView: View {
     @State private var errorMessage: String?
 
     private enum ReaderSheet: Identifiable {
-        case settings, generation
+        case settings
 
         var id: Self { self }
     }
 
     @State private var readerSheet: ReaderSheet?
     @State private var showingPlayerSettings = false
-    @State private var showingAlignmentSheet = false
     @State private var isSharing = false
     @State private var exportItems: [URL] = []
     @State private var isExporting = false
@@ -124,13 +123,6 @@ struct BookReaderView: View {
                             appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
                             highlightColor: $highlightColor, highlightedTextOpacity: $highlightedTextOpacity,
                             invertHighlightedText: $invertHighlightedText)
-                    case .generation:
-                        GenerationSheet(
-                            onCancel: { readerSheet = nil },
-                            onStart: { voice, speed in
-                                readerSheet = nil
-                                generateAudio(voice: voice, speed: speed)
-                            })
                     }
                 }
                 .presentationDetents([.medium, .large])
@@ -139,9 +131,6 @@ struct BookReaderView: View {
             .sheet(item: $noteSheet) { content in
                 NoteReferenceSheet(content: content)
                     .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $showingAlignmentSheet) {
-                NavigationStack { BookCreationView(aligning: current) }
             }
             .sheet(isPresented: $isSharing) { ShareSheet(activityItems: exportItems) }
             .sheet(isPresented: $showingPlayerSettings) {
@@ -252,20 +241,6 @@ struct BookReaderView: View {
                     Divider()
 
                     Button {
-                        readerSheet = .generation
-                    } label: {
-                        Label("Regenerate Audio", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(ttsService.isGenerating)
-
-                    Button {
-                        showingAlignmentSheet = true
-                    } label: {
-                        Label("Realign with Audio File…", systemImage: "waveform")
-                    }
-                    .disabled(ttsService.generatingEntryID == current.id)
-
-                    Button {
                         exportData()
                     } label: {
                         Label("Share…", systemImage: "square.and.arrow.up")
@@ -341,7 +316,7 @@ struct BookReaderView: View {
             } else {
                 HStack(spacing: 12) {
                     moveButton(-1, systemImage: "chevron.left", label: "Previous chapter")
-                    addAudioButton
+                    playButton
                     moveButton(1, systemImage: "chevron.right", label: "Next chapter")
                 }
                 #if os(iOS)
@@ -393,35 +368,24 @@ struct BookReaderView: View {
         .accessibilityLabel(label)
     }
 
-    private var addAudioButton: some View {
-        Menu {
-            Button {
-                readerSheet = .generation
-            } label: {
-                Label("Generate Audio…", systemImage: "waveform.badge.plus")
-            }
-            .disabled(ttsService.isGenerating)
-
-            Button {
-                showingAlignmentSheet = true
-            } label: {
-                Label("Align with Audio File…", systemImage: "waveform")
-            }
-            .disabled(ttsService.generatingEntryID == current.id)
+    /// Play on a chapter without audio: the session waits for its audio, which the book's queue makes, and says
+    /// how it goes. The book's audio screen holds the rest (generating, files, alignment).
+    private var playButton: some View {
+        let waiting = session.entryID == current.id && session.playWhenReady
+        return Button {
+            togglePlayback(in: book?.map)
         } label: {
-            Image(systemName: "waveform.badge.plus")
+            Image(systemName: waiting ? "pause.fill" : "play.fill")
                 .font(.title2)
                 .frame(width: 52, height: 52)
                 .contentShape(Circle())
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .glassEffect(in: Circle())
         .fixedSize()
         .disabled((current.renderedTextLength ?? 0) == 0)
-        .accessibilityLabel("Add Audio")
-        .help("Add Audio")
+        .accessibilityLabel(waiting ? "Pause" : "Play")
+        .help(waiting ? "Pause" : "Play")
     }
 
     // MARK: - Loading and opening
@@ -689,19 +653,6 @@ struct BookReaderView: View {
     }
 
     // MARK: - Actions
-
-    private func generateAudio(voice: String, speed: Double) {
-        errorMessage = nil
-        let entry = current
-        LibraryActivity.shared.run {
-            do {
-                try await ttsService.generateAudio(for: entry, voiceName: voice, speed: speed)
-            } catch {
-                print("❌ UI: Generation failed: \(error)")
-                errorMessage = "Failed to generate audio: \(error.localizedDescription)"
-            }
-        }
-    }
 
     private func exportData() {
         isExporting = true

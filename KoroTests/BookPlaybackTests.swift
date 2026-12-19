@@ -71,7 +71,11 @@ final class BookLibrary {
                             update: { $0.audioOrigin = staged.origin }, commit: { try entry.modelContext?.save() })
                         staged.discard()
                     },
-                    align: { _, _, _ in }, modelVersion: { _ in "r" }))
+                    align: { run in
+                        try await fake.onAlign?(run)
+                        fake.aligned.append(run.entry.id)
+                    },
+                    modelVersion: { _ in "r" }))
             queue?.configure(context: context)
         } else {
             queue = nil

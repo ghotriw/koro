@@ -130,7 +130,7 @@ extension AudioQueue {
     func useBookVoice(for chapter: Entry) {
         chapter.setAudioSource(.book)
         if let chosen = chosenFile(for: chapter.id) {
-            try? FileManager.default.removeItem(at: chosen.copyURL())
+            try? FileManager.default.removeItem(at: chosen.copyURL(in: copiesDirectory))
             context?.delete(chosen)
         }
         invalidate(chapter.id)

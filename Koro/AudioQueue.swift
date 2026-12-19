@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import SwiftData
@@ -18,11 +19,18 @@ final class AudioQueue {
         /// Puts made speech in place as the chapter's audio.
         var installSpeech: (TTSService.StagedSpeech, Entry) throws -> Void
         /// Aligns a chapter with its chosen file and installs the result, inside the job's turn.
-        var align: (Entry, ChosenAudioFile, @escaping @MainActor (WorkProgress) -> Void) async throws -> Void
+        var align: (AlignmentRun) async throws -> Void
         var modelVersion: (SpeechEngineKind) -> String
 
-        struct AlignmentUnavailable: LocalizedError {
-            var errorDescription: String? { "Aligning with a chosen file is not available yet." }
+        /// What an alignment job hands the aligner.
+        struct AlignmentRun {
+            var entry: Entry
+            var chosen: ChosenAudioFile
+            /// The copy of the chosen file, which the job reads.
+            var copy: URL
+            var report: @MainActor (WorkProgress) -> Void
+            /// Throws `ResultDiscarded` when the job or the chosen file changed. Called right before installing.
+            var validate: () throws -> Void
         }
 
         @MainActor static var live: Hooks {
@@ -32,10 +40,23 @@ final class AudioQueue {
                         for: entry, voiceName: settings.voice, speed: settings.speed, report: report)
                 },
                 installSpeech: { staged, entry in try TTSService.shared.install(staged, in: entry) },
-                align: { _, _, _ in throw AlignmentUnavailable() },
+                align: { run in
+                    guard let context = run.entry.modelContext else { throw ResultDiscarded() }
+                    let service = AlignmentBookCreationService()
+                    service.onProgress = { fraction, stage in
+                        run.report(WorkProgress(fraction: fraction, stage: stage, remaining: nil))
+                    }
+                    _ = try await service.create(
+                        audioURL: run.copy, markdown: run.entry.contentKind == .document ? "" : run.entry.body,
+                        title: run.entry.title, target: .existing(run.entry), modelContext: context,
+                        scheduling: .inSlot, displayName: run.chosen.originalName, beforeInstall: run.validate)
+                },
                 modelVersion: { $0.modelVersion })
         }
     }
+
+    /// A result that no longer fits the chapter: nothing is saved, and the chapter is judged again.
+    struct ResultDiscarded: Error {}
 
     struct MissingSettings: LocalizedError {
         var errorDescription: String? { "The book has no voice and speed to speak with." }
@@ -49,6 +70,10 @@ final class AudioQueue {
     }
 
     @ObservationIgnored var hooks: Hooks
+    /// Where the copies of chosen files live. Replaced in tests.
+    @ObservationIgnored var copiesDirectory = ChosenAudioFile.directory
+    /// Copies of replaced choices that a running job may still read, removed once it ends.
+    @ObservationIgnored private var retiredCopies: [UUID: [URL]] = [:]
     let work: SpeechWork
     private(set) var context: ModelContext?
 
@@ -186,6 +211,7 @@ final class AudioQueue {
         work.cancel(entryID)
         drivers[entryID]?.task.cancel()
         drivers[entryID] = nil
+        flushRetiredCopies(of: entryID)
     }
 
     /// Removes a deleted chapter's job and chosen file, with the copy on disk. Called by `DeletionService`.
@@ -202,7 +228,7 @@ final class AudioQueue {
             in (try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })))
             ?? []
         {
-            try? FileManager.default.removeItem(at: file.copyURL())
+            try? FileManager.default.removeItem(at: file.copyURL(in: shared.copiesDirectory))
             context.delete(file)
         }
     }
@@ -262,7 +288,10 @@ final class AudioQueue {
     }
 
     private func drive(_ entryID: UUID) async {
+        defer { flushRetiredCopies(of: entryID) }
         while !Task.isCancelled {
+            // The run that read a replaced copy has ended.
+            flushRetiredCopies(of: entryID)
             guard let job = job(for: entryID), job.state != .failed else { return }
             let token = job.token
             guard let entry = entry(entryID) else {
@@ -311,6 +340,10 @@ final class AudioQueue {
                     job.state = .queued
                     save()
                 }
+            } catch is ResultDiscarded {
+                // The chapter, its file or its job changed while the work ran: judged again.
+                if let job = self.job(for: entryID), job.token == token { job.state = .queued }
+                save()
             } catch is CancellationError {
                 // Cancelled by the user: the job is gone. Suspended: the whole driver is cancelled. Otherwise
                 // the job was invalidated, and it starts over.
@@ -324,8 +357,17 @@ final class AudioQueue {
 
     private func makeRequest(for job: AudioJob, entry: Entry) throws -> SpeechWork.Request {
         guard job.intent.isGeneration else {
+            let copy = chosenFile(for: entry.id)?.copyURL(in: copiesDirectory)
+            var space: (@Sendable () async throws -> Int64)?
+            if let copy {
+                space = { @Sendable in
+                    let duration = (try? await AVURLAsset(url: copy).load(.duration).seconds) ?? 0
+                    let size = (try? FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? Int64) ?? 0
+                    return SpeechSpace.alignment(duration: duration.isFinite ? duration : 0, fileSize: size ?? 0)
+                }
+            }
             return SpeechWork.Request(
-                key: entry.id, kind: .align, priority: job.priority, order: job.chapterOrder)
+                key: entry.id, kind: .align, priority: job.priority, order: job.chapterOrder, spaceNeeded: space)
         }
         guard let settings = entry.folder?.speechSettings else { throw MissingSettings() }
         let characters = entry.renderedTextLength ?? 0
@@ -355,7 +397,16 @@ final class AudioQueue {
         else { return .notNeeded }
         let basis = AudioJobBasis(entry: entry, job: job)
         if job.intent == .align, let chosen {
-            try await hooks.align(entry, chosen, report)
+            let validate: () throws -> Void = { [self] in
+                guard let current = self.job(for: entryID), current.token == token,
+                    current.revision == basis.revision, chosenFile(for: entryID)?.fileID == basis.chosenFileID,
+                    entry.audioSource == .userFile
+                else { throw ResultDiscarded() }
+            }
+            try await hooks.align(
+                Hooks.AlignmentRun(
+                    entry: entry, chosen: chosen, copy: chosen.copyURL(in: copiesDirectory), report: report,
+                    validate: validate))
             return .aligned
         }
         guard let settings = entry.folder?.speechSettings else { throw MissingSettings() }
@@ -380,7 +431,7 @@ final class AudioQueue {
     private func finish(_ entryID: UUID, deletingChosenFile: Bool) {
         if let job = job(for: entryID) { context?.delete(job) }
         if deletingChosenFile, let chosen = chosenFile(for: entryID) {
-            try? FileManager.default.removeItem(at: chosen.copyURL())
+            try? FileManager.default.removeItem(at: chosen.copyURL(in: copiesDirectory))
             context?.delete(chosen)
         }
         save()
@@ -404,6 +455,93 @@ final class AudioQueue {
             return
         }
         job.message = nil
+    }
+
+    // MARK: Chosen files
+
+    /// Chooses `url` as the audio of `chapter` (decisions 12 and 13): checks the space, copies the file into
+    /// the queue's folder under a new file id, replaces the chapter's earlier choice and makes the chapter's
+    /// source a user file. No job is queued: that is "Align". The caller holds access to `url`.
+    /// - Throws: `SpeechWork.Failure.notEnoughSpace` when the copy would not fit, and the copy's own errors.
+    @discardableResult
+    func chooseFile(for chapter: Entry, from url: URL, name: String? = nil) async throws -> ChosenAudioFile {
+        guard let context else { throw ResultDiscarded() }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        let needed = SpeechSpace.copy(fileSize: size ?? 0)
+        let available = work.availableSpace()
+        guard available >= needed else { throw SpeechWork.Failure.notEnoughSpace(needed: needed, available: available) }
+
+        let record = ChosenAudioFile(
+            entryID: chapter.id, originalName: name ?? url.lastPathComponent,
+            fileExtension: url.pathExtension.isEmpty ? "audio" : url.pathExtension.lowercased())
+        let directory = copiesDirectory
+        let destination = record.copyURL(in: directory)
+        try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            do {
+                try FileManager.default.copyItem(at: url, to: destination)
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw error
+            }
+        }.value
+
+        if let earlier = chosenFile(for: chapter.id) {
+            context.delete(earlier)
+            retireCopy(earlier.copyURL(in: directory), of: chapter.id)
+        }
+        context.insert(record)
+        chapter.setAudioSource(.userFile)
+        // An alignment queued with the earlier file no longer fits: one that waits is removed now (the user presses
+        // Align again), one that runs is restarted by the revision and then dropped by the check before it starts.
+        if let queued = job(for: chapter.id), queued.intent == .align, queued.state != .running {
+            cancel(chapter.id)
+        } else {
+            invalidate(chapter.id)
+        }
+        save()
+        return record
+    }
+
+    /// "Align": queues, as *batch* jobs of the user, every chapter among `chapters` that has a file chosen on this
+    /// device and a user file as its source.
+    @discardableResult
+    func queueAlignment(of chapters: [Entry]) -> QueueResult {
+        var result = QueueResult()
+        for chapter in chapters where chapter.audioSource == .userFile && chosenFile(for: chapter.id) != nil {
+            let had = job(for: chapter.id) != nil
+            guard enqueue(chapter, intent: .align, origin: .user, priority: .batch) != nil else { continue }
+            if had { result.alreadyQueued += 1 } else { result.queued += 1 }
+        }
+        return result
+    }
+
+    /// A replaced copy goes now, or when the job that may be reading it ends.
+    private func retireCopy(_ url: URL, of entryID: UUID) {
+        if job(for: entryID)?.state == .running {
+            retiredCopies[entryID, default: []].append(url)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private func flushRetiredCopies(of entryID: UUID) {
+        guard job(for: entryID)?.state != .running else { return }
+        for url in retiredCopies.removeValue(forKey: entryID) ?? [] { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// At launch: copies no choice names, left by a crash or a kill, are removed. Never while a job runs.
+    func sweepOrphanedCopies() {
+        guard drivers.isEmpty, let context else { return }
+        let names = Set(
+            ((try? context.fetch(FetchDescriptor<ChosenAudioFile>())) ?? []).map {
+                $0.copyURL(in: copiesDirectory).lastPathComponent
+            })
+        let files =
+            (try? FileManager.default.contentsOfDirectory(at: copiesDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where !names.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     // MARK: Lookups
