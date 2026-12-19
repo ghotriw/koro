@@ -128,6 +128,9 @@ struct TranscriptTextView {
     /// The text offset at the reveal line (a third of the way down) once the user has scrolled. A restored place
     /// is revealed at the same line, so saving and restoring do not drift.
     var onVisibleOffset: (Int) -> Void = { _ in }
+    /// Called with `onVisibleOffset`, once the user's scrolling stops: whether the highlighted word is on screen, or
+    /// nil when no word is highlighted.
+    var onScrollStopped: (Bool?) -> Void = { _ in }
     /// The text offset at the reveal line once the view has been still after any move, whatever caused it: the
     /// user's scrolling, a jump, a restore, following. Not a reading place: it also reports a place the user only
     /// was taken to.
@@ -148,6 +151,17 @@ struct TranscriptTextView {
 
     /// The mapping between the projection's text and the displayed one.
     var display: DisplayMap { displayMap ?? DisplayMap(imagePlacements, textLength: projection.text.utf16.count) }
+
+    /// Whether a word lies on screen, given the first character of the top visible line and the end of the bottom one.
+    static func isVisible(word: NSRange, first: Int, last: Int) -> Bool {
+        word.location <= last && NSMaxRange(word) > first
+    }
+
+    /// Whether the view moved since an interaction began. Without a baseline it did (a live scroll reports its own).
+    static func scrolled(from baseline: CGPoint?, to origin: CGPoint?) -> Bool {
+        guard let baseline, let origin else { return true }
+        return baseline != origin
+    }
 
     /// A tap on a word, in displayed coordinates; a tap on an image line is ignored.
     func wordTapped(_ range: NSRange) {

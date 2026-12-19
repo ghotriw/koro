@@ -268,11 +268,19 @@
                 (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
                 pendingClick?.cancel()
                 renderer?.isInteracting = notification.name == NSScrollView.willStartLiveScrollNotification
+                if notification.name == NSScrollView.willStartLiveScrollNotification { markScrollBaseline() }
                 renderer?.lastUserInteraction = Date()
                 if notification.name == NSScrollView.didEndLiveScrollNotification { scheduleVisibleOffsetReport() }
             }
 
             private var pendingReport: Task<Void, Never>?
+            /// Where the view was when the interaction that may scroll it began. A key that scrolls nothing (Cmd+C,
+            /// Shift+arrow) must not report that scrolling stopped.
+            private var scrollBaseline: NSPoint?
+
+            func markScrollBaseline() {
+                if scrollBaseline == nil { scrollBaseline = enclosingScrollView?.contentView.bounds.origin }
+            }
 
             /// Reports once the view has been still for a moment: wheel events without a live scroll and keyboard
             /// scrolling end without any notification.
@@ -335,11 +343,31 @@
             /// The place the user scrolled to.
             private func reportVisibleOffset() {
                 if let offset = readingLineOffset() { renderer?.parent.visibleOffset(offset) }
+                let origin = enclosingScrollView?.contentView.bounds.origin
+                let moved = TranscriptTextView.scrolled(from: scrollBaseline, to: origin)
+                scrollBaseline = nil
+                if moved { renderer?.parent.onScrollStopped(isHighlightedWordVisible()) }
+            }
+
+            /// Whether the highlighted word lies between the first and the last character that are on screen.
+            /// Nil without a highlighted word.
+            private func isHighlightedWordVisible() -> Bool? {
+                guard let word = renderer?.highlightedRange, let scroll = enclosingScrollView else { return nil }
+                let bounds = scroll.contentView.bounds
+                let top = bounds.minY + scroll.contentInsets.top
+                let bottom = bounds.maxY - scroll.contentInsets.bottom
+                let x = textContainerOrigin.x + 1
+                // The end of the bottom line, not its start: a word in the middle of it is on screen.
+                guard bottom > top, let first = nearestOffset(to: NSPoint(x: x, y: top + 1)),
+                    let last = nearestOffset(to: NSPoint(x: bounds.maxX, y: bottom - 1))
+                else { return nil }
+                return TranscriptTextView.isVisible(word: word, first: first, last: last)
             }
 
             override func scrollWheel(with event: NSEvent) {
                 (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
                 pendingClick?.cancel()
+                markScrollBaseline()
                 renderer?.lastUserInteraction = Date()
                 super.scrollWheel(with: event)
                 scheduleVisibleOffsetReport()
@@ -355,6 +383,7 @@
                 }
                 (enclosingScrollView as? TranscriptScrollView)?.stopFollowing()
                 pendingClick?.cancel()
+                markScrollBaseline()
                 renderer?.lastUserInteraction = Date()
                 super.keyDown(with: event)
                 scheduleVisibleOffsetReport()

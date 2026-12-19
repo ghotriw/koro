@@ -124,7 +124,7 @@ final class PlaybackSession {
     static let lastEntryKey = "lastPlaybackEntryID"
     @ObservationIgnored private let defaults: UserDefaults
     /// Entry ids of the open readers, the most recent last.
-    @ObservationIgnored private var readers: [UUID] = []
+    @ObservationIgnored private(set) var readers: [UUID] = []
 
     #if os(iOS)
         /// Identifies this player to `AudioSessionController`.

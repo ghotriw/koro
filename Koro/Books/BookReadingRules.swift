@@ -27,8 +27,7 @@ extension Entry {
     }
 }
 
-/// The current chapter of the book reader (decision 6): the last event decides. Following playback comes with
-/// playback in the reader (step 4).
+/// The current chapter of the book reader (decision 6): the last event decides.
 nonisolated enum CurrentChapter {
     enum Event: Equatable {
         /// The user chose a chapter or a place in it: the book screen, Resume, the contents, the chapter list, a note,
@@ -36,6 +35,17 @@ nonisolated enum CurrentChapter {
         case chose(UUID)
         /// A manual scroll stopped with the reading line at this book offset.
         case scrolled(toOffset: Int)
+    }
+
+    /// The chapter that becomes current when the session moves to `sessionChapter`, which is the chapter of the
+    /// spoken word. Only a reader that follows playback goes with it (decision 6, second event): a free one stays on
+    /// the chapter it shows, and so does one when the session holds nothing of this book (`chapters`, the reading
+    /// order) or a chapter that is not part of the flow.
+    static func afterSessionMoved(
+        to sessionChapter: UUID?, following: Bool, current: UUID, chapters: [UUID]
+    ) -> UUID {
+        guard following, let sessionChapter, chapters.contains(sessionChapter) else { return current }
+        return sessionChapter
     }
 
     /// The current chapter after `event`. A chosen chapter stays current even when it is too short to reach the
@@ -139,5 +149,86 @@ extension BookTextMap {
     func bookRange(of note: Note) -> NSRange? {
         guard let identity = identity(of: note.entryId), let range = note.range(in: identity) else { return nil }
         return bookRange(chapter: note.entryId, range: range)
+    }
+}
+
+// MARK: - Playback in the reader (decision 8)
+
+/// Whether the reader keeps the spoken word in sight. A state of the reader, not a timeout.
+nonisolated enum PlaybackFollowing {
+    enum Event: Equatable {
+        /// The user pressed Play (not Pause) in the reader.
+        case pressedPlay
+        /// The user tapped a word that starts playback there.
+        case tappedWord
+        /// The user went back to playback: the "Back to playback" button or the mini-player.
+        case wentBack
+        /// The user pressed Previous or Next in the player: the session moved and the screen goes with it.
+        case movedPlayer
+        /// The user chose a place: a contents item, a note, previous or next chapter.
+        case chosePlace
+        /// A manual scroll stopped. `wordOnScreen` is nil when no word is highlighted.
+        case scrollStopped(wordOnScreen: Bool?)
+    }
+
+    /// Whether the reader opens following: it opens at the chapter the session holds (the user has played it, so it
+    /// is playing or paused there: Resume, the mini-player), and not at a place the user named (a note or a contents
+    /// anchor), which is a choice of place.
+    static func opens(chapter: UUID, sessionChapter: UUID?, sessionIsPlayed: Bool, atNamedPlace: Bool) -> Bool {
+        sessionIsPlayed && sessionChapter == chapter && !atNamedPlace
+    }
+
+    /// The state after `event`. A manual scroll that leaves the word on screen, or has no word to lose, changes
+    /// nothing: a following reader keeps following and a free one stays free.
+    static func after(_ event: Event, following: Bool) -> Bool {
+        switch event {
+        case .pressedPlay, .tappedWord, .wentBack, .movedPlayer: true
+        case .chosePlace: false
+        case .scrollStopped(let wordOnScreen): wordOnScreen == false ? false : following
+        }
+    }
+}
+
+/// What takes the reader back to playback (decision 8).
+nonisolated enum PlaybackReturn: Equatable {
+    /// The existing mini-player.
+    case miniPlayer
+    /// The compact "Back to playback" button.
+    case backButton
+    /// Nothing extra.
+    case nothing
+
+    /// - Parameters:
+    ///   - currentIsSessionChapter: the current chapter is the one the session holds.
+    ///   - sessionIsPlayed: the user has played the session, so it is playing or paused (not a preview).
+    ///   - following: the reader follows playback.
+    static func control(currentIsSessionChapter: Bool, sessionIsPlayed: Bool, following: Bool) -> PlaybackReturn {
+        guard sessionIsPlayed else { return .nothing }
+        if !currentIsSessionChapter { return .miniPlayer }
+        return following ? .nothing : .backButton
+    }
+
+    /// What tapping the mini-player does with the chapter the session holds.
+    enum Tap: Equatable {
+        /// Scroll this reader to the word and follow.
+        case scrollThisReader
+        /// Open the chapter's own reader, as everywhere else.
+        case openReader
+    }
+
+    static func tap(sessionChapter: UUID, inChaptersOfThisBook chapters: [UUID]) -> Tap {
+        chapters.contains(sessionChapter) ? .scrollThisReader : .openReader
+    }
+}
+
+extension BookOpening {
+    /// Where a chapter opens, when it may have a place of listening: the audio's place, a word of the chapter
+    /// (`listening`, in the chapter's own offsets), takes the place of the reading place. A named place still comes
+    /// first.
+    static func offset(
+        chapter: UUID, startRange: NSRange?, listening: NSRange?, savedPlace: Int?, in map: BookTextMap
+    ) -> Int {
+        offset(
+            chapter: chapter, startRange: startRange, savedPlace: listening?.location ?? savedPlace, in: map)
     }
 }

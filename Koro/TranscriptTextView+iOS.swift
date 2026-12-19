@@ -296,6 +296,27 @@
                     return
                 }
                 parent.visibleOffset(offset)
+                parent.onScrollStopped(isHighlightedWordVisible(in: textView))
+            }
+
+            /// Whether the highlighted word lies between the first and the last character that are on screen, not
+            /// behind the bars. Nil without a highlighted word.
+            private func isHighlightedWordVisible(in textView: UITextView) -> Bool? {
+                guard let word = highlightedRange else { return nil }
+                let inset = textView.adjustedContentInset
+                let top = textView.contentOffset.y + inset.top
+                let bottom = textView.contentOffset.y + textView.bounds.height - inset.bottom
+                func offset(atY y: CGFloat, x: CGFloat? = nil) -> Int? {
+                    let point = CGPoint(x: x ?? textView.textContainerInset.left + 1, y: y)
+                    return textView.closestPosition(to: point).map {
+                        textView.offset(from: textView.beginningOfDocument, to: $0)
+                    }
+                }
+                // The end of the bottom line, not its start: a word in the middle of it is on screen.
+                guard bottom > top, let first = offset(atY: top + 1),
+                    let last = offset(atY: bottom - 1, x: textView.bounds.width)
+                else { return nil }
+                return TranscriptTextView.isVisible(word: word, first: first, last: last)
             }
         }
     }

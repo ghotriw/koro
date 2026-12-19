@@ -1,17 +1,24 @@
-import Combine
+import Observation
 import SwiftUI
 
 /// What one reader shows: the entry's word timings and the word being spoken.
 ///
 /// The player itself is `PlaybackSession`. When the session holds this reader's entry, its controls drive
 /// the session; otherwise they show the saved position, and Play or a word tap moves the session here.
-class PlaybackViewModel: ObservableObject {
-    @Published var wordTokens: [WordToken] = []
+///
+/// A reader of one entry registers it with the session (`register`) and prepares it (`prepare`); `attach` does both.
+/// The continuous reader of a book keeps one model for its current chapter and one for the session's chapter, which
+/// only supplies timings (`bind`): registering and preparing are separate steps there.
+@Observable
+final class PlaybackViewModel {
+    var wordTokens: [WordToken] = []
 
-    private let entry: Entry
+    @ObservationIgnored private let entry: Entry
     /// Captured up front: `entry` may be deleted by the time the reader is released.
-    private let entryID: UUID
-    private var session: PlaybackSession?
+    @ObservationIgnored let entryID: UUID
+    @ObservationIgnored private var session: PlaybackSession?
+    /// The session was told that a reader of this entry is open, and not yet that it is closed.
+    @ObservationIgnored private var isRegistered = false
 
     init(entry: Entry) {
         self.entry = entry
@@ -19,24 +26,45 @@ class PlaybackViewModel: ObservableObject {
     }
 
     isolated deinit {
-        guard let session else { return }
+        guard let session, isRegistered else { return }
         let id = entryID
         // Not during the view update that releases the reader.
         Task { @MainActor in session.readerClosed(id) }
+    }
+
+    /// Reads the session without telling it that a reader is open: for a chapter that only supplies timings.
+    func bind(to session: PlaybackSession) {
+        if self.session == nil { self.session = session }
+        loadTokens()
+    }
+
+    /// A reader of this entry is open. Safe to repeat.
+    func register(on session: PlaybackSession) {
+        bind(to: session)
+        guard !isRegistered else { return }
+        isRegistered = true
+        session.readerOpened(entryID)
+    }
+
+    /// The reader of this entry went away, now rather than when the model is released. Safe to repeat.
+    func close() {
+        guard isRegistered, let session else { return }
+        isRegistered = false
+        session.readerClosed(entryID)
+    }
+
+    /// Loads the entry's audio, paused, for a reader that opened on it. Does nothing without audio.
+    func prepare(restorePosition: Bool) {
+        guard let session, entry.audioFileURL != nil else { return }
+        session.prepare(entryID, restorePosition: restorePosition)
     }
 
     /// Called when the reader appears, again each time it comes back.
     /// - Parameter restorePosition: start at the saved position; pass false when the caller positions
     ///   playback itself, such as when opening at a note.
     func attach(to session: PlaybackSession, restorePosition: Bool) {
-        if self.session == nil {
-            self.session = session
-            session.readerOpened(entryID)
-        }
-        loadTokens()
-        if entry.audioFileURL != nil {
-            session.prepare(entryID, restorePosition: restorePosition)
-        }
+        register(on: session)
+        prepare(restorePosition: restorePosition)
     }
 
     func loadTokens() {
@@ -57,6 +85,12 @@ class PlaybackViewModel: ObservableObject {
     private var active: PlaybackSession? {
         session?.entryID == entryID ? session : nil
     }
+
+    /// What the entry's timings are now, to notice that they changed: their hash and whether they fit the text.
+    var timingsStamp: String { "\(entry.tokensHash) \(entry.timingsAreCurrent)" }
+
+    /// Whether the session holds this entry.
+    var isActive: Bool { active != nil }
 
     var currentTime: TimeInterval {
         active?.currentTime ?? session?.cuedTime(for: entryID) ?? entry.startTime(words: wordTokens) ?? 0

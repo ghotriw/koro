@@ -1,0 +1,185 @@
+import Foundation
+import Observation
+
+/// Playback in the continuous reader of a book (docs/books-continuous-reading.md, step 4). The session plays one
+/// chapter at a time; the reader shows the whole book, so two chapters matter to it:
+///
+/// - the current chapter (decision 6) has the player: its controls, its cued position, its reader registration;
+/// - the session's chapter supplies the word timings of the highlight.
+///
+/// They are two models of `PlaybackViewModel`, created when they are needed and dropped when they are not, and the
+/// same one when the chapters are the same. Neither prepares the session: that happens when the reader opens and on
+/// Play, never while the user scrolls past chapters.
+@MainActor @Observable
+final class BookPlayback {
+    @ObservationIgnored private let session: PlaybackSession
+    /// Whether the reader keeps the spoken word in sight (decision 8).
+    private(set) var isFollowing: Bool
+
+    /// The model of the current chapter, registered with the session as an open reader.
+    private(set) var player: PlaybackViewModel?
+    /// The model of the session's chapter while it is not the current one: timings only, not registered.
+    private(set) var other: PlaybackViewModel?
+
+    /// The chapters this reader has registered with the session as open, in the order it did.
+    @ObservationIgnored private var registered: [UUID] = []
+
+    /// The chapters of the book by id, in reading order.
+    private let chapter: (UUID) -> Entry?
+
+    init(session: PlaybackSession, following: Bool, chapter: @escaping (UUID) -> Entry?) {
+        self.session = session
+        isFollowing = following
+        self.chapter = chapter
+    }
+
+    // MARK: - Chapters
+
+    /// The current chapter is `entry`. Its registration with the session as an open reader is kept for as long as
+    /// this reader is open (`close`): letting go of a chapter when the user scrolls on would erase its cued place and
+    /// stop its preview, which a scroll must not do. Nothing is prepared.
+    func show(_ entry: Entry) {
+        guard player?.entryID != entry.id else {
+            player?.loadTokens()
+            return
+        }
+        let previous = player
+        let model: PlaybackViewModel
+        if let existing = other, existing.entryID == entry.id {
+            model = existing
+            other = nil
+        } else {
+            model = PlaybackViewModel(entry: entry)
+            model.bind(to: session)
+        }
+        player = model
+        if !registered.contains(entry.id) {
+            registered.append(entry.id)
+            session.readerOpened(entry.id)
+        }
+        // The chapter just left may be the session's: it keeps supplying the highlight.
+        if let previous, previous.entryID == session.entryID { other = previous }
+        refreshSpoken()
+    }
+
+    /// The reader opened: loads the audio of the current chapter, paused. Never called by a scroll: a chapter that
+    /// is only scrolled past is not loaded, and Play of one goes through `session.play`.
+    /// - Parameter restorePosition: start at the chapter's saved position. The reader always does: a place named
+    ///   by a note or an anchor never moves the audio.
+    func prepareCurrent(restorePosition: Bool) {
+        player?.prepare(restorePosition: restorePosition)
+    }
+
+    /// The session moved: keeps a timings model for the session's chapter exactly while it holds a chapter of this
+    /// book that is not the current one.
+    func refreshSpoken() {
+        guard let id = session.entryID, id != player?.entryID, let entry = chapter(id) else {
+            other = nil
+            return
+        }
+        guard other?.entryID != id else { return }
+        let model = PlaybackViewModel(entry: entry)
+        model.bind(to: session)
+        other = model
+    }
+
+    /// The timings changed (alignment or generation of a chapter).
+    func reloadTimings() {
+        player?.loadTokens()
+        other?.loadTokens()
+    }
+
+    /// The user chose a place (a note, a contents anchor, previous or next chapter): the reader is free. The audio
+    /// is never touched: reading a note again must not move where the user stopped listening. To listen from the
+    /// place, the user taps a word.
+    func choosePlace() {
+        apply(.chosePlace)
+    }
+
+    /// Previous or Next in the player: the session moves and the reader follows it.
+    func move(_ direction: PlaybackDirection) {
+        if direction == .forward { session.next() } else { session.previous() }
+        apply(.movedPlayer)
+    }
+
+    /// The model that has the timings of the session's chapter, if the session holds a chapter of this book.
+    var spoken: PlaybackViewModel? {
+        guard let id = session.entryID else { return nil }
+        if player?.entryID == id { return player }
+        return other?.entryID == id ? other : nil
+    }
+
+    /// The timings of `entry`, for a tap on a word of any chapter: the model that exists, or a short-lived one.
+    func timings(for entry: Entry) -> PlaybackViewModel {
+        if player?.entryID == entry.id { return player! }
+        if other?.entryID == entry.id { return other! }
+        let model = PlaybackViewModel(entry: entry)
+        model.bind(to: session)
+        return model
+    }
+
+    /// The reader goes away: every chapter it opened is closed at once.
+    func close() {
+        for id in Self.closingOrder(registered, sessionEntry: session.entryID) { session.readerClosed(id) }
+        registered = []
+        player = nil
+        other = nil
+    }
+
+    /// The session's chapter goes last: closing it may hand the player to the reader below in the stack
+    /// (`readerClosed` prepares `readers.last`), which must not be another chapter of this book about to close.
+    nonisolated static func closingOrder(_ registered: [UUID], sessionEntry: UUID?) -> [UUID] {
+        registered.filter { $0 != sessionEntry } + registered.filter { $0 == sessionEntry }
+    }
+
+    isolated deinit {
+        guard !registered.isEmpty else { return }
+        let session = session
+        let ids = Self.closingOrder(registered, sessionEntry: session.entryID)
+        // Not during the view update that releases the reader.
+        Task { @MainActor in for id in ids { session.readerClosed(id) } }
+    }
+
+    // MARK: - Where the word is
+
+    /// The word the session speaks (or rests at), in the book's offsets. Nil when the session holds nothing of this
+    /// book, or no word is spoken yet.
+    func spokenRange(in map: BookTextMap) -> NSRange? {
+        guard let model = spoken, let word = model.activeRange else { return nil }
+        return map.bookRange(chapter: model.entryID, range: word)
+    }
+
+    /// Where playback is, for going back to it: the spoken word, else the start of the session's chapter.
+    func returnTarget(in map: BookTextMap) -> NSRange? {
+        if let word = spokenRange(in: map) { return word }
+        return session.entryID.flatMap { BookOpening.startRange(of: $0, in: map) }
+    }
+
+    /// The place of listening in the current chapter, in the chapter's own offsets: the word at its position.
+    var listeningPlace: NSRange? { player?.activeRange }
+
+    // MARK: - Following
+
+    func apply(_ event: PlaybackFollowing.Event) {
+        isFollowing = PlaybackFollowing.after(event, following: isFollowing)
+    }
+
+    /// A tap on a word of `entry`: playback starts there and the reader follows. Nothing happens in a chapter
+    /// without current timings, or on a tap that covers no word.
+    @discardableResult
+    func tapWord(in entry: Entry, range: NSRange) -> Bool {
+        let model = timings(for: entry)
+        guard model.canSeek(to: range) else { return false }
+        model.seekToWord(at: range)
+        apply(.tappedWord)
+        return true
+    }
+
+    /// Play or Pause of the current chapter's player. Starting to play makes the reader follow.
+    func togglePlayback() {
+        guard let player else { return }
+        let starts = !player.isPlaying
+        player.togglePlayback()
+        if starts { apply(.pressedPlay) }
+    }
+}

@@ -119,11 +119,19 @@ Open (answered by the device check, step 5):
      | Following playback | The view keeps the spoken word in sight, across chapter boundaries. |
      | Free reading | Playback goes on and the word stays highlighted; the view moves only by the user. |
 
-     The reader opens following when it opens at the session's chapter (Resume while it plays or is paused there,
-     the mini-player), and free otherwise. It becomes following when the user presses Play or taps a word, or goes
-     back to playback (below). It becomes free when the user chooses a place (a contents item, a note, previous or
-     next chapter) or when a manual scroll stops with the spoken word off screen. A manual scroll that leaves the
-     word on screen keeps following, with today's three seconds of pause after the touch.
+     The reader opens following when it opens at the session's chapter after the user has played it (Resume while
+     it plays or is paused there, the mini-player) and no place is named (a note, a contents anchor), and free
+     otherwise. It becomes following when the user presses Play (which also scrolls to the word), taps a word,
+     presses Previous or Next in the player bar, or goes back to playback (below). It becomes free when the user
+     chooses a place (a contents item, a note, previous or next chapter) or when a manual scroll stops with the
+     spoken word off screen. A manual scroll that leaves the word on screen keeps following, with today's three
+     seconds of pause after the touch. Following across a chapter boundary takes the session's change of chapter
+     directly, not the shown place; following into a chapter that waits for audio scrolls to its start.
+
+   - *Choosing a place never moves the audio* (decided 2026-12-19): a note, a contents item or previous or next
+     chapter leaves the session's position and the chapter's saved position as they are, whether the chapter
+     plays, is paused or is not loaded. Listening from there is a tap on a word. Today's one-entry reader keeps its
+     own behaviour.
 
    - *Going back to playback* works while the session holds a chapter of this book, playing or paused, and never
      changes the player's state: it scrolls to the session's word (or its paused place) and makes the reader
@@ -133,7 +141,7 @@ Open (answered by the device check, step 5):
      |---|---|
      | The current chapter is not the session's | The existing mini-player. In a book, tapping it scrolls this reader instead of opening another one (today `ReaderView` pushes a new reader). |
      | The current chapter is the session's, the reader is free | A compact "Back to playback" button. |
-     | The reader follows playback | Nothing extra. |
+     | The reader follows playback | Nothing extra, unless a manual scroll made a neighbouring chapter current while the word stayed on screen: then the mini-player, as in the first row. |
 9. **A note stays inside one chapter.** "Add Note" is not offered for a selection that crosses a chapter boundary.
 10. **The reveal chooses its layout by reason.** Following a word inside the laid-out viewport lays out only that
     word, and a word after it, up to one viewport length past its end, the text from the viewport's end through the

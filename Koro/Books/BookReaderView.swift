@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The continuous reader of a book (docs/books-continuous-reading.md, step 3): one text view on the text of the whole
 /// book, with the chrome of the current chapter around it. Storage, notes, positions and audio stay per chapter.
-/// Reading only: playing a chapter in this reader comes with step 4.
+/// Playback is step 4: the session's word is highlighted wherever it is, and the view follows it only while the reader
+/// is in the Following state (decision 8, `PlaybackFollowing`).
 struct BookReaderView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
@@ -23,6 +24,11 @@ struct BookReaderView: View {
     @State private var navigationRange: NSRange?
     @State private var navigationID = 0
     @State private var readingSave: Task<Void, Never>?
+    /// Playback of the book: the models of the current and the session's chapter, and whether the view follows.
+    @State private var playback: BookPlayback?
+    /// The word of the opening chapter that audio rests at, in the chapter's own offsets, from before the session
+    /// loaded it.
+    @State private var listeningAtOpen: NSRange?
 
     @Query private var notes: [Note]
     @State private var showingNotes = false
@@ -98,6 +104,7 @@ struct BookReaderView: View {
                 unavailableFont = available ? nil : requested
             }
             .task(id: BookTextBuilder.key(for: folder, chapters: BookTextBuilder.readingOrder(of: folder))) {
+                startPlayback()
                 await loadBook()
             }
             .sheet(item: $readerSheet) { sheet in
@@ -138,9 +145,24 @@ struct BookReaderView: View {
                 .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
                 .scrollEdgeEffectStyle(.hard, for: .bottom)
             #endif
-            .onAppear { session.noteReading(current) }
+            .onAppear {
+                session.noteReading(current)
+                session.rate = Float(playbackRate)
+                startPlayback()
+            }
+            .onChange(of: playbackRate) { _, newValue in session.rate = Float(newValue) }
             // The chapter to resume is the current one, however it became current.
-            .onChange(of: current.id) { session.noteReading(current) }
+            .onChange(of: current.id) {
+                session.noteReading(current)
+                playback?.show(current)
+            }
+            // The session moved, by itself at the end of a chapter or by the user: the highlight goes with it, and a
+            // reader that follows playback goes with it into the chapter (decision 6).
+            .onChange(of: session.entryID) { sessionMoved() }
+            .onChange(of: current.tokens) { playback?.reloadTimings() }
+            .onChange(of: current.timingsAreCurrent) { playback?.reloadTimings() }
+            // The session's chapter may be realigned or regenerated while another one is current.
+            .onChange(of: playback?.other?.timingsStamp) { playback?.reloadTimings() }
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
     }
 
@@ -159,36 +181,47 @@ struct BookReaderView: View {
 
     private func transcript(_ book: BookText) -> some View {
         let map = book.map
-        let view = TranscriptTextView(
-            projection: book.projection,
-            noteNavigationID: navigationID,
-            fontSize: fontSize,
-            lineSpacing: lineSpacing,
-            fontDesign: activeFont, fontWeight: readerWeight,
-            textOpacity: textOpacity,
-            highlightColor: highlightColor,
-            highlightedTextOpacity: highlightedTextOpacity,
-            invertHighlightedText: invertHighlightedText,
-            noteNavigationRange: navigationRange,
-            noteRanges: noteRanges(in: map),
-            // Nothing is spoken in this reader yet, and a spoken word will not move the view by itself.
-            following: false,
-            displayMap: book.displayMap,
-            onWordTapped: { _ in },
-            onCharacterTapped: { noteReferenceTapped(at: $0, in: map) },
-            imagePlacements: book.imagePlacements,
-            blockStyles: book.blockStyles,
-            restoreOffset: openingOffset,
-            onVisibleOffset: { scrolled(to: $0, in: map) },
-            allowsNote: { map.chapterRange(of: $0) != nil },
-            onAddNote: { addNote(range: $0, quote: $1, in: map) },
-            handlesPlaybackKeys: false
-        )
-        #if os(macOS)
-            return view.withReaderBar { bottomBar.environment(session) }
-        #else
-            return view
-        #endif
+        // The time of playback changes many times a second: only this scope reads it, not the whole screen.
+        return PlaybackTimeScope {
+            TranscriptTextView(
+                projection: book.projection,
+                activeRange: playback?.spokenRange(in: map),
+                noteNavigationID: navigationID,
+                fontSize: fontSize,
+                lineSpacing: lineSpacing,
+                fontDesign: activeFont, fontWeight: readerWeight,
+                textOpacity: textOpacity,
+                highlightColor: highlightColor,
+                highlightedTextOpacity: highlightedTextOpacity,
+                invertHighlightedText: invertHighlightedText,
+                noteNavigationRange: navigationRange,
+                noteRanges: noteRanges(in: map),
+                // The word is highlighted whenever the session holds a chapter of the book; it moves the view only while
+                // the reader follows playback.
+                following: playback?.isFollowing ?? false,
+                displayMap: book.displayMap,
+                onWordTapped: { wordTapped($0, in: map) },
+                onCharacterTapped: { noteReferenceTapped(at: $0, in: map) },
+                imagePlacements: book.imagePlacements,
+                blockStyles: book.blockStyles,
+                restoreOffset: openingOffset,
+                onVisibleOffset: { scrolled(to: $0, in: map) },
+                onScrollStopped: { playback?.apply(.scrollStopped(wordOnScreen: $0)) },
+                allowsNote: { map.chapterRange(of: $0) != nil },
+                onAddNote: { addNote(range: $0, quote: $1, in: map) },
+                onPlaybackKey: { key in
+                    switch key {
+                    case .togglePlayback: togglePlayback(in: map)
+                    case .skipBackward: playback?.player?.skip(by: -Double(skipSeconds))
+                    case .skipForward: playback?.player?.skip(by: Double(skipSeconds))
+                    }
+                },
+                handlesPlaybackKeys: hasAudio
+            )
+            #if os(macOS)
+                .withReaderBar { bottomBar.environment(session) }
+            #endif
+        }
     }
 
     // MARK: - Chrome of the current chapter
@@ -283,10 +316,11 @@ struct BookReaderView: View {
                     .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .padding(.horizontal, 16)
             }
-            MiniPlayer(shownEntryID: current.id) { sessionEntry = $0 }
+            MiniPlayer(shownEntryID: current.id) { miniPlayerTapped($0) }
                 #if os(iOS)
                     .environment(\.colorScheme, readerScheme)
                 #endif
+            if returnControl == .backButton { backToPlaybackButton }
             if session.state == .waiting, session.entryID == current.id {
                 Label("Waiting for this chapter's audio", systemImage: "hourglass")
                     .font(.subheadline.weight(.medium))
@@ -294,18 +328,50 @@ struct BookReaderView: View {
                     .padding(.vertical, 10)
                     .glassEffect(in: Capsule())
             }
-            HStack(spacing: 12) {
-                moveButton(-1, systemImage: "chevron.left", label: "Previous chapter")
-                // A chapter with audio gets its player bar with playback in this reader (step 4).
-                if !hasAudio { addAudioButton }
-                moveButton(1, systemImage: "chevron.right", label: "Next chapter")
+            if hasAudio, let player = playback?.player {
+                // As in the reader of one entry. Its Previous and Next move the session, not the reading.
+                PlayerBar(
+                    viewModel: player, scheme: readerScheme,
+                    canMove: { session.entryID == current.id && session.hasNeighbour($0) },
+                    move: { playerMoved($0) },
+                    toggle: { togglePlayback(in: book?.map) })
+            } else {
+                HStack(spacing: 12) {
+                    moveButton(-1, systemImage: "chevron.left", label: "Previous chapter")
+                    addAudioButton
+                    moveButton(1, systemImage: "chevron.right", label: "Next chapter")
+                }
+                #if os(iOS)
+                    .environment(\.colorScheme, readerScheme)
+                #endif
             }
-            #if os(iOS)
-                .environment(\.colorScheme, readerScheme)
-            #endif
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, hasAudio ? 0 : 8)
         .animation(.spring(duration: 0.3), value: toast)
+    }
+
+    /// What takes the reader back to playback, by decision 8.
+    private var returnControl: PlaybackReturn {
+        PlaybackReturn.control(
+            currentIsSessionChapter: session.entryID == current.id, sessionIsPlayed: session.hasMiniPlayer,
+            following: playback?.isFollowing ?? false)
+    }
+
+    private var backToPlaybackButton: some View {
+        Button {
+            backToPlayback()
+        } label: {
+            Label("Back to playback", systemImage: "speaker.wave.2")
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(in: Capsule())
+        #if os(iOS)
+            .environment(\.colorScheme, readerScheme)
+        #endif
     }
 
     private func moveButton(_ delta: Int, systemImage: String, label: String) -> some View {
@@ -361,9 +427,10 @@ struct BookReaderView: View {
         do {
             let text = try await BookTextBuilder.bookText(for: folder)
             if openingOffset == nil {
+                // A chapter with audio opens where it is listened to; one without, at its reading place.
                 openingOffset = BookOpening.offset(
-                    chapter: current.id, startRange: startRange,
-                    savedPlace: current.audioFileURL == nil ? current.readingPlace : nil, in: text.map)
+                    chapter: current.id, startRange: startRange, listening: hasAudio ? listeningAtOpen : nil,
+                    savedPlace: hasAudio ? nil : current.readingPlace, in: text.map)
                 // A note or a contents anchor is a navigation: it saves the place (decision 7).
                 if let startRange, let range = text.map.bookRange(chapter: current.id, range: startRange) {
                     navigationRange = range
@@ -395,7 +462,9 @@ struct BookReaderView: View {
         let target =
             range.flatMap { map.bookRange(chapter: entry.id, range: $0) }
             ?? BookOpening.startRange(of: entry.id, in: map)
-        current = entry
+        setCurrent(entry)
+        // The user chose a place: the view stays there until they go back to playback (decision 8).
+        playback?.choosePlace()
         if let target {
             navigationRange = target
             navigationID += 1
@@ -403,12 +472,19 @@ struct BookReaderView: View {
         savePlace(of: entry, offset: range?.location ?? 0, cause: cause)
     }
 
+    private func setCurrent(_ entry: Entry) {
+        current = entry
+        playback?.show(entry)
+    }
+
+    private func chapter(_ id: UUID) -> Entry? {
+        BookTextBuilder.readingOrder(of: folder).first { $0.id == id }
+    }
+
     /// A manual scroll stopped with the reading line at `offset` of the book.
     private func scrolled(to offset: Int, in map: BookTextMap) {
         let id = CurrentChapter.after(.scrolled(toOffset: offset), current: current.id, in: map)
-        if id != current.id, let entry = BookTextBuilder.readingOrder(of: folder).first(where: { $0.id == id }) {
-            current = entry
-        }
+        if id != current.id, let entry = chapter(id) { setCurrent(entry) }
         // The place belongs to the chapter at the reading line, which is the current one unless that chapter has no text.
         if let place = map.chapterPlace(atReadingLine: offset),
             let entry = BookTextBuilder.readingOrder(of: folder).first(where: { $0.id == place.entryID })
@@ -431,6 +507,95 @@ struct BookReaderView: View {
             guard !Task.isCancelled, entry.audioFileURL == nil else { return }
             entry.recordReadingPlace(offset: offset)
         }
+    }
+
+    // MARK: - Playback
+
+    /// Creates the models of playback once, when the reader appears: it follows playback if it opens at the chapter
+    /// the session holds (decision 8). The session is prepared here, on opening, and on Play: not when the user
+    /// scrolls past chapters.
+    private func startPlayback() {
+        guard playback == nil else { return }
+        let following = PlaybackFollowing.opens(
+            chapter: current.id, sessionChapter: session.entryID, sessionIsPlayed: session.hasMiniPlayer,
+            atNamedPlace: startRange != nil)
+        let model = BookPlayback(session: session, following: following) { chapter($0) }
+        model.show(current)
+        // Before the session loads the chapter, which moves its position.
+        listeningAtOpen = model.listeningPlace
+        if hasAudio { model.prepareCurrent(restorePosition: true) }
+        playback = model
+    }
+
+    /// The session moved to another chapter, or stopped holding one.
+    private func sessionMoved() {
+        guard let playback else { return }
+        playback.refreshSpoken()
+        let id = CurrentChapter.afterSessionMoved(
+            to: session.entryID, following: playback.isFollowing, current: current.id,
+            chapters: BookTextBuilder.readingOrder(of: folder).map(\.id))
+        guard id != current.id, let entry = chapter(id) else { return }
+        setCurrent(entry)
+        // A chapter without timings has no word to follow: the view goes to where it starts.
+        guard let book, playback.spokenRange(in: book.map) == nil,
+            let start = BookOpening.startRange(of: entry.id, in: book.map)
+        else { return }
+        navigationRange = start
+        navigationID += 1
+    }
+
+    /// Play or Pause of the current chapter. Starting to play makes the reader follow, and a reader that was free
+    /// goes back to the word.
+    private func togglePlayback(in map: BookTextMap?) {
+        guard let playback else { return }
+        let wasFollowing = playback.isFollowing
+        playback.togglePlayback()
+        if playback.isFollowing, !wasFollowing, let map, let target = playback.returnTarget(in: map),
+            session.entryID == current.id
+        {
+            navigationRange = target
+            navigationID += 1
+        }
+    }
+
+    /// "Back to playback" and the mini-player of a chapter of this book: scrolls to the session's word, or to its
+    /// paused place, and follows. The player is never touched.
+    private func backToPlayback() {
+        playback?.apply(.wentBack)
+        scrollToSession()
+    }
+
+    /// Previous or Next in the player: the session moves, and the reader follows it to the word of the new chapter.
+    private func playerMoved(_ direction: PlaybackDirection) {
+        playback?.move(direction)
+        scrollToSession()
+    }
+
+    /// Makes the session's chapter current and scrolls to its word, or its place. The player is never touched.
+    private func scrollToSession() {
+        guard let playback, let book, let id = session.entryID, let entry = chapter(id) else { return }
+        setCurrent(entry)
+        if let target = playback.returnTarget(in: book.map) {
+            navigationRange = target
+            navigationID += 1
+        }
+    }
+
+    /// The mini-player shows the chapter the session holds. In this book it scrolls this reader; elsewhere it opens
+    /// that chapter's reader, as on every other screen.
+    private func miniPlayerTapped(_ entry: Entry) {
+        let order = BookTextBuilder.readingOrder(of: folder).map(\.id)
+        switch PlaybackReturn.tap(sessionChapter: entry.id, inChaptersOfThisBook: order) {
+        case .scrollThisReader: backToPlayback()
+        case .openReader: sessionEntry = entry
+        }
+    }
+
+    /// A tap on a word: playback starts there, in the word's own chapter, and the reader follows. A chapter without
+    /// current timings does nothing.
+    private func wordTapped(_ range: NSRange, in map: BookTextMap) {
+        guard let place = map.chapterRange(of: range), let entry = chapter(place.entryID) else { return }
+        if playback?.tapWord(in: entry, range: place.range) == true { setCurrent(entry) }
     }
 
     // MARK: - Notes
