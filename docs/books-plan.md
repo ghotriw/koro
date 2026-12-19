@@ -44,7 +44,11 @@ Non-goals for now: DRM-protected books, publisher-accurate layout, rendering the
 8. **No background generation in the MVP.** Generation runs while the app is active. On a locked iPhone, playback stops at a chapter that is not generated yet and shows that it is waiting.
 9. **No compatibility before the release with books.** Older libraries, backups and peers are not supported; formats change in place without raising versions, and the developer deletes the store when needed. See [AGENTS.md](../AGENTS.md) and [the data model](books-data-model.md#compatibility-before-release).
 10. **Imported content is immutable in the MVP** and travels by hash. Chapters of an imported book cannot be edited; a later fix or re-conversion creates a new document revision.
-11. **The MVP generates whole chapters only.** Starting from a chosen place generates the whole chapter, then plays from that place. Audio parts stay in the target model.
+11. **The MVP generates whole chapters only.** Starting from a chosen place generates the whole chapter, then plays from that place. Audio parts stay in the target model. Speaking on the fly, in chunks, comes after the MVP as Phase 4b.
+12. **A book's audio is managed on a screen of its own**, opened from the book screen: the list of primary chapters with the audio of each, generation of several chapters at once, freeing audio on this device, and alignment with the user's files, one file chosen for each chapter. The reader keeps only Play. Per-chapter "Generate Audio…" and "Align with Audio File…" in the reader stay until this screen exists.
+    - **A chapter's source** is the book's speech settings or a file the user chose for it. No per-chapter engine, voice or speed in the MVP.
+    - **Speech settings: global, then the book.** A book takes the global engine, voice and speed at import and keeps them; changing the global setting later does not make any book's audio outdated. The book's settings sync.
+    - **Four independent values per chapter**, any of which may hold at once: its source; what its current audio was made with (engine, voice and speed, or the user's file), stored with the audio, since `speechInputHash` cannot be read back; the job in the local queue; whether the file is on this device (`localAudioState`). The current audio stays playable until new audio replaces it; a failed job changes nothing.
 
 ## Invariants
 
@@ -367,7 +371,7 @@ Measurements are in [experiments/books/MEASUREMENTS.md](../experiments/books/MEA
 - [x] Temporary disk space: synthesis writes float PCM before encoding, about 350 MB per hour of audio (1.46 GB for "Circe").
 - [x] Settle the position model and the audio policy above.
 
-Out of scope: an earlier first sound. Today a chapter is generated whole before playback; changing that is a separate task.
+Out of scope: an earlier first sound. Today a chapter is generated whole before playback; speaking on the fly is Phase 4b, after its own measurement.
 
 Phase 4 targets, from these results: no wait between chapters while the app is active; a chapter without audio waits about as long as today's generation of that chapter, with progress shown.
 
@@ -439,22 +443,42 @@ Done when: a book can be read across weeks and two devices without losing the po
 
 ### Phase 4: Speech generation and audio
 
-The largest risk. Design it separately, using the Phase 0 results.
+The largest risk. Design it separately, using the Phase 0 results, in its own document when the phase starts. Three sources of audio share one screen and the book's settings (decision 12): whole-chapter generation and alignment with the user's files make lasting audio (4a); speaking on the fly makes temporary audio (4b, after the MVP).
 
-- [ ] Persistent queue that survives relaunch and retries only what failed.
+#### 4a: Queue and the book's audio screen
+
+- [ ] Persistent queue that survives relaunch and retries only what failed. Generation and alignment of chapters go through it. It is local: neither jobs nor chosen files sync; their result, the audio, does. Rules:
+  - A job follows the chapter's source (decision 12).
+  - A chapter with a file chosen for it is never generated automatically, by generating ahead or by Play.
+  - Play in a chapter whose file is being aligned waits for it; one whose file cannot be read shows the error.
+  - The chapter the user is about to listen to goes before the rest of the queue.
+  - A chapter has at most one job: pressing Play or Generate again does not add another.
+- [ ] Book speech settings (engine, voice, speed), taken from the global ones at import and synced.
+- [ ] Store what a chapter's audio was made with (engine, voice and speed, or the user's file) with the audio, and sync it with the audio.
+- [ ] The book's audio screen: the book's settings at the top; for each primary chapter its source, its current audio and the job or local state (queued, generating or aligning with progress, outdated, freed on this device, failed). Select chapters; generate the selected ones, all of them, or from a chapter to the end; free audio on this device. Only generated audio can be freed: the user's audio may exist in one copy only.
+- [ ] Alignment with the user's files: each chapter row has its own file picker; the user picks the file for each chapter, nothing is matched or sorted automatically. The file is copied into Koro's storage when chosen, so a queued job does not depend on Files or iCloud after a relaunch. "Align" queues every chapter with a chosen file through the existing single-chapter alignment. Files that do not match the chapters are not supported.
+- [ ] Remove "Generate Audio…" and "Align with Audio File…" from the book reader once the screen exists; the reader keeps Play.
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted.
 - [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP.
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
-- [ ] Generate ahead of the listening position, not the whole book, while the app is active. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1).
+- [ ] Generate ahead of the listening position, not the whole book, while the app is active: a policy of the same queue, not a mechanism of its own. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1).
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.
 - [ ] `localAudioState` and the sync changes in "Audio on each device".
-- [ ] Storage view and freeing audio locally; transfer of generated audio between devices.
+- [ ] Transfer of generated audio between devices.
 - [ ] Backup option for generated audio.
 - [ ] Check audio file naming. `TTSService` names files after `persistentModelID.hashValue`, which appears to differ between launches and may leave orphaned files.
 
-Done when: with the app active, listening on an iPhone meets the Phase 0 targets for each engine, and a book generated on Mac plays on iPhone.
+Done when: with the app active, listening on an iPhone meets the Phase 0 targets for each engine, a book generated on Mac plays on iPhone, and a book aligned chapter by chapter with the user's files plays with highlighting.
+
+#### 4b: Speaking on the fly (after the MVP)
+
+Play in a chapter without audio speaks it in chunks as it plays. Designed after 4a and the measurement below. It shares engines, settings and the queue rules of 4a, but may schedule work its own way: it needs low latency, buffering and quick cancellation on seeking, which a persistent queue of whole chapters does not.
+
+- [ ] Measure first: can Kokoro and Phonon speak faster than real time without the GPU (CPU and Neural Engine only), as on a locked iPhone? If not, speaking on the fly works only with the app active, and a locked iPhone relies on chapters generated ahead.
+- [ ] Decide whether chunks are kept, and whether a chapter listened to the end becomes lasting audio (relates to partial chapter audio in Phase 6).
+- [ ] Highlighting and the position from partial word timings; the reading place stays a text position (decision 5).
 
 ### Phase 5: Presentation and pronunciation
 
@@ -471,14 +495,14 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 - [ ] Partial chapter audio: audio parts with explicit coverage (target model in the data model).
 - [ ] Re-conversion that carries over notes and positions, including split or merged chapters. Needs its own design.
 - [ ] More importers (candidates: FB2, Markdown with headings, HTML articles, long plain text, DOCX). Each splits its source into chapter documents with contents, as the EPUB importer does; this is also how one's own texts become a book.
-- [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
+- [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays. Alignment of a whole book, one file per chapter, moved to Phase 4a.
   - Done: aligning one chapter to an audio file (`Align with Audio File…`). The transcript is the chapter's main-flow text, so word ranges are its UTF-16 coordinates; the text is never replaced. Audio installs with the text identity. Not checked on a device: seeking and word highlighting after alignment.
   - Done: realigning an entry that already has audio (`Realign with Audio File…` in More). The service remembers the entry's audio at the start and refuses to save if it changed meanwhile. The old file is replaced by `AudioLibrary.install`. Not checked on a device.
-  - Left: whole-book alignment of one audiobook across chapters, EPUB 3 media overlays.
+  - Left: EPUB 3 media overlays. Alignment of a book chapter by chapter is in Phase 4a; one audiobook whose files do not match the chapters is not supported.
 
 ### Later: background generation
 
-Not scheduled. Today the hybrid Metal generator is already disabled when the app is not active (`TTSService.appIsActive`, `KokoroPipeline.hybridGenerator`), but other models still load with `.cpuAndGPU`. Candidates: CPU and Neural Engine only in the background, or `BGContinuedProcessingTask` with background GPU access (iOS 26).
+Not scheduled, but speaking on the fly on a locked iPhone (Phase 4b) depends on it. Today the hybrid Metal generator is already disabled when the app is not active (`TTSService.appIsActive`, `KokoroPipeline.hybridGenerator`), but other models still load with `.cpuAndGPU`. Candidates: CPU and Neural Engine only in the background, or `BGContinuedProcessingTask` with background GPU access (iOS 26).
 
 Measure for each engine before designing:
 
@@ -516,7 +540,6 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.
-- One voice per book, or the global setting?
 - Sync source files between devices? Not in the MVP; decide with re-conversion.
 
 ## Decision log
@@ -572,3 +595,5 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-18: before the release, format versions are not raised at all: a change to a model, sync or backup format changes it in place, with no migration, backfill, fallback or `nil`-as-default field; the developer deletes the store. Supersedes the earlier rule to raise a version for each incompatible change (AGENTS.md, the data model and Phase 3 steps updated).
 - 2026-12-19: continuous reading of books ([books-continuous-reading.md](books-continuous-reading.md)): one text view holds all primary chapters of a book, with no setting and no second way to read one; the book text lives only in memory and every stored coordinate stays a chapter's own. Auxiliary chapters (`linear="no"`) stay out of the flow and open in a read-only sheet; they are not spoken. Following playback is a state (following or free reading), not a timeout; choosing a place never moves the audio; Previous and Next in the player follow the session. No format version raised.
 - 2026-12-19: a book has one reading place (chapter, offset, text identity, one date) in place of `lastEntryID` and the chapters' own positions; reading writes only it, a chapter's position stays the audio's; Play in a freely read reader starts at the reading place; progress is that place in the book. A book is always an imported document: conversion between folder and book is removed.
+- 2026-12-19: a book's audio gets a screen of its own (decision 12): chapter states, generation of several chapters, freeing audio, and alignment with the user's files, a file picked for each chapter, never matched automatically. Phase 4 splits into 4a (queue and that screen, in the MVP) and 4b (speaking on the fly in chunks, after the MVP, after measuring speech without the GPU). Book alignment moves from Phase 6 to 4a; a design document for Phase 4 is written when the phase starts.
+- 2026-12-19: after review of decision 12: a chapter's source is the book's speech settings or a file chosen for it, with no per-chapter voice in the MVP; a book takes the global speech settings at import and keeps them (closes "One voice per book"); a chapter's source, its current audio (recorded with what made it), its queue job and its local file are independent; queue rules for files, priority and duplicates; chosen files are copied when chosen and only generated audio can be freed; jobs and chosen files stay local. 4b may schedule work apart from the 4a queue.
