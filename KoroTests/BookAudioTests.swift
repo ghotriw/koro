@@ -87,6 +87,14 @@ import Testing
         #expect(plan.create == [text.id])
     }
 
+    @Test func aChapterCanBeGeneratedOnlyWithTextAndABookSourceAndNoCurrentAudio() {
+        #expect(BookAudioCommands.canGenerate(source: .book, status: .none, textLength: 10))
+        #expect(BookAudioCommands.canGenerate(source: .book, status: .outdated, textLength: nil))
+        #expect(!BookAudioCommands.canGenerate(source: .book, status: .none, textLength: 0))
+        #expect(!BookAudioCommands.canGenerate(source: .book, status: .current, textLength: 10))
+        #expect(!BookAudioCommands.canGenerate(source: .userFile, status: .none, textLength: 10))
+    }
+
     @Test func aPlanOfNothingIsEmpty() {
         let current = chapter("h")
         current.audioOrigin = generated(for: current)

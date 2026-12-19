@@ -62,7 +62,7 @@ private struct BookAudioContent: View, Equatable {
             Section {
                 ForEach(model.rows) { row in
                     BookAudioRow(
-                        data: row, isSelected: selection.contains(row.id),
+                        data: row, isSelected: selection.contains(row.id) && row.canSelect,
                         toggle: { toggleSelection(row.id) }, perform: { perform($0, row.id) }
                     )
                     .equatable()
@@ -145,8 +145,9 @@ private struct BookAudioContent: View, Equatable {
                 Button("Generate Selected (\(selection.count))", systemImage: "checkmark.circle") {
                     start(BookAudioCommands.chapters(selected: selection, in: chapters), in: chapters)
                 }
-                .disabled(selection.isEmpty)
+                .disabled(!model.rows.contains { selection.contains($0.id) && $0.canGenerate })
                 Button("Generate All", systemImage: "waveform.badge.plus") { start(chapters, in: chapters) }
+                    .disabled(!model.canGenerateAny)
                 Button("Align Chapters with Their Files", systemImage: "waveform") { align(chapters) }
                 Button("Free Selected Audio on This Device", systemImage: "trash") {
                     free(BookAudioCommands.chapters(selected: selection, in: chapters))
@@ -157,7 +158,9 @@ private struct BookAudioContent: View, Equatable {
                 }
                 .disabled(selection.isEmpty)
                 Divider()
-                Button("Select All", systemImage: "checkmark.circle") { selection = Set(chapters.map(\.id)) }
+                Button("Select All", systemImage: "checkmark.circle") {
+                    selection = Set(model.rows.filter(\.canSelect).map(\.id))
+                }
                 Button("Clear Selection", systemImage: "circle") { selection = [] }
                     .disabled(selection.isEmpty)
                 Divider()
@@ -175,7 +178,9 @@ private struct BookAudioContent: View, Equatable {
     private func start(_ candidates: [Entry], in chapters: [Entry]) {
         let plan = BookAudioCommands.generationPlan(for: candidates, settings: settings, modelVersion: modelVersion)
         guard !plan.isEmpty else {
-            notice = "Nothing to generate: these chapters have current audio, or their source is an audio file."
+            // The menus are disabled when there is nothing to take; this covers a change made since they were drawn.
+            notice =
+                "Nothing to generate: these chapters have current audio, have no text, or their source is an audio file."
             return
         }
         if plan.replace.isEmpty { run(plan, in: chapters) } else { confirmation = Confirmation(plan: plan) }
@@ -270,6 +275,8 @@ private struct BookAudioRow: View, Equatable {
                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
             }
             .buttonStyle(.plain)
+            .disabled(!data.canSelect)
+            .opacity(data.canSelect ? 1 : 0.3)
             .accessibilityLabel(isSelected ? "Deselect" : "Select")
 
             VStack(alignment: .leading, spacing: 2) {
@@ -336,11 +343,13 @@ private struct BookAudioRowMenu: View {
             switch data.status {
             case .none:
                 Button("Generate", systemImage: "waveform.badge.plus") { perform(.generate) }
+                    .disabled(!data.canGenerate)
             case .outdated, .current, .missing, .freed:
                 Button("Generate Again", systemImage: "arrow.clockwise") { perform(.generateAgain) }
             }
         }
         Button("Generate from Here to the End", systemImage: "arrow.down.to.line") { perform(.generateFromHere) }
+            .disabled(!data.canGenerateFromHere)
         Divider()
         if data.status == .freed {
             Button("Fetch from Another Device", systemImage: "arrow.down.circle") { perform(.fetch) }

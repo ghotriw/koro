@@ -46,6 +46,13 @@ nonisolated struct GenerationPlan: Equatable, Sendable {
 }
 
 nonisolated enum BookAudioCommands {
+    /// Whether the generate commands take a chapter, given what the screen knows of it. A chapter with no text, such
+    /// as a cover page, has nothing to speak.
+    static func canGenerate(source: AudioSource, status: ChapterAudioStatus, textLength: Int?) -> Bool {
+        guard source == .book, textLength != 0 else { return false }
+        return status == .none || status == .outdated
+    }
+
     /// The chapters among `chapters`, in book order, that Generate selected, Generate all and Generate from here
     /// queue (decision 22): source *book* with no audio, or with outdated audio. Chapters with current audio,
     /// missing or freed audio, chapters whose source is a user file and chapters with no text at all (a cover page
@@ -55,12 +62,11 @@ nonisolated enum BookAudioCommands {
         for chapters: [Entry], settings: BookSpeechSettings?, modelVersion: (SpeechEngineKind) -> String
     ) -> GenerationPlan {
         var plan = GenerationPlan()
-        for chapter in chapters where chapter.audioSource == .book && chapter.renderedTextLength != 0 {
-            switch chapter.audioStatus(settings: settings, modelVersion: modelVersion) {
-            case .none: plan.create.append(chapter.id)
-            case .outdated: plan.replace.append(chapter.id)
-            case .current, .missing, .freed: break
-            }
+        for chapter in chapters {
+            let status = chapter.audioStatus(settings: settings, modelVersion: modelVersion)
+            guard canGenerate(source: chapter.audioSource, status: status, textLength: chapter.renderedTextLength)
+            else { continue }
+            if status == .none { plan.create.append(chapter.id) } else { plan.replace.append(chapter.id) }
         }
         return plan
     }

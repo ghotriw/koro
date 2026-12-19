@@ -19,8 +19,16 @@ struct BookAudioRowData: Equatable, Identifiable {
     var sourceLine: String
     var job: JobInfo?
     var hasChosenFile: Bool
+    /// The generate commands take this chapter.
+    var canGenerate: Bool
+    /// They take this chapter or one after it: "Generate from Here to the End" has something to do.
+    var canGenerateFromHere = false
     /// Audio that was generated (not chosen), so it can be freed.
     var hasGeneratedAudio: Bool
+
+    /// The chapter has text. One with none, such as a cover page of one image, cannot be selected; every other
+    /// chapter can, and the commands skip what they do not apply to.
+    var canSelect: Bool
 }
 
 /// What a row's menu asks for. One handler of the screen carries them out, keyed by the chapter.
@@ -39,6 +47,8 @@ final class BookAudioModel {
     private(set) var outdatedCount = 0
     private(set) var summary = ""
     private(set) var hasJobsToCancel = false
+    /// "Generate All" has a chapter to take.
+    var canGenerateAny: Bool { rows.first?.canGenerateFromHere ?? false }
 
     @ObservationIgnored private(set) var chapters: [Entry] = []
     @ObservationIgnored private var chaptersByID: [UUID: Entry] = [:]
@@ -130,9 +140,17 @@ final class BookAudioModel {
                         status: status, origin: origin, characters: chapter.renderedTextLength, speed: speed,
                         charactersPerSecond: charactersPerSecond),
                     sourceLine: sourceLine(source: source, chosenName: file?.originalName), job: job,
-                    hasChosenFile: file != nil, hasGeneratedAudio: origin?.generated != nil))
+                    hasChosenFile: file != nil,
+                    canGenerate: BookAudioCommands.canGenerate(
+                        source: source, status: status, textLength: chapter.renderedTextLength),
+                    hasGeneratedAudio: origin?.generated != nil, canSelect: chapter.renderedTextLength != 0))
         }
 
+        var anyLater = false
+        for index in rows.indices.reversed() {
+            anyLater = anyLater || rows[index].canGenerate
+            rows[index].canGenerateFromHere = anyLater
+        }
         let queued = jobs.filter { $0.state == .queued || $0.state == .blocked }.count
         let running = jobs.filter { $0.state == .running }.count
         let failed = jobs.filter { $0.state == .failed }.count
