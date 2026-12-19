@@ -793,6 +793,9 @@ final class PlaybackSession {
                 entry, intent: entry.audioHash == nil ? .create : .regenerate, origin: .user, priority: .listen)
         case .align:
             queue.enqueue(entry, intent: .align, origin: .user, priority: .listen)
+        case .fetch:
+            AudioLibrary.requestFetch(of: entry)
+            saveContext("the request for the freed audio")
         }
         scheduleQueueSync()
         updateNowPlaying()
@@ -1088,6 +1091,9 @@ final class PlaybackSession {
             }
             chosenOffset = nil
             load(change.entryID, at: time)
+        case .freed:
+            // The file went; the chapter and its place stay. A book waits for it, as for any chapter without audio.
+            load(change.entryID)
         case .removed:
             // A chapter that is waited for has no audio to lose.
             guard state != .waiting else { return }

@@ -78,6 +78,9 @@ enum SyncEngine {
         /// A chapter document of another hash than ours, or of a chapter we do not have, outside a book arriving
         /// whole.
         var needsDocument = false
+        /// Only the file of audio this device already has the record of, asked for because it is missing here: the
+        /// record is not applied, and the file is checked against the hash we hold.
+        var audioOnly = false
         /// The entry is a chapter of this book, which is arriving whole: it is applied after the book, and only
         /// carries the chapter's audio and word timings.
         var bookID: UUID?
@@ -914,6 +917,10 @@ enum SyncEngine {
             } else {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: in sync (v\(l.version))")
             }
+            // Whether the file of the audio both records name is fetched or served does not depend on which record
+            // is newer (decision 19).
+            requestMissingAudio(r, for: l, peerUUID: remotePeerUUID)
+            offerAudio(wantedBy: r, from: l, peerUUID: remotePeerUUID, manager: manager)
             mergePosition(remote: r, local: l)
             // A staged update has not touched the entry yet, so its audio, timings and text still agree.
             l.keepPlaceAsText()
@@ -969,6 +976,49 @@ enum SyncEngine {
         pendingEntryResources[p.record.id] = p
     }
 
+    /// The file of this entry's audio is missing here and the peer's record names the same audio: ask for it by
+    /// expecting it, which is what lets it be accepted. Freed audio is not asked for until the user asks (its state
+    /// is then missing). A peer that wants the file itself cannot have it to give.
+    private static func requestMissingAudio(_ r: SyncManifest.EntryRecord, for l: Entry, peerUUID: UUID) {
+        guard l.localAudioState == .missing, let hash = l.audioHash, r.audioHash == hash, !r.wantsAudio,
+            pendingEntryResources[l.id] == nil
+        else { return }
+        syncLog(.entry, "Entry \(l.id) [\(l.title)]: audio file missing here, peer names the same audio → expect it")
+        setPending(
+            PendingEntry(
+                record: r, peerUUID: peerUUID, isInsert: false, needsBody: false, needsAudio: true, needsTokens: false,
+                audioOnly: true))
+    }
+
+    /// The peer wants the file of the audio both records name: send it if it is here, and say it is not otherwise,
+    /// so the peer stops waiting. No timings go with it: they are equal on both sides. With three devices two
+    /// peers may both send the file; the second is not taken.
+    private static func offerAudio(
+        wantedBy r: SyncManifest.EntryRecord, from l: Entry, peerUUID: UUID, manager: P2PManager
+    ) {
+        guard r.wantsAudio, let hash = l.audioHash, r.audioHash == hash else { return }
+        let resName = "audio:\(l.id.uuidString)"
+        let file = l.localAudioState == .available ? l.audioFileURL.map(AudioLibrary.file(of:)) : nil
+        guard let file, FileManager.default.fileExists(atPath: file.path) else {
+            sendUnavailable(resName, peerUUID: peerUUID, manager: manager)
+            return
+        }
+        incrementSend(for: peerUUID)
+        syncLog(.sent, "SyncEngine: Sending audio resource \(resName) the peer is missing")
+        onSend?(resName)
+        manager.sendResource(at: file, withName: resName, to: peerUUID) { err in
+            Task { @MainActor in
+                if let err = err { syncLog(.error, "SyncEngine: Send audio error: \(err)") }
+                decrementSend(for: peerUUID, manager: manager)
+            }
+        }
+    }
+
+    /// Drops everything waiting for resources, as when a sync ends. For tests, which share the pending state.
+    static func discardAllPending() {
+        for id in Array(pendingEntryResources.keys) { discardPending(entryId: id) }
+    }
+
     private static func discardPending(entryId: UUID) {
         if let staged = pendingEntryResources[entryId]?.audioLocalURL {
             try? FileManager.default.removeItem(at: staged)
@@ -996,7 +1046,11 @@ enum SyncEngine {
         // removal rather than waiting for audio that will never come. Fresh audio whose hash is still being
         // computed already has its size, and is fetched as usual.
         let removesAudio = needsBody && r.audioHash == nil && r.fileSize == nil && l.audioFileURL != nil
-        let needsAudio = !removesAudio && hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
+        // Freed audio is never fetched by an update, also when the peer's hash changed: the state stays freed and the
+        // file comes only when the user asks (decision 19).
+        let needsAudio =
+            !removesAudio && l.localAudioState != .evicted
+            && hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
 
         let needsTokens =
             r.tokensHash.map { $0 != l.tokensHash }
@@ -1053,9 +1107,12 @@ enum SyncEngine {
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
+        // The seconds were measured in the audio this entry had; name it before another is taken.
+        if l.audioHash != r.audioHash { l.position.nameAudio(l.audioHash) }
         l.audioHash = r.audioHash
         l.audioOrigin = r.audioOrigin
         l.fileSize = r.fileSize
+        l.reconcileLocalAudioState()
         l.bodyHash = r.bodyHash
         // A chapter keeps the document it has, and the fields that describe it.
         if !(l.contentKind == .document && l.documentHash != nil && r.documentHash != l.documentHash) {
@@ -1496,6 +1553,26 @@ enum SyncEngine {
 
     // MARK: - Atomic apply for entries
 
+    /// The file of audio missing here has arrived. It is taken only if it is the audio this entry names (its hash is
+    /// checked) and the entry still lacks it; nothing else of the entry changes, and no version moves.
+    private static func installFetchedAudio(_ pending: PendingEntry, for entry: Entry?, context: ModelContext) {
+        guard let entry, entry.localAudioState == .missing, let hash = entry.audioHash,
+            hash == pending.record.audioHash, let file = pending.audioLocalURL,
+            (try? FileHashing.sha256(url: file)) == hash
+        else {
+            syncLog(.rejected, "SyncEngine: fetched audio for \(pending.record.id) is not the audio wanted — discarded")
+            return
+        }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        do {
+            try AudioLibrary.install(
+                file, as: docs.appendingPathComponent("\(entry.id.uuidString).m4a"), in: entry, tokens: entry.tokens,
+                hash: hash, update: { _ in }, commit: { try context.save() })
+        } catch {
+            syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
+        }
+    }
+
     private static func flushIfComplete(entryId: UUID, context: ModelContext, manager: P2PManager, fromPeerUUID: UUID) {
         guard let pending = pendingEntryResources[entryId] else { return }
         // A chapter of a book arriving whole is applied after the book.
@@ -1518,6 +1595,13 @@ enum SyncEngine {
         let desc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
         let existingEntry = try? context.fetch(desc).first
         guard pending.isInsert == (existingEntry == nil) else {
+            discardPending(entryId: entryId)
+            checkCompletion(for: fromPeerUUID, manager: manager)
+            return
+        }
+
+        if pending.audioOnly {
+            installFetchedAudio(pending, for: existingEntry, context: context)
             discardPending(entryId: entryId)
             checkCompletion(for: fromPeerUUID, manager: manager)
             return
@@ -1579,6 +1663,7 @@ enum SyncEngine {
                 entry.observedVersion = max(r.observedVersion, r.version)
                 entry.audioHash = r.audioHash
                 entry.audioOrigin = r.audioOrigin
+                entry.reconcileLocalAudioState()
                 entry.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
                 entry.bodyHash =
                     r.contentKind == .document ? r.bodyHash : r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)

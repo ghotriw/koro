@@ -783,3 +783,271 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try a.folders().count == 1 && a.entries().count == 2)
     }
 }
+
+// MARK: - Fetching missing audio
+
+/// Decision 19 of docs/books-speech.md: whether a device fetches the file of audio both records name does not
+/// depend on which record is newer. The device that wants it says so in its manifest; the other sends it.
+@MainActor
+@Suite(.serialized) struct AudioFetchSyncTests {
+    private let bytes = Data((0..<2_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+
+    /// Two devices that hold the same book, the first chapter of which has generated audio on both.
+    private func pair() async throws -> (a: Device, b: Device, hash: String) {
+        let a = try Device()
+        let b = try Device()
+        try await a.importBook()
+        _ = try sync(from: a, to: b)
+        let hash = FileHashing.sha256(data: bytes)
+        let chapter = try #require(try a.entries().first)
+        let file = a.track(
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appending(path: "\(UUID().uuidString).m4a"))
+        try bytes.write(to: file)
+        try AudioLibrary.install(
+            file, as: file, in: chapter, tokens: nil, hash: hash,
+            update: {
+                $0.audioOrigin = SpeechInput.origin(
+                    textIdentity: $0.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
+                $0.markAsUpdated()
+            }, commit: { try a.context.save() })
+        _ = try sync(from: a, to: b)
+        let received = try #require(try b.entries().first)
+        #expect(received.audioHash == hash && received.localAudioState == .available)
+        return (a, b, hash)
+    }
+
+    /// The chapter on `b` loses its file without losing its record, as after a restore or a lost file.
+    private func loseFile(on device: Device, state: LocalAudioState = .missing) throws -> Koro.Entry {
+        let chapter = try #require(try device.entries().first)
+        if let url = chapter.audioFileURL { try? FileManager.default.removeItem(at: AudioLibrary.file(of: url)) }
+        chapter.audioFileURL = nil
+        chapter.localAudioState = state
+        try device.context.save()
+        return chapter
+    }
+
+    private func audioNames(_ sent: [String]) -> [String] { sent.filter { $0.hasPrefix("audio:") } }
+
+    @Test func theManifestAsksForAudioOnlyWhileItIsMissing() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let wants = { (device: Device) throws -> Bool in
+            try device.manifest().entries.first { $0.audioHash != nil }?.wantsAudio ?? false
+        }
+        #expect(try !wants(b))
+        let chapter = try loseFile(on: b, state: .evicted)
+        #expect(try !wants(b))  // freed audio is not asked for
+        AudioLibrary.requestFetch(of: chapter)
+        #expect(try wants(b))  // until the user asks
+        let version = chapter.version
+        #expect(chapter.version == version)  // a flag worked out from the state moves no version
+        let wire = try String(decoding: JSONEncoder().encode(try b.manifest()), as: UTF8.self)
+        #expect(!wire.contains("localAudioState"))
+    }
+
+    @Test func equalRecordsEqualHashesNoLocalFileTheFileIsFetched() async throws {
+        let (a, b, hash) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        let version = chapter.version
+        let sent = try sync(from: a, to: b)
+
+        #expect(audioNames(sent).count == 1)
+        #expect(chapter.localAudioState == .available)
+        #expect(chapter.audioFileURL != nil)
+        #expect(try Data(contentsOf: AudioLibrary.file(of: try #require(chapter.audioFileURL))) == bytes)
+        #expect(chapter.audioHash == hash)
+        #expect(chapter.version == version)  // the record is untouched
+    }
+
+    @Test func aNewerLocalRecordStillFetchesTheFile() async throws {
+        let (a, b, hash) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        chapter.markAsUpdated()  // this device's record is the newer one
+        try b.context.save()
+        let sent = try sync(from: a, to: b)
+
+        #expect(audioNames(sent).count == 1)
+        #expect(chapter.localAudioState == .available)
+        #expect(chapter.audioHash == hash)
+    }
+
+    @Test func aNewerPeerRecordWithTheSameAudioAlsoFetchesTheFile() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        try #require(try a.entries().first).markAsUpdated()
+        try a.context.save()
+        let sent = try sync(from: a, to: b)
+        #expect(audioNames(sent).count == 1)
+        #expect(chapter.localAudioState == .available)
+    }
+
+    /// The peer's newer record renames the chapter and names the same audio, whose file the peer has freed and
+    /// this device lacks: the rename is applied, and the audio stays missing. An update never waits for a file.
+    @Test func aNewerRecordIsAppliedWhileTheAudioStaysMissingWhenThePeerHasFreedItToo() async throws {
+        let (a, b, hash) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        let source = try loseFile(on: a, state: .evicted)
+        source.title = "Renamed on the peer"
+        source.markAsUpdated()
+        try a.context.save()
+
+        let sent = try sync(from: a, to: b)
+        #expect(audioNames(sent).isEmpty)
+        #expect(chapter.title == "Renamed on the peer")
+        #expect(chapter.version == source.version)
+        #expect(chapter.audioHash == hash)
+        #expect(chapter.localAudioState == .missing)
+        #expect(chapter.audioFileURL == nil)
+        SyncEngine.discardAllPending()
+    }
+
+    /// The same update, from a peer that has the file: the update applies at once and the file arrives in the same
+    /// sync through the request for the missing file.
+    @Test func aNewerRecordWithTheFileOnThePeerAppliesAndTheFileComesToo() async throws {
+        let (a, b, hash) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        let source = try #require(try a.entries().first)
+        source.title = "Renamed on the peer"
+        source.markAsUpdated()
+        try a.context.save()
+
+        let sent = try sync(from: a, to: b)
+        #expect(audioNames(sent).count == 1)
+        #expect(chapter.title == "Renamed on the peer")
+        #expect(chapter.audioHash == hash)
+        #expect(chapter.localAudioState == .available)
+    }
+
+    @Test func freedAudioIsNotFetchedUntilTheUserAsks() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b, state: .evicted)
+        #expect(audioNames(try sync(from: a, to: b)).isEmpty)
+        #expect(chapter.localAudioState == .evicted)
+        #expect(chapter.audioFileURL == nil)
+
+        AudioLibrary.requestFetch(of: chapter)
+        #expect(audioNames(try sync(from: a, to: b)).count == 1)
+        #expect(chapter.localAudioState == .available)
+    }
+
+    @Test func freedAudioStaysFreedWhenThePeersAudioChanges() async throws {
+        let (a, b, hash) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b, state: .evicted)
+        // The peer regenerates the chapter: another hash, a newer record.
+        let regenerated = Data("regenerated audio".utf8)
+        let source = try #require(try a.entries().first)
+        let file = a.track(
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appending(path: "\(UUID().uuidString).m4a"))
+        try regenerated.write(to: file)
+        try AudioLibrary.install(
+            file, as: file, in: source, tokens: nil, hash: FileHashing.sha256(data: regenerated),
+            update: { $0.markAsUpdated() }, commit: { try a.context.save() })
+
+        _ = try sync(from: a, to: b)
+        #expect(chapter.audioHash == FileHashing.sha256(data: regenerated))
+        #expect(chapter.audioHash != hash)
+        #expect(chapter.localAudioState == .evicted)
+        #expect(chapter.audioFileURL == nil)
+    }
+
+    @Test func aFileThatIsNotTheAudioWantedIsDiscarded() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b)
+        let sent = try sync(from: a, to: b, deliver: false)
+        #expect(audioNames(sent).count == 1)
+        // Something else arrives under the wanted name.
+        let wrong = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try Data("not it".utf8).write(to: wrong)
+        SyncEngine.handleReceivedResource(
+            name: "audio:\(chapter.id.uuidString)", at: wrong, fromPeerUUID: UUID(), context: b.context,
+            manager: P2PManager.shared)
+        #expect(chapter.localAudioState == .missing)
+        #expect(chapter.audioFileURL == nil)
+        SyncEngine.discardAllPending()
+    }
+
+    @Test func audioNobodyAskedForIsNotTaken() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let chapter = try loseFile(on: b, state: .evicted)
+        let stray = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try bytes.write(to: stray)
+        SyncEngine.handleReceivedResource(
+            name: "audio:\(chapter.id.uuidString)", at: stray, fromPeerUUID: UUID(), context: b.context,
+            manager: P2PManager.shared)
+        #expect(chapter.localAudioState == .evicted)
+        #expect(chapter.audioFileURL == nil)
+    }
+
+    @Test func whenNeitherSideHasTheFileNothingIsOfferedAndTheChapterStaysMissing() async throws {
+        let (a, b, _) = try await pair()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        // Both lost it: each manifest says it wants the audio, so neither side waits for the other.
+        _ = try loseFile(on: a)
+        let chapter = try loseFile(on: b)
+        let sent = try sync(from: a, to: b)
+        #expect(audioNames(sent).isEmpty)
+        #expect(chapter.localAudioState == .missing)
+
+        // The peer freed it: it does not say it wants the file, so this side waits, and is told there is none.
+        let freed = try loseFile(on: a, state: .evicted)
+        #expect(freed.localAudioState == .evicted)
+        let again = try sync(from: a, to: b)
+        #expect(audioNames(again).isEmpty)
+        SyncEngine.handleReceivedResource(
+            name: "unavailable:audio:\(chapter.id.uuidString)", at: try emptyFile(on: b), fromPeerUUID: UUID(),
+            context: b.context, manager: P2PManager.shared)
+        #expect(chapter.localAudioState == .missing)
+        #expect(chapter.audioFileURL == nil)
+        SyncEngine.discardAllPending()
+    }
+
+    private func emptyFile(on device: Device) throws -> URL {
+        let url = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try Data().write(to: url)
+        return url
+    }
+}

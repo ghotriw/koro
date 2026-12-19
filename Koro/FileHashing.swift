@@ -102,6 +102,7 @@ enum FileHashing {
                 else { continue }
                 entry.audioHash = hash
                 entry.fileSize = size
+                entry.localAudioState = .available
                 // Timings written while this audio was not hashed yet were made for it: the revision check above
                 // says it has not changed since.
                 if entry.tokensAudioHash == Entry.pendingTimingsAudio { entry.tokensAudioHash = hash }

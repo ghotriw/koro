@@ -92,16 +92,22 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
         case .generate: return [.generate]
         case .align: return [.align]
         case .missing(let offer), .freed(let offer):
+            // Freed audio can be fetched from a device that has it; missing audio is on its way already.
+            var actions: [Action] = []
+            if case .freed = decision { actions.append(.fetch) }
             switch offer {
-            case .align: return [.align]
-            case .generate: return [.generate]
-            case .nothing: return []
+            case .align: actions.append(.align)
+            case .generate: actions.append(.generate)
+            case .nothing: break
             }
+            return actions
         default: return []
         }
     }
 
     enum Action: Equatable, Sendable {
         case retry, align, generate
+        /// Freed audio: asks for it back, to come with the next sync with a device that has it.
+        case fetch
     }
 }

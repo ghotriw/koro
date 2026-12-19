@@ -57,6 +57,11 @@ nonisolated struct SyncManifest: Codable {
         /// Where the chapter's audio is meant to come from, dated by its own date.
         var audioSource: AudioSource = .book
         var audioSourceUpdatedAt: Date? = nil
+        /// This device wants the file of `audioHash`: its audio is missing here, or the user asked for freed audio.
+        /// Worked out from the local state each time the manifest is built; never stored, never merged and never
+        /// part of the record's version. Freed audio does not set it until the user asks (docs/books-speech.md,
+        /// decision 19).
+        var wantsAudio: Bool = false
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
@@ -166,6 +171,7 @@ nonisolated struct SyncManifest: Codable {
                 audioOrigin: e.audioOrigin,
                 audioSource: e.audioSource,
                 audioSourceUpdatedAt: e.audioSourceUpdatedAt,
+                wantsAudio: e.audioHash != nil && e.localAudioState == .missing,
                 bodyHash: e.bodyHash,
                 lastPosition: sendsSeconds ? e.lastPosition : nil,
                 lastPositionUpdatedAt: sendsSeconds ? e.lastPositionUpdatedAt : nil,

@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 /// progress is read by its own row, so a progress update does not re-evaluate the list.
 struct BookAudioView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(PlaybackSession.self) private var session
     let folder: Folder
     @State private var queue = AudioQueue.shared
     @ObservedObject private var tts = TTSService.shared
@@ -140,6 +141,12 @@ struct BookAudioView: View {
             start(BookAudioCommands.chapters(from: chapter.id, in: chapters), in: chapters)
         }
         Divider()
+        if status == .freed {
+            Button("Fetch from Another Device", systemImage: "arrow.down.circle") { fetch([chapter]) }
+        }
+        if status == .current || status == .outdated, chapter.audioOrigin?.generated != nil {
+            Button("Free Audio on This Device", systemImage: "trash") { free([chapter]) }
+        }
         Button("Choose File…", systemImage: "doc.badge.plus") { fileChoice.begin(for: chapter) }
         if job == nil, chapter.audioSource == .userFile, queue.chosenFile(for: chapter.id) != nil {
             Button("Align with the Chosen File", systemImage: "waveform") { align([chapter]) }
@@ -169,6 +176,14 @@ struct BookAudioView: View {
                 .disabled(selection.isEmpty)
                 Button("Generate All", systemImage: "waveform.badge.plus") { start(chapters, in: chapters) }
                 Button("Align Chapters with Their Files", systemImage: "waveform") { align(chapters) }
+                Button("Free Selected Audio on This Device", systemImage: "trash") {
+                    free(BookAudioCommands.chapters(selected: selection, in: chapters))
+                }
+                .disabled(selection.isEmpty)
+                Button("Fetch Selected Freed Audio", systemImage: "arrow.down.circle") {
+                    fetch(BookAudioCommands.chapters(selected: selection, in: chapters))
+                }
+                .disabled(selection.isEmpty)
                 Divider()
                 Button("Select All", systemImage: "checkmark.circle") { selection = Set(chapters.map(\.id)) }
                 Button("Clear Selection", systemImage: "circle") { selection = [] }
@@ -218,6 +233,28 @@ struct BookAudioView: View {
                 }
             }
         }
+    }
+
+    /// Frees the generated audio of `chapters` on this device. Audio from a file, and chapters without a file here,
+    /// are left. Other devices keep theirs.
+    private func free(_ chapters: [Entry]) {
+        let result = BookAudioCommands.free(chapters, queue: queue, session: session)
+        try? modelContext.save()
+        if result.playing > 0 {
+            notice = "\(result.playing) chapter is playing and was not freed."
+        } else if result.freed == 0 {
+            notice = "Nothing to free: only generated audio that is on this device can be freed."
+        }
+    }
+
+    /// Asks for freed audio back: the next sync with a device that has it fetches it.
+    private func fetch(_ chapters: [Entry]) {
+        let asked = BookAudioCommands.requestFetch(chapters)
+        try? modelContext.save()
+        notice =
+            asked == 0
+            ? "Nothing to fetch: only audio freed on this device can be fetched."
+            : "\(asked) chapters will be fetched at the next sync with a device that has them."
     }
 
     /// Queues every chapter that has a file chosen on this device.

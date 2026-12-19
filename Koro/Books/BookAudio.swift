@@ -71,6 +71,39 @@ nonisolated enum BookAudioCommands {
         return Array(chapters[index...])
     }
 
+    /// What freeing a set of chapters did.
+    struct FreeResult: Equatable {
+        var freed = 0
+        /// Chapters left because the session plays them, or intends to: freeing one would stop playback.
+        var playing = 0
+    }
+
+    /// Frees generated audio that is on this device. A chapter with a job that makes its audio is left alone, and
+    /// so is the chapter the session plays or is about to play.
+    @MainActor
+    static func free(_ chapters: [Entry], queue: AudioQueue, session: PlaybackSession? = nil) -> FreeResult {
+        var result = FreeResult()
+        for chapter in chapters where queue.job(for: chapter.id) == nil {
+            if let session, session.entryID == chapter.id, session.playWhenReady {
+                if chapter.localAudioState == .available { result.playing += 1 }
+                continue
+            }
+            if (try? AudioLibrary.free(chapter)) != nil { result.freed += 1 }
+        }
+        return result
+    }
+
+    /// Marks freed chapters as wanted back and returns how many.
+    @MainActor
+    static func requestFetch(_ chapters: [Entry]) -> Int {
+        var asked = 0
+        for chapter in chapters where chapter.localAudioState == .evicted {
+            AudioLibrary.requestFetch(of: chapter)
+            asked += 1
+        }
+        return asked
+    }
+
     /// The selected chapters, in book order.
     @MainActor
     static func chapters(selected: Set<UUID>, in chapters: [Entry]) -> [Entry] {

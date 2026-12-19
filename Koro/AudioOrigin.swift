@@ -176,6 +176,18 @@ extension Entry {
         }
     }
 
+    /// Brings `localAudioState` in line with what is here after a sync or a restore set `audioHash` without
+    /// installing a file: no audio, the file is here, or it is missing. Freed audio stays freed.
+    @MainActor func reconcileLocalAudioState() {
+        guard audioHash != nil else {
+            localAudioState = .none
+            return
+        }
+        if localAudioState == .evicted { return }
+        let here = audioFileURL.map { FileManager.default.fileExists(atPath: AudioLibrary.file(of: $0).path) } ?? false
+        localAudioState = here ? .available : .missing
+    }
+
     /// Audio that came from the user's file and exists in one copy: a text edit does not drop it, and freeing it
     /// is refused.
     var preservesAudioOnEdit: Bool { audioFileURL != nil && audioOrigin?.isUserFile == true }

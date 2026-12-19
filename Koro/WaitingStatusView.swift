@@ -31,6 +31,7 @@ struct WaitingStatusView: View {
         case .retry: "Retry"
         case .generate: "Generate"
         case .align: "Align"
+        case .fetch: "Fetch"
         }
     }
 }

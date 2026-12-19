@@ -11,7 +11,8 @@ final class AudioLibrary {
     struct Change: NotificationCenter.MainActorMessage {
         typealias Subject = AudioLibrary
 
-        enum Kind { case installed, removed }
+        /// `freed`: the file was deleted on this device, the chapter's audio (hash, timings) stays.
+        enum Kind { case installed, removed, freed }
 
         let entryID: UUID
         let kind: Kind
@@ -114,6 +115,38 @@ final class AudioLibrary {
         entry.position.clearSeconds()
         supersede(entry.id)
         NotificationCenter.default.post(Change(entryID: entry.id, kind: .removed))
+    }
+
+    enum FreeFailure: LocalizedError {
+        case notGenerated, noFile
+
+        var errorDescription: String? {
+            switch self {
+            case .notGenerated: "Audio from a file you chose may exist in one copy only, so it cannot be freed."
+            case .noFile: "This chapter has no audio file on this device."
+            }
+        }
+    }
+
+    /// Frees the space of generated audio on this device (decision 20). The place is kept as text first, the file is
+    /// deleted and the state becomes `evicted`. The hash, size, word timings and seconds stay: they belong to audio
+    /// that still exists elsewhere, and apply again if the same file returns. The entry's version does not move, so
+    /// no other device is told, and none loses its audio.
+    static func free(_ entry: Entry) throws {
+        guard entry.audioOrigin?.generated != nil else { throw FreeFailure.notGenerated }
+        guard entry.audioHash != nil, let url = entry.audioFileURL else { throw FreeFailure.noFile }
+        NotificationCenter.default.post(WillChange(entryID: entry.id))
+        entry.keepPlaceAsText()
+        try? FileManager.default.removeItem(at: file(of: url))
+        entry.audioFileURL = nil
+        entry.localAudioState = .evicted
+        supersede(entry.id)
+        NotificationCenter.default.post(Change(entryID: entry.id, kind: .freed))
+    }
+
+    /// The user asked for freed audio back: the next sync may fetch it.
+    static func requestFetch(of entry: Entry) {
+        if entry.localAudioState == .evicted { entry.localAudioState = .missing }
     }
 
     /// Where a saved audio URL points now: the container's path changes between launches.

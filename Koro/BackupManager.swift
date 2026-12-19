@@ -250,6 +250,14 @@ class BackupManager {
                 }
             }
 
+            // The identity of the audio goes with the chapter even when its file does not (freed, or not here), so a
+            // restore can tell a chapter that had audio from one that never did.
+            if let hash = entry.audioHash {
+                // `audioHash` above names the audio the position's seconds belong to; this is the entry's own.
+                item["entryAudioHash"] = hash
+                if let size = entry.fileSize { item["fileSize"] = size }
+                if let origin = entry.audioOrigin?.jsonObject { item["audio_origin"] = origin }
+            }
             if let audioURL = entry.audioFileURL {
                 let currentAudioURL = documentsURL.appendingPathComponent(audioURL.lastPathComponent)
                 if fm.fileExists(atPath: currentAudioURL.path) {
@@ -912,6 +920,14 @@ class BackupManager {
                     let previousTokens = entry.tokens
                     takeTimings(entry)
                     update(entry)
+                    // The backup has no file for a chapter that had audio: its text and place stay, and the audio
+                    // is missing here. A chapter with audio of its own keeps it.
+                    if entry.audioHash == nil, let hash = item["entryAudioHash"] as? String {
+                        entry.audioHash = hash
+                        entry.fileSize = item["fileSize"] as? Int64
+                        entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
+                        entry.localAudioState = .missing
+                    }
                     if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
                 }
