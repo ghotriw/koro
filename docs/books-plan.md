@@ -449,6 +449,8 @@ The largest risk. Design it separately, using the Phase 0 results, in its own do
 
 #### 4a: Queue and the book's audio screen
 
+Design: [books-speech.md](books-speech.md).
+
 - [ ] Persistent queue that survives relaunch and retries only what failed. Generation and alignment of chapters go through it. It is local: neither jobs nor chosen files sync; their result, the audio, does. Rules:
   - A job follows the chapter's source (decision 12).
   - A chapter with a file chosen for it is never generated automatically, by generating ahead or by Play.
@@ -600,3 +602,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-19: after review of decision 12: a chapter's source is the book's speech settings or a file chosen for it, with no per-chapter voice in the MVP; a book takes the global speech settings at import and keeps them (closes "One voice per book"); a chapter's source, its current audio (recorded with what made it), its queue job and its local file are independent; queue rules for files, priority and duplicates; chosen files are copied when chosen and only generated audio can be freed; jobs and chosen files stay local. 4b may schedule work apart from the 4a queue.
 - 2026-12-19: no backup choice for generated audio: a chapter has one current audio or none, generated or the user's, and it syncs and is backed up always, with its word timings, as the audio of other entries is today. The choice was added in the review of 2026-12-17 (40db741) with no stated need. Freeing audio on a device stays in Phase 4a, to be reviewed on its own.
 - 2026-12-19: Phase 3 step 5: books sync and are backed up; `BookExclusion` and its notices are gone. A book arrives whole or not at all (a staged `PendingBook`, one save in a context of its own); documents, resources and the book's data travel by hash; the source file never syncs; audio and word timings go as for ordinary entries. A deletion from a peer runs first in the merge, on a context with nothing else pending, and `DeletionService.delete` saves what is pending before it deletes a book. No format version raised. Not checked on a device.
+- 2026-12-19: Phase 4a design accepted ([books-speech.md](books-speech.md)) after three reviews: a local SwiftData queue, one speech job at a time in the whole app (`SpeechWork`), priorities that follow the chapter the session waits at, generation ahead of the two next chapters without audio only, the book's voice and speed on `Folder`, the audio's origin and the chapter's source on `Entry`, chosen files stored apart from jobs, every job checked before it starts against the audio it was queued for, and the fetch of a file decided apart from which record is newer.
