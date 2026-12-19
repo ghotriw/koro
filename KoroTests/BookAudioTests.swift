@@ -228,6 +228,29 @@ import Testing
         #expect(BookVoiceChoices.options(stored: "x_y", available: []).map(\.id) == ["x_y"])
     }
 
+    @Test func theVoicePickerDoesNotCallAVoiceUnavailableWhileTheListLoads() {
+        #expect(BookVoiceChoices.options(stored: "af_heart", available: []).map(\.label) == ["Heart"])
+    }
+
+    @Test func switchingEnginesTakesTheEnginesRememberedVoiceAndSpeed() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RememberedSpeechTests"))
+        defaults.removePersistentDomain(forName: "RememberedSpeechTests")
+        defer { defaults.removePersistentDomain(forName: "RememberedSpeechTests") }
+        let available = [TTSService.VoiceInfo.kokoro(id: "bf_emma"), .kokoro(id: "af_heart")]
+        // Nothing remembered: the default voice and speed, not the first voice.
+        let fresh = RememberedSpeech.switchTo(.kokoro, available: available, defaults: defaults)
+        #expect(fresh?.voice == "af_heart" && fresh?.speed == 1.0)
+        defaults.set("bf_emma", forKey: "lastKokoroVoice")
+        defaults.set(1.15, forKey: "lastKokoroSpeed")
+        let remembered = RememberedSpeech.switchTo(.kokoro, available: available, defaults: defaults)
+        #expect(remembered?.voice == "bf_emma" && remembered?.speed == 1.15)
+        // A remembered voice the list lacks falls back to the first one; an empty Kokoro list keeps the voice.
+        defaults.set("zz_gone", forKey: "lastKokoroVoice")
+        #expect(RememberedSpeech.switchTo(.kokoro, available: available, defaults: defaults)?.voice == "bf_emma")
+        #expect(RememberedSpeech.switchTo(.kokoro, available: [], defaults: defaults)?.voice == "zz_gone")
+        #expect(RememberedSpeech.switchTo(.phonon, available: [], defaults: defaults) == nil)
+    }
+
     // MARK: A long book
 
     /// The screen works out every chapter's status in one pass of each body evaluation. For a long book that is a

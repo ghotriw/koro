@@ -441,13 +441,12 @@ private struct BookVoiceSection: View {
         }
     }
 
-    /// The engine's last voice (read from the app's memory, never written) or its first voice.
+    /// The engine's last or default voice and its last speed (read from the app's memory, never written), as
+    /// `SpeechSettings` picks them: the old engine's speed may be a step the new one does not have.
     private func switchEngine(to kind: SpeechEngineKind) {
         guard kind != engine else { return }
-        let voices = tts.voices(for: kind)
-        let remembered = UserDefaults.standard.string(forKey: kind == .phonon ? "lastPhononVoice" : "lastKokoroVoice")
-        guard let voice = voices.first(where: { $0.id == remembered })?.id ?? voices.first?.id else { return }
-        change(voice: voice, speed: nil)
+        guard let choice = RememberedSpeech.switchTo(kind, available: tts.voices(for: kind)) else { return }
+        change(voice: choice.voice, speed: choice.speed)
     }
 
     private func change(voice: String?, speed: Double?) {
@@ -464,12 +463,13 @@ nonisolated enum BookVoiceChoices {
     }
 
     /// The available voices, and the book's own voice when it is not among them, marked unavailable and kept so
-    /// that showing the picker never changes the book.
+    /// that showing the picker never changes the book. While the engine's list is empty, because its voices are still
+    /// loading or the engine is not installed (the model row below says so), the book's voice shows by name alone.
     static func options(stored: String, available: [TTSService.VoiceInfo]) -> [Option] {
         var options = available.map { Option(id: $0.id, label: $0.displayName) }
         if !options.contains(where: { $0.id == stored }) {
             let name = PhononVoices.name(fromVoiceID: stored) ?? TTSService.VoiceInfo.kokoro(id: stored).name
-            options.insert(Option(id: stored, label: "\(name) (unavailable)"), at: 0)
+            options.insert(Option(id: stored, label: available.isEmpty ? name : "\(name) (unavailable)"), at: 0)
         }
         return options
     }

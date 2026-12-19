@@ -5,8 +5,8 @@ import SwiftUI
 /// choice is remembered across them.
 struct GenerationSheet: View {
     @ObservedObject private var ttsService = TTSService.shared
-    @AppStorage("lastSelectedVoice") private var selectedVoice = "af_heart"
-    @AppStorage("lastSelectedSpeed") private var selectedSpeed: Double = 1.0
+    @AppStorage("lastSelectedVoice") private var selectedVoice = RememberedSpeech.defaultKokoro
+    @AppStorage("lastSelectedSpeed") private var selectedSpeed: Double = RememberedSpeech.defaultSpeed
     let onCancel: () -> Void
     let onStart: (_ voice: String, _ speed: Double) -> Void
 

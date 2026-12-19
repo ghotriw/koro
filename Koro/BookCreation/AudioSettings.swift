@@ -33,14 +33,54 @@ struct AudioSpeedSection: View {
     }
 }
 
+/// The voice and speed each engine starts with and remembers. `SpeechSettings` and the book's audio screen both
+/// resolve an engine switch here, so they end on the same voice and speed.
+nonisolated enum RememberedSpeech {
+    static let defaultKokoro = "af_heart"
+    static var defaultPhonon: String { PhononVoices.idPrefix + "Teddy" }
+
+    static func key(for kind: SpeechEngineKind) -> String {
+        kind == .phonon ? "lastPhononVoice" : "lastKokoroVoice"
+    }
+
+    static func speedKey(for kind: SpeechEngineKind) -> String {
+        kind == .phonon ? "lastPhononSpeed" : "lastKokoroSpeed"
+    }
+
+    static let defaultSpeed = 1.0
+
+    static func defaultVoice(for kind: SpeechEngineKind) -> String {
+        kind == .phonon ? defaultPhonon : defaultKokoro
+    }
+
+    /// What switching to `kind` sets: the engine's last voice, or its default one, when `available` has it,
+    /// otherwise the first available voice, with the engine's last speed. Kokoro keeps its voice while its list is
+    /// still loading. Nil when there is no voice to switch to.
+    static func switchTo(
+        _ kind: SpeechEngineKind, available: [TTSService.VoiceInfo], defaults: UserDefaults = .standard
+    ) -> (voice: String, speed: Double)? {
+        let remembered = defaults.string(forKey: key(for: kind)) ?? defaultVoice(for: kind)
+        let voice: String
+        if available.contains(where: { $0.id == remembered }) || (kind == .kokoro && available.isEmpty) {
+            voice = remembered
+        } else if let first = available.first {
+            voice = first.id
+        } else {
+            return nil
+        }
+        let speed = defaults.object(forKey: speedKey(for: kind)) as? Double ?? defaultSpeed
+        return (voice, speed)
+    }
+}
+
 struct SpeechSettings: View {
     @ObservedObject private var ttsService = TTSService.shared
     @Binding var selectedVoice: String
     @Binding var selectedSpeed: Double
-    @AppStorage("lastKokoroVoice") private var lastKokoroVoice = "af_heart"
-    @AppStorage("lastPhononVoice") private var lastPhononVoice = PhononVoices.idPrefix + "Teddy"
-    @AppStorage("lastKokoroSpeed") private var lastKokoroSpeed = 1.0
-    @AppStorage("lastPhononSpeed") private var lastPhononSpeed = 1.0
+    @AppStorage(RememberedSpeech.key(for: .kokoro)) private var lastKokoroVoice = RememberedSpeech.defaultKokoro
+    @AppStorage(RememberedSpeech.key(for: .phonon)) private var lastPhononVoice = RememberedSpeech.defaultPhonon
+    @AppStorage(RememberedSpeech.speedKey(for: .kokoro)) private var lastKokoroSpeed = RememberedSpeech.defaultSpeed
+    @AppStorage(RememberedSpeech.speedKey(for: .phonon)) private var lastPhononSpeed = RememberedSpeech.defaultSpeed
 
     private var engine: SpeechEngineKind { SpeechEngineKind(voiceID: selectedVoice) }
 
@@ -53,18 +93,11 @@ struct SpeechSettings: View {
             get: { engine },
             set: { kind in
                 guard kind != engine else { return }
-                let voices = ttsService.voices(for: kind)
-                let remembered = kind == .phonon ? lastPhononVoice : lastKokoroVoice
-                let voice: String
-                if voices.contains(where: { $0.id == remembered }) || (kind == .kokoro && voices.isEmpty) {
-                    voice = remembered
-                } else if let first = voices.first {
-                    voice = first.id
-                } else {
+                guard let choice = RememberedSpeech.switchTo(kind, available: ttsService.voices(for: kind)) else {
                     return  // No voice to switch to: leave the voice and the speed as they are.
                 }
-                selectedSpeed = kind == .phonon ? lastPhononSpeed : lastKokoroSpeed
-                selectedVoice = voice
+                selectedSpeed = choice.speed
+                selectedVoice = choice.voice
             })
     }
 

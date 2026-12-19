@@ -23,8 +23,9 @@ nonisolated struct BookSpeechSettings: Codable, Equatable, Sendable {
     /// `@AppStorage` properties there.
     static func lastSelected(defaults: UserDefaults = .standard, now: Date = .now) -> BookSpeechSettings {
         BookSpeechSettings(
-            voice: defaults.string(forKey: "lastSelectedVoice") ?? "af_heart",
-            speed: defaults.object(forKey: "lastSelectedSpeed") as? Double ?? 1.0, updatedAt: now)
+            voice: defaults.string(forKey: "lastSelectedVoice") ?? RememberedSpeech.defaultKokoro,
+            speed: defaults.object(forKey: "lastSelectedSpeed") as? Double ?? RememberedSpeech.defaultSpeed,
+            updatedAt: now)
     }
 
     /// Whether `other` replaces this value: it is dated later, or dated equally and ordered after it, so two

@@ -63,8 +63,8 @@ struct BookCreationView: View {
     @State private var confirmingAlignmentChanges = false
     @State private var replacingText = false
     @ObservedObject private var speech = TTSService.shared
-    @AppStorage("lastSelectedVoice") private var voice = "af_heart"
-    @AppStorage("lastSelectedSpeed") private var speed = 1.0
+    @AppStorage("lastSelectedVoice") private var voice = RememberedSpeech.defaultKokoro
+    @AppStorage("lastSelectedSpeed") private var speed = RememberedSpeech.defaultSpeed
 
     private var title: String {
         if case .existing(let entry) = target { return entry.title }
