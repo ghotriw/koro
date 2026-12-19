@@ -142,13 +142,32 @@ struct SpeechSettings: View {
 
 struct SpeechProgress: View {
     @ObservedObject private var ttsService = TTSService.shared
+    /// The entry the view is shown for: while its request waits for another job, it says so.
+    var entryID: UUID? = nil
+
+    private var waitingReason: String? {
+        guard let entryID, ttsService.generatingEntryID != entryID else { return nil }
+        switch SpeechWork.shared.status(of: entryID) {
+        case .waiting?: return "Waiting for other audio"
+        case .blocked(let reason)?: return reason
+        case .running?, nil: return nil
+        }
+    }
 
     var body: some View {
-        AudioProgress(
-            stage: ttsService.progress == 0 ? "Preparing audio…" : "Generating audio",
-            progress: Double(ttsService.progress),
-            remaining: ttsService.estimatedTimeRemaining)
+        if let waitingReason {
+            Label(waitingReason, systemImage: "hourglass")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        } else {
+            AudioProgress(
+                stage: ttsService.progress == 0 ? "Preparing audio…" : stage,
+                progress: Double(ttsService.progress),
+                remaining: ttsService.estimatedTimeRemaining)
+        }
     }
+
+    private var stage: String { ttsService.progress >= 0.9 ? "Encoding audio" : "Generating audio" }
 }
 
 struct AudioProgress: View {

@@ -467,8 +467,8 @@ Design: [books-speech.md](books-speech.md).
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
 - [ ] Generate ahead of the listening position, not the whole book, while the app is active: a policy of the same queue, not a mechanism of its own. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1).
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
-- [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio).
-- [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter.
+- [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio). Step 2 (2026-12-19) checks the space before a job starts (`SpeechSpace`, `SpeechWork.Failure.notEnoughSpace`); unit-tested, the estimates are not yet compared with a real chapter on a device.
+- [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter. Built 2026-12-19 (step 2): synthesis counts for 90 %, encoding for the last 10 % by the time the encoder has written (`AudioConverter` progress). Not yet measured on a device.
 - [ ] `localAudioState` and the sync changes in "Audio on each device". Step 1 (2026-12-19) added the field, set by install and removal; the sync changes and freeing are step 7.
 - [ ] Transfer of generated audio between devices.
 - [x] Check audio file naming. `TTSService` named files after `persistentModelID.hashValue`, which differs between launches; no file was orphaned (the replaced file is discarded) but the names were unstable. Fixed 2026-12-19: `tts-<entry id>-<first 8 hex of the audio hash>.m4a`.

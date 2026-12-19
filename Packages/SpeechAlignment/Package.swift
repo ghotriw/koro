@@ -12,15 +12,22 @@ let package = Package(
     targets: [
         .target(name: "AudioProcessing"),
         .target(name: "SpeechAlignmentCore"),
-        .binaryTarget(name: "ESpeakNG",
-                      path: "Dependencies/eSpeakNGSwift/Frameworks/ESpeakNG.xcframework"),
-        .target(name: "ESpeakBridge", dependencies: [
-            .target(name: "ESpeakNG", condition: .when(platforms: [.iOS, .macOS]))
-        ], publicHeadersPath: "include"),
-        .target(name: "SpeechAlignmentRuntime", dependencies: [
-            "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge"
-        ]),
+        .binaryTarget(
+            name: "ESpeakNG",
+            path: "Dependencies/eSpeakNGSwift/Frameworks/ESpeakNG.xcframework"),
+        .target(
+            name: "ESpeakBridge",
+            dependencies: [
+                .target(name: "ESpeakNG", condition: .when(platforms: [.iOS, .macOS]))
+            ], publicHeadersPath: "include"),
+        .target(
+            name: "SpeechAlignmentRuntime",
+            dependencies: [
+                "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge",
+            ]),
         .testTarget(name: "SpeechAlignmentCoreTests", dependencies: ["SpeechAlignmentCore"]),
-        .testTarget(name: "SpeechAlignmentRuntimeTests", dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore"]),
+        .testTarget(
+            name: "SpeechAlignmentRuntimeTests",
+            dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore", "AudioProcessing"]),
     ]
 )

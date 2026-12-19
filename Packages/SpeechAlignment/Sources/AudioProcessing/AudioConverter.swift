@@ -26,6 +26,26 @@ private final class ConversionCompletion: @unchecked Sendable {
     }
 }
 
+/// Reports the encoder's position as a fraction of the source, once per percent.
+private final class ProgressReporter: @unchecked Sendable {
+    private let total: Double
+    private let report: (@Sendable (Double) -> Void)?
+    private var lastPercent = -1
+
+    init(total: Double, report: (@Sendable (Double) -> Void)?) {
+        self.total = total
+        self.report = report
+    }
+
+    func written(until seconds: Double) {
+        guard let report, total > 0, seconds.isFinite else { return }
+        let percent = min(100, max(0, Int(seconds / total * 100)))
+        guard percent > lastPercent else { return }
+        lastPercent = percent
+        report(Double(percent) / 100)
+    }
+}
+
 private struct EncodingFailure: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
@@ -56,21 +76,26 @@ public enum AudioConverter {
         return true
     }
 
+    /// - Parameter progress: the fraction of the source's duration the encoder has written, from 0 to 1, called
+    ///   from the encoder's queue at most once per percent.
     public static func convert(
         inputURL: URL, outputURL: URL, profile: Profile,
-        cancellationCheck: @escaping @Sendable () -> Bool = { false }
+        cancellationCheck: @escaping @Sendable () -> Bool = { false },
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         try await encode(
             asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile,
-            cancellationCheck: cancellationCheck)
+            cancellationCheck: cancellationCheck, progress: progress)
     }
 
     /// Encodes an asset or edited composition. Supplying an audio mix preserves muted ignore ranges.
     public static func encode(
         asset: AVAsset, audioMix: AVAudioMix? = nil, outputURL: URL,
         profile: Profile,
-        cancellationCheck: @escaping @Sendable () -> Bool = { false }
+        cancellationCheck: @escaping @Sendable () -> Bool = { false },
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
+        let totalSeconds = progress == nil ? 0 : ((try? await asset.load(.duration).seconds) ?? 0)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw EncodingFailure("Input audio has no audio track")
         }
@@ -162,6 +187,7 @@ public enum AudioConverter {
         }
         writer.startSession(atSourceTime: .zero)
 
+        let reporter = ProgressReporter(total: totalSeconds, report: progress)
         let session = ConversionSession(
             reader: reader, readerOutput: readerOutput,
             writer: writer, writerInput: writerInput)
@@ -177,6 +203,7 @@ public enum AudioConverter {
                             return
                         }
                         if let sampleBuffer = session.readerOutput.copyNextSampleBuffer() {
+                            reporter.written(until: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds)
                             guard session.writerInput.append(sampleBuffer) else {
                                 session.reader.cancelReading()
                                 session.writer.cancelWriting()

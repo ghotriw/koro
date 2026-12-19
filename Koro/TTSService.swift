@@ -56,6 +56,9 @@ final class TTSService: ObservableObject {
     @Published var availableVoices: [VoiceInfo] = []
 
     private var unloadTask: Task<Void, Never>?
+    /// Where the engines report how much of the text they have spoken, 0 to 1, and the time left if they know
+    /// it. Set while `makeAudio` synthesizes; the progress only moves forward.
+    private var synthesisReport: ((Double, TimeInterval?) -> Void)?
 
     static let shared = TTSService()
 
@@ -346,7 +349,60 @@ final class TTSService: ObservableObject {
         phononEngine = nil
     }
 
-    func generateAudio(for entry: Entry, voiceName: String, speed: Float) async throws {
+    /// Audio made for an entry and not yet installed: the encoded file, its word timings and what it was made from.
+    /// Lives in its own scratch folder until `install` moves it out or `discard` removes it.
+    nonisolated struct StagedSpeech: Sendable {
+        let entryID: UUID
+        let directory: URL
+        let audioURL: URL
+        let tokens: Data
+        let audioHash: String
+        /// The identity of the text the audio was made from, read when generation started.
+        let textIdentity: TextIdentity
+        let voice: String
+        let speed: Double
+        let modelVersion: String
+
+        var origin: AudioOrigin {
+            SpeechInput.origin(textIdentity: textIdentity, voice: voice, speed: speed, modelVersion: modelVersion)
+        }
+
+        func discard() { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// Makes the audio of `entry` and installs it. The making waits for its turn in `SpeechWork`; `validate` runs
+    /// between the making and the installing, and may throw to discard the result.
+    func generateAudio(
+        for entry: Entry, voiceName: String, speed: Double, priority: SpeechWork.Priority = .listen,
+        order: Int = 0, validate: (StagedSpeech) throws -> Void = { _ in }
+    ) async throws {
+        let characters = entry.renderedTextLength ?? entry.body.utf16.count
+        let charactersPerSecond = SpeechSpace.charactersPerSecond(in: entry.modelContext)
+        let request = SpeechWork.Request(
+            key: entry.id, kind: .generate, priority: priority, order: order,
+            engine: SpeechEngineKind(voiceID: voiceName),
+            spaceNeeded: {
+                SpeechSpace.generation(
+                    duration: SpeechSpace.estimatedDuration(
+                        characters: characters, speed: speed, charactersPerSecond: charactersPerSecond))
+            })
+        let staged = try await SpeechWork.shared.run(request) { report in
+            try await self.makeAudio(for: entry, voiceName: voiceName, speed: speed, report: report)
+        }
+        do {
+            try validate(staged)
+            try install(staged, in: entry)
+        } catch {
+            staged.discard()
+            throw error
+        }
+    }
+
+    /// Renders and encodes the speech of `entry`'s text. Changes nothing in the entry or the library.
+    func makeAudio(
+        for entry: Entry, voiceName: String, speed: Double,
+        report: @escaping @MainActor (WorkProgress) -> Void = { _ in }
+    ) async throws -> StagedSpeech {
         unloadTask?.cancel()
         isGenerating = true
         generatingEntryID = entry.id
@@ -383,24 +439,35 @@ final class TTSService: ObservableObject {
             #endif
         }
 
-        // The speech input and the timings' identity both come from the projection read now: if the text is
-        // edited while this renders, the timings are stale for the new text and count as absent.
+        // What the audio is made from, and the identity of the timings, come from the projection read now: if the
+        // text is edited while this renders, the timings are stale for the new text and count as absent.
         let spoken = entry.projection
         let cleanText = spoken.text
-        // Prepare file for streaming
         let fileManager = FileManager.default
-        let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
         let scratch = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: scratch) }
+        var keepsScratch = false
+        defer { if !keepsScratch { try? fileManager.removeItem(at: scratch) } }
         let tempAudioURL = scratch.appendingPathComponent("speech.caf")
         let stagedAudioURL = scratch.appendingPathComponent("speech.m4a")
+
+        // Synthesis is the first 90 %; encoding the rest.
+        let synthesisShare: Float = 0.9
+        synthesisReport = { [weak self] fraction, remaining in
+            guard let self, self.isGenerating else { return }
+            self.progress = max(self.progress, Float(fraction) * synthesisShare)
+            if let remaining { self.estimatedTimeRemaining = remaining }
+            report(
+                WorkProgress(
+                    fraction: Double(self.progress), stage: "Generating audio", remaining: self.estimatedTimeRemaining))
+        }
+        defer { synthesisReport = nil }
 
         let allWordTokens: [WordToken]
         if let phononVoice = PhononVoices.name(fromVoiceID: voiceName) {
             allWordTokens = try await renderPhonon(
-                voice: phononVoice, speed: Double(speed), cleanText: cleanText, tempAudioURL: tempAudioURL)
+                voice: phononVoice, speed: speed, cleanText: cleanText, tempAudioURL: tempAudioURL)
         } else {
             // Ensure engine is ready before starting
             if !isReady {
@@ -425,7 +492,7 @@ final class TTSService: ObservableObject {
             Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
 
             allWordTokens = try await Self.render(
-                engine: engine, service: self, voiceName: voiceName, speed: speed,
+                engine: engine, service: self, voiceName: voiceName, speed: Float(speed),
                 chunks: chunks, cleanText: cleanText, tempAudioURL: tempAudioURL
             )
         }
@@ -444,31 +511,60 @@ final class TTSService: ObservableObject {
         // Convert temporary CAF to final M4A using AVAssetWriter for precise control
         Self.log.info("📦 Compressing audio to M4A (64kbps)...")
         try Task.checkCancellation()
-        try await convertToM4A(inputURL: tempAudioURL, outputURL: stagedAudioURL)
+        synthesisReport = nil
+        progress = max(progress, synthesisShare)
+        estimatedTimeRemaining = nil
+        report(WorkProgress(fraction: Double(progress), stage: "Encoding audio", remaining: nil))
+        let encodingStart = Date()
+        try await convertToM4A(inputURL: tempAudioURL, outputURL: stagedAudioURL) { [weak self] fraction in
+            Task { @MainActor in
+                guard let self, self.isGenerating else { return }
+                let value = synthesisShare + (1 - synthesisShare) * Float(fraction)
+                guard value > self.progress else { return }
+                self.progress = min(value, 0.99)
+                let elapsed = Date().timeIntervalSince(encodingStart)
+                self.estimatedTimeRemaining =
+                    fraction > 0.05 && fraction < 1 ? elapsed * (1 - fraction) / fraction : nil
+                report(
+                    WorkProgress(
+                        fraction: Double(self.progress), stage: "Encoding audio", remaining: self.estimatedTimeRemaining
+                    ))
+            }
+        }
+        // The raw samples are the biggest file; the encoded audio no longer needs them.
+        try? fileManager.removeItem(at: tempAudioURL)
         let encodedTokens = try JSONEncoder().encode(allWordTokens)
 
         let audioHash = try await Task.detached(priority: .utility) {
             try FileHashing.sha256(url: stagedAudioURL)
         }.value
+        try Task.checkCancellation()
 
+        keepsScratch = true
+        return StagedSpeech(
+            entryID: entry.id, directory: scratch, audioURL: stagedAudioURL, tokens: encodedTokens,
+            audioHash: audioHash, textIdentity: spoken.identity, voice: voiceName,
+            speed: SpeechInput.normalized(speed: speed),
+            modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
+    }
+
+    /// Makes `staged` the audio of `entry`. Throws, leaving the entry as it was, when the file cannot be put in
+    /// place; the caller then discards `staged`.
+    func install(_ staged: StagedSpeech, in entry: Entry) throws {
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         // Named by the entry and the audio, so the name is stable but new audio never lands on the current file:
         // if the save fails, the old audio is still there.
         let finalAudioURL = documentsURL.appendingPathComponent(
-            Self.audioFileName(entryID: entry.id, audioHash: audioHash))
-
-        // Publish only after all cancellable work has succeeded.
-        try Task.checkCancellation()
+            Self.audioFileName(entryID: entry.id, audioHash: staged.audioHash))
         try AudioLibrary.install(
-            stagedAudioURL, as: finalAudioURL, in: entry, tokens: encodedTokens, timingsIdentity: spoken.identity,
-            hash: audioHash
+            staged.audioURL, as: finalAudioURL, in: entry, tokens: staged.tokens,
+            timingsIdentity: staged.textIdentity, hash: staged.audioHash
         ) { entry in
-            entry.audioOrigin = SpeechInput.origin(
-                textIdentity: spoken.identity, voice: voiceName, speed: Double(speed),
-                modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
+            entry.audioOrigin = staged.origin
             entry.recordBodyIdentity()
             entry.markAsUpdated()
         }
-
+        staged.discard()
         progress = 1.0
     }
 
@@ -498,12 +594,14 @@ final class TTSService: ObservableObject {
 
     private func reportProgress(charsDone: Int, totalChars: Int, since startTime: Date) {
         guard isGenerating, totalChars > 0 else { return }
-        progress = min(Float(charsDone) / Float(totalChars), 0.99)
+        let fraction = min(Double(charsDone) / Double(totalChars), 0.99)
+        var remaining: TimeInterval?
         let timeElapsed = Date().timeIntervalSince(startTime)
         if charsDone > 0, timeElapsed > 0, charsDone < totalChars {
-            let charsPerSecond = Double(charsDone) / timeElapsed
-            estimatedTimeRemaining = Double(totalChars - charsDone) / charsPerSecond
+            let charactersPerSecond = Double(charsDone) / timeElapsed
+            remaining = Double(totalChars - charsDone) / charactersPerSecond
         }
+        synthesisReport?(fraction, remaining)
     }
 
     #if os(iOS)
@@ -584,9 +682,7 @@ final class TTSService: ObservableObject {
             let remaining: TimeInterval? = done > 0 && done < 1 ? elapsed * (1 - done) / done : nil
             Task { @MainActor in
                 // Updates may arrive out of order; progress only moves forward.
-                guard Float(done) > service.progress else { return }
-                service.progress = Float(done)
-                if let remaining { service.estimatedTimeRemaining = remaining }
+                service.synthesisReport?(done, remaining)
             }
         }
 
@@ -637,8 +733,19 @@ final class TTSService: ObservableObject {
         return nil
     }
 
-    private func convertToM4A(inputURL: URL, outputURL: URL) async throws {
-        try await AudioConverter.convert(inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech)
+    /// Encodes `inputURL`, and stops early when the calling task is cancelled: the encoder asks on its own queue,
+    /// where `Task.isCancelled` is not available, so the flag is set from the cancellation handler.
+    private func convertToM4A(
+        inputURL: URL, outputURL: URL, progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        try await withTaskCancellationHandler {
+            try await AudioConverter.convert(
+                inputURL: inputURL, outputURL: outputURL, profile: .kokoroSpeech,
+                cancellationCheck: { cancelled.withLock { $0 } }, progress: progress)
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
     }
 
     /// Frees the loaded engine after a minute of no generation, as after one.

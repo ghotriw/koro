@@ -339,7 +339,7 @@ struct BookCreationView: View {
                     guard case .new(let folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
                     if mode == .speech {
-                        try await speech.generateAudio(for: entry, voiceName: voice, speed: Float(speed))
+                        try await speech.generateAudio(for: entry, voiceName: voice, speed: speed)
                     } else {
                         entry.recordBodyIdentity()
                     }

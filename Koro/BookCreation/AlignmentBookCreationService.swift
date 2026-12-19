@@ -1,3 +1,4 @@
+import AVFoundation
 import BookImport
 import Combine
 import Foundation
@@ -10,6 +11,7 @@ final class AlignmentBookCreationService: ObservableObject {
     @Published private(set) var isRunning = false
     enum Stage: String {
         case idle = ""
+        case waiting = "Waiting for other audio"
         case transcript = "Preparing transcript"
         case audio = "Preparing audio"
         case synthesis = "Synthesizing reference"
@@ -29,13 +31,17 @@ final class AlignmentBookCreationService: ObservableObject {
     @Published private(set) var progress = 0.0
 
     private var worker: Task<AlignmentBookArtifact, Error>?
+    /// The token of the run in progress, or of the last one.
     private var cancellation: AlignmentCancellationToken?
+    /// What `SpeechWork` knows this alignment by.
+    private var workKey: UUID?
 
     func cancel() {
         guard canCancel else { return }
         cancellation?.cancel()
         ESpeakReferenceSynthesizer.cancel()
         worker?.cancel()
+        if let workKey { SpeechWork.shared.cancel(workKey) }
         stage = .cancelling
     }
 
@@ -48,16 +54,13 @@ final class AlignmentBookCreationService: ObservableObject {
         guard !isRunning else { throw CancellationError() }
         isRunning = true
         progress = 0.02
-        stage = .transcript
-        let cancellation = AlignmentCancellationToken()
-        self.cancellation = cancellation
-
-        let progressHandler: @Sendable (BookProgress) -> Void = { [weak self] message in
-            Task { @MainActor [weak self] in
-                guard let self, self.cancellation === cancellation, self.canCancel else { return }
-                self.updateProgress(for: message)
-            }
-        }
+        stage = .waiting
+        // The alignment waits for its turn in `SpeechWork`, which may also interrupt it for a more urgent job:
+        // the aligning then starts over.
+        let key: UUID
+        if case .existing(let entry) = target { key = entry.id } else { key = UUID() }
+        workKey = key
+        defer { workKey = nil }
         let preserveText: Bool
         switch target {
         case .new: preserveText = false
@@ -70,22 +73,21 @@ final class AlignmentBookCreationService: ObservableObject {
         var chapter: TextProjection?
         if case .existing(let entry) = target, entry.contentKind == .document { chapter = entry.projection }
         let chapterProjection = chapter
-        let worker = Task.detached(priority: .userInitiated) {
-            try await Self.buildArtifact(
-                audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title,
-                tempo: tempo, preserveText: preserveText, cancellation: cancellation,
-                progress: progressHandler)
-        }
-        self.worker = worker
+        let request = SpeechWork.Request(
+            key: key, kind: .align, priority: .listen,
+            spaceNeeded: {
+                let duration = try await AVURLAsset(url: audioURL).load(.duration).seconds
+                let size = (try? FileManager.default.attributesOfItem(atPath: audioURL.path)[.size] as? Int64) ?? 0
+                return SpeechSpace.alignment(duration: duration.isFinite ? duration : 0, fileSize: size)
+            })
 
         do {
-            let artifact = try await withTaskCancellationHandler {
-                try await worker.value
-            } onCancel: {
-                cancellation.cancel()
-                ESpeakReferenceSynthesizer.cancel()
-                worker.cancel()
+            let artifact = try await SpeechWork.shared.run(request) { _ in
+                try await self.buildArtifact(
+                    audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title, tempo: tempo,
+                    preserveText: preserveText)
             }
+            let cancellation = self.cancellation ?? AlignmentCancellationToken()
             defer { try? FileManager.default.removeItem(at: artifact.workingDirectory) }
             try Task.checkCancellation()
             guard !cancellation.isCancelled else { throw CancellationError() }
@@ -138,12 +140,43 @@ final class AlignmentBookCreationService: ObservableObject {
             self.cancellation = nil
             return entry
         } catch {
-            stage = error is CancellationError || cancellation.isCancelled ? .cancelled : .failed
-            if self.worker?.isCancelled == true { cancellation.cancel() }
+            stage = error is CancellationError || self.cancellation?.isCancelled == true ? .cancelled : .failed
+            if self.worker?.isCancelled == true { self.cancellation?.cancel() }
             isRunning = false
             self.worker = nil
             self.cancellation = nil
             throw error
+        }
+    }
+
+    /// One run of the alignment, which `SpeechWork` calls when it is this request's turn, and again if it is
+    /// interrupted.
+    private func buildArtifact(
+        audioURL: URL, markdown: String, chapter: TextProjection?, title: String, tempo: Double, preserveText: Bool
+    ) async throws -> AlignmentBookArtifact {
+        stage = .transcript
+        progress = 0.02
+        let cancellation = AlignmentCancellationToken()
+        self.cancellation = cancellation
+        let progressHandler: @Sendable (BookProgress) -> Void = { [weak self] message in
+            Task { @MainActor [weak self] in
+                guard let self, self.cancellation === cancellation, self.canCancel else { return }
+                self.updateProgress(for: message)
+            }
+        }
+        let worker = Task.detached(priority: .userInitiated) {
+            try await Self.buildArtifact(
+                audioURL: audioURL, markdown: markdown, chapter: chapter, title: title,
+                tempo: tempo, preserveText: preserveText, cancellation: cancellation,
+                progress: progressHandler)
+        }
+        self.worker = worker
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            cancellation.cancel()
+            ESpeakReferenceSynthesizer.cancel()
+            worker.cancel()
         }
     }
 

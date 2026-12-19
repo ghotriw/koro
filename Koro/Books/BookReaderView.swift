@@ -316,8 +316,8 @@ struct BookReaderView: View {
                         withAnimation { self.toast = nil }
                     }
             }
-            if ttsService.isGenerating {
-                SpeechProgress()
+            if ttsService.isGenerating || SpeechWork.shared.isWaiting(current.id) {
+                SpeechProgress(entryID: current.id)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -699,7 +699,7 @@ struct BookReaderView: View {
         let entry = current
         LibraryActivity.shared.run {
             do {
-                try await ttsService.generateAudio(for: entry, voiceName: voice, speed: Float(speed))
+                try await ttsService.generateAudio(for: entry, voiceName: voice, speed: speed)
             } catch {
                 print("❌ UI: Generation failed: \(error)")
                 errorMessage = "Failed to generate audio: \(error.localizedDescription)"
