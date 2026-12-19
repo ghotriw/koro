@@ -14,6 +14,7 @@ final class AlignmentBookCreationService: ObservableObject {
         case waiting = "Waiting for other audio"
         case transcript = "Preparing transcript"
         case audio = "Preparing audio"
+        case converting = "Converting audio"
         case synthesis = "Synthesizing reference"
         case reference = "Analyzing reference speech"
         case source = "Analyzing book audio"
@@ -29,10 +30,17 @@ final class AlignmentBookCreationService: ObservableObject {
     @Published private(set) var stage: Stage = .idle
     var canCancel: Bool { isRunning && stage != .saving && stage != .cancelling }
     @Published private(set) var progress = 0.0 {
-        didSet { onProgress?(progress, stage.rawValue) }
+        didSet { onProgress?(workProgress) }
     }
-    /// Told the progress and the stage's name as they change, for a queue that shows them.
-    var onProgress: ((Double, String) -> Void)?
+    private var conversionPercent: Int?
+    private var conversionRemaining: TimeInterval?
+    var workProgress: WorkProgress {
+        WorkProgress(
+            fraction: progress, stage: stage.rawValue,
+            remaining: stage == .converting ? conversionRemaining : nil,
+            conversionPercent: stage == .converting ? conversionPercent : nil)
+    }
+    var onProgress: (@MainActor (WorkProgress) -> Void)?
 
     /// Who waits for the turn in `SpeechWork`.
     enum Scheduling {
@@ -66,8 +74,8 @@ final class AlignmentBookCreationService: ObservableObject {
     ) async throws -> Entry {
         guard !isRunning else { throw CancellationError() }
         isRunning = true
-        progress = 0.02
         stage = .waiting
+        progress = 0.02
         // The alignment waits for its turn in `SpeechWork`, which may also interrupt it for a more urgent job:
         // the aligning then starts over.
         let key: UUID
@@ -203,10 +211,13 @@ final class AlignmentBookCreationService: ObservableObject {
         }
     }
 
-    private func updateProgress(for event: BookProgress) {
+    func updateProgress(for event: BookProgress) {
         let next: (Stage, Double)
         switch event {
         case .preparingAudio: next = (.audio, 0.03)
+        case .convertingAudio(let fraction, _):
+            guard fraction.isFinite, (0...1).contains(fraction), stage != .synthesis else { return }
+            next = (.converting, 0.03 + 0.15 * fraction)
         case .synthesizing: next = (.synthesis, 0.18)
         case .alignment(.referenceFeatures): next = (.reference, 0.30)
         case .alignment(.sourceFeatures): next = (.source, 0.43)
@@ -219,6 +230,11 @@ final class AlignmentBookCreationService: ObservableObject {
         case .alignment(.diagnostic): return
         }
         guard next.1 >= progress else { return }
+        if case .convertingAudio(let fraction, let elapsed) = event {
+            conversionPercent = Int((fraction * 100).rounded())
+            let estimate = fraction >= 0.05 ? elapsed * (1 - fraction) / fraction : 0
+            conversionRemaining = elapsed >= 1 && estimate >= 1 ? estimate.rounded(.up) : nil
+        }
         (stage, progress) = next
     }
 

@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import SpeechAlignmentRuntime
 import Testing
 
 @testable import AudioProcessing
@@ -15,12 +16,11 @@ private final class Counter: @unchecked Sendable {
     }
 }
 
-/// A silent mono 24 kHz file of `seconds`.
-private func silence(seconds: Double, in directory: URL) throws -> URL {
+private func silence(seconds: Double, in directory: URL, stereo: Bool = false) throws -> URL {
     let url = directory.appending(path: "silence.caf")
-    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    let format = AVAudioFormat(standardFormatWithSampleRate: stereo ? 48_000 : 24_000, channels: stereo ? 2 : 1)!
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
-    let frames = AVAudioFrameCount(24_000 * seconds)
+    let frames = AVAudioFrameCount(format.sampleRate * seconds)
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
     buffer.frameLength = frames
     try file.write(from: buffer)
@@ -63,5 +63,20 @@ private func scratch() throws -> URL {
             _ = reported.next()
         })
     #expect(FileManager.default.fileExists(atPath: output.path))
+    #expect(reported.next() > 2)
+}
+
+@Test func alignmentPreparationReportsIntermediateConversionProgress() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let input = try silence(seconds: 20, in: directory, stereo: true)
+    let reported = Counter()
+    try await AlignmentAudioPreparation.prepare(
+        sourceURL: input, finalAudioURL: directory.appending(path: "book.m4a"),
+        skipSeconds: 2, tempo: 1.25,
+        progress: { fraction in
+            #expect((0...1).contains(fraction))
+            if fraction > 0 && fraction < 1 { _ = reported.next() }
+        })
     #expect(reported.next() > 2)
 }

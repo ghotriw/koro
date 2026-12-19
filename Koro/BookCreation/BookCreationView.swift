@@ -179,7 +179,7 @@ struct BookCreationView: View {
             } else if let creation {
                 VStack(spacing: 12) {
                     if mode == .alignment {
-                        AudioProgress(stage: service.stage.rawValue, progress: service.progress)
+                        AudioProgress(work: service.workProgress)
                     } else if mode == .speech {
                         SpeechProgress()
                     }

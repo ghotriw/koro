@@ -315,15 +315,20 @@ private struct BookAudioRow: View, Equatable {
         case .queued:
             Label("Queued", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
         case .running:
-            let fraction = work.progress(of: data.id)?.fraction ?? 0
-            VStack(alignment: .leading, spacing: 2) {
-                Label(
-                    "\(job.intent == .align ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %",
-                    systemImage: "waveform"
-                )
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
-                ProgressView(value: fraction)
+            let current = work.progress(of: data.id)
+            if let current, current.conversionPercent != nil {
+                AudioProgress(work: current)
+            } else {
+                let fraction = current?.fraction ?? 0
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(
+                        "\(job.intent == .align ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %",
+                        systemImage: "waveform"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                    ProgressView(value: fraction)
+                }
             }
         case .blocked:
             Label(job.message ?? "Blocked", systemImage: "exclamationmark.triangle")

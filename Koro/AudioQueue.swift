@@ -43,9 +43,7 @@ final class AudioQueue {
                 align: { run in
                     guard let context = run.entry.modelContext else { throw ResultDiscarded() }
                     let service = AlignmentBookCreationService()
-                    service.onProgress = { fraction, stage in
-                        run.report(WorkProgress(fraction: fraction, stage: stage, remaining: nil))
-                    }
+                    service.onProgress = run.report
                     _ = try await service.create(
                         audioURL: run.copy, markdown: run.entry.contentKind == .document ? "" : run.entry.body,
                         title: run.entry.title, target: .existing(run.entry), modelContext: context,

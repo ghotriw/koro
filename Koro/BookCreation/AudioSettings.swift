@@ -211,6 +211,7 @@ struct AudioProgress: View {
     let stage: String
     let progress: Double
     var remaining: TimeInterval? = nil
+    var conversionPercent: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -227,13 +228,20 @@ struct AudioProgress: View {
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
-                Text("\(Int(progress * 100))%")
+                Text("\(conversionPercent ?? Int(progress * 100))%")
                     .font(.footnote.monospacedDigit())
                     .foregroundColor(.secondary)
             }
-            ProgressView(value: progress)
-                .progressViewStyle(.linear)
-                .tint(.accentColor)
+            HStack {
+                if conversionPercent != nil {
+                    Text("Overall")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(.accentColor)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -245,4 +253,12 @@ struct AudioProgress: View {
         return formatter.string(from: seconds) ?? ""
     }
 
+}
+
+extension AudioProgress {
+    init(work: WorkProgress) {
+        self.init(
+            stage: work.stage, progress: work.fraction, remaining: work.remaining,
+            conversionPercent: work.conversionPercent)
+    }
 }

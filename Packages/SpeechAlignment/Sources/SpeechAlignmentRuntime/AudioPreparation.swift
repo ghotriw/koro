@@ -11,6 +11,7 @@ public enum AlignmentAudioPreparation {
         alignmentAudioURL: URL? = nil,
         skipSeconds: Double = 0, tempo: Double = 1,
         ignoreRanges: [AlignmentTimeRange] = [],
+        progress: (@Sendable (Double) -> Void)? = nil,
         cancellationCheck: @escaping @Sendable () -> Bool = { Task.isCancelled }
     ) async throws {
         guard skipSeconds.isFinite, skipSeconds >= 0 else {
@@ -60,7 +61,7 @@ public enum AlignmentAudioPreparation {
 
         try await AudioConverter.encode(
             asset: composition, outputURL: finalAudioURL, profile: .audiobook,
-            cancellationCheck: cancellationCheck)
+            cancellationCheck: cancellationCheck, progress: progress)
         if let alignmentAudioURL, !ignoreRanges.isEmpty {
             let availableSeconds = CMTimeGetSeconds(availableDuration)
             let sortedRanges =
