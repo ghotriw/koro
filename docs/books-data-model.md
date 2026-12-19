@@ -322,7 +322,8 @@ dependency. The app turns it into a `Folder`, its entries and the manifest, all 
   chapter list; continuous playback and generating ahead skip it (see
   [books-playback.md](books-playback.md#next-entry)).
 - **A chapter's title** is the label of the first contents item that targets its start, else the first item that
-  targets it, else its first heading, else none. It is a convenience: the contents tree stays the truth.
+  targets it, else its first heading, else a first block that is a paragraph set entirely in bold (`<b>` or `<strong>`), at
+  most 60 characters and not ending in a full stop, else none. It is a convenience: the contents tree stays the truth.
 - **Resources are stored once per source path.** Only files a chapter or the cover uses are imported (images);
   fonts, styles and scripts are not. An image whose file is missing or unreadable keeps its node, its resource ID
   and its alternative text; the ID names no resource and the import report says so.
@@ -364,7 +365,8 @@ Whether a tolerant parser is needed beyond this is decided on real books.
 
 - The spine defines the order and the content. The contents (EPUB 3 navigation document, else NCX) define navigation
   only. Text outside the contents is never dropped. A damaged contents file is reported and the other form is tried;
-  without contents the chapter list stays.
+  without contents the chapter list stays. Contents are damaged when three or more items with different labels
+  lead to the start of one file without a fragment (two are common: "Part One" and "Chapter One").
 - A spine document listed twice is kept once. A spine item that is an image becomes a chapter with one image block.
   A spine item of another media type becomes an empty chapter and a loss.
 - A contents item that targets a file outside the spine keeps its label and children and has no target. A missing

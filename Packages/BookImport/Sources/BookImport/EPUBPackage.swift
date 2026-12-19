@@ -157,13 +157,43 @@ enum EPUBPackageReader {
                 let root = try XMLTree.parse(
                     try archive.read(item.path), path: item.path, maxDepth: archive.limits.maxXMLDepth,
                     xhtmlEntities: true)
-                if let items = parse(root, item.path), !items.isEmpty { return items }
+                if let items = parse(root, item.path), !items.isEmpty {
+                    if let path = damagedTarget(in: items) {
+                        report.add(
+                            .warning, .contents, path: item.path,
+                            "the contents are damaged: \(damagedLimit) or more different items lead to the start of \(path)"
+                        )
+                        continue
+                    }
+                    return items
+                }
             } catch {
                 report.add(
                     .warning, .contents, path: item.path, "the contents cannot be read: \(error.localizedDescription)")
             }
         }
         return []
+    }
+
+    /// Items with different labels that lead to the start of one file (no fragment) make the contents damaged
+    /// from this many on. Two are common: "Part One" and "Chapter One" can share a start.
+    static let damagedLimit = 3
+
+    /// The path that `damagedLimit` or more differently labelled items lead to the start of, if any.
+    static func damagedTarget(in items: [RawContentsItem]) -> String? {
+        var labels: [String: Set<String>] = [:]
+        var order: [String] = []
+        func walk(_ items: [RawContentsItem]) {
+            for item in items {
+                if let path = item.path, item.fragment?.isEmpty ?? true, !item.label.isEmpty {
+                    if labels[path] == nil { order.append(path) }
+                    labels[path, default: []].insert(item.label)
+                }
+                walk(item.children)
+            }
+        }
+        walk(items)
+        return order.first { (labels[$0]?.count ?? 0) >= damagedLimit }
     }
 
     private static func tokens(_ value: String?) -> Set<String> {

@@ -105,6 +105,7 @@ public enum EPUBImporter {
         for index in chapters.indices {
             chapters[index].title =
                 contentsTitle(for: chapters[index].id, in: contents) ?? firstHeading(chapters[index].document)
+                ?? firstBoldParagraph(chapters[index].document)
         }
 
         var cover: ResourceID?
@@ -190,6 +191,35 @@ public enum EPUBImporter {
             return nil
         }
         return walk(items) ?? first
+    }
+
+    /// The longest a title set as a bold paragraph can be.
+    static let boldTitleLimit = 60
+
+    /// The text of the chapter's first block when it is a short paragraph set entirely in bold and not ending in a
+    /// full stop: a heading that the book did not mark as one. Nothing else qualifies, so a chapter without a
+    /// title stays without one rather than taking a line of its text.
+    private static func firstBoldParagraph(_ document: ChapterDocument) -> String? {
+        guard let first = document.blocks.first, case .paragraph(let inlines) = first.content else { return nil }
+        var text = ""
+        for inline in inlines {
+            switch inline {
+            case .text(let run):
+                if !run.text.allSatisfy(\.isWhitespace), !run.marks.contains(.strong) { return nil }
+                text += run.text
+            case .anchor: break
+            default: return nil
+            }
+        }
+        let title = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // A closing quote or bracket, with spaces around it (« Non ! »), does not hide the end of a sentence: "No." and Why? are speech, not titles.
+        let closers = CharacterSet(charactersIn: "\"'”’»)]}")
+        let ending = title.unicodeScalars.reversed().first {
+            !closers.contains($0) && !$0.properties.isWhitespace
+        }
+        guard !title.isEmpty, title.count <= boldTitleLimit, let ending, !".?!…".unicodeScalars.contains(ending)
+        else { return nil }
+        return title
     }
 
     private static func firstHeading(_ document: ChapterDocument) -> String? {

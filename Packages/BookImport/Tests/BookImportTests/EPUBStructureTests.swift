@@ -60,6 +60,47 @@ func text(_ chapter: Chapter) throws -> String { try chapter.document.projection
         #expect(book.chapters.map(\.title) == ["Alpha", nil])
     }
 
+    @Test func dropsContentsWhoseItemsAllLeadToTheStartOfOneFile() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p>Alpha.</p>")
+        epub.chapter("b.xhtml", "<p>Beta.</p>")
+        epub.navXHTML = EPUBBuilder.nav([("One", "a.xhtml", []), ("Two", "a.xhtml", []), ("Three", "a.xhtml", [])])
+        let result = try importChecked(epub)
+        #expect(result.book.contents.isEmpty)
+        #expect(result.book.chapters.map(\.title) == [nil, nil])
+        #expect(result.report.warnings.contains { $0.kind == .contents && $0.detail.contains("damaged") })
+    }
+
+    @Test func keepsContentsWhereTwoItemsShareTheStartOfAFile() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p>Alpha.</p>")
+        epub.navXHTML = EPUBBuilder.nav([("Part One", "a.xhtml", []), ("Chapter One", "a.xhtml", [])])
+        let book = try importChecked(epub).book
+        #expect(book.contents.map(\.label) == ["Part One", "Chapter One"])
+    }
+
+    @Test func titlesAChapterByAShortBoldFirstParagraphOnly() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p><b>PROLOGUE</b></p><p>Text.</p>")
+        epub.chapter("b.xhtml", "<p><b>Morning.</b></p><p>Text.</p>")
+        epub.chapter("c.xhtml", "<p><b>Bold</b> and not only.</p>")
+        epub.chapter("d.xhtml", "<p>\"No.\" she said.</p>")
+        epub.chapter("e.xhtml", "<p><b>\(String(repeating: "Long ", count: 20))</b></p>")
+        epub.chapter("f.xhtml", "<p><b>“No.”</b></p>")
+        epub.chapter("g.xhtml", "<p><b>Why?</b></p>")
+        epub.chapter("h.xhtml", "<p><b>(Stop!)</b></p>")
+        epub.chapter("i.xhtml", "<p><b>« Non ! »</b></p>")
+        epub.chapter("j.xhtml", "<p><b>« Non\u{00A0}!\u{00A0}»</b></p>")
+        let book = try importChecked(epub).book
+        #expect(book.chapters.map(\.title) == ["PROLOGUE", nil, nil, nil, nil, nil, nil, nil, nil, nil])
+    }
+
+    @Test func aHeadingWinsOverABoldFirstParagraph() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p><b>Bold</b></p><h2>Heading</h2><p>Text.</p>")
+        #expect(try importChecked(epub).book.chapters.map(\.title) == ["Heading"])
+    }
+
     @Test func readsTheNCXWhenThereIsNoNavigationDocument() throws {
         var epub = EPUBBuilder()
         epub.chapter("a.xhtml", "<h1>A</h1><p id=\"x\">Text.</p>")

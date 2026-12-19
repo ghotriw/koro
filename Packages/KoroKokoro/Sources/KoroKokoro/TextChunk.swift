@@ -14,9 +14,17 @@ public struct TextChunk: Sendable {
         }
     }
 
-    public enum Failure: Error {
+    public enum Failure: Error, LocalizedError {
         case oversizedWord(String)
         case noPhonemes, invalidVoice
+
+        public var errorDescription: String? {
+            switch self {
+            case .oversizedWord(let word): "The word \"\(word)\" is too long to speak."
+            case .noPhonemes: "There is no text to speak."
+            case .invalidVoice: "The voice file is damaged."
+            }
+        }
     }
     let words: [Word]
     public let ids: [Int32]

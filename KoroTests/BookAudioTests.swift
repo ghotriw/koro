@@ -78,6 +78,15 @@ import Testing
         #expect(!plan.isEmpty)
     }
 
+    @Test func theGenerationPlanSkipsAChapterWithNoText() {
+        let cover = chapter()
+        cover.renderedTextLength = 0
+        let text = chapter()
+        text.renderedTextLength = 120
+        let plan = BookAudioCommands.generationPlan(for: [cover, text], settings: settings, modelVersion: version)
+        #expect(plan.create == [text.id])
+    }
+
     @Test func aPlanOfNothingIsEmpty() {
         let current = chapter("h")
         current.audioOrigin = generated(for: current)

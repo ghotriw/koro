@@ -48,13 +48,14 @@ nonisolated struct GenerationPlan: Equatable, Sendable {
 nonisolated enum BookAudioCommands {
     /// The chapters among `chapters`, in book order, that Generate selected, Generate all and Generate from here
     /// queue (decision 22): source *book* with no audio, or with outdated audio. Chapters with current audio,
-    /// missing or freed audio and chapters whose source is a user file are skipped.
+    /// missing or freed audio, chapters whose source is a user file and chapters with no text at all (a cover page
+    /// of one image) are skipped.
     @MainActor
     static func generationPlan(
         for chapters: [Entry], settings: BookSpeechSettings?, modelVersion: (SpeechEngineKind) -> String
     ) -> GenerationPlan {
         var plan = GenerationPlan()
-        for chapter in chapters where chapter.audioSource == .book {
+        for chapter in chapters where chapter.audioSource == .book && chapter.renderedTextLength != 0 {
             switch chapter.audioStatus(settings: settings, modelVersion: modelVersion) {
             case .none: plan.create.append(chapter.id)
             case .outdated: plan.replace.append(chapter.id)
