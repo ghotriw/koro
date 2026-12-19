@@ -30,13 +30,18 @@ nonisolated extension Entry {
     /// a chapter that cannot be read.
     var imagePlacements: [ImagePlacement] {
         guard contentKind == .document, let document = try? chapterDocument() else { return [] }
-        return projection.blocks.filter { $0.kind == .image }.map { block in
-            ImagePlacement(offset: block.range.location, alt: document.image(at: block.path)?.alt)
-        }
+        return document.imagePlacements(in: projection)
     }
 }
 
 nonisolated extension ChapterDocument {
+    /// The image blocks of `projection`, the document's main-flow projection, in reading order.
+    func imagePlacements(in projection: TextProjection) -> [ImagePlacement] {
+        projection.blocks.filter { $0.kind == .image }.map { block in
+            ImagePlacement(offset: block.range.location, alt: image(at: block.path)?.alt)
+        }
+    }
+
     /// The image block at a main-flow block path of the projection.
     func image(at path: NodePath) -> BookImport.Image? {
         func find(_ blocks: [Block], _ path: ArraySlice<Int>) -> BookImport.Image? {
@@ -82,6 +87,11 @@ nonisolated struct DisplayMap: Equatable {
             }
             insertions.append(Insertion(at: at, text: text))
         }
+    }
+
+    /// A map of ready insertions, for text made of several chapters' texts: each chapter's own map, shifted.
+    init(insertions: [Insertion]) {
+        self.insertions = insertions
     }
 
     var isIdentity: Bool { insertions.isEmpty }

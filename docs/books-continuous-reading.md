@@ -188,6 +188,13 @@ interface; step 6 removes it.
   scroll target comes from the caller's navigation, the opening place or, while following, the word, never from the
   highlight. It reports the shown place after every move and the user's reading place separately (decision 6).
   Today's reader passes the same values it uses now and behaves as before.
+- `TranscriptTextView` takes a ready `DisplayMap`: the book passes `BookText.displayMap`, built by each chapter's
+  rules and shifted, never one rebuilt from the book's shifted `imagePlacements`, which would put an image at the
+  start of any chapter but the first against the text before it without a line break.
+- A chapter of only images has no text in the book (its images are display-only), so no offset belongs to it: a
+  manual scroll never makes it current, and while its image is on screen the title shows a neighbouring chapter. It
+  is current when the user chooses it (decision 6). Known behaviour, not a defect: such a chapter has nothing to
+  speak.
 - Opening at a chapter: its `startRange` (a note or a contents anchor) or its reading place, else its start, mapped
   to the book; that chapter is current by decision 6.
 - Notes of every chapter of the book, mapped to the book for underlining; the notes sheet shows the current
