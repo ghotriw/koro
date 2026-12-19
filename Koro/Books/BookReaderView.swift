@@ -431,6 +431,9 @@ struct BookReaderView: View {
     // MARK: - Loading and opening
 
     private func loadBook() async {
+        BooksPerf.memory("chapter open starts")
+        // Loading the book text and placing the reader, from the start of this task; not the tap.
+        let interval = BooksPerf.begin("chapter.load")
         do {
             let text = try await BookTextBuilder.bookText(for: folder)
             if openingOffset == nil {
@@ -459,8 +462,14 @@ struct BookReaderView: View {
             }
             book = text
             loadFailure = nil
+            interval.end(
+                "chapter \(current.renderedTextLength ?? 0) characters, audio \(hasAudio), timings \(current.tokensHash == FileHashing.emptyHash ? "none" : "present")"
+            )
+            BooksPerf.memory("chapter opened")
         } catch is CancellationError {
+            interval.end("cancelled")
         } catch {
+            interval.end("failed")
             loadFailure = error.localizedDescription
         }
     }

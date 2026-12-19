@@ -74,6 +74,10 @@ struct LibraryView: View {
             }
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
             .navigationTitle("Library")
+            .onAppear {
+                BooksPerf.close("library.open", "\(unorderedFolders.count) folders")
+                BooksPerf.memory("library shown")
+            }
             .sheet(isPresented: $showingSettings) {
                 LibrarySettingsView()
                     .presentationDetents([.medium, .large])

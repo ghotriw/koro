@@ -10,6 +10,8 @@ struct FolderView: View {
     @AppStorage("entryDisplayMode") private var displayMode: DisplayMode = .grid
 
     @State private var showingAddEntrySheet = false
+    /// The book screen's first appearance has been timed; later ones and re-evaluations of the body are not.
+    @State private var openMeasured = false
     @State private var entryToEdit: Entry?
     @State private var entryToOpen: Entry?
     /// A chapter opened from the book screen, at a contents target's place.
@@ -209,21 +211,46 @@ struct FolderView: View {
     /// The book screen: the book's header, then its contents, or a plain list of its chapters when the book has no
     /// usable contents. Auxiliary chapters have no place of their own: they play in order.
     private var bookView: some View {
-        let contents = BookContents.nodes(
-            BookContents.items(in: folder.bookManifest), chapters: Set(folder.entries.map(\.id)))
+        // Only the first evaluation of a screen writes log lines; later ones (after every saved place) only signpost.
+        let first = !openMeasured && BooksPerf.openOnce("book.open")
+        // Everything this evaluation of the body needs from the chapters is made here, once: the primary chapters in
+        // reading order for the progress and Resume, and the chapter of each contents row by ID.
+        let chapters = BooksPerf.measure("book.order", log: first) { folder.primaryChapters }
+        let entriesByID = Dictionary(folder.entries.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
+        let contents = BooksPerf.measure("book.contents", log: first) {
+            BookContents.nodes(BookContents.items(in: folder.bookManifest), chapters: Set(entriesByID.keys))
+        }
         return List {
             Section {
-                BookHeader(folder: folder) {
-                    if let entry = folder.resumeEntry { chapterToOpen = ChapterOpening(entry, bookEntry: .resume) }
+                BookHeader(folder: folder, chapters: chapters, logsTimings: first) {
+                    if let entry = folder.resumeEntry(primaryChapters: chapters) {
+                        chapterToOpen = ChapterOpening(entry, bookEntry: .resume)
+                    }
                 }
             }
             Section {
                 if let contents {
-                    ForEach(Self.flatten(contents)) { row in contentsRow(row) }
+                    let rows = Self.flatten(contents)
+                    ForEach(rows) { row in
+                        contentsRow(row, entriesByID: entriesByID)
+                            .onAppear {
+                                if row.id == rows.last?.id { BooksPerf.memory("chapter list, last row shown") }
+                            }
+                    }
                 } else {
                     bookChapterRows
                 }
             }
+        }
+        .onAppear {
+            if !openMeasured {
+                openMeasured = true
+                BooksPerf.close("book.open", "\(folder.entries.count) chapters")
+            }
+            BooksPerf.memory("book screen shown")
+        }
+        .onDisappear {
+            BooksPerf.memory("book screen left")
         }
     }
 
@@ -260,11 +287,11 @@ struct FolderView: View {
         nodes.flatMap { [ContentsRow(node: $0, depth: depth)] + flatten($0.children, depth: depth + 1) }
     }
 
-    @ViewBuilder private func contentsRow(_ row: ContentsRow) -> some View {
+    @ViewBuilder private func contentsRow(_ row: ContentsRow, entriesByID: [UUID: Entry]) -> some View {
         let label = Text(row.node.label.isEmpty ? "Untitled" : row.node.label)
             .padding(.leading, CGFloat(row.depth) * 16)
         if let id = row.node.entryID {
-            let entry = folder.entries.first { $0.id == id }
+            let entry = entriesByID[id]
             Button {
                 openContents(row.node)
             } label: {
@@ -519,6 +546,10 @@ struct ChapterOpening: Hashable {
 /// The top of the book screen: cover, title, credits, how much is read, and "Resume".
 private struct BookHeader: View {
     let folder: Folder
+    /// The book's primary chapters in reading order, sorted once by the screen.
+    let chapters: [Entry]
+    /// Whether this evaluation writes log lines for its timings (the screen's first one) or only signposts.
+    let logsTimings: Bool
     let resume: () -> Void
 
     var body: some View {
@@ -535,12 +566,15 @@ private struct BookHeader: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            let progress = folder.bookProgress
+            let progress = BooksPerf.measure("book.progress", log: logsTimings) { folder.bookProgress(in: chapters) }
             ProgressView(value: progress)
             Text("\(Int((progress * 100).rounded()))% read")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let entry = folder.resumeEntry {
+            let resumeEntry = BooksPerf.measure("book.resume", log: logsTimings) {
+                folder.resumeEntry(primaryChapters: chapters)
+            }
+            if let entry = resumeEntry {
                 Button(action: resume) {
                     VStack(spacing: 2) {
                         Text("Resume").font(.headline)

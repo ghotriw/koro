@@ -54,8 +54,12 @@ nonisolated extension Folder {
     var primaryChapters: [Entry] { entries.inLibraryOrder().filter(\.isPrimary) }
 
     /// How the book's reading place applies to the chapters here.
-    var placeResolution: BookPlaceResolution {
-        guard let place = readingPlace, let chapter = primaryChapters.first(where: { $0.id == place.entryID }) else {
+    var placeResolution: BookPlaceResolution { placeResolution(in: primaryChapters) }
+
+    /// As `placeResolution`, for the primary chapters in reading order that the caller already has, so a screen
+    /// that asks several things sorts the chapters once.
+    func placeResolution(in chapters: [Entry]) -> BookPlaceResolution {
+        guard let place = readingPlace, let chapter = chapters.first(where: { $0.id == place.entryID }) else {
             return .bookStart
         }
         guard chapter.textIdentity == place.identity else { return .chapterStart(chapter.id) }
@@ -65,13 +69,15 @@ nonisolated extension Folder {
     /// The progress of the folder. A book: its reading place in the book, (the text of the primary chapters before
     /// the place's chapter + the offset) / the text of the primary chapters; where the place does not apply, the
     /// place the book opens at. A collection: weighted by the chapters' own positions.
-    var bookProgress: Double {
+    var bookProgress: Double { kind == .book ? bookProgress(in: primaryChapters) : bookProgress(in: []) }
+
+    /// As `bookProgress`; `chapters` are the primary chapters in reading order (`primaryChapters`), used by a book.
+    func bookProgress(in chapters: [Entry]) -> Double {
         guard kind == .book else { return ReadProgress.weighted(entries.map(\.chapterProgress)) }
-        let chapters = primaryChapters
         let total = chapters.reduce(0) { $0 + max($1.renderedTextLength ?? 0, 0) }
         guard total > 0 else { return 0 }
         let target: (UUID, Int)
-        switch placeResolution {
+        switch placeResolution(in: chapters) {
         case .place(let chapter, let offset): target = (chapter, offset)
         case .chapterStart(let chapter): target = (chapter, 0)
         case .bookStart: return 0
@@ -88,11 +94,14 @@ nonisolated extension Folder {
     /// The chapter "Resume" opens. A book: the chapter of its reading place (the chapter's start when its text
     /// changed), else the first primary chapter. A collection: the one the user last played or read, or the first
     /// when none is recorded or the recorded one is gone. An auxiliary chapter is never one: it opens in a sheet.
-    var resumeEntry: Entry? {
+    var resumeEntry: Entry? { resumeEntry(primaryChapters: kind == .book ? primaryChapters : []) }
+
+    /// As `resumeEntry`; `primaryChapters` are the primary chapters in reading order, used by a book.
+    func resumeEntry(primaryChapters chapters: [Entry]) -> Entry? {
         if kind == .book {
-            switch placeResolution {
-            case .place(let id, _), .chapterStart(let id): return primaryChapters.first { $0.id == id }
-            case .bookStart: return primaryChapters.first
+            switch placeResolution(in: chapters) {
+            case .place(let id, _), .chapterStart(let id): return chapters.first { $0.id == id }
+            case .bookStart: return chapters.first
             }
         }
         if let id = lastEntryID, let entry = entries.first(where: { $0.id == id && $0.isPrimary }) { return entry }

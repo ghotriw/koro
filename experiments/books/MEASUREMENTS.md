@@ -195,3 +195,106 @@ C in the same run: list 12.8 / 11.4 / 10.1 ms and 3.3 / 3.1 / 3.1 MB; write 111.
 - Anything that touches the relationship loads the document; lists and the sync manifest must not.
 - The same applies to `Entry.tokens` today: word timings are an inline `Data` of about 1.1 MB per hour of audio, so
   a list or a manifest pass over generated entries loads them as A loads documents. This was not measured here.
+
+## Long book
+
+Phase 3 step 6 ([docs/books-library.md](../../docs/books-library.md#6-a-long-book)). 2026-12-19, MacBook with Apple
+M2 Pro, 16 GB, macOS 27.2.1, release build, warm file cache. Book: *The Complete Works of O. Henry*, 382 chapters
+(5.0 MB EPUB; 6.0 MB of chapter documents, 19 resources of 2.8 MB, 4.8 million characters), which the developer
+takes as a typical large collection; it stays outside Git. Only this book was measured. **iPhone: not measured.**
+The developer closed step 6 on these numbers (2026-12-19): after the fix the slowest screen is 21 ms on the Mac, and
+a run by hand on the phone was not worth its time. The app keeps the `BooksPerf` signposts and log lines, so a slow
+screen seen in use can be measured with [LongBookBench/IPHONE.md](LongBookBench/IPHONE.md).
+
+Method: [LongBookBench](LongBookBench/). A release executable compiles the app's own sources from `Koro/` (the
+models, `BookImportService`, `BookScreen`, `BookText`, `SyncManifest`, `SyncEngine.merge`) with the real `BookImport`
+package; the only stand-in is `WordToken.remapped`, which no scenario calls. Each scenario is a separate process on a
+fresh library; 5 runs, medians, `phys_footprint` growth from before the store opens. Run `swift build -c release` and
+`./run.py /abs/path/book.epub` in that folder. Spread between runs is 1 to 3% (the import 734 to 762 ms).
+Word timings were made synthetic: a word every 0.3 s over the chapter's projection, in two chapters of the book's
+median length and its longest length, next to the same chapters without timings.
+
+| Metric of step 6 | Mac | Note |
+|---|---:|---|
+| Import, time | 737 ms | reading the EPUB 370, images (19) 125, one save 215 (to "Done"). A cover is saved too. |
+| Import, memory | peak +58.7 MB, after +27.1 MB | |
+| Library folder list | 21.8 ms (8 store, 13 rows) | reads `ZFOLDER` and `ZENTRY`, **no `ZBOOKMANIFEST`** (SQL log), no documents |
+| Book screen, one evaluation of the body | **296 ms** (21 ms after the fix, see below) | 13 entries, 1 contents, **88 row lookups, 95 progress, 94 Resume** |
+| Chapter, median (11.7k characters), no timings | 1.5 ms after the store is open | fetch 0.7, load and hash-check 0.7, project 0.1 |
+| Chapter, median, with timings (190 KB) | 4.9 ms | + 3.2 ms decoding the timings; footprint +0.9 MB |
+| Chapter, longest (41k characters), no timings | 2.0 ms | |
+| Chapter, longest, with timings (704 KB) | 13.4 ms | + 11.2 ms decoding; footprint +3.5 MB over the same chapter without |
+| Book text of the whole book (continuous reader) | 252 ms, +56.8 MB | 4.8 million characters, built off the main actor |
+| What the continuous reader's body computes on each evaluation | **48 ms** + 13 for the first load of `entries` | `key(for:chapters: readingOrder)` |
+| Sync, no changes | 119 ms in all, 240 KB each way | manifest build 32, encode 3, decode 3, merge 42, 389 log lines on the main actor 31 |
+| Hashing the incoming files, on the main actor | 24 ms for the whole book | 382 documents (6.0 MB) 21 ms, slowest 0.1 ms; 19 resources 3 ms |
+| Memory after scrolling the chapter list | iPhone only | |
+
+### Findings
+
+1. **A sort of the chapters costs 46 ms and runs many times per screen.** `inLibraryOrder()` compares
+   `($0.sortOrder, $0.createdAt, $0.id.uuidString)`: every comparison reads three properties of two `@Model`
+   objects and makes two strings. Reading the keys once takes 1.5 ms and sorting them 1.0 to 1.8 ms, so the cost is
+   the property access inside the comparator, about 13 µs per comparison, not the sort. It is n log n, but with a
+   constant that makes 382 chapters visible. On the book screen, `bookProgress` sorts twice (`primaryChapters` and
+   `placeResolution`), `resumeEntry` twice, and `sortedEntries` once more for a book without contents: 94 to 95 ms
+   each for the first two. In `BookReaderView`, `BookTextBuilder.readingOrder` sorts in `init`, in `body`
+   (`.task(id: key(for:chapters:readingOrder))` runs on every evaluation) and in `neighbour` and the other helpers.
+   A phone is typically two to four times slower than this Mac, which would put one book-screen evaluation near a
+   second and a reader body evaluation near 150 ms; unmeasured.
+   *Fix, not built:* read the three keys once per element (decorate, sort, undecorate) inside `inLibraryOrder`, which
+   cuts every caller; and for a book keep the order of its chapters per body instead of recomputing it for the
+   progress, the Resume and the place (compute `primaryChapters` once).
+2. **Each contents row walks all the chapters, so the rows together are quadratic in the chapter count by the code,
+   not by this measurement.** `contentsRow` runs `folder.entries.first { $0.id == id }` for every row, and each
+   access of `folder.entries` makes the array of all the book's chapters again. The first 186 rows take 47 ms and
+   all 372 take 91 ms: 0.25 ms a row in both, so at 382 chapters the cost per row is flat and I could not show it
+   growing; that needs a second book of another size, which was not used. It is spread over the rows as they appear,
+   so it matters only if a screen builds all rows at once (whether `List` does is a question for the phone).
+   *Fix, not built:* one dictionary from ID to entry per evaluation, built from `entries` once.
+3. **A sync with no changes is linear and cheap on the Mac, but its log is not free.** 382 entries give 240 KB of
+   manifest in each direction, 119 ms in all. `syncLog` creates a `DateFormatter`, prints and appends to an
+   `@Published` array for every line, 389 lines here, 31 ms; the Sync screen redraws on each append when it is
+   open. The manifest build reads about thirty properties of each entry. None of this loads a document or a
+   timings blob. A first sync of a book moves 400 files: not measured here (it is Multipeer's per-file cost).
+4. **Decision 5 holds.** The library's folder list reads folders and the entries' rows (for the count, 13 ms) but not
+   `BookManifest`, and no document. Entry rows load whole (title, body, hashes, `sourceRefs`), so the cost of the
+   list grows with the total of all chapters in the library, linearly.
+5. **Decision 4 holds on the Mac.** Opening a chapter without timings is 1.5 to 2 ms; timings add the JSON decode
+   (3 ms for a 2 000-word chapter, 11 ms for 7 400 words) and load with the same row, so a chapter's open cost
+   follows its timings' size, about 1.5 ms and 0.5 MB per 1 000 words. Nothing else touches `tokens`.
+6. **The book text is the one large allocation:** 56.8 MB for 4.8 million characters on the Mac, before the reader's
+   attributed string, which this bench does not build (it needs a text view). The phone's memory after the reader
+   shows the whole book is the number to read.
+7. Hashing incoming files on the main actor is 24 ms for the whole book here, a file at most 0.1 ms: no reason to
+   move it.
+
+### After the fix
+
+Same day, same machine and method, after the developer's decision to fix findings 1 and 2 (not 3).
+`inLibraryOrder()` reads each element's three keys and the ID string once and sorts the plain values; the book screen
+sorts the primary chapters once per evaluation of the body and passes them to the progress and Resume
+(`bookProgress(in:)`, `resumeEntry(primaryChapters:)`, `placeResolution(in:)`), and the contents rows take their chapter from
+a dictionary built once. The order is the same: `LibraryOrderTests` pins the tie-breaks (sort order, then creation
+date, then the ID's text), and the existing tests of progress, Resume and the reading place pass.
+
+| | Before | After |
+|---|---:|---:|
+| `inLibraryOrder()` of 382 chapters (`sortOnce` / `sortChapters`) | 46 ms | 3.3 ms (incl. the primary filter) |
+| Book screen, one evaluation of the body | 296 ms | **21 ms** (13 of them the first load of the chapters' rows) |
+| of which progress / Resume | 95 / 94 ms | 1.5 / 0.7 ms |
+| of which the 372 contents rows | 91 ms | 0.5 ms (dictionary 0.5 ms to build) |
+| Continuous reader, `readingOrder` per body evaluation | 48 ms | 3.3 ms |
+
+Other scenarios did not change beyond noise (chapters 9.2 to 21.3 ms with the 7.7 to 8.1 ms store open, sync with no
+changes 116 ms, import 711 ms). `BookReaderView` still sorts once in `init`, once per body evaluation and once per
+`neighbour` call; at 3.3 ms each that is not worth threading a shared order through the view. The book text read
+212 ms in this run against 252 ms before, which I take for noise from the machine's state, not a change.
+
+### Limits
+
+- The bench covers what the code does, not what SwiftUI does with it: whether `List` builds all rows (finding 2),
+  how often the body is evaluated (findings 1 and 3), and the reader's text view are on the phone.
+- Warm file cache, a fast SSD, a fresh process per run; one store of one book and nothing else in the library.
+- Synthetic word timings, with the shape of real ones but not their size per word.
+- The Mac numbers for the import contain a real cover conversion with AppKit; the iPhone uses UIKit.

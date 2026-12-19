@@ -102,6 +102,9 @@ nonisolated enum BookImportService {
         let folderID = UUID()
         let staging = storage.stagingDirectory(of: folderID)
 
+        BooksPerf.memory("before import")
+        let whole = BooksPerf.begin("import")
+        let preparing = BooksPerf.begin("import.prepare")
         let prepared: PreparedBook
         do {
             prepared = try await prepare(url, folderID: folderID, storage: storage, progress: progress)
@@ -110,6 +113,8 @@ nonisolated enum BookImportService {
             try? FileManager.default.removeItem(at: staging)
             throw error
         }
+        preparing.end("\(prepared.chapters.count) chapters, \(prepared.resources.count) resources")
+        let saving = BooksPerf.begin("import.save")
 
         // Everything from here to the save runs without a suspension point, so nothing else saves in between.
         progress(BookImportProgress(message: "Saving", fraction: 0.95))
@@ -130,12 +135,15 @@ nonisolated enum BookImportService {
         }
 
         // The book exists now. A failure to rename leaves it readable from staging.
+        saving.end()
         var inStaging = false
         do {
             try hooks.move(staging, storage.directory(of: folderID))
         } catch {
             inStaging = true
         }
+        whole.end("\(prepared.chapters.count) chapters")
+        BooksPerf.memory("after import")
         progress(BookImportProgress(message: "Done", fraction: 1))
         return BookImportOutcome(
             folderID: folderID, title: prepared.title, chapterCount: prepared.chapters.count,

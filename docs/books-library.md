@@ -608,6 +608,15 @@ Import a book of 200–300 chapters on an iPhone and record in
 
 Thresholds are set after the first measurement. Fix what this finds before Phase 3 is closed.
 
+**Progress (2026-12-19).** Measured on the Mac with *The Complete Works of O. Henry* (382 chapters), recorded in
+[the measurements](../experiments/books/MEASUREMENTS.md#long-book) with the bench `experiments/books/LongBookBench`.
+One finding needed a fix: sorting the chapters (`inLibraryOrder()` read the `@Model` keys inside the comparator) ran
+several times per evaluation of the book screen, 296 ms in all. The keys are now read once, the book screen sorts
+its primary chapters once per evaluation and finds a contents row's chapter in a dictionary: 21 ms. Import 0.7 s, a
+chapter 2 to 13 ms, a sync with no changes 0.1 s, the library list loads no `BookManifest`. Not measured on an
+iPhone: the developer closed the step on the Mac numbers. `Koro/Books/BooksPerf.swift` stays in the app (signposts
+and log lines in the subsystem `com.koro.books`, category `books-perf`) for later measurements on a device.
+
 ## Tests
 
 Unit tests (Swift Testing):

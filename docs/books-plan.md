@@ -417,12 +417,12 @@ Done when: on the control books, no text is lost or duplicated compared with the
 Design and steps: [books-library.md](books-library.md).
 
 - [x] New `Folder` and `Entry` fields not already added in Phase 1, with an explicit content kind. Done in step 1 ([books-library.md](books-library.md#1-data-model-and-versions)), checked on a Mac and an iPhone (2026-12-18).
-- [ ] Move the reader, notes, position and speech input onto `TextProjection` (today `ReaderView`, `NoteAnchoring`, `TTSService` and `displayedText` read `body` directly).
+- [x] Move the reader, notes, position and speech input onto `TextProjection` (`ReaderView`, `NoteAnchoring`, `TTSService` and `displayedText` read `body` directly). Done in step 2 ([books-library.md](books-library.md#2-projection-for-every-entry)); covered by unit tests, not checked on a device.
 - [x] Reader builds book chapters from the document; tapping a note reference shows the note in a read-only sheet, including a note in another chapter. Ordinary internal links are not followed. Done in step 3 ([books-library.md](books-library.md#3-import-and-the-chapter-reader)); not checked on a device.
-- [ ] Store the text identity (projection version, `renderedTextHash`) on entries, with positions, notes and word timings, and check it before using their coordinates. Word timings also record their audio identity; only timings current in both are used for highlighting and for converting between seconds and text.
+- [x] Store the text identity (projection version, `renderedTextHash`) on entries, with positions, notes and word timings, and check it before using their coordinates. Word timings also record their audio identity; only timings current in both are used for highlighting and for converting between seconds and text. Done in step 2; covered by unit tests, not checked on a device.
 - [x] Import flow with progress, cancel and clear errors; atomic; keeps the source file. Done in step 3; not checked on a device.
 - [x] Book screen: cover, credits, contents, resume, progress. Done in step 4; not checked on a device.
-- [ ] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model.
+- [x] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model. Done in step 2; covered by unit tests, not checked on a device.
 - [x] A book's one reading place, as in ["A book's reading place"](#a-books-reading-place): saved while reading in any chapter, with or without audio; followed by playback; synced and backed up as one value with its text identity; progress from it. Design: decision 7 of [books-continuous-reading.md](books-continuous-reading.md); step 7 there. Built 2026-12-19 and covered by unit tests; sync and backup carry the value, and an imported book now travels in both (step 5); not checked on a device.
 - [x] Remove turning a folder into a book and back (built in step 4, `Folder.convert(to:)`): a book is always an imported document (decided 2026-12-19). Done in step 7. Folds decisions 9 and 10 of [books-library.md](books-library.md) into one rule.
 - [x] Protect imported books from structural edits. Done in step 3.
@@ -440,6 +440,8 @@ Design and steps: [books-library.md](books-library.md).
 - [x] Continuous reading: a book reads as one scroll across its primary chapters (auxiliary ones open in a read-only sheet), with storage, notes and audio still per chapter and one reading place for the book (step 7). Design and steps: [books-continuous-reading.md](books-continuous-reading.md). Built 2026-12-19 (steps 1–4); used on a device by the developer with nothing found, the step 5 list not worked through item by item.
 
 Done when: a book can be read across weeks and two devices without losing the position, and a book of 200–300 chapters opens, shows progress and syncs without visible delay.
+
+A long book (step 6 of [books-library.md](books-library.md#6-a-long-book)): measured on the Mac with a book of 382 chapters and fixed (the book screen 296 → 21 ms); not measured on an iPhone, closed on the Mac numbers (2026-12-19).
 
 ### Phase 4: Speech generation and audio
 

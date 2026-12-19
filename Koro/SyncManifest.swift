@@ -104,6 +104,8 @@ nonisolated struct SyncManifest: Codable {
 
     @MainActor
     static func build(from context: ModelContext) -> SyncManifest? {
+        let interval = BooksPerf.begin("sync.manifest.build")
+        defer { interval.end() }
         let folderDesc = FetchDescriptor<Folder>()
         let entryDesc = FetchDescriptor<Entry>()
         let tombstoneDesc = FetchDescriptor<Tombstone>()

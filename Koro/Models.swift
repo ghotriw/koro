@@ -27,8 +27,12 @@ nonisolated protocol Orderable {
 
 nonisolated extension Sequence where Element: Orderable {
     /// The order of every list and of playback. Two devices can give equal `sortOrder` values.
+    /// The keys are read once per element and the plain values are sorted: reading them inside the comparator costs
+    /// three property reads and two strings per comparison, which took 46 ms for 382 chapters of a book (see
+    /// experiments/books/MEASUREMENTS.md, "Long book").
     func inLibraryOrder() -> [Element] {
-        sorted { ($0.sortOrder, $0.createdAt, $0.id.uuidString) < ($1.sortOrder, $1.createdAt, $1.id.uuidString) }
+        let keyed = map { (key: ($0.sortOrder, $0.createdAt, $0.id.uuidString), element: $0) }
+        return keyed.sorted { $0.key < $1.key }.map(\.element)
     }
 }
 

@@ -314,7 +314,9 @@ nonisolated enum BookTextBuilder {
                 entryID: $0.id, documentHash: $0.contentKind == .document ? $0.documentHash : nil,
                 document: $0.contentKind == .document ? $0.content?.document : nil)
         }
+        let interval = BooksPerf.begin("booktext.build")
         let text = try await Task.detached(priority: .userInitiated) { try build(from: sources) }.value
+        interval.end("\(sources.count) chapters, \(text.projection.text.utf16.count) characters")
         try Task.checkCancellation()
         cache.store(text, for: key)
         return text

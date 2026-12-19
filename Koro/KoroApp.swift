@@ -77,6 +77,7 @@ final class LibraryLauncher {
         self.store = store
         self.publishesNowPlaying = publishesNowPlaying
         state = .failed("")
+        BooksPerf.open("library.open")
         launch()
     }
 

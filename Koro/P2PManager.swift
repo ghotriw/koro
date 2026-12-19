@@ -543,12 +543,17 @@ final class P2PManager: NSObject, ObservableObject {
         }
 
         guard let context = modelContext else { return }
-        SyncEngine.merge(
-            remote: hello.manifest,
-            remotePeerUUID: remoteUUID,
-            context: context,
-            manager: self
-        )
+        // Starts when this peer's hello has arrived, not when the sync began, and all peers share the one interval:
+        // the first to reach `.synced` or `.failed` closes it.
+        BooksPerf.open("sync.afterHello")
+        BooksPerf.measure("sync.merge", detail: "\(hello.manifest.entries.count) entries in the peer's manifest") {
+            SyncEngine.merge(
+                remote: hello.manifest,
+                remotePeerUUID: remoteUUID,
+                context: context,
+                manager: self
+            )
+        }
     }
 
     // MARK: - Send Resource
@@ -590,6 +595,11 @@ final class P2PManager: NSObject, ObservableObject {
     func setPeerState(_ uuid: UUID, _ state: PeerSyncState) {
         if let idx = peers.firstIndex(where: { $0.id == uuid }) {
             peers[idx].state = state
+        }
+        switch state {
+        case .synced: BooksPerf.close("sync.afterHello", "synced")
+        case .failed(let message): BooksPerf.close("sync.afterHello", "failed: \(message)")
+        default: break
         }
     }
 
@@ -957,6 +967,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
             projectionVersion: FormatVersions.projection
         )
         guard let data = try? JSONEncoder().encode(payload) else { return }
+        BooksPerf.note("sync.hello sent: \(data.count) bytes, \(manifest.entries.count) entries")
         var frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: 0, dataLen: UInt64(data.count))
         frame.append(data)
 
@@ -1229,6 +1240,7 @@ nonisolated final class PeerConnection: @unchecked Sendable {
                     self.cancel()
                     return
                 }
+                BooksPerf.note("sync.hello received: \(bodyData.count) bytes, \(hello.manifest.entries.count) entries")
                 if let expected = self.expectedPeerID, expected != hello.peerUUID {
                     syncLog(.rejected, "Hello id mismatch from \(self.displayName) — dropping")
                     self.cancel()
