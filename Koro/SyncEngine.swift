@@ -13,6 +13,9 @@ enum SyncEngine {
     /// Staged folder covers awaiting arrival.
     /// Folder → the peer sending its cover.
     private static var pendingFolderCovers: [UUID: UUID] = [:]
+    /// A book's reading place whose chapter is staged by this sync, by the folder's id: it is merged once the entry is
+    /// applied, with the text identity the entry then has.
+    private static var pendingReadingPlaces: [UUID: BookReadingPlace] = [:]
 
     /// Tracks outgoing file transfers per peer.
     private static var inFlightSends: [UUID: Int] = [:]
@@ -172,6 +175,18 @@ enum SyncEngine {
             )
         }
 
+        // A book's reading place — after entries, so that its chapter and the chapter's text identity are the ones
+        // this sync brings. Folders inserted here take it too.
+        for record in remote.folders {
+            guard let folder = localFolderMap[record.id], !folder.isDeleted else { continue }
+            if let place = record.readingPlace, pendingEntryResources[place.entryID] != nil {
+                pendingReadingPlaces[folder.id] = place
+            } else {
+                pendingReadingPlaces.removeValue(forKey: folder.id)
+                folder.mergeReadingPlace(record.readingPlace)
+            }
+        }
+
         // Notes — after entries, so entry deletions (and the notes they take along) have happened
         // and resurrected entries are already staged in pendingEntryResources.
         let localNotes = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter {
@@ -282,9 +297,6 @@ enum SyncEngine {
             }
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
             l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
-            // Whole, and only for a chapter that is here with the text the place was made in. A chapter that has not
-            // arrived yet is met again by the next merge.
-            l.mergeReadingPlace(r.readingPlace)
 
         case (let l?, nil, _, let rt?):
             if rt.version > l.version {
@@ -402,7 +414,6 @@ enum SyncEngine {
         applyBookMetadata(r, to: f)
         f.lastEntryID = r.lastEntryID
         f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
-        // Its chapter is not here yet: the next merge takes the place.
 
         // Cover dedup on insert (plan §4 step 3).
         // Only set coverImageName if the file is already present locally — otherwise wait for
@@ -522,6 +533,7 @@ enum SyncEngine {
             try? FileManager.default.removeItem(at: staged)
         }
         pendingEntryResources.removeValue(forKey: entryId)
+        pendingReadingPlaces = pendingReadingPlaces.filter { $0.value.entryID != entryId }
     }
 
     private static func stageOrApplyUpdate(
@@ -1136,6 +1148,11 @@ enum SyncEngine {
         }
 
         try? context.save()
+        // The chapter is applied, so the place that waited for it can be judged against its text identity.
+        if let folder = entry.folder, let place = pendingReadingPlaces[folder.id], place.entryID == entryId {
+            pendingReadingPlaces.removeValue(forKey: folder.id)
+            if folder.mergeReadingPlace(place) { try? context.save() }
+        }
         discardPending(entryId: entryId)
         checkCompletion(for: fromPeerUUID, manager: manager)
     }
