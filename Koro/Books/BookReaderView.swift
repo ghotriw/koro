@@ -89,7 +89,11 @@ struct BookReaderView: View {
         content
             .background(readerBackground)
             .environment(\.colorScheme, readerScheme)
-            .ignoresSafeArea()
+            #if os(iOS)
+                .readerSafeArea()
+            #else
+                .ignoresSafeArea()
+            #endif
             .navigationTitle(current.title)
             .inlineTitle()
             .toolbar { toolbar }

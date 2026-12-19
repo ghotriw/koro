@@ -2,6 +2,19 @@
     import SwiftUI
     import os
 
+    extension EnvironmentValues {
+        @Entry fileprivate var readerInsets = EdgeInsets()
+    }
+
+    extension View {
+        func readerSafeArea() -> some View {
+            GeometryReader { geometry in
+                self.environment(\.readerInsets, geometry.safeAreaInsets)
+                    .ignoresSafeArea()
+            }
+        }
+    }
+
     // SwiftUI can supply the restored word before the first usable layout.
     final class ReaderTextView: UITextView {
         private lazy var wordLayer: CAShapeLayer = {
@@ -36,8 +49,34 @@
             return max(-adjustedContentInset.top, min(target, maximum))
         }
 
+        var readerInsets = EdgeInsets() {
+            didSet {
+                if oldValue != readerInsets { setNeedsLayout() }
+            }
+        }
+
+        private var previousTopInset: CGFloat = 0
+
         override func layoutSubviews() {
+            let atStart = contentOffset.y <= -previousTopInset + 0.5
+            // Keep the scroll surface behind the bar. UIKit may already account for part of it.
+            let automaticTop = adjustedContentInset.top - contentInset.top
+            let missingTop = max(0, readerInsets.top - automaticTop)
+            if abs(contentInset.top - missingTop) > 0.5 {
+                contentInset.top = missingTop
+            }
+            let automaticBottom = adjustedContentInset.bottom - contentInset.bottom
+            let missingBottom = max(0, readerInsets.bottom - automaticBottom)
+            if abs(contentInset.bottom - missingBottom) > 0.5 {
+                contentInset.bottom = missingBottom
+            }
             super.layoutSubviews()
+            if previousTopInset != adjustedContentInset.top {
+                previousTopInset = adjustedContentInset.top
+                if atStart && !isTracking && !isDecelerating {
+                    contentOffset.y = -previousTopInset
+                }
+            }
             defer { refreshHighlight() }
             guard window != nil, !bounds.isEmpty, contentSize.height > 0,
                 let reveal = pendingReveal
@@ -63,12 +102,7 @@
             textView.showsVerticalScrollIndicator = true
             textView.contentInsetAdjustmentBehavior = .always
 
-            // Bottom inset = room for the player controls overlaid at the bottom.
-            // Keep it small: UIKit treats the inset as covered area, and selection
-            // auto-scroll kicks in as soon as the finger reaches it (a 400pt inset made
-            // that happen from the middle of the screen).
-            textView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 80, right: 0)
-            textView.textContainerInset = UIEdgeInsets(top: 10, left: 20, bottom: 0, right: 20)
+            textView.textContainerInset = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
 
             textView.delegate = context.coordinator
 
@@ -94,6 +128,7 @@
         }
 
         func updateUIView(_ uiView: ReaderTextView, context: Context) {
+            uiView.readerInsets = context.environment.readerInsets
             let initialLayout = !context.coordinator.hasRendered || context.coordinator.parent.projection != projection
             let navigating = context.coordinator.parent.noteNavigationID != noteNavigationID
             if initialLayout || navigating || context.coordinator.parent.activeRange != activeRange {

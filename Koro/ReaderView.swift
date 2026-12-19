@@ -175,7 +175,11 @@ private struct ReaderScreen: View {
         transcript
             .background(readerBackground)
             .environment(\.colorScheme, readerScheme)
-            .ignoresSafeArea()
+            #if os(iOS)
+                .readerSafeArea()
+            #else
+                .ignoresSafeArea()
+            #endif
             .navigationTitle(entry.title)
             .inlineTitle()
             .toolbar {
