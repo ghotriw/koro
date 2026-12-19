@@ -84,8 +84,8 @@ list queries. Fetch one chapter at a time.
 ## Entry content
 
 An entry states the kind of its content explicitly. The kind never follows from
-the folder, so turning a folder into a book and back leaves every entry's text
-unchanged.
+the folder. A book is always an imported document; there is no conversion
+between a folder and a book (decided 2026-12-19).
 
 ```swift
 enum EntryContent {
@@ -123,7 +123,7 @@ documents as one work. A standalone entry needs no folder or manifest.
 | Membership and order | User can add, move, reorder and remove entries | Import establishes order and protects individual members |
 | Navigation | Ordered entry list | Ordered entry list plus hierarchical contents and internal links |
 | Continuous playback by default | On | On |
-| Resume | Last episode and its own position | Last chapter and its own position |
+| Resume | Last episode and its own position | The book's one reading place: a chapter and an offset in it ([plan](books-plan.md#a-books-reading-place)) |
 
 Store the common title in the existing Folder.name and reuse the folder cover.
 Allow an optional description, default language and credits. Each credit pairs
@@ -486,6 +486,7 @@ identity they were made in. Sync and backup carry it with them.
 | Coordinate | Recorded identity | On mismatch with the entry's current identity |
 |---|---|---|
 | `textOffset` | Sent with the position | Not applied; the plan's rules for changed text apply |
+| A book's reading place | Of its chapter, stored and sent with the place | A peer's or a backup's is not taken; a local one opens its chapter's start ([plan](books-plan.md#a-books-reading-place)) |
 | `Note` range | When the note was created or last re-anchored | Re-anchored by its quote and nearby text; kept unresolved without a verified match |
 | `WordToken` ranges | Of the text the audio was generated or aligned for, together with the audio identity | Timings are stale: see below |
 | Contents and link anchors | None: resolved through the current projection | Fall back to the entry start |

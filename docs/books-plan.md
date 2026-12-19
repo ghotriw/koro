@@ -73,7 +73,8 @@ Names are proposals. The target architecture, formats and versions are in [books
 | `kind` | collection (default) or book |
 | `credits`, `language`, `folderDescription` | shared metadata; a credit is a name and a role such as author |
 | `continuousPlayback` | play the next entry when one ends |
-| `lastEntryID`, `lastEntryUpdatedAt` | which chapter to resume |
+| `lastEntryID`, `lastEntryUpdatedAt` | which entry to resume in a collection; a book uses its reading place instead |
+| book reading place | a book's one reading place: chapter, offset in that chapter, the chapter's text identity, one date (see "A book's reading place") |
 | `contents` | tree of contents; targets point to an `Entry` and optionally an anchor in it |
 | `sourceDocumentID`, `sourceFormat`, `sourceHash`, `importerVersion` | provenance |
 
@@ -139,18 +140,116 @@ The word at a position is found by the range that contains the offset, or the ne
 
 - Without audio, the chapter opens as text at that place.
 - Opening or rewinding a finished chapter does not clear `finishedAt`. Only an explicit action does.
-- Book progress is weighted by `renderedTextLength`, not by chapter count.
-- A furthest-reached position is deferred.
+- A furthest-reached position is deferred. "Where I am" (the reading place), "how far I ever got" (deferred) and
+  "did I finish" (`finishedAt`) are three separate things and are never mixed.
+
+### A book's reading place
+
+Decided 2026-12-19, after the continuous reader made a book read as one document. Not built yet.
+
+A book has **one reading place**, stored on the `Folder`: the chapter (`Entry` id), a UTF-16 offset in that
+chapter's main-flow projection, the text identity of that chapter (projection version and `renderedTextHash`) and
+one date. It is one value: sync and backup carry it whole, and the newer date wins whole; its chapter and offset are
+never merged apart. It is not an offset in the book text, so nothing in another chapter moves it; the continuous
+reader maps it through `BookTextMap`. It never points to an auxiliary chapter.
+
+**Who owns what.** Each value has one job, and reading a book writes only the first:
+
+| Value | Meaning |
+|---|---|
+| The book's reading place (`Folder`) | where the user is in the book |
+| `textOffset` of a chapter | the text coordinate of that chapter's audio position |
+| `lastPosition` of a chapter | the audio position in seconds, for its audio |
+| `lastEntryID` (`Folder`) | the entry to resume in a collection; a book does not use it |
+
+Reading a book never writes a chapter's `textOffset`: the chapter's position is the audio's, as in "Position and
+progress" above, and choosing a place never moves it (decision 8 of
+[books-continuous-reading.md](books-continuous-reading.md)). A collection keeps `lastEntryID` and each entry's own
+position, as before.
+
+**What moves it.** The reading place moves when the user reads or names a place, whether or not the chapter has
+audio:
+
+| Event | Reading place |
+|---|---|
+| A manual scroll stops | the place at the reading line |
+| A contents item with an anchor | the anchor |
+| A contents item without an anchor, a row of the chapter list | the chapter's start |
+| Previous or next chapter | the chapter's start |
+| A note | the note's start |
+| Resume, opening after a relaunch | unchanged: the book opens at it |
+| A font change | unchanged: the reader keeps the place it shows |
+| Following playback | moves only by the playback rule below |
+
+**Playback.** While playback holds the intent to play a chapter of the book (`playWhenReady`: playing, or waiting
+for the next chapter's audio), the reading place follows it, and the user's reading elsewhere does not move the
+place. It is saved with the session's own saves (every 15 seconds, pause, seek, chapter change), at the text
+coordinate of the audio position, from current word timings; a chapter without current timings sets the place to
+its start when playback enters it. When the last primary chapter plays to its end, the place goes to its end, with
+or without timings. Paused or stopped, playback has no priority: reading moves the place as in the table.
+
+**Three coordinates.** The *reading place* is stored on the folder and synced. The *shown place* is where an open reader
+is, held only in memory, by the same events as the current chapter (decision 6 of
+[books-continuous-reading.md](books-continuous-reading.md)): the target of the last explicit navigation (a contents
+item, a note, previous or next chapter), the place at the reading line after a manual scroll stops, the place the
+book opened at, the spoken word while following, and the same place across a font change. A short chapter at the
+end of the book that never reaches the reading line is still the shown place once chosen. It usually equals the
+reading place, but not after reading
+while playback had priority (a chapter opened from the contents while chapter 3 plays, then paused from the
+mini-player). The *audio position* is the session's and the chapter's. Its text coordinate is the word at its
+seconds from current timings, or the chapter's start without them, the same place playback gives the reading place.
+Two places are equal when both their chapter and their offset are.
+
+**Which control does what.** The places may differ: listened to the middle of chapter 3, paused, read on to the end
+of chapter 5. A chapter boundary changes none of this; the same holds for reading on within chapter 3.
+
+| Control | Effect |
+|---|---|
+| Resume, reopening the book | Opens at the reading place. The reader follows playback only when the session holds a chapter of this book and the reading place equals the text coordinate of its audio position; otherwise it opens in free reading, even in the session's chapter. |
+| Play in the reader, following playback | Continues the session, at its exact seconds. |
+| Play in the reader, free reading | Plays from the shown place, not the stored one: its chapter, at the seconds of the word there from current timings. Without current timings: at the chapter's own seconds if the session's audio position is in that chapter, else from the chapter's start. |
+| The mini-player, the system controls | Continue the session. |
+| "Back to playback" | Scrolls to the session's word or paused place and follows; the player is not touched. |
+| A tap on a word | Plays from that word. |
+
+Scrolling and navigation never move the audio.
+
+**Where the book opens when the place does not apply.**
+
+| Situation | Opens at |
+|---|---|
+| No reading place yet | the book's start |
+| The place's chapter is gone | the book's start |
+| The chapter exists, its text identity differs | that chapter's start |
+| The chapter's document cannot be read here now | its placeholder; the place is kept as it is until the document is readable again |
+
+An imported book neither loses chapters nor changes their text in the MVP, so the second and third rows are
+safeguards. A place from a peer or a backup with another text identity is not taken; the local one stays.
+
+**Progress** of a book is the reading place in the book: (Σ `renderedTextLength` of the primary chapters before the
+place's chapter + the offset) / Σ `renderedTextLength` of the primary chapters. Going back to the start shows 0 %,
+jumping to the middle 50 %, and the end of the last chapter 100 %. When the place does not apply, progress is
+taken at the place the book opens at by the table above: 0 % at the book's start, the share of the chapters before
+a chapter whose text changed.
+`finishedAt` of chapters stays a mark of its own and is not part of the number. A collection keeps progress weighted
+by `renderedTextLength` over its entries' own positions.
+
+**No conversion between folder and book.** A book is always an imported document with a manifest, from any
+supported format (EPUB today; FB2, Markdown with headings and others later, each split into chapters by the
+importer); a folder holds entries: podcasts with transcripts, one's own texts. "Convert to Book" and "Convert to
+Folder" are removed (decided 2026-12-19, not done in code yet), so the reading place needs no rules for them.
 
 ### Reading and listening at once
 
 The user can listen to one chapter while reading another. No second saved position is needed:
 
-- Playback updates `lastEntryID`. Reading updates it only when nothing is playing.
+- In a collection, playback updates `lastEntryID`; reading updates it only when nothing is playing. In a book, the
+  reading place follows the rules above.
 - In the playing chapter, `textOffset` follows the audio.
-- Another open chapter remembers its own `textOffset` and does not affect "Resume".
+- In a collection, another open entry remembers its own `textOffset` and does not affect "Resume".
 
-Example: listening to chapter 10, rereading chapter 3 while playback moves to 11. "Resume" opens chapter 11.
+Example: listening to chapter 10, rereading chapter 3 while playback moves to 11. "Resume" opens chapter 11. If the
+user pauses in chapter 11 and then reads chapter 3, "Resume" opens chapter 3.
 
 ### Order and contents
 
@@ -319,7 +418,8 @@ Design and steps: [books-library.md](books-library.md).
 - [x] Import flow with progress, cancel and clear errors; atomic; keeps the source file. Done in step 3; not checked on a device.
 - [x] Book screen: cover, credits, contents, resume, progress. Done in step 4; not checked on a device.
 - [ ] Text position: saved while reading and restored in the reader without audio, on the Phase 1 position model.
-- [x] Turn an existing folder into a book and back. Done in step 4 (changes `Folder.kind` only); not checked on a device.
+- [ ] A book's one reading place, as in ["A book's reading place"](#a-books-reading-place): saved while reading in any chapter, with or without audio; followed by playback; synced and backed up as one value with its text identity; progress from it. Design: decision 7 of [books-continuous-reading.md](books-continuous-reading.md); step 7 there.
+- [ ] Remove turning a folder into a book and back (built in step 4, `Folder.convert(to:)`): a book is always an imported document (decided 2026-12-19). Folds decisions 9 and 10 of [books-library.md](books-library.md) into one rule.
 - [x] Protect imported books from structural edits. Done in step 3.
 - [x] Fall back to the chapter list when contents are unusable. Done in step 4.
 - [ ] Sync: documents and resources travel by hash and are never merged; the source file is not synced; mutable book fields merge as other fields do; deleting a book removes its source file wherever it exists.
@@ -369,7 +469,7 @@ Done when: a heading and a quote look and sound distinct, and highlighting stays
 - [ ] Search within a book, including detached notes.
 - [ ] Partial chapter audio: audio parts with explicit coverage (target model in the data model).
 - [ ] Re-conversion that carries over notes and positions, including split or merged chapters. Needs its own design.
-- [ ] More importers (candidates: FB2, HTML articles, long plain text, DOCX).
+- [ ] More importers (candidates: FB2, Markdown with headings, HTML articles, long plain text, DOCX). Each splits its source into chapter documents with contents, as the EPUB importer does; this is also how one's own texts become a book.
 - [ ] EPUB with an existing audiobook through the current alignment pipeline; EPUB 3 media overlays.
   - Done: aligning one chapter to an audio file (`Align with Audio File…`). The transcript is the chapter's main-flow text, so word ranges are its UTF-16 coordinates; the text is never replaced. Audio installs with the text identity. Not checked on a device: seeking and word highlighting after alignment.
   - Done: realigning an entry that already has audio (`Realign with Audio File…` in More). The service remembers the entry's audio at the start and refuses to save if it changed meanwhile. The old file is replaced by `AudioLibrary.install`. Not checked on a device.
@@ -470,3 +570,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-18: `continuousPlayback` is on by default for every folder, books and collections (a plain `Bool`, default true; no `nil` state), not decided by `Folder.kind`. Supersedes Phase 1's decision 5 (off for every folder) and the step 4 idea of setting it at import. No migration and no version raised: the developer deletes the store. Step 4 review fixes: reading holds Resume only for playback in the same folder; a waiting session can be closed, releases the audio session and takes it again when audio arrives.
 - 2026-12-18: before the release, format versions are not raised at all: a change to a model, sync or backup format changes it in place, with no migration, backfill, fallback or `nil`-as-default field; the developer deletes the store. Supersedes the earlier rule to raise a version for each incompatible change (AGENTS.md, the data model and Phase 3 steps updated).
 - 2026-12-19: continuous reading of books ([books-continuous-reading.md](books-continuous-reading.md)): one text view holds all primary chapters of a book, with no setting and no second way to read one; the book text lives only in memory and every stored coordinate stays a chapter's own. Auxiliary chapters (`linear="no"`) stay out of the flow and open in a read-only sheet; they are not spoken. Following playback is a state (following or free reading), not a timeout; choosing a place never moves the audio; Previous and Next in the player follow the session. No format version raised.
+- 2026-12-19: a book has one reading place (chapter, offset, text identity, one date) in place of `lastEntryID` and the chapters' own positions; reading writes only it, a chapter's position stays the audio's; Play in a freely read reader starts at the reading place; progress is that place in the book. A book is always an imported document: conversion between folder and book is removed.

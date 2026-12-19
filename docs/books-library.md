@@ -76,7 +76,10 @@ These Phase 1 items depend on books or were not recorded as checked; Phase 1 is 
    build. To make one recreation likely, step 1 adds every Phase 3 field at once, including the text identity
    fields of step 2. One recreation is a goal, not a guarantee: a later incompatible change repeats the same explicit
    step.
-9. **What decides what.** Three independent properties, so a conversion never changes data:
+9. **What decides what.** *Revised 2026-12-19:* a book is always an imported document, and there is no conversion
+   between folder and book ([the plan](books-plan.md#a-books-reading-place)), so `Folder.kind == .book` goes with an
+   imported manifest. The table below and decision 10 describe what step 4 built, to be removed. Three independent
+   properties, so a conversion never changes data:
 
    | Property | Decides |
    |---|---|
@@ -87,7 +90,7 @@ These Phase 1 items depend on books or were not recorded as checked; Phase 1 is 
    A folder with an imported manifest protects its structure whatever its kind: adding, removing, reordering and
    moving single chapters are hidden. Renaming, the cover, `continuousPlayback` and deleting the whole folder stay.
    Document entries are read-only everywhere.
-10. **Turning a folder into a book and back changes only `Folder.kind`.** An ordinary folder turned into a book has no
+10. **Superseded 2026-12-19: conversion is removed.** Turning a folder into a book and back changed only `Folder.kind`. An ordinary folder turned into a book has no
     manifest: it shows the chapter list instead of contents and stays editable. An imported book turned into a folder
     keeps its manifest, its protection and its read-only chapters; it only shows the folder list and uses the
     collection policy.
@@ -423,7 +426,8 @@ renders as before. Decisions:
 - The session passes the `book` policy for books and gains `waiting`: the mini-player and the Lock Screen show that
   the next chapter has no audio. Audio installed for that chapter starts it when `playWhenReady` holds. Auxiliary
   chapters are skipped by continuous playback but stay in the list.
-- "Convert to book" and "Convert to folder" in the folder's properties (decisions 9 and 10).
+- "Convert to book" and "Convert to folder" in the folder's properties (decisions 9 and 10). Superseded 2026-12-19:
+  to be removed.
 - The [test book](#test-book-with-audio) and its debug actions.
 - Check on an iPhone with the test book: the two chapters with audio play through with the screen locked and the
   auxiliary chapter skipped; the session waits at the chapter without audio and says so; installing its audio during
@@ -453,7 +457,12 @@ with or without these changes); nothing is checked on a device. What was done an
   (advance, Next, Previous, return to origin); the reader sets it on appearing through `session.noteReading` only
   when `playWhenReady` is false. Listening to 10, rereading 3, playback moving to 11: Resume opens 11. It is set for
   every folder, not only books, so a folder converted to a book resumes where it was last played. The date is the
-  field's own (`setLastEntry`). `lastEntryID` does not sync yet (step 5).
+  field's own (`setLastEntry`). `lastEntryID` syncs and is backed up (`SyncManifest`, `SyncEngine`, `BackupManager`).
+- **Superseded for books (2026-12-19):** a book now has one reading place instead of `lastEntryID` and the chapters'
+  own positions, and its progress is that place in the book; the rules above stay for collections. See
+  ["A book's reading place"](books-plan.md#a-books-reading-place) and step 7 of
+  [books-continuous-reading.md](books-continuous-reading.md#7-one-reading-place-for-the-book). Conversion between
+  folder and book, and with it the converted folder without a manifest above, is to be removed.
 - **`continuousPlayback`** is a plain `Bool`, true by default, for every folder: new folders and imported books start on and only the user turns it off. Import writes nothing; a conversion never touches it. Sync, backup and the properties sheet read and write it as a Bool; a record without it is a format error like any other missing key (a backup item without it is skipped as malformed). `continuousPlaybackUpdatedAt` stays optional: it drives the merge. No format version was raised and nothing handles older data (the developer deletes the store). Earlier text of this step, which set it at import, is superseded.
 - **Session:** `State.waiting` holds the awaited chapter (`entryID` is that chapter, no player). The policy comes from
   the folder's kind: `book` for books (auxiliary chapters skipped, a chapter without audio waited for), `collection`
@@ -550,9 +559,10 @@ Unit tests (Swift Testing):
   resolved at launch both ways, ID replacement, resources verified
   by hash, a damaged chapter document.
 - Book screen: resume rules, progress weighting, contents fallback, a missing anchor.
-- What decides what: protection follows the manifest, not the kind; conversion changes only `Folder.kind`.
-- Session: `waiting` transitions, the book policy end to end with the test book, `lastEntryID` while reading another
-  chapter.
+- What decides what: a book is created only by import and has a manifest; an ordinary folder never becomes a book;
+  protection follows the manifest.
+- Session: `waiting` transitions, the book policy end to end with the test book; `lastEntryID` is used only for
+  collections; a book's reading place is saved apart from the audio positions of its chapters.
 - Versions: handshake and backup header refuse each mismatched version before anything changes.
 - Intermediate builds: books are absent from the sync manifest and from backups until step 5.
 - Sync and backup round trips of a book, with a missing resource, a mismatched hash and an interrupted transfer.

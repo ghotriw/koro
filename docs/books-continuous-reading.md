@@ -6,7 +6,8 @@ Status: **built** (2026-12-19): steps 1–4 are committed (817293e, df42a29, cad
 `spike/whole-book-reader` (commit 1e9b69c, not merged).
 
 A book reads as one scroll: the end of a chapter is followed by the start of the next one, as in a printed book.
-Storage, generation, sync, alignment, notes and positions stay per chapter, as today. Only the reader changes.
+Storage, generation, sync, alignment and notes stay per chapter, as today. The book has one reading place, a chapter
+and an offset in it (decision 7, revised 2026-12-19, step 7; not built yet).
 
 ## Measurements
 
@@ -71,8 +72,8 @@ Open (answered by the device check, step 5):
    found: the largest book available is part of the device check, and a limit or a window comes only from what that
    shows.
 3. **The book text exists only in memory.** It is built from the chapters' projections and never stored, synced or
-   backed up. No format, model or version changes. Every coordinate that leaves the reader is a chapter's own:
-   notes, positions, word timings, contents anchors.
+   backed up. No version changes. Every coordinate that leaves the reader is a chapter's own: notes, positions,
+   word timings, contents anchors, and the book's reading place, which is a chapter and an offset in it.
 4. **Between chapters is a separator** of one paragraph break that belongs to no chapter. A chapter whose document
    cannot be read appears as a short placeholder paragraph ("This chapter cannot be opened"), which belongs to no
    chapter either; the others read normally.
@@ -80,8 +81,7 @@ Open (answered by the device check, step 5):
    that holds a placeholder is never cached, as the empty projection of an unreadable chapter is not
    (`Entry.projection`): a document that arrives or is repaired with the same hash shows on the next build.
 6. **The current chapter** gives the title, the menu (player settings, regenerate, realign, share), the notes sheet,
-   the bottom bar, and the chapter passed to `session.noteReading` (the `lastEntryID` rules do not change). It is
-   set by the last of these events:
+   the bottom bar, and the chapter passed to `session.noteReading`. It is set by the last of these events:
    - The user chose a chapter or a place in it (the book screen, Resume, contents, the chapter list, a note,
      previous or next chapter): that chapter is current, even when it is too short to reach the reading line or
      sits at the end of the book. A dedication of two lines opened from the contents is current, so its audio can
@@ -93,21 +93,32 @@ Open (answered by the device check, step 5):
 
    The text view reports two events for this: the shown place after every move, whatever caused it (current
    chapter), and the place the user scrolled to (reading place, decision 7). Today only the second exists.
-7. **The reading place is saved per chapter**, only for chapters without audio; nothing here moves the position of
-   a chapter with audio. It is saved when the user reads or names a place, never when the reader only shows one:
+7. **The book has one reading place** (revised 2026-12-19; the rules are in
+   ["A book's reading place"](books-plan.md#a-books-reading-place)). It is a chapter and an offset in that chapter,
+   saved when the user reads or names a place, in any chapter, with or without audio; never when the reader only
+   shows one. The earlier rule, a place per chapter and only for chapters without audio, lost the place read past a
+   chapter with audio and opened a chapter from the contents at an old place inside it.
 
-   | Event | Saves the reading place |
-   |---|---|
-   | A manual scroll stops | yes, the place at the reading line |
-   | A contents item with an anchor | yes, the anchor |
-   | Previous or next chapter | yes, the chapter's start |
-   | A note | yes, the note's start |
-   | Resume, a contents item without an anchor, a row of the chapter list | no: they open at the saved place |
-   | Opening after a relaunch, a font change, following playback | no |
+   | Event | Opens at | Saves the reading place |
+   |---|---|---|
+   | A manual scroll stops | — | yes, the place at the reading line |
+   | A contents item with an anchor | the anchor | yes, the anchor |
+   | A contents item without an anchor, a row of the chapter list | the chapter's start | yes, the chapter's start |
+   | Previous or next chapter | the chapter's start | yes, the chapter's start |
+   | A note | the note's start | yes, the note's start |
+   | Resume, the book screen, opening after a relaunch | the reading place | no |
+   | A font change | the place it shows | no |
+   | Following playback | the spoken word | only by the playback rule of the plan |
 
-   The rows that save are exactly the openings that carry a place (`ChapterOpening.range`, a note's range) and the
-   reader's own moves, so the reader needs no separate reason for opening: one without a range opens at the
-   chapter's saved place and has nothing new to save.
+   While playback intends to play a chapter of this book (`playWhenReady`, waiting included), a manual scroll saves
+   nothing: playback has priority. While it is paused or stopped, every row above applies. A save writes only the
+   book's reading place, never a chapter's `textOffset`, which stays the text coordinate of the audio position, so
+   decision 8 holds as written. The reader opens following only when the reading place equals the session's audio
+   position in text; a reading place that differs, even in the session's chapter, opens in free reading. Play in a
+   freely read reader starts at the shown place (the plan's definition, by the events of decision 6, not simply the
+   reading line), which differs from the stored reading place
+   after reading while playback had priority; in a following one, and in the mini-player, it continues the session
+   (the plan's table "Which control does what").
 8. **Highlighting, scrolling and following are separate.**
    - *Highlight:* the session's word, mapped into the book, whenever the session holds a chapter of this book. It
      never moves the view by itself.
@@ -120,13 +131,15 @@ Open (answered by the device check, step 5):
      | Following playback | The view keeps the spoken word in sight, across chapter boundaries. |
      | Free reading | Playback goes on and the word stays highlighted; the view moves only by the user. |
 
-     The reader opens following when it opens at the session's chapter after the user has played it (Resume while
-     it plays or is paused there, the mini-player) and no place is named (a note, a contents anchor), and free
-     otherwise. It becomes following when the user presses Play (which also scrolls to the word), taps a word,
+     The reader opens following when the session holds a chapter of this book, no place is named (a note, a contents
+     anchor) and the place it opens at equals the text coordinate of the session's audio position: the chapter and
+     the offset, the chapter's start when that chapter has no current timings (decision 7). The mini-player opens
+     at the session's place, so it always opens following. Free otherwise, even in the session's chapter. It becomes following when the user presses Play (which also scrolls to the word), taps a word,
      presses Previous or Next in the player bar, or goes back to playback (below). It becomes free when the user
-     chooses a place (a contents item, a note, previous or next chapter) or when a manual scroll stops with the
-     spoken word off screen. A manual scroll that leaves the word on screen keeps following, with today's three
-     seconds of pause after the touch. Following across a chapter boundary takes the session's change of chapter
+     chooses a place (a contents item, a note, previous or next chapter), when a manual scroll stops while playback
+     is paused or stopped (it moves the reading place, decision 7), or when a manual scroll stops during playback
+     with the spoken word off screen. During playback, a manual scroll that leaves the word on screen keeps
+     following, with today's three seconds of pause after the touch. Following across a chapter boundary takes the session's change of chapter
      directly, not the shown place; following into a chapter that waits for audio scrolls to its start.
 
    - *Choosing a place never moves the audio* (decided 2026-12-19): a note, a contents item or previous or next
@@ -251,6 +264,9 @@ test book of step 3:
 - Short chapters: open the dedication from the contents and generate its audio; open the last chapter.
 - Notes in two chapters, a note reference into another chapter, reading places of chapters without audio after
   relaunch, Resume from the book screen.
+- After step 7: listen to the middle of a chapter with audio, pause, read on two chapters, relaunch: Resume opens
+  the place read, the mini-player still holds the paused chapter, Play in the reader starts at the place read; the
+  same place on a second device after sync.
 - Decide from this: whether visible text movement or missed jumps need work before turning the reader on; a limit
   or a window for large books; a custom chapter progress instead of the scroll indicator; building the attributed
   string off the main thread.
@@ -259,6 +275,35 @@ test book of step 3:
 
 - Fix what step 5 requires.
 - Update [books-library.md](books-library.md) and [books-plan.md](books-plan.md) with what was built and checked.
+
+### 7. One reading place for the book
+
+Decided 2026-12-19 (decision 7, revised); rules in ["A book's reading place"](books-plan.md#a-books-reading-place).
+
+- Model: the reading place on `Folder` (chapter id, offset, projection version, `renderedTextHash`, one date), in
+  the sync manifest and the backup as one value; the newer date wins whole; a place for a missing chapter or
+  another text identity is not applied. No version is raised; the developer deletes the store.
+- Reader: `ReadingPlaceSaving` saves the book's place by the table of decision 7, with no exception for chapters
+  with audio, and nothing while playback intends to play a chapter of this book; it never writes a chapter's
+  `textOffset`. `BookOpening` opens at the book's place, and a contents item without an anchor or a chapter-list row
+  at the chapter's start, with the plan's fallbacks when the place does not apply. `PlaybackFollowing.opens`
+  compares the reading place with the session's audio position, not only the chapter.
+- Play: in a freely read reader it starts at the shown place (seconds from current timings, else as in the plan);
+  following, in the mini-player and the system controls it continues the session.
+- Session: while it intends to play a chapter of a book, its saves also move the book's place (current timings; a
+  chapter without them sets its start on entering; the end of the last primary chapter sets its end).
+- Book screen: Resume and progress from the reading place, by the formula of the plan; `lastEntryID` stays for
+  collections.
+- Remove "Convert to Book" and "Convert to Folder" with `Folder.convert(to:)` and their tests.
+- Tests: reading past a chapter with audio saves the place; a contents item without an anchor opens the chapter's
+  start after an older place inside it; a scroll while playing or waiting saves nothing and one while paused does;
+  pausing at the start of chapter 3, reading to its end and reopening opens at the end in free reading, and Play
+  there starts at that place; a manual scroll while paused makes the reader free even with the paused word on
+  screen, and Play then starts at the shown place; choosing a short last chapter that never reaches the reading
+  line makes it the shown place, and Play plays it, not the chapter before; Play while following continues at the exact seconds; reading never changes a chapter's
+  `textOffset`; the end of the last chapter gives 100 %; progress is 0 % at the start; a place whose chapter changed
+  text opens that chapter's start; an unreadable chapter keeps the place; a peer's place with another text identity
+  is not taken; a place and its chapter never merge apart.
 
 ## Progress
 
@@ -283,6 +328,9 @@ macOS Debug and Release builds, the iOS IPA build):
 Device check (step 5): the developer used the reader on a device and found nothing wrong. The list of step 5 was
 not worked through item by item, and nothing was measured, so the open questions under
 [Measurements](#measurements) stay open; problems are expected to show in use and are fixed as they come (step 6).
+
+**Revised 2026-12-19.** Decision 7 now gives the book one reading place; step 7 builds it. Until then the code
+saves a place per chapter, only for chapters without audio.
 
 ## Not in this phase
 

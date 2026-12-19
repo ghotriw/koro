@@ -58,10 +58,6 @@ Required:
 - Restore a backup made without the source file on the device that imported the book: the local source file stays.
 - An imported chapter cannot be edited.
 
-Desirable:
-
-- Turn a folder into a book and back: entries, their content kind, order, positions and audio are unchanged.
-
 ## Reader and position
 
 Required:
@@ -69,6 +65,17 @@ Required:
 - Position restored after killing the app, with audio, without audio, after deleting and regenerating audio, and after changing voice or speed.
 - Reopening or rewinding a finished chapter keeps it finished.
 - Listen to one chapter, read another, let playback advance, kill the app: "Resume" opens the playing chapter.
+- Book, one reading place: listen to the middle of chapter 3, pause, read on to the end of chapter 5, kill the app: Resume opens the end of chapter 5 in free reading; the mini-player still holds chapter 3; Play in the reader starts at the end of chapter 5. The same with reading on inside chapter 3 only.
+- Book: a contents item without an anchor opens the chapter's start, not an older place inside it.
+- Book: progress is 0 % at the start, follows the reading place backward and forward, and is 100 % when the last chapter plays to its end.
+- Book: the reading place and its chapter move to a second device together, never one without the other.
+- Book: listen to chapter 3, open chapter 7 from the contents while it plays, pause from the mini-player, press Play in the reader: playback starts at the place shown in chapter 7. The same, but Play in the mini-player: chapter 3 continues.
+- Book: paused, read on within the same chapter, relaunch: the reader opens at the place read, in free reading.
+- Book: paused, scroll a little so the paused word stays on screen, press Play in the reader: playback starts at the place shown, not at the paused word.
+- Book: choose a three-line last chapter from the contents, so the chapter before stays at the reading line, press Play: the last chapter plays.
+- Book with all audio generated: read without starting the player; the reading place is saved and no chapter's audio position changes.
+- Book: generate or replace the audio of the chapter where reading stopped; the reading place stays.
+- Book: restore a backup whose reading place differs from the audio position; both are restored as they were.
 - Different audio for the same chapter on two devices: the place carries over by text, not by seconds.
 - A position derived during sync does not beat a newer position from a third device.
 - Regenerate on Mac, then listen on iPhone before its next sync: after the sync, iPhone stays at the place listened last.
