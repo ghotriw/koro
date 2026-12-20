@@ -17,16 +17,21 @@ struct AudioSpeedSection: View {
 
     var body: some View {
         Section {
-            Slider(
-                value: Binding(get: { Double(index) }, set: { speed = speeds[Int($0.rounded())] }),
-                in: 0...Double(speeds.count - 1), step: 1
-            ) {
-                Text("Audio speed")
-            } onEditingChanged: {
-                onEditingChanged($0)
+            HStack {
+                Text("Speed")
+                Slider(
+                    value: Binding(get: { Double(index) }, set: { speed = speeds[Int($0.rounded())] }),
+                    in: 0...Double(speeds.count - 1), step: 1
+                ) {
+                    Text("Audio speed")
+                } onEditingChanged: {
+                    onEditingChanged($0)
+                }
+                .labelsHidden()
+                Text("\(speeds[index], format: .number.precision(.fractionLength(1...2)))×")
+                    .monospacedDigit()
+                    .fixedSize()
             }
-        } header: {
-            Text("Audio speed: \(speeds[index], format: .number.precision(.fractionLength(1...2)))×")
         } footer: {
             Text("This speed is applied to the saved audio.")
         }

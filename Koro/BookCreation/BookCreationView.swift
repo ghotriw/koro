@@ -52,9 +52,17 @@ struct BookCreationView: View {
     @State private var errorMessage: String?
 
     private enum Mode: String, CaseIterable {
-        case text = "Text only"
-        case speech = "Generate"
-        case alignment = "Align"
+        case text = "Text Only"
+        case speech = "Speech"
+        case alignment = "Audio File"
+
+        var action: String {
+            switch self {
+            case .text: "Save"
+            case .speech: "Generate"
+            case .alignment: "Align"
+            }
+        }
     }
 
     @State private var mode = Mode.text
@@ -89,89 +97,170 @@ struct BookCreationView: View {
         }
     }
 
-    var body: some View {
-        Form {
-            if aligningExisting {
-                Text(title)
-                    .font(.headline)
-                    #if os(macOS)
-                        .fixedSize(horizontal: false, vertical: true)
-                    #endif
-            } else {
-                Section {
-                    TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
-                        .font(.headline)
-                        #if os(macOS)
-                            .multilineTextAlignment(.leading)
-                        #endif
-                    Button {
-                        if markdown.isEmpty { picking = .text } else { replacingText = true }
-                    } label: {
-                        filePickerRow(
-                            title: "Text file", filename: textFilename.isEmpty ? nil : textFilename,
-                            icon: "doc.text")
-                    }
-                    TextEditor(text: $markdown)
-                        #if os(macOS)
-                            .frame(height: 128)
-                        #else
-                            .frame(height: 190)
-                        #endif
-                        .accessibilityLabel("Entry text")
-                        .overlay(alignment: .topLeading) {
-                            if markdown.isEmpty {
-                                Text("Type or paste text here…")
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 5).padding(.vertical, 8)
-                                    .allowsHitTesting(false)
+    @State private var editingText = false
+    @State private var confirmingDiscard = false
+    @FocusState private var editorFocused: Bool
+
+    private var hasDraft: Bool {
+        !aligningExisting
+            && (!markdown.isEmpty || manualTitle?.isEmpty == false || audioURL != nil || !textFilename.isEmpty)
+    }
+
+    private var titleField: some View {
+        TextField("Title", text: Binding(get: { title }, set: { manualTitle = $0 }))
+    }
+
+    private func importText() {
+        if markdown.isEmpty { picking = .text } else { replacingText = true }
+    }
+
+    private var editTextButton: some View {
+        Button {
+            editingText = true
+        } label: {
+            Label(markdown.isEmpty ? "Enter Text…" : "Edit Text…", systemImage: "square.and.pencil")
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("Audio", selection: $mode) {
+            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder private var settings: some View {
+        if mode == .speech {
+            SpeechSettings(selectedVoice: $voice, selectedSpeed: $speed)
+        } else if mode == .alignment {
+            AudioSpeedSection(speed: $tempo)
+        }
+    }
+
+    #if os(macOS)
+        private var form: some View {
+            VStack(alignment: .leading, spacing: 18) {
+                if aligningExisting {
+                    Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Form {
+                        titleField.textFieldStyle(.roundedBorder)
+                        LabeledContent("Text") {
+                            HStack {
+                                Text(
+                                    textFilename.isEmpty
+                                        ? (markdown.isEmpty ? "No text yet" : String(markdown.prefix(60)))
+                                        : textFilename
+                                )
+                                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                editTextButton
+                                Button("Import…", action: importText)
                             }
                         }
-                } footer: {
-                    Text("You can edit imported TXT and Markdown files here.")
-                }
-            }
-
-            Section("Audio") {
-                if !aligningExisting {
-                    Picker("Audio", selection: $mode) {
-                        ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    Divider()
                 }
-                if mode == .alignment {
-                    Button {
-                        picking = .audio
-                    } label: {
-                        filePickerRow(
-                            title: "Audio file", filename: audioURL?.lastPathComponent,
-                            icon: "waveform")
+                Form {
+                    if !aligningExisting { modePicker }
+                    if mode == .alignment {
+                        LabeledContent("File") {
+                            HStack {
+                                Text(audioURL?.lastPathComponent ?? "No file selected")
+                                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("Choose…") { picking = .audio }
+                            }
+                        }
                     }
+                    settings
                 }
             }
-
-            if mode == .speech {
-                SpeechSettings(selectedVoice: $voice, selectedSpeed: $speed)
-            } else if mode == .alignment {
-                AudioSpeedSection(speed: $tempo)
-            }
+            .formStyle(.columns)
+            .padding(24)
+            .frame(width: 620)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .disabled(busy)
-        #if os(macOS)
-            .formStyle(.grouped)
-            .frame(width: 540, height: 408)
-        #endif
-        .navigationTitle(aligningExisting ? "Align Audio" : "New Entry")
+    #else
+        private var form: some View {
+            Form {
+                if aligningExisting {
+                    Text(title).font(.headline)
+                } else {
+                    Section {
+                        titleField.font(.headline)
+                        editTextButton
+                        Button(action: importText) {
+                            filePickerRow(
+                                title: "Text File", filename: textFilename.isEmpty ? nil : textFilename,
+                                icon: "doc.text")
+                        }
+                    }
+                }
+                Section("Audio") {
+                    if !aligningExisting { modePicker }
+                    if mode == .alignment {
+                        Button {
+                            picking = .audio
+                        } label: {
+                            filePickerRow(title: "Audio File", filename: audioURL?.lastPathComponent, icon: "waveform")
+                        }
+                    }
+                }
+                settings
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+    #endif
+
+    private var editor: some View {
+        TextEditor(text: $markdown)
+            .focused($editorFocused)
+            .accessibilityLabel("Entry text")
+            .overlay(alignment: .topLeading) {
+                if markdown.isEmpty {
+                    Text("Type or paste text here…")
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5).padding(.vertical, 8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .padding(12)
+            #if os(macOS)
+                .frame(
+                    minWidth: 620, idealWidth: 760, maxWidth: .infinity, minHeight: 360, idealHeight: 520,
+                    maxHeight: .infinity)
+            #endif
+            .onAppear { editorFocused = true }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if editingText { editor } else { form.disabled(busy) }
+        }
+        .navigationTitle(editingText ? "Entry Text" : (aligningExisting ? "Align Audio" : "New Entry"))
         .inlineTitle()
-        .interactiveDismissDisabled(busy)
+        .interactiveDismissDisabled(busy || hasDraft || editingText)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }.disabled(busy)
+            if !editingText {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if hasDraft { confirmingDiscard = true } else { dismiss() }
+                    }.disabled(busy)
+                }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button(mode == .text ? "Save" : mode.rawValue) { startCreation() }
-                    .disabled(!canCreate)
+                if editingText {
+                    Button("Done") { editingText = false }
+                } else {
+                    Button(mode.action) { startCreation() }.disabled(!canCreate)
+                }
             }
+        }
+        .confirmationDialog("Discard this entry?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
         }
         .safeAreaInset(edge: .bottom) {
             if isStagingInput {
