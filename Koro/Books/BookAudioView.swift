@@ -287,8 +287,14 @@ private struct BookAudioRow: View, Equatable {
                 Text(data.sourceLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let job = data.job { jobLine(job) }
+                if let job = data.job {
+                    jobLine(job)
+                        .labelStyle(JobLabelStyle())
+                        .font(.caption)
+                        .padding(.top, 4)
+                }
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 0)
             Menu {
                 BookAudioRowMenu(data: data, perform: perform)
@@ -310,33 +316,41 @@ private struct BookAudioRow: View, Equatable {
         }
     }
 
+    private struct JobLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                configuration.icon
+                configuration.title
+            }
+        }
+    }
+
     @ViewBuilder private func jobLine(_ job: BookAudioRowData.JobInfo) -> some View {
         switch job.state {
         case .queued:
-            Label("Queued", systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
+            Label("Queued", systemImage: "hourglass").foregroundStyle(.secondary)
         case .running:
             let current = work.progress(of: data.id)
-            if let current, current.conversionPercent != nil {
-                AudioProgress(work: current)
-            } else {
-                let fraction = current?.fraction ?? 0
-                VStack(alignment: .leading, spacing: 2) {
-                    Label(
-                        "\(job.intent == .align ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %",
-                        systemImage: "waveform"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
-                    ProgressView(value: fraction)
+            let fraction = current?.fraction ?? 0
+            VStack(alignment: .leading, spacing: 6) {
+                if job.intent == .align {
+                    let percent = current?.stagePercent.map { " \($0)%" } ?? ""
+                    Label((current?.stage ?? "Aligning") + percent, systemImage: "waveform")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("Generating · \(Int((fraction * 100).rounded()))%", systemImage: "waveform")
+                        .monospacedDigit()
+                        .foregroundStyle(Color.accentColor)
                 }
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
             }
         case .blocked:
             Label(job.message ?? "Blocked", systemImage: "exclamationmark.triangle")
-                .font(.caption)
                 .foregroundStyle(.orange)
         case .failed:
             Label("Failed: \(job.message ?? "unknown error")", systemImage: "xmark.octagon")
-                .font(.caption)
                 .foregroundStyle(.red)
         }
     }

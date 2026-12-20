@@ -8,7 +8,7 @@ nonisolated struct WorkProgress: Equatable, Sendable {
     var fraction: Double
     var stage: String
     var remaining: TimeInterval?
-    var conversionPercent: Int?
+    var stagePercent: Int?
 }
 
 /// In increasing urgency: *batch* (the audio screen), *ahead* (generating ahead of the listener) and *listen*

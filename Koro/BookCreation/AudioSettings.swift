@@ -216,7 +216,8 @@ struct AudioProgress: View {
     let stage: String
     let progress: Double
     var remaining: TimeInterval? = nil
-    var conversionPercent: Int?
+    var stagePercent: Int?
+    var showsOverallPercent = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -224,29 +225,31 @@ struct AudioProgress: View {
                 Label(stage, systemImage: "waveform")
                     .font(.footnote)
                     .foregroundColor(.secondary)
+                if let stagePercent {
+                    Text("\(stagePercent)%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if let eta = remaining {
                     Text("\(formatTime(eta)) left")
                         .font(.footnote.monospacedDigit())
                         .foregroundColor(.secondary)
-                    Text("•")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
                 }
-                Text("\(conversionPercent ?? Int(progress * 100))%")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundColor(.secondary)
-            }
-            HStack {
-                if conversionPercent != nil {
-                    Text("Overall")
-                        .font(.caption)
+                if showsOverallPercent {
+                    if remaining != nil {
+                        Text("•")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("\(Int(progress * 100))%")
+                        .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(.accentColor)
             }
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .tint(.accentColor)
         }
         .frame(maxWidth: .infinity)
     }
@@ -264,6 +267,6 @@ extension AudioProgress {
     init(work: WorkProgress) {
         self.init(
             stage: work.stage, progress: work.fraction, remaining: work.remaining,
-            conversionPercent: work.conversionPercent)
+            stagePercent: work.stagePercent, showsOverallPercent: false)
     }
 }

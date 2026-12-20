@@ -4,7 +4,7 @@ import SpeechAlignmentCore
 
 public enum BookProgress: Sendable {
     case preparingAudio
-    case convertingAudio(fraction: Double, elapsed: TimeInterval)
+    case convertingAudio(fraction: Double)
     case synthesizing
     case alignment(AlignmentProgress)
 }
@@ -40,15 +40,10 @@ public struct BookAlignment {
         let canCopy = transcript.skipSeconds == 0 && tempo == 1
         let copied = canCopy ? try await AudioConverter.copyIfCompatibleAACM4A(from: source, to: audio) : false
         if !copied {
-            let conversionStart = ProcessInfo.processInfo.systemUptime
             try await AlignmentAudioPreparation.prepare(
                 sourceURL: source, finalAudioURL: audio,
                 skipSeconds: transcript.skipSeconds, tempo: tempo,
-                progress: { fraction in
-                    progress(
-                        .convertingAudio(
-                            fraction: fraction, elapsed: ProcessInfo.processInfo.systemUptime - conversionStart))
-                }, cancellationCheck: cancelled)
+                progress: { progress(.convertingAudio(fraction: $0)) }, cancellationCheck: cancelled)
         }
         if cancelled() { throw CancellationError() }
         let prepared = Date()

@@ -32,13 +32,12 @@ final class AlignmentBookCreationService: ObservableObject {
     @Published private(set) var progress = 0.0 {
         didSet { onProgress?(workProgress) }
     }
-    private var conversionPercent: Int?
-    private var conversionRemaining: TimeInterval?
+    private var stagePercent: Int?
     var workProgress: WorkProgress {
         WorkProgress(
             fraction: progress, stage: stage.rawValue,
-            remaining: stage == .converting ? conversionRemaining : nil,
-            conversionPercent: stage == .converting ? conversionPercent : nil)
+            remaining: nil,
+            stagePercent: [.converting, .coarse, .fine].contains(stage) ? stagePercent : nil)
     }
     var onProgress: (@MainActor (WorkProgress) -> Void)?
 
@@ -213,10 +212,12 @@ final class AlignmentBookCreationService: ObservableObject {
 
     func updateProgress(for event: BookProgress) {
         let next: (Stage, Double)
+        var stageFraction: Double?
         switch event {
         case .preparingAudio: next = (.audio, 0.03)
-        case .convertingAudio(let fraction, _):
+        case .convertingAudio(let fraction):
             guard fraction.isFinite, (0...1).contains(fraction), stage != .synthesis else { return }
+            stageFraction = fraction
             next = (.converting, 0.03 + 0.15 * fraction)
         case .synthesizing: next = (.synthesis, 0.18)
         case .alignment(.referenceFeatures): next = (.reference, 0.30)
@@ -226,15 +227,12 @@ final class AlignmentBookCreationService: ObservableObject {
         case .alignment(.forward(let row, let total)):
             guard total > 0, stage == .coarse || stage == .fine else { return }
             let fraction = Double(row) / Double(total)
+            stageFraction = fraction
             next = (stage, stage == .coarse ? 0.55 + 0.14 * fraction : 0.70 + 0.20 * fraction)
         case .alignment(.diagnostic): return
         }
         guard next.1 >= progress else { return }
-        if case .convertingAudio(let fraction, let elapsed) = event {
-            conversionPercent = Int((fraction * 100).rounded())
-            let estimate = fraction >= 0.05 ? elapsed * (1 - fraction) / fraction : 0
-            conversionRemaining = elapsed >= 1 && estimate >= 1 ? estimate.rounded(.up) : nil
-        }
+        stagePercent = stageFraction.map { Int(($0 * 100).rounded()) }
         (stage, progress) = next
     }
 
