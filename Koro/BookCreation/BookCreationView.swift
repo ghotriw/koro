@@ -197,7 +197,7 @@ struct BookCreationView: View {
                         }
                     }
                 }
-                Section("Audio") {
+                Section {
                     if !aligningExisting { modePicker }
                     if mode == .alignment {
                         Button {
@@ -205,6 +205,12 @@ struct BookCreationView: View {
                         } label: {
                             filePickerRow(title: "Audio File", filename: audioURL?.lastPathComponent, icon: "waveform")
                         }
+                    }
+                } header: {
+                    Text("Audio")
+                } footer: {
+                    if pairing(for: .audio) == .eitherFile {
+                        Text("You can select both files together if they share a name.")
                     }
                 }
                 settings
@@ -310,12 +316,12 @@ struct BookCreationView: View {
                 let panel = NSOpenPanel()
                 panel.allowedContentTypes = input.contentTypes
                 panel.begin { response in
-                    select(input, url: response == .OK ? panel.url : nil)
+                    select(input, urls: response == .OK ? panel.urls : [])
                 }
             }
         #else
             .sheet(item: $picking) { input in
-                BookFilePicker(input: input) { select(input, url: $0) }
+                BookFilePicker(input: input, allowsPair: pairing(for: input) == .eitherFile) { select(input, urls: $0) }
             }
         #endif
         .alert(
@@ -332,25 +338,35 @@ struct BookCreationView: View {
         .onDisappear(perform: cleanStagingDirectory)
     }
 
-    private func select(_ input: BookInput, url: URL?) {
+    private func pairing(for input: BookInput) -> BookInput.Pairing {
+        guard mode == .alignment, !aligningExisting else { return .disabled }
+        let needsText = markdown.isEmpty && textFilename.isEmpty
+        if needsText && audioURL == nil { return .eitherFile }
+        return (input == .text ? audioURL == nil : needsText) ? .missingFile : .disabled
+    }
+
+    private func select(_ input: BookInput, urls: [URL]) {
         picking = nil
-        guard let url else { return }
+        guard !urls.isEmpty else { return }
+        let pair = pairing(for: input)
         isStagingInput = true
         Task {
-            #if os(macOS)
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            #endif
             defer { isStagingInput = false }
             do {
-                guard input.accepts(url) else {
-                    throw AlignmentError.invalidInput(
-                        input == .audio
-                            ? "Choose an audio file." : "Choose a plain text or Markdown file.")
-                }
-                switch input {
-                case .audio: try await selectAudio(url)
-                case .text: try await selectText(url)
+                let files = try await Task.detached(priority: .utility) {
+                    try input.load(urls, pairing: pair)
+                }.value
+                for file in files {
+                    switch file {
+                    case .audio(let directory, let copy):
+                        cleanStagingDirectory()
+                        stagingDirectory = directory
+                        audioURL = copy
+                    case .text(let name, let contents):
+                        markdown = contents
+                        textFilename = name
+                        if manualTitle?.isEmpty == true { manualTitle = nil }
+                    }
                 }
             } catch {
                 errorMessage = error.localizedDescription
@@ -371,41 +387,6 @@ struct BookCreationView: View {
                 .truncationMode(.middle)
         }
         .contentShape(Rectangle())
-    }
-
-    private func selectAudio(_ url: URL) async throws {
-        let (directory, copy) = try await Task.detached(priority: .utility) {
-            try Self.stageAudio(from: url)
-        }.value
-        cleanStagingDirectory()
-        stagingDirectory = directory
-        audioURL = copy
-    }
-
-    private nonisolated static func stageAudio(from url: URL) throws -> (URL, URL) {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("KoroBookInput-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let copy = directory.appendingPathComponent(url.lastPathComponent)
-        do {
-            #if os(macOS)
-                try FileManager.default.copyItem(at: url, to: copy)
-            #else
-                try FileManager.default.moveItem(at: url, to: copy)
-            #endif
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            throw error
-        }
-        return (directory, copy)
-    }
-
-    private func selectText(_ url: URL) async throws {
-        markdown = try await Task.detached(priority: .utility) {
-            try AlignmentTranscript.decode(Data(contentsOf: url))
-        }.value
-        textFilename = url.lastPathComponent
-        if manualTitle?.isEmpty == true { manualTitle = nil }
     }
 
     private func startCreation(replaceText: Bool = false) {
@@ -463,40 +444,20 @@ struct BookCreationView: View {
     }
 }
 
-private enum BookInput: Identifiable {
-    case audio, text
-
-    var id: Self { self }
-
-    func accepts(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if self == .text && ["txt", "md", "markdown"].contains(ext) { return true }
-        guard
-            let type = UTType(filenameExtension: ext)
-                ?? (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
-        else { return false }
-        return contentTypes.contains { type.conforms(to: $0) }
-    }
-
-    var contentTypes: [UTType] {
-        switch self {
-        case .audio: [.audio]
-        case .text: [.plainText, UTType(filenameExtension: "md") ?? .plainText]
-        }
-    }
-}
-
 #if os(iOS)
     private struct BookFilePicker: UIViewControllerRepresentable {
         let input: BookInput
-        let onSelection: (URL?) -> Void
+        let allowsPair: Bool
+        let onSelection: ([URL]) -> Void
 
         func makeCoordinator() -> Coordinator {
             Coordinator(onSelection: onSelection)
         }
 
         func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: input.contentTypes, asCopy: true)
+            let types = allowsPair ? BookInput.audio.contentTypes + BookInput.text.contentTypes : input.contentTypes
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+            picker.allowsMultipleSelection = allowsPair
             picker.delegate = context.coordinator
             return picker
         }
@@ -504,18 +465,18 @@ private enum BookInput: Identifiable {
         func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
 
         final class Coordinator: NSObject, UIDocumentPickerDelegate {
-            let onSelection: (URL?) -> Void
+            let onSelection: ([URL]) -> Void
 
-            init(onSelection: @escaping (URL?) -> Void) {
+            init(onSelection: @escaping ([URL]) -> Void) {
                 self.onSelection = onSelection
             }
 
             func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-                onSelection(urls.first)
+                onSelection(urls)
             }
 
             func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-                onSelection(nil)
+                onSelection([])
             }
         }
     }
