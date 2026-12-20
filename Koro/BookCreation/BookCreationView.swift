@@ -139,12 +139,13 @@ struct BookCreationView: View {
 
     #if os(macOS)
         private var form: some View {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
                 if aligningExisting {
                     Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Form {
                         titleField.textFieldStyle(.roundedBorder)
+                            .padding(.vertical, 4)
                         LabeledContent("Text") {
                             HStack {
                                 Text(
@@ -162,7 +163,7 @@ struct BookCreationView: View {
                     Divider()
                 }
                 Form {
-                    if !aligningExisting { modePicker }
+                    if !aligningExisting { modePicker.padding(.vertical, 5) }
                     if mode == .alignment {
                         LabeledContent("File") {
                             HStack {
@@ -177,8 +178,9 @@ struct BookCreationView: View {
                 }
             }
             .formStyle(.columns)
-            .padding(24)
-            .frame(width: 620)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
+            .frame(width: 636)
             .fixedSize(horizontal: false, vertical: true)
         }
     #else
