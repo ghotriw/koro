@@ -4,7 +4,7 @@ Status: **accepted** (2026-12-19, after three reviews). Part of
 [the book support plan](books-plan.md), Phase 4a. The plan's decisions 8, 11 and 12, "Position and progress", "Audio
 on each device" and the Phase 0 targets apply as written; this document sets the order of work and the decisions
 still needed to build them. Detailed checks are in [books-test-scenarios.md](books-test-scenarios.md#speech-and-storage).
-Phase 4b (speaking on the fly) is designed after 4a and is not covered here.
+Phase 4b ([books-live-speech.md](books-live-speech.md)) changes two decisions here: Play in a chapter of source *book* without a file here speaks on the fly instead of queuing generation (decision 7), and generating ahead (decision 5) is removed. Its window and *ahead* priority no longer apply in 4b. Pausing the stream releases the engine to queued work.
 
 Phase 4a makes lasting audio for a book's chapters without the user generating them one by one: a local queue
 generates or aligns chapters, Play in a chapter without audio queues it first and waits, the chapters after the one

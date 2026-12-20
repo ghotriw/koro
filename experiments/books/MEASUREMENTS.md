@@ -298,3 +298,121 @@ changes 116 ms, import 711 ms). `BookReaderView` still sorts once in `init`, onc
 - Warm file cache, a fast SSD, a fresh process per run; one store of one book and nothing else in the library.
 - Synthetic word timings, with the shape of real ones but not their size per word.
 - The Mac numbers for the import contain a real cover conversion with AppKit; the iPhone uses UIKit.
+
+## Phase 4b device check
+
+2026-12-20, physical iPhone 14 Pro, iOS 27.2.1, wired, Debug build launched without the debugger.
+The temporary Koro launch action bypassed the library and used the local model packs, Kokoro af_heart and
+Phonon Alfie at synthesis speed 1. Kokoro ran without the hybrid generator. The two GPU configurations
+(flexible program and decoder HAR post) requested CPU and Neural Engine instead. This measures that
+configuration, without identifying the compute unit that actually executed each operation.
+
+### Synthesis and first sound
+
+The timer starts before synthesis, includes CAF writing and playback startup, and stops when the queue
+player's clock reaches the first sample above 0.003 absolute amplitude. For a jump it stops 10 ms into
+playback after seeking to a word near the middle of a newly rendered piece. No other inference was in
+flight. These are software estimates with an active audio session, without measuring speaker output.
+Cold means a fresh engine object. Compiled models and system caches can survive an unload.
+
+On the first installation a 136-character opening took 19.63 s for Kokoro (17.14 s synthesis) and
+11.08 s for Phonon (10.38 s synthesis). The following 138 characters took 1.24 and 1.10 s respectively.
+Even after one successful render, switching to 45 characters took Kokoro 15.45 s. A warm voice alone
+does not guarantee a warm model for every input length. The run did not isolate compilation from loading.
+
+A second installation tested different sentence groups near each limit. Each row is one fresh voice
+followed by a warm call and a jump. One observation per cell, in seconds. The session reported
+163 ms of output latency at launch versus 18 ms in the first run. Do not compare the two runs as if
+the output route and cache state were controlled.
+
+| Engine | Limit | Actual characters (cold / warm / jump) | Cold | Warm | Jump |
+|---|---:|---|---:|---:|---:|
+| Kokoro | 150 | 136 / 137 / 122 | 16.21 | 1.24 | 5.28 |
+| Kokoro | 200 | 200 / 186 / 186 | 12.19 | 1.50 | 1.18 |
+| Kokoro | 400 | 398 / 355 / 385 | 13.95 | 2.40 | 1.90 |
+| Phonon | 150 | 136 / 137 / 122 | 10.99 | 1.04 | 0.86 |
+| Phonon | 200 | 200 / 186 / 186 | 2.02 | 1.15 | 1.01 |
+| Phonon | 400 | 398 / 355 / 385 | 2.39 | 1.45 | 1.37 |
+
+Start with 200 characters for both. It leaves more startup margin than 400 and reduces the number of
+joins compared with 150. No limit met the cold target consistently. Test preparation on opening the
+reader and the cost of first use of different model shapes before promising two seconds.
+
+### Piece boundaries
+
+One English passage, split by the app's sentence splitter. Durations in seconds, with the reference
+rendered by the existing whole-entry calls. Pauses combine adjacent 10 ms windows below 0.005 RMS
+at the end and start of successive CAFs, before playback.
+
+| Voice | Reference | 150 | 200 | 400 | Pause at joins |
+|---|---:|---:|---:|---:|---:|
+| af_heart | 42.38 | 42.70 | 42.48 | 42.38 | 780–860 ms |
+| Alfie | 37.20 | 37.36 | 37.20 | 37.20 | 710–810 ms |
+
+Listening to sample joins from each size revealed sentence pauses but no clipped words or obvious
+clicks. These samples cannot establish the same result for dialogue, long sentences or other voices.
+
+### Player timing
+
+Split one continuous Phonon recording into six one-second CAFs, then three five-second CAFs.
+Prequeue all items or schedule all files on one node through AVAudioUnitTimePitch at its default
+settings apart from rate. Measure wall time between changes of the queue's current item or crossings
+of the corresponding player-node sample positions. Exclude startup and the final transition to nil.
+Numbers are seconds per file, averaged over four interior intervals for 1 s and one for 5 s.
+
+| Rate | Expected (1 s / 5 s) | AVQueuePlayer | AVAudioEngine |
+|---|---|---|---|
+| 1× | 1.000 / 5.000 | 0.981 / 5.000 | 0.998 / 4.990 |
+| 1.5× | 0.667 / 3.333 | 0.949 / 3.520 | 0.666 / 3.325 |
+| 2× | 0.500 / 2.500 | 0.774 / 2.689 | 0.498 / 2.495 |
+
+Choose AVAudioEngine for the prototype. The queue showed extra elapsed time at both higher rates,
+even though the five-second test reported the requested rate at each transition. The clocks measure
+different stages of playback. This does not establish the duration of audible silence. A matched
+listening comparison of accelerated device output against a single AVPlayer file remains open.
+
+### Locked screen, continuous synthesis
+
+The same wired iPhone played a recorded speech loop through AVAudioPlayer. After the screen locked,
+Koro loaded each engine in the background and repeatedly rendered the passage with a 200-character
+limit, overwriting one scratch CAF. Both runs finished without an error. All 114 Kokoro and 115 Phonon
+samples reported background state and active playback. The device required a passcode at each lock
+check. Throughput includes engine loading and file writes.
+
+| Engine | Wall time | First CAF | Pieces | Audio generated | Real-time multiple |
+|---|---:|---:|---:|---:|---:|
+| Kokoro | 1,200.03 s | 17.24 s | 1,602 | 13,609.63 s | 11.34× |
+| Phonon | 1,200.01 s | 12.42 s | 1,460 | 10,862.40 s | 9.05× |
+
+Kokoro first reported fair thermal state at 99 s and serious at 371 s. All subsequent samples,
+including the entire Phonon run, were serious. No critical reading. Phonon started on a hot phone,
+so the run cannot isolate its thermal cost. Continuous synthesis stresses the phone more than filling
+a lead and resting. Battery drain was not measured.
+
+No Kokoro model failed on the tested path. The run did not trace CPU fallback or test reuse of
+foreground-loaded models across lock. The loop was independent of synthesis, so the two-hour
+end-to-end test across chapters remains necessary.
+
+## Direct playback of existing synthesis buffers
+
+2026-12-21, iPhone 14 Pro, foreground Release build, no debugger. Same 4,896-word chapter
+(26,568 UTF-16 units) as Phase 0. A temporary launch action called TTSService.makeAudio at speed 1.
+After each normal CAF write it scheduled that same PCM buffer on AVAudioPlayerNode. No extra text
+splitting or change to model selection. Each engine ran twice in the same process, with its voice
+still loaded for the repeat. Existing disk caches were left in place.
+
+| Engine and voice | Run | First PCM (s) | First word timing (s) | Speech onset (s) |
+|---|---|---:|---:|---:|
+| Kokoro af_heart | First | 15.874 | 15.878 | 16.287 |
+| Kokoro af_heart | Repeat | 0.134 | 0.143 | 0.553 |
+| Phonon Alfie | First | 10.502 | 10.587 | 10.748 |
+| Phonon Alfie | Repeat | 0.412 | 0.501 | 0.656 |
+
+Elapsed from before projection access and audio activation. Onset is the first observed player-node
+position past a sample above 0.003 absolute amplitude, excluding about 18 ms reported output latency.
+The first buffers contained 1.825 s and 0.080 s of audio respectively. Phonon's first word is the
+raw callback, before final mapping to text. Both engines supplied timing before onset in this sample.
+
+The probe cancelled generation after onset and the first timing. One observation per cell, with a
+short opening in Kokoro. This checks startup only. It does not establish latency for other openings,
+seeking, continuous highlighting or final file equivalence. Loading and compilation were not separated.

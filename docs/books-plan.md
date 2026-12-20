@@ -23,7 +23,7 @@ Read and listen to whole books in Koro. EPUB is the first import format; more fo
 - Read it, with the position saved.
 - Start listening from a chosen place.
 - Move to the next chapter automatically.
-- Generate the following chapters ahead while the app is active.
+- Generate lasting audio for selected chapters from the book’s audio screen.
 - Continue on another device, including listening on iPhone to a book generated on Mac.
 
 Footnotes are kept from import. In the MVP tapping a note reference shows the note in a read-only sheet, also when the note is in another chapter; ordinary internal links are stored but not followed.
@@ -465,7 +465,8 @@ Design: [books-speech.md](books-speech.md).
 - [ ] `speechInputHash`: stored with generated audio; outdated audio is marked, not deleted. Step 1 (2026-12-19) stores the hash in the origin and decides outdated audio (`Entry.hasOutdatedAudio`); unit-tested. Nothing shows it yet: that comes with the audio screen.
 - [ ] Start listening from a chosen place: generate the whole chapter if needed, then play from that place. No partial or tail generation in the MVP. Step 4 (2026-12-19) built it in the session: Play from a place in a chapter without audio keeps that place as the book's reading place while it waits and seeks to it by the new timings when the audio arrives; unit-tested with fake speech. Not checked on a device, nor the relaunch during the wait.
 - [ ] One active audio version per entry, in the existing fields; the `AudioVersion`/`AudioPart` target model stays in [the data model](books-data-model.md#target-model-audio-versions-and-parts).
-- [ ] Generate ahead of the listening position, not the whole book, while the app is active: a policy of the same queue, not a mechanism of its own. Auxiliary chapters (`isPrimary == false`) are skipped and not generated: they open in a read-only sheet outside the book's flow ([continuous reading](books-continuous-reading.md), decision 1). Step 4 (2026-12-19) built the policy: the session sets the window and the queue creates, keeps and removes the *ahead* jobs; unit-tested with fake speech. The Phase 0 target (no wait between chapters) is not measured on a device.
+- Phase 4a step 4 implemented automatic generation of the next two primary chapters. Phase 4b removes
+  that policy and its *ahead* jobs. Auxiliary chapters still open outside continuous reading.
 - [ ] In the background, finish or pause generation safely; on return, resume the queue. Playback waits at a chapter that is not ready and says so.
 - [ ] Failures: generation error, not enough space. Check free space before starting a chapter, counting the temporary PCM file (about 350 MB per hour of audio). Step 2 (2026-12-19) checks the space before a job starts (`SpeechSpace`, `SpeechWork.Failure.notEnoughSpace`); unit-tested, the estimates are not yet compared with a real chapter on a device.
 - [ ] Progress covers the final M4A encoding too; today it stays at 99 % for about a minute on a four-hour chapter. Built 2026-12-19 (step 2): synthesis counts for 90 %, encoding for the last 10 % by the time the encoder has written (`AudioConverter` progress). Not yet measured on a device.
@@ -477,11 +478,13 @@ Done when: with the app active, listening on an iPhone meets the Phase 0 targets
 
 #### 4b: Speaking on the fly (after the MVP)
 
-Play in a chapter without audio speaks it in chunks as it plays. Design (draft, revised after two reviews, 2026-12-20): [books-live-speech.md](books-live-speech.md); its step 1, a device check, may start. It shares engines, settings and the queue rules of 4a, but may schedule work its own way: it needs low latency, buffering and quick cancellation on seeking, which a persistent queue of whole chapters does not.
+Play in a chapter without a file here speaks it on the fly, from the chosen place, and keeps nothing. Design (draft, 2026-12-21): [books-live-speech.md](books-live-speech.md). It is a second consumer of the existing synthesis inside the existing playback session; lasting audio comes only from 4a's generate commands, and 4a's generate-ahead is removed.
 
-- [x] Measure first: can Kokoro and Phonon speak faster than real time without the GPU (CPU and Neural Engine only), as on a locked iPhone? Yes, several times over, on an iPhone 14 Pro. Phonon runs through PhononTTS (Core ML on the Neural Engine and the CPU) and never uses the GPU, so the Phase 0 figure of about 27× is already without it. Kokoro without its hybrid Metal generator: RTF 0.12–0.15 (about 7×) on the Neural Engine with kokoro-coreml, three chapters in a row 0.152; our earlier CPU path 0.14–0.35. Source: `experiments/coreai-tts/BENCHMARKS.md` on the `coreai-tts-spike` branch (2026-12-16). Not measured: generation with the app actually in the background or the screen locked.
-- [ ] Decide whether chunks are kept, and whether a chapter listened to the end becomes lasting audio (relates to partial chapter audio in Phase 6). Proposed in decisions 3 and 7 of the design: pieces are kept locally, in a folder per job, while the job or the session playing them needs them, never as the chapter's audio; the chapter becomes lasting audio once every piece is ready; no partial audio in the data model.
-- [ ] Highlighting and the position from partial word timings; the reading place stays a text position (decision 5).
+- [x] Both engines ran without GPU access on a locked iPhone 14 Pro for 20 minutes each during playback.
+  Kokoro sustained 11.34× real time and Phonon 9.05×. See [measurements](../experiments/books/MEASUREMENTS.md#locked-screen-continuous-synthesis).
+  The two-hour test with buffered playback remains open.
+- [x] Decide whether chunks are kept, and whether a chapter listened to the end becomes lasting audio (relates to partial chapter audio in Phase 6). Decided 2026-12-21: nothing streamed is kept, and listening never makes lasting audio. The chapter's audio is made only by the generate commands.
+- [ ] Highlighting and the position from the stream's word timings; the reading place stays a text position (decision 5). Phonon's words must be mapped to the text as they arrive (decision 7 of the design).
 
 ### Phase 5: Presentation and pronunciation
 
@@ -603,3 +606,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-19: no backup choice for generated audio: a chapter has one current audio or none, generated or the user's, and it syncs and is backed up always, with its word timings, as the audio of other entries is today. The choice was added in the review of 2026-12-17 (40db741) with no stated need. Freeing audio on a device stays in Phase 4a, to be reviewed on its own.
 - 2026-12-19: Phase 3 step 5: books sync and are backed up; `BookExclusion` and its notices are gone. A book arrives whole or not at all (a staged `PendingBook`, one save in a context of its own); documents, resources and the book's data travel by hash; the source file never syncs; audio and word timings go as for ordinary entries. A deletion from a peer runs first in the merge, on a context with nothing else pending, and `DeletionService.delete` saves what is pending before it deletes a book. No format version raised. Not checked on a device.
 - 2026-12-19: Phase 4a design accepted ([books-speech.md](books-speech.md)) after three reviews: a local SwiftData queue, one speech job at a time in the whole app (`SpeechWork`), priorities that follow the chapter the session waits at, generation ahead of the two next chapters without audio only, the book's voice and speed on `Folder`, the audio's origin and the chapter's source on `Entry`, chosen files stored apart from jobs, every job checked before it starts against the audio it was queued for, and the fetch of a file decided apart from which record is newer.
+- 2026-12-21: Phase 4b: speech on the fly keeps nothing. Play in a chapter without a file here speaks it from the chosen place, through the existing synthesis and playback session; the place is saved as text only. Lasting audio comes only from the generate commands; 4a's generate-ahead (decision 5 of books-speech.md) is removed, and Play no longer queues generation. Supersedes the 2026-12-20 draft that turned every stream into the chapter's audio.
