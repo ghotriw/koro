@@ -416,3 +416,208 @@ raw callback, before final mapping to text. Both engines supplied timing before 
 The probe cancelled generation after onset and the first timing. One observation per cell, with a
 short opening in Kokoro. This checks startup only. It does not establish latency for other openings,
 seeking, continuous highlighting or final file equivalence. Loading and compilation were not separated.
+
+## Phase 4b step 1 — model startup on iPhone
+
+2026-12-21, iPhone 14 Pro, iOS 27.2.1, foreground Release launches via devicectl, no debugger.
+Same voices, speed, chapter, CAF callbacks, player and onset threshold as above. Stop after onset
+and a word callback. No change to splitting, placement or inference settings. The temporary Koro
+action read the device's experimental pack copies, with a fresh directory for Kokoro's compiled
+bundles and a separate copy of Phonon's sources for its adjacent cache. No clearing of system
+caches. Cold means no app-owned compiled files for that engine. A process restart kept the app
+installed. Times start at the request, including projection and audio activation, excluding app
+launch and staging the test files. Each cell is an observation, not a percentile.
+
+### Where the time went
+
+| State, same 4,896-word chapter | Kokoro PCM / onset (s) | Phonon PCM / onset (s) |
+|---|---:|---:|
+| Empty cache | 15.875 / 16.305 | 10.159 / 10.409 |
+| Same engine, repeat | 0.206 / 0.643 | 0.388 / 0.641 |
+| Unload, then load in same process | 0.867 / 1.309 | 1.209 / 1.461 |
+| Relaunch, first request | 0.923 / 1.355 | 1.229 / 1.471 |
+| Relaunch, repeat | 0.235 / 0.664 | 0.394 / 0.641 |
+| Relaunch, unload and reload | 0.866 / 1.291 | 1.270 / 1.525 |
+
+Kokoro's first buffer used duration t128 and the 3 s folded poly generator. The first 67 ms
+covered projection and audio startup, then 25 ms to voice setup including engine and text splitting,
+11 ms for the voice file and BART, 289 ms for EnglishG2P. Voice/pipeline construction took 1.052 s,
+including 1.045 s compiling decoder-pre and generator. Output setup and tokenizing the first piece
+took another 9 ms. From entry into render to PCM, 14.420 s elapsed.
+
+| Kokoro first-use Core ML calls | Compile (s) | Open compiled model (s) |
+|---|---:|---:|
+| Duration front + back | 0.152 | 4.204 |
+| F0 front + back | 0.076 | 0.809 |
+| Decoder-pre | 0.181 | 1.100 |
+| Folded generator | 0.864 | 7.971 |
+| Total | 1.273 | 14.084 |
+
+That leaves about 108 ms inside render for predictions, Swift work and delivery. Another 430 ms
+to onset includes 357 ms of leading samples. On relaunch there were no compile calls and the same
+six opens took 386 ms. The expensive work is inside Core ML's first open. The trace cannot
+distinguish device specialization, cache I/O and other internal work, or guarantee cache retention.
+
+Phonon's audio setup finished at 61 ms. Flow and Mimi began compiling at 83 and 76 ms and took
+273 and 115 ms respectively, overlapping. Flow opened step, prefill_32, prefill_64 and prefill
+in sequence (2.565 + 2.002 + 2.127 + 2.392 s). Mimi opened its three functions in parallel
+with Flow (0.188 + 0.127 + 2.535 s). The final Flow open ended at 9.445 s. Engine load returned
+at 9.792 s, including initial conditioning and internal warm-up. Setting Alfie, duration and
+opening output took 326 ms, then 41 ms from speak through text processing and inference to PCM,
+250 ms more to onset. Even on repeat, setting up the voice/output took 338 ms. Phonon has no
+separate Koro G2P stage. These are new traces reproducing the earlier scale of delay. The old
+runs had no per-call trace to establish their exact cache state.
+
+### Compilation alone and first predictions
+
+A second Release build timed prediction calls on the returned model instances. In another
+empty directory it compiled the active packages sequentially via Core ML, moving the results
+to the same names the existing loaders consume. The timed synthesis then used the normal
+loaders. No further compilation occurred in those requests.
+
+| Engine | Precompile (s) | Logical .mlmodelc MiB | First PCM / onset for five words (s) | Repeat onset (s) |
+|---|---:|---:|---:|---:|
+| Kokoro, 17 packages, poly on this phone | 1.869 | 303.4 | 14.669 / 15.037 | 0.529 |
+| Phonon, two packages | 0.362 | 113.5 | 10.454 / 10.662 | 0.632 |
+
+Kokoro's first six predictions took 7.0 + 5.9 ms (duration), 1.6 + 1.8 ms (F0),
+3.7 ms (decoder-pre) and 68.0 ms (generator), about 88 ms total. For the first 10 s
+request the previously unused duration t256 pair alone took 4.620 s to open. The first
+use of another size can involve both a duration change and a generator change.
+
+Phonon already ran the three Mimi functions (13, 8, 6 ms), 125 Flow step predictions
+(324 ms) and all three prefill functions (3.9, 4.3, 10.6 ms) during load. Calling setVoice
+for Alfie ran another 125 steps (323 ms). The first actual prefill_32 started about 4 ms
+after the speak marker and took 3.7 ms. This bounds the initial text work in this short
+example. The remaining time to PCM includes decode and delivery. The normal load API
+does not expose a mode without internal inference or selective prefill loading.
+
+The second build also reopened the first build's Phonon cache. Even with zero compile calls,
+preparation took 10.093 s. A new build, install and intervening runs are confounded here.
+Do not rely on the fast reopen surviving an update.
+
+### Size changes during synthesis
+
+Inputs were unmodified word prefixes from the prose following the chapter heading and longer
+sentences from the same O. Henry collection. Lengths below identify test cases, not a rule for
+selecting models. The traces record actual functions. Within each column the engine stayed
+loaded, proceeding down the table with two requests per row. Times are seconds to onset.
+
+| Kokoro bucket, prefix | First / repeat after compile only | First / repeat on relaunch with prior use |
+|---|---:|---:|
+| 3 s, 5 words | 15.037 / 0.529 | 1.231 / 0.619 |
+| 7 s, 12 words | 11.772 / 0.549 | 3.299 / 0.591 |
+| 10 s, 32 words | 16.782 / 0.571 | 3.405 / 0.551 |
+| 15 s, 46 words | 13.029 / 0.699 | 3.475 / 0.657 |
+
+The relaunch column uses the first build's size sweep, with two additional 21-word requests
+in the 7 s bucket. Its preceding first use of 7, 10 and 15 s with lazy compilation took
+11.964, 16.273 and 12.236 s. Returning to 3 s on the same engine took 0.551 s on relaunch.
+The compiled set grew from 163.1 MiB for the opening alone to 287.3 MiB through 15 s.
+The hybrid generator opened 53 functions in parallel for each new geometry (r3, r4, r6).
+Their summed CPU-facing call durations overstate elapsed time. The pipeline holds one
+hybrid geometry and can reuse a larger one for smaller inputs. The 3 s folded path is separate.
+
+| Phonon function | First / repeat after compile only | First / repeat after load ahead |
+|---|---:|---:|
+| prefill_32, 5 words | 10.662 / 0.632 | 0.623 / 0.692 |
+| prefill_64, 32 words | 0.654 / 0.618 | 0.700 / 0.642 |
+| prefill, 200 rows, long sentence | 0.605 / 0.612 | 0.596 / 0.597 |
+
+The 10.662 s includes loading the whole engine. After load, changing prefill had no
+multi-second penalty. Returning to the original chapter used prefill_32 first (0.640 s).
+
+### What book openings actually requested
+
+39 prose sections from the local Complete Works of O. Henry EPUB (section numbers 10–50
+with more than ten nonempty paragraphs, 1,002–6,023 whitespace-separated words each).
+Paragraph text passed through Entry and makeAudio. One process per engine, no explicit
+preload, previously opened disk cache. Count the first selected function per section and
+all selections observed through cancellation, including work already in flight. For
+Phonon these counts exclude engine initialization. The two extra sentence probes are excluded.
+
+| Engine | Size | First of 39 | All observed near start | Median onset by first size (s) |
+|---|---:|---:|---:|---:|
+| Kokoro | 3 | 1 | 1 | 1.265 |
+| | 7 | 11 | 18 | 0.750 |
+| | 10 | 8 | 18 | 0.768 |
+| | 15 | 15 | 45 | 0.790 |
+| | 30 | 4 | 9 | 0.843 |
+| Phonon | 32 | 15 | 26 | 0.659 |
+| | 64 | 21 | 46 | 0.642 |
+| | 200 | 3 | 9 | 0.537 |
+
+The first Kokoro section began in 7 s (3.666 s to onset) and reached 30 s in its third
+piece. The large hybrid then served smaller requests. This biases subsequent numbers toward
+a warm, memory-heavy state. Peak footprint was 919 MiB, falling to 185 MiB after release.
+Phonon's first section took 1.661 s to onset, peak 142 MiB, ending at 37 MiB. This is a
+sample of openings in one collection. Counts after the first buffer depend on scheduling,
+not a frequency estimate for whole chapters. The earlier single heading was atypically short.
+
+### Load ahead, trial inference and memory
+
+Kokoro preparation created the voice and G2P, opened both duration pairs and called
+prepareForBucket in the order shown. Phonon preparation called the normal load without
+a test utterance. Each row below is a separate process with previously used files and no
+explicit compilation. Memory is process phys_footprint in MiB, sampled before preparation,
+at return, at the process lifetime peak (TASK_VM_INFO) and about 0.5 s after unload. Peaks
+include the subsequent requests. Allocators and framework caches can remain resident.
+Logical bundle sizes above exclude source packs, system caches and filesystem sharing.
+
+| Preparation order | Prep (s) | Before / ready / peak / released (MiB) | First onset per tested size in request order (s) |
+|---|---:|---:|---|
+| Kokoro 3, 15 | 3.465 | 15 / 150 / 571 / 52 | 3 → 0.534, 10 → 0.700 |
+| Kokoro 7, 15 | 6.515 | 16 / 96 / 530 / 114 | 7 → 0.707, 15 → 0.637, 10 → 0.718, 3 → 0.846 |
+| Kokoro 15, 10, 7, 3 | 4.902 | 16 / 151 / 584 / 168 | 3 → 0.578, 7 → 0.614, 10 → 0.615, 15 → 0.683 |
+| Kokoro 30, 15, 10, 7, 3 | 3.748 | 16 / 150 / 963 / 227 | 3 → 0.531, 7 → 0.764, 10 → 0.720, 15 → 0.819, 30 → 0.791 |
+| Phonon | 0.973 | 15 / 126 / 137 / 35 | short opening → 0.619 |
+
+The two descending runs each opened only one set of 53 hybrid functions. Ascending through
+all five sizes opened four sets, taking 21.092 s with 30 s still new, and 33.087 s in a
+different build with zero explicit compilation but some slow opens. These are different cache
+histories. The function counts explain why to go largest needed first. The single times do
+not establish that preparing five sizes is faster than four. In the original empty-cache
+chapter processes, before / first PCM / peak / final release were 14 / 150 / 161 / 131 MiB
+for Kokoro and 15 / 112 / 131 / 43 for Phonon, including the reload cycle.
+
+**Cost of omitting 30 s.** A 2,767-word section began with 245 input IDs and 15.15 s of
+audio, crossing the boundary by just 150 ms. After preparing 15, 10, 7, 3 and using them,
+the following requests hit the 30 s path.
+
+| State | Prep (s) | First 30 s PCM / onset (s) | Repeat onset (s) | Peak MiB |
+|---|---:|---:|---:|---:|
+| Changed build, existing compiled files | 37.005 | 13.728 / 14.101 | 0.764 | 951 |
+| Relaunch, same sequence | 3.799 | 3.273 / 3.645 | 0.745 | 1,009 |
+| Relaunch, 30 s prepared first | 3.748 | 0.387 / 0.791 | 0.775 | 963 |
+
+The missing size can stall a refill even if the first sound was fast. On the changed build,
+15 s itself started in 0.728 s after preparation. A trial utterance on that loaded path
+would have moved the next start to 0.679 s. With all sizes loaded descending, first versus
+repeat at 7 s was 0.764 versus 0.699 s, but footprint jumped from 162 to 826 MiB on first
+hybrid use. A real utterance followed by the identical request is the trial-inference
+comparison. It includes text and audio overhead and does not isolate a synthetic zero input.
+Neither engine needed an extra utterance to meet the target once loaded.
+
+### Recommendation for decision 13
+
+- **Kokoro.** Compile the active set once if space permits. To absorb the one-time open cost,
+  also open the functions ahead of demand in the final cache location, then release them.
+  Recheck readiness after updates. When a book needs speech, prepare the selected voice,
+  both duration sizes and the likely first pieces. Prefer actual duration selection when
+  available. Otherwise start with 15, 10, 7, 3 in that order (35/39 first buffers), with no
+  dummy utterance. If the opening or near lookahead needs 30, prepare 30 first. On a short
+  known opening the folded 3 s path alone can be much cheaper. Avoid routinely committing
+  nearly 1 GiB to cover rare transitions. A strict no-stall policy needs the largest required
+  geometry ready before playback or enough buffered audio to cover the switch. Preparing
+  a smaller set cannot guarantee that. Test lookahead and memory pressure before committing
+  to a policy.
+- **Phonon.** Load the complete engine once after pack installation when feasible, allowing
+  its built-in conditioning and predictions to finish, then release it. On a normal reopen,
+  on-demand load already met 2 s here. Preload on opening a book with imminent playback for
+  a margin, retain just this engine while needed, and skip extra trial speech. A future
+  investigation could measure avoiding redundant voice conditioning with identical settings.
+- **Both.** Only count on sub-second Play after preparation has actually finished. A user
+  pressing Play immediately after installation or cache loss can still wait many seconds.
+  Expose preparation progress in that case. These foreground tests do not establish latency
+  while locked, under memory pressure, at arbitrary seeks or during simultaneous background
+  work. No persistent warm-up or streaming changes were made.
