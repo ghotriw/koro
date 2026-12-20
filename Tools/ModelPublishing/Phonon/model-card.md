@@ -29,7 +29,7 @@ It is not an official Gradium release.
   [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) at revision
   `a0637bef1714e5a42545a52932fedd71ed9ed522`, Apache-2.0.
 - Exporter: the `export_coreml` example of `ptts` from
-  [ghotriw/xn-ptts](https://github.com/ghotriw/xn-ptts) at tag `v0.9.0-koro.1`, a fork of
+  [ghotriw/xn-ptts](https://github.com/ghotriw/xn-ptts) at tag `v0.9.0-koro.2`, a fork of
   [gradium-ai/xn-ptts](https://github.com/gradium-ai/xn-ptts) (MIT OR Apache-2.0).
 
 ## Changes

@@ -148,3 +148,18 @@ private func sub(_ text: String, _ range: NSRange) -> String {
     #expect(out.count == count)
     #expect(elapsed < .seconds(5))
 }
+
+@Test func groupsWithoutAnchorsStayDarkAndLaterRepeatedWordsUseTheirOwnRange() {
+    let phrase = "“Hello,” again!"
+    let prefix = "🛶 " + phrase + " "
+    for words in [[], [SynthesizedWord(text: "different", start: 0, end: 1)]] {
+        #expect(SynthesizedWordTiming.alignGroup(text: prefix, offset: 0, words: words, start: 0, end: 2).isEmpty)
+    }
+    let group = SynthesizedWordTiming.alignGroup(
+        text: phrase, offset: prefix.utf16.count, words: [.init(text: "“Hello,”", start: 1, end: 3)], start: 2, end: 4)
+    #expect(group.map(\.word) == ["Hello", "again"])
+    #expect(group.map(\.start) == [2, 3])
+    #expect(group.map(\.end) == [3, 4])
+    #expect(group.first?.range.location == prefix.utf16.count + 1)
+    #expect(group.map { sub(prefix + phrase, $0.range) } == ["Hello", "again"])
+}

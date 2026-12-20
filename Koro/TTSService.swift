@@ -48,6 +48,7 @@ final class TTSService: ObservableObject {
     @Published private var initializationTask: Task<Void, Never>?
 
     @Published var isGenerating = false
+    private var isStreaming = false
     /// The entry being generated, while `isGenerating`.
     @Published private(set) var generatingEntryID: UUID?
     @Published var isReady = false
@@ -224,7 +225,7 @@ final class TTSService: ObservableObject {
         unloadTask?.cancel()
 
         // The models may have been removed since they were loaded.
-        if isReady && !isKokoroInstalled && !isGenerating {
+        if isReady && !isKokoroInstalled && !isGenerating && !isStreaming {
             engine = nil
             isReady = false
         }
@@ -267,7 +268,7 @@ final class TTSService: ObservableObject {
             Engine(pack: pack, compiledModelCache: cache)
         }.value
         // Switched to Phonon while Kokoro was loading: list its voices but don't hold its memory.
-        let keepEngine = selectedEngine != .phonon || isGenerating
+        let keepEngine = selectedEngine != .phonon || isGenerating || isStreaming
         if keepEngine {
             self.engine = engine
         }
@@ -288,7 +289,7 @@ final class TTSService: ObservableObject {
         case .phonon:
             unloadKokoro()
             // The models may have been removed since they were loaded.
-            if !isPhononInstalled && !isGenerating { phononEngine = nil }
+            if !isPhononInstalled && !isGenerating && !isStreaming { phononEngine = nil }
             guard isPhononInstalled else { return }
             isPreparingPhonon = true
             defer { isPreparingPhonon = phononLoadTask != nil }
@@ -329,7 +330,7 @@ final class TTSService: ObservableObject {
         defer { phononLoadTask = nil }
         let loaded = try await task.value
         // Switched back to Kokoro while loading: keep memory for the engine in use.
-        if selectedEngine == .kokoro && !isGenerating { return loaded }
+        if selectedEngine == .kokoro && !isGenerating && !isStreaming { return loaded }
         phononEngine = loaded
         return loaded
     }
@@ -337,14 +338,14 @@ final class TTSService: ObservableObject {
     /// A load still in progress is left to finish: it sees the selected engine and drops its
     /// result, and choosing Kokoro again meanwhile joins it instead of starting a second load.
     private func unloadKokoro() {
-        guard !isGenerating, isReady else { return }
+        guard !isGenerating, !isStreaming, isReady else { return }
         Self.log.info("🔁 Switching to Phonon: unloading Kokoro")
         engine = nil
         isReady = false
     }
 
     private func unloadPhonon() {
-        guard !isGenerating, phononEngine != nil else { return }
+        guard !isGenerating, !isStreaming, phononEngine != nil else { return }
         Self.log.info("🔁 Switching to Kokoro: unloading Phonon")
         phononEngine = nil
     }
@@ -464,38 +465,9 @@ final class TTSService: ObservableObject {
         }
         defer { synthesisReport = nil }
 
-        let allWordTokens: [WordToken]
-        if let phononVoice = PhononVoices.name(fromVoiceID: voiceName) {
-            allWordTokens = try await renderPhonon(
-                voice: phononVoice, speed: speed, cleanText: cleanText, tempAudioURL: tempAudioURL)
-        } else {
-            // Ensure engine is ready before starting
-            if !isReady {
-                await prepareEngine()
-            }
-
-            try Task.checkCancellation()
-            guard let engine else {
-                Self.log.error("❌ Cannot generate audio: Engine not initialized")
-                throw CocoaError(.fileReadUnknown)
-            }
-
-            guard engine.voiceKeys.contains(voiceName) else {
-                Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
-                throw CocoaError(.fileNoSuchFile)
-            }
-
-            let text = Self.normalizeText(cleanText)
-
-            // NLTokenizer and the sentence cuts walk the whole text: keep them off the main actor.
-            let chunks = await Task.detached(priority: .userInitiated) { Self.splitIntoParagraphs(text) }.value
-            Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
-
-            allWordTokens = try await Self.render(
-                engine: engine, service: self, voiceName: voiceName, speed: Float(speed),
-                chunks: chunks, cleanText: cleanText, tempAudioURL: tempAudioURL
-            )
-        }
+        let output = try SpeechOutput(url: tempAudioURL)
+        try await synthesize(cleanText: cleanText, voiceName: voiceName, speed: speed, output: output)
+        let allWordTokens = output.finishFile()
 
         // Check if temp file exists and has content
         if let attrs = try? fileManager.attributesOfItem(atPath: tempAudioURL.path),
@@ -574,18 +546,74 @@ final class TTSService: ObservableObject {
         "tts-\(entryID.uuidString)-\(audioHash.prefix(8)).m4a"
     }
 
-    /// Phonon takes the Markdown-cleaned text as it is; `speed` picks the nearest `PhononSpeed` step.
+    /// A fill returns at a native boundary. Call again with .resume(end) when the
+    /// lead drops to one minute. No engine or callback waits for playback.
+    func stream(
+        text: String, from start: SpeechStart, voiceName: String, speed: Double,
+        to consumer: SpeechStream
+    ) async throws -> Int {
+        let offset = try await Task.detached { try start.offset(in: text) }.value
+        guard offset < text.utf16.count, consumer.lead().needsRefill else { return offset }
+        unloadTask?.cancel()
+        isStreaming = true
+        defer {
+            isStreaming = false
+            scheduleUnload()
+        }
+        let output = SpeechOutput(stream: consumer, offset: offset)
+        let suffix = String(text[String.Index(utf16Offset: offset, in: text)...])
+        try await synthesize(cleanText: suffix, voiceName: voiceName, speed: speed, output: output)
+        try Task.checkCancellation()
+        return output.end
+    }
+
+    private func synthesize(cleanText: String, voiceName: String, speed: Double, output: SpeechOutput) async throws {
+        if let phononVoice = PhononVoices.name(fromVoiceID: voiceName) {
+            try await renderPhonon(
+                voice: phononVoice, speed: speed, cleanText: cleanText, output: output)
+        } else {
+            // Ensure engine is ready before starting
+            if !isReady {
+                await prepareEngine()
+            }
+
+            try Task.checkCancellation()
+            guard let engine else {
+                Self.log.error("❌ Cannot generate audio: Engine not initialized")
+                throw CocoaError(.fileReadUnknown)
+            }
+
+            guard engine.voiceKeys.contains(voiceName) else {
+                Self.log.error("❌ Voice \(voiceName, privacy: .public) not found")
+                throw CocoaError(.fileNoSuchFile)
+            }
+
+            // NLTokenizer and the sentence cuts walk the whole text: keep them off the main actor.
+            let (text, chunks) = await Task.detached(priority: .userInitiated) {
+                let text = Self.normalizeText(cleanText)
+                return (text, Self.splitIntoParagraphs(text))
+            }.value
+            Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
+
+            try await Self.render(
+                engine: engine, service: self, voiceName: voiceName, speed: Float(speed),
+                normalized: text, chunks: chunks, cleanText: cleanText, output: output
+            )
+        }
+    }
+
     private func renderPhonon(
-        voice: String, speed: Double, cleanText: String, tempAudioURL: URL
-    ) async throws -> [WordToken] {
+        voice: String, speed: Double, cleanText: String, output: SpeechOutput
+    ) async throws {
         let phononEngine = try await loadedPhonon()
         try Task.checkCancellation()
 
-        let totalChars = cleanText.count
+        let totalChars = output.stream == nil ? cleanText.count : 0
         let startTime = Date()
-        return try await phononEngine.render(
-            voice: voice, durationDelta: PhononSpeed.durationDelta(for: speed), text: cleanText, to: tempAudioURL
+        try await phononEngine.render(
+            voice: voice, durationDelta: PhononSpeed.durationDelta(for: speed), text: cleanText, output: output
         ) { charsDone in
+            guard output.stream == nil else { return }
             Task { @MainActor in
                 self.reportProgress(charsDone: charsDone, totalChars: totalChars, since: startTime)
             }
@@ -629,8 +657,8 @@ final class TTSService: ObservableObject {
 
     private static func render(
         engine: isolated Engine, service: TTSService, voiceName: String, speed: Float,
-        chunks: [String], cleanText: String, tempAudioURL: URL
-    ) async throws -> [WordToken] {
+        normalized: String, chunks: [String], cleanText: String, output: SpeechOutput
+    ) async throws {
         let startTime = Date()
         let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: voiceName)
         Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
@@ -642,36 +670,31 @@ final class TTSService: ObservableObject {
             let hybridAllowed: (() -> Bool)? = nil
         #endif
 
-        var allWordTokens: [WordToken] = []
-        var currentAudioTime: Double = 0
+        let base = output.end
         var searchStartIndex = cleanText.startIndex
+        var source = KokoroSource(text: cleanText, normalized: normalized)
 
-        let sampleRate = 24000.0
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-
-        let audioFile = try AVAudioFile(forWriting: tempAudioURL, settings: format.settings)
-
-        func write(_ audio: [Float], _ words: [TimedWord]) throws {
-            // Write audio buffer immediately to disk
-            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.count))!
-            buffer.frameLength = buffer.frameCapacity
-            for i in 0..<audio.count {
-                buffer.floatChannelData![0][i] = audio[i]
-            }
-            try audioFile.write(from: buffer)
+        func write(_ audio: [Float], _ words: [TimedWord], _ end: Int) throws {
+            let currentAudioTime = Double(output.frames) / SpeechOutput.sampleRate
+            try output.append(audio)
+            var tokens: [WordToken] = []
+            let limit = output.stream == nil ? cleanText.endIndex : String.Index(utf16Offset: end, in: cleanText)
             for mark in words where !mark.text.isEmpty {
                 let word = mark.text
-                guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex) else {
+                guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex, until: limit)
+                else {
                     continue
                 }
-                allWordTokens.append(
+                var chapterRange = NSRange(range, in: cleanText)
+                chapterRange.location += base
+                tokens.append(
                     WordToken(
-                        word: word, nsRange: NSRange(range, in: cleanText),
+                        word: word, nsRange: chapterRange,
                         startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
                 searchStartIndex = range.upperBound
             }
-            currentAudioTime += Double(audio.count) / sampleRate
-            reportProgress()
+            if output.stream != nil { searchStartIndex = limit } else { reportProgress() }
+            if !output.complete(to: base + end, words: tokens) { throw Filled() }
         }
 
         // After every model pass: a paragraph can hold hundreds of them (text without line breaks).
@@ -686,31 +709,39 @@ final class TTSService: ObservableObject {
             }
         }
 
-        for chunk in chunks {
-            try Task.checkCancellation()
-            try autoreleasepool {
-                let tokens = kokoroTokens(chunk, g2p: g2p)
-                let words = tokens.map { TextChunk.Word($0.text, $0.phonemes ?? "", $0.whitespace) }
-                do {
-                    try coreML.render(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
-                } catch TextChunk.Failure.noPhonemes {
-                    // A line of symbols only, such as a "* * *" scene break: nothing to say.
-                    Self.log.info("Skipped a paragraph without speakable words")
+        struct Filled: Error {}
+        do {
+            for chunk in chunks {
+                try Task.checkCancellation()
+                try autoreleasepool {
+                    let tokens = kokoroTokens(chunk, g2p: g2p)
+                    let ends = output.stream == nil ? nil : try source.ends(in: chunk, tokens: tokens)
+                    let words = tokens.enumerated().map { index, token in
+                        TextChunk.Word(token.text, token.phonemes ?? "", token.whitespace, sourceEnd: ends?[index] ?? 0)
+                    }
+                    do {
+                        try coreML.renderPasses(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
+                    } catch TextChunk.Failure.noPhonemes {
+                        // A line of symbols only, such as a "* * *" scene break: nothing to say.
+                        Self.log.info("Skipped a paragraph without speakable words")
+                    }
                 }
             }
+        } catch is Filled { return }
+        guard output.frames > 0 || output.stream != nil else { throw TextChunk.Failure.noPhonemes }
+        if output.stream != nil, output.end < base + totalUTF16 {
+            _ = output.complete(to: base + totalUTF16, words: [])
         }
-        // Only text with nothing speakable at all is an error.
-        guard currentAudioTime > 0 else { throw TextChunk.Failure.noPhonemes }
-        Self.log.info("Kokoro rendered \(currentAudioTime) s of audio in \(Date().timeIntervalSince(startTime)) s")
-        return allWordTokens
     }
 
-    nonisolated private static func findRange(for word: String, in text: String, startingAt index: String.Index)
+    nonisolated private static func findRange(
+        for word: String, in text: String, startingAt index: String.Index, until limit: String.Index
+    )
         -> Range<String.Index>?
     {
         // 1. Try direct match first (fastest)
         if let range = text.range(
-            of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<text.endIndex)
+            of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<limit)
         {
             return range
         }
@@ -724,7 +755,7 @@ final class TTSService: ObservableObject {
             .replacingOccurrences(of: " ", with: "[\\s\\-]")
 
         if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let searchRange = NSRange(index..<text.endIndex, in: text)
+            let searchRange = NSRange(index..<limit, in: text)
             if let match = regex.firstMatch(in: text, options: [], range: searchRange) {
                 return Range(match.range, in: text)
             }
@@ -750,7 +781,7 @@ final class TTSService: ObservableObject {
 
     /// Frees the loaded engine after a minute of no generation, as after one.
     func scheduleIdleUnload() {
-        guard !isGenerating else { return }
+        guard !isGenerating, !isStreaming else { return }
         scheduleUnload()
     }
 
@@ -765,7 +796,7 @@ final class TTSService: ObservableObject {
     }
 
     func unloadEngine() async {
-        guard (isReady || phononEngine != nil) && !isGenerating else { return }
+        guard (isReady || phononEngine != nil) && !isGenerating && !isStreaming else { return }
 
         Self.log.info("🧹 Inactivity timeout: Unloading TTS Engine to free memory...")
         phononEngine = nil

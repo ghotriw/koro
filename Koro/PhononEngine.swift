@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import Foundation
 import PhononTTS
 import SpeechAlignmentCore
@@ -24,83 +23,86 @@ actor PhononEngine {
         }
     }
 
-    /// Speaks `text` into a CAF file at `url` and returns a token for each of its words.
-    /// `onProgress` receives the number of characters spoken so far, on a background thread.
     func render(
-        voice: String, durationDelta: Float, text: String, to url: URL,
+        voice: String, durationDelta: Float, text: String, output: SpeechOutput,
         onProgress: @escaping @Sendable (Int) -> Void
-    ) async throws -> [WordToken] {
+    ) async throws {
         try await phonon.setVoice(voice)
         try await phonon.setDurationDelta(durationDelta)
-        let output = try Output(url: url)
-
+        let groups = Groups(text: text, output: output)
         do {
             try await phonon.speakWithWordTimestamps(
                 text,
-                onAudio: { output.append($0) },
-                onWord: { onProgress(output.append($0)) })
+                onAudio: { groups.append($0) },
+                onWord: { onProgress(groups.append($0)) },
+                onGroupEnd: { groups.complete($0) })
         } catch {
-            // Stopping mid-way can surface as an engine error; report it as the cancellation it is.
             try Task.checkCancellation()
             throw error
         }
         try Task.checkCancellation()
-
-        let speech = try output.finish()
-        return SynthesizedWordTiming.align(
-            text: text, words: speech.words, duration: Double(speech.samples) / Phonon.sampleRate
-        ).map {
-            WordToken(word: $0.word, nsRange: $0.range, startTime: $0.start, endTime: $0.end)
-        }
+        try groups.finish()
     }
 
-    /// Collects what Phonon's callbacks deliver from its background thread.
-    private nonisolated final class Output: @unchecked Sendable {
-        private let lock = NSLock()
-        private let format = AVAudioFormat(standardFormatWithSampleRate: Phonon.sampleRate, channels: 1)!
-        private var file: AVAudioFile?
-        private var samples = 0
+    /// Owned by one speak call. The native callbacks are serial and never outlive it.
+    nonisolated final class Groups: @unchecked Sendable {
+        private let text: String
+        private let output: SpeechOutput
+        private var bytes = 0
+        private var start = 0.0
         private var words: [SynthesizedWord] = []
         private var characters = 0
-        private var writeError: Error?
+        private var failure: Error?
 
-        init(url: URL) throws {
-            file = try AVAudioFile(forWriting: url, settings: format.settings)
+        init(text: String, output: SpeechOutput) {
+            self.text = text
+            self.output = output
         }
 
         func append(_ chunk: [Float]) {
-            lock.withLock {
-                guard writeError == nil, let file, !chunk.isEmpty else { return }
-                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk.count))!
-                buffer.frameLength = buffer.frameCapacity
-                chunk.withUnsafeBufferPointer {
-                    buffer.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count)
-                }
-                do {
-                    try file.write(from: buffer)
-                    samples += chunk.count
-                } catch {
-                    writeError = error
-                }
-            }
+            guard failure == nil else { return }
+            do { try output.append(chunk) } catch { failure = error }
         }
 
-        /// Returns the number of characters covered by the words received so far.
         func append(_ word: SpeechWordTimestamp) -> Int {
-            lock.withLock {
-                words.append(SynthesizedWord(text: word.text, start: word.start, end: word.end))
-                characters += word.text.count + 1
-                return characters
+            words.append(SynthesizedWord(text: word.text, start: word.start, end: word.end))
+            characters += word.text.count + 1
+            return characters
+        }
+
+        func complete(_ range: Range<Int>) -> Bool {
+            guard failure == nil else { return false }
+            // Files retain the original interpolation across group boundaries.
+            guard output.stream != nil else { return true }
+            guard range.lowerBound == bytes, range.upperBound <= text.utf8.count,
+                let lower = String.Index(text.utf8.index(text.utf8.startIndex, offsetBy: bytes), within: text),
+                let upper = String.Index(
+                    text.utf8.index(text.utf8.startIndex, offsetBy: range.upperBound), within: text)
+            else {
+                failure = CocoaError(.fileReadCorruptFile)
+                return false
+            }
+            bytes = range.upperBound
+            let piece = String(text[lower..<upper])
+            let end = Double(output.frames) / Phonon.sampleRate
+            let aligned = SynthesizedWordTiming.alignGroup(
+                text: piece, offset: output.end, words: words, start: start, end: end)
+            start = end
+            words.removeAll(keepingCapacity: true)
+            return output.complete(to: output.end + piece.utf16.count, words: aligned.map(Self.token))
+        }
+
+        func finish() throws {
+            if let failure { throw failure }
+            if output.stream == nil {
+                let aligned = SynthesizedWordTiming.align(
+                    text: text, words: words, duration: Double(output.frames) / Phonon.sampleRate)
+                _ = output.complete(to: text.utf16.count, words: aligned.map(Self.token))
             }
         }
 
-        /// Closes the file and returns what was spoken.
-        func finish() throws -> (words: [SynthesizedWord], samples: Int) {
-            try lock.withLock {
-                file = nil
-                if let writeError { throw writeError }
-                return (words, samples)
-            }
+        private static func token(_ word: TimedTextWord) -> WordToken {
+            WordToken(word: word.word, nsRange: word.range, startTime: word.start, endTime: word.end)
         }
     }
 }

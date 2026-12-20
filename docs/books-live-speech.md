@@ -205,11 +205,17 @@ Settle decision 13 from the results and record them in the measurements.
 ## Open questions
 
 - Warm-up: what to prepare and when (decision 13), after step 1.
-- How each engine exposes the exact text boundary for a refill (decision 4), in step 2.
 - Speaking ordinary entries on the fly: after books, if wanted.
 
 ## Decision log
 
+- 2026-12-21, step 2. `TTSService.stream` takes a projected chapter and a UTF-16 word or resume
+  offset. Kokoro carries Misaki source ends through normalization, compound joining and bucket
+  retries. Phonon 0.9.0-koro.2 reports contiguous UTF-8 ranges after audio and timings. Convert
+  them to chapter UTF-16 before committing each group. Without a source map Phonon reports only
+  the final boundary, so this case can exceed the lead target. The caller owns the lead, drops
+  uncommitted PCM on cancellation and requests the next fill at the returned offset. See the
+  [iPhone measurements](../experiments/books/MEASUREMENTS.md#phase-4b-step-2--native-refill-boundaries-on-iphone).
 - 2026-12-20: a first draft made every stream into the chapter's lasting audio: its own text pieces, a cache of
   pieces with an index, generation of the skipped start of the chapter, assembly after jumps and resumption. Dropped
   on 2026-12-21: keeping streamed audio was never a goal. The device checks made for that draft remain in the

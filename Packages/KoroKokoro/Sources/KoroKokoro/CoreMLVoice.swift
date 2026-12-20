@@ -98,12 +98,22 @@ public final class CoreMLVoice {
         _ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)? = nil,
         emit: ([Float], [TimedWord]) throws -> Void
     ) throws {
+        try renderPasses(words, speed: speed, permitsHybrid: permitsHybrid) { audio, marks, _ in
+            try emit(audio, marks)
+        }
+    }
+
+    /// The source end travels with the word through compound joining and bucket retries.
+    public func renderPasses(
+        _ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)? = nil,
+        emit: ([Float], [TimedWord], Int) throws -> Void
+    ) throws {
         try render(words, speed: speed, permitsHybrid: permitsHybrid, half: false, emit: emit)
     }
 
     private func render(
         _ words: [TextChunk.Word], speed: Float, permitsHybrid: (() -> Bool)?, half: Bool,
-        emit: ([Float], [TimedWord]) throws -> Void
+        emit: ([Float], [TimedWord], Int) throws -> Void
     ) throws {
         let parts: [TextChunk]
         do {
@@ -136,7 +146,9 @@ public final class CoreMLVoice {
             guard !result.audio.isEmpty, result.audio.allSatisfy(\.isFinite) else {
                 throw PipelineError.modelContractMismatch("Invalid audio")
             }
-            try emit(result.audio, part.timings(frames: result.tokenDurationFrames, samples: result.audio.count))
+            try emit(
+                result.audio, part.timings(frames: result.tokenDurationFrames, samples: result.audio.count),
+                part.words.last!.sourceEnd)
         }
     }
 }

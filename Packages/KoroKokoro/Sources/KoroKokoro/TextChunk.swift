@@ -7,7 +7,10 @@ public struct TextChunk: Sendable {
         let phonemes: String
         let whitespace: String
 
-        public init(_ text: String, _ phonemes: String, _ whitespace: String) {
+        let sourceEnd: Int
+
+        public init(_ text: String, _ phonemes: String, _ whitespace: String, sourceEnd: Int = 0) {
+            self.sourceEnd = sourceEnd
             self.text = text
             self.phonemes = phonemes
             self.whitespace = whitespace
@@ -54,7 +57,7 @@ public struct TextChunk: Sendable {
                     words.append(
                         Word(
                             left.text + joiner.text + next.text,
-                            left.phonemes + " " + next.phonemes, next.whitespace))
+                            left.phonemes + " " + next.phonemes, next.whitespace, sourceEnd: next.sourceEnd))
                     continue
                 }
             }

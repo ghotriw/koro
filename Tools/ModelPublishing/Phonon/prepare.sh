@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 PHONON_DIR="ModelPacks/phonon"
-PHONON_TAG="v0.9.0-koro.1"                                 # = the ptts package version in Koro.xcodeproj
+PHONON_TAG="v0.9.0-koro.2"                                 # = the ptts package version in Koro.xcodeproj
 PHONON_SOURCE="https://github.com/ghotriw/xn-ptts.git"
 PHONON_MODEL="hf://gradium/phonon-40m-en@7f272ab628805f627d4551034d9b7be3555723e9"
 PHONON_VOICES="https://huggingface.co/gradium/phonon-voices/resolve/a0637bef1714e5a42545a52932fedd71ed9ed522"

@@ -621,3 +621,29 @@ Neither engine needed an extra utterance to meet the target once loaded.
   Expose preparation progress in that case. These foreground tests do not establish latency
   while locked, under memory pressure, at arbitrary seeks or during simultaneous background
   work. No persistent warm-up or streaming changes were made.
+
+## Phase 4b step 2 — native refill boundaries on iPhone
+
+2026-12-21, physical iPhone 14 Pro, foreground Release launch via devicectl, no debugger.
+A temporary Koro action called `TTSService.stream` with the experimental pack copies at speed 1.
+The consumer counted frames at 24 kHz, starting with zero lead and then simulating 60 s left
+before each refill at 1×. No playback or waiting between calls. The first request included
+engine loading. Each refill started a new synthesis request on the retained engine.
+Times below run from the call to the first PCM callback. A separate onset check timed the
+first callback containing a sample above 0.003 absolute amplitude. Neither measures speaker latency.
+
+| Voice | Initial PCM / onset (s) | Refill PCM (s), in order | Refill onset (s) | Audio per call (s) |
+|---|---|---|---|---|
+| Kokoro af_heart | 14.532 / 14.532 | 0.324, 0.315, 0.302 | 0.324, 0.315, 0.302 | 124.55, 63.25, 63.75, 35.80 |
+| Phonon Alfie | 10.026 / 10.045 | 0.340, 0.337 | 0.359, 0.357 | 139.84, 60.88, 19.52 |
+
+The input began with “An old café.” followed by “Before dawn the boat arrived.” in curly quotes,
+then 67 repetitions of “the green boat sailed across the quiet river before the sun came up ”
+and “and disappeared.” Start at the first “boat”. Both began at the opening quote (UTF-16 offset 13).
+Kokoro returned at 2008, 3024, 4044 and 4617. Phonon returned at 2898, 4185 and 4617.
+Across 20 Kokoro passes and 9 Phonon groups the ranges were contiguous, each frame end agreed
+with accumulated PCM, and each word range lay inside its group. Reading those ranges back,
+lowercasing and splitting on nonletters gave exactly the expected word sequence for both engines.
+This checks the text and timings, without evaluating pronunciation, intonation or audible joins.
+Phonon's first fill exceeded the target by 19.84 s while finishing a native group. These are single
+observations with working source maps. Without a map Phonon may report only the end of the input.

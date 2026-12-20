@@ -26,6 +26,25 @@ public enum SynthesizedWordTiming {
     /// an interval between their timed neighbours. Ranges leave out punctuation around a word.
     /// Times in the result never go backwards and never pass `duration`.
     public static func align(text: String, words: [SynthesizedWord], duration: Double) -> [TimedTextWord] {
+        align(text: text, words: words, duration: duration, requireMatch: false)
+    }
+
+    /// A complete native group. Both clocks start at the beginning of the synthesis request.
+    /// Never interpolate across a group with no usable anchors.
+    public static func alignGroup(
+        text: String, offset: Int, words: [SynthesizedWord], start: Double, end: Double
+    ) -> [TimedTextWord] {
+        let local = words.map { SynthesizedWord(text: $0.text, start: $0.start - start, end: $0.end - start) }
+        return align(text: text, words: local, duration: end - start, requireMatch: true).map {
+            TimedTextWord(
+                word: $0.word, range: NSRange(location: offset + $0.range.location, length: $0.range.length),
+                start: start + $0.start, end: start + $0.end)
+        }
+    }
+
+    private static func align(text: String, words: [SynthesizedWord], duration: Double, requireMatch: Bool)
+        -> [TimedTextWord]
+    {
         var matched: [TimedTextWord] = []
         var cursor = text.startIndex
         var previousEnd = 0.0
@@ -44,6 +63,7 @@ public enum SynthesizedWordTiming {
             cursor = found.upperBound
         }
 
+        if requireMatch && matched.isEmpty { return [] }
         return fillingUntimedWords(in: text, around: matched, duration: duration)
     }
 

@@ -75,3 +75,17 @@ private let vocab: [String: Int32] = ["a": 1, "b": 2, " ": 16, ".": 3, "ə": 4]
     let parts = try TextChunk.split(words, vocab: ["a": 1, "b": 2, " ": 16, "—": 6], limit: 4)
     #expect(parts.flatMap { $0.spans.map(\.text) } == ["well‑read", "-", "indeed"])
 }
+
+@Test func passEndsIncludeJoinedCompoundsAndSilentTokens() throws {
+    let words: [TextChunk.Word] = [
+        .init("well", "a", "", sourceEnd: 4),
+        .init("-", "—", "", sourceEnd: 5),
+        .init("read", "b", " ", sourceEnd: 9),
+        .init("*", "", " ", sourceEnd: 11),
+        .init("again", "aaaa", "", sourceEnd: 17),
+    ]
+    let parts = try TextChunk.split(words, vocab: vocab, limit: 4)
+    #expect(parts.map { $0.words.last?.sourceEnd } == [11, 17])
+    #expect(parts.first?.words.first?.sourceEnd == 9)
+    #expect(parts.first?.spans.last?.text == "well-read")
+}

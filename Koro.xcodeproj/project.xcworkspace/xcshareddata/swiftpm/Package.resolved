@@ -1,5 +1,5 @@
 {
-  "originHash" : "8c8eca91f53fbe717daae646029d2233df35d87c0be51887827dcc5a28df1d24",
+  "originHash" : "29c4bd50523aef4e9d957c25bb7662919625b374c594927e8f6212b8b2e30d3b",
   "pins" : [
     {
       "identity" : "misakikit",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ghotriw/xn-ptts",
       "state" : {
-        "revision" : "9dcbcf55cdd8277da9a6228edce7bf732718d8b3",
-        "version" : "0.9.0-koro.1"
+        "revision" : "96ba422dd2fb236b2b25c1d1e43de3491c1d1dba",
+        "version" : "0.9.0-koro.2"
       }
     },
     {
