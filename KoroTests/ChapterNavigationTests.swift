@@ -100,30 +100,22 @@ import Testing
         #expect(session.currentTime == paused)
     }
 
-    @Test func readingIntoAnAudioChapterPreviewsAndSkipsFromZero() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .audio])
+    @Test func playAfterScrubbingAPausedChapterUsesTheChosenTime() async throws {
+        let library = try BookLibrary(chapters: [.audio])
         defer { library.cleanUp() }
-        let session = library.session
-        let target = library.entries[2]
-        target.recordPosition(seconds: 0.3, duration: 1)
-        session.play(library.entries[0].id)
+        let playback = openFromContents(library.entries[0], in: library)
         try await library.settle()
-        let playback = playback(library)
-        playback.show(library.entries[1])
-        playback.show(target)
-        playback.choosePlace(.neighbouringChapter)
         let player = try #require(playback.player)
-        #expect(player.currentTime == 0)
-        player.skip(by: 0.1)
-        #expect(abs(player.currentTime - 0.1) < 0.01)
-        #expect(session.entryID == library.entries[0].id)
+        player.seek(to: 0.5)
+        #expect(!player.isPlaying)
+        #expect(abs(player.currentTime - 0.5) < 0.05)
         playback.togglePlayback(startingAt: 0)
-        #expect(session.entryID == target.id)
-        #expect(abs(session.currentTime - 0.1) < 0.01)
+        #expect(player.isPlaying)
+        #expect(abs(player.currentTime - 0.5) < 0.05)
     }
 
     /// The ways to open a chapter at its beginning while the session holds its paused stream.
-    enum StreamPreview: CaseIterable { case contents, neighbour, markdown }
+    enum StreamPreview: CaseIterable { case contents, markdown }
 
     /// The chapter is streamed and paused in the middle, then opened at its beginning.
     private func previewPausedStream(
@@ -139,11 +131,6 @@ import Testing
         switch way {
         case .contents:
             let playback = openFromContents(chapter, in: library)
-            return (try #require(playback.player), playback)
-        case .neighbour:
-            let playback = playback(library)
-            playback.show(chapter)
-            playback.choosePlace(.neighbouringChapter)
             return (try #require(playback.player), playback)
         case .markdown:
             let player = PlaybackViewModel(entry: chapter, startsAtBeginning: true)
@@ -215,6 +202,22 @@ import Testing
         playback.togglePlayback(startingAt: 0)
 
         #expect(session.currentTime == paused)
+        #expect(session.liveSpeech?.offset == 17)
+    }
+
+    @Test func markdownPlayUsesTheScrolledPlaceBeforeItIsSaved() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.recordReadingPlace(offset: 7)
+        let model = PlaybackViewModel(entry: chapter, startsAtBeginning: true)
+        model.attach(to: session, restorePosition: false)
+        model.clearPendingStart()
+        model.togglePlayback(startingAt: 17)
         #expect(session.liveSpeech?.offset == 17)
     }
 
@@ -403,8 +406,16 @@ import Testing
         let library = try BookLibrary(chapters: [.silent, .audio])
         defer { library.cleanUp() }
         let session = library.session
-        session.play(library.entries[0].id, fromTextOffset: 10)
+        let model = PlaybackViewModel(entry: library.entries[0], startsAtBeginning: true)
+        model.attach(to: session, restorePosition: false)
+        model.togglePlayback(startingAt: 10)
         #expect(session.state == .waiting)
+        #expect(session.hasNeighbour(.forward))
+        #expect(!session.hasNeighbour(.backward))
+        model.togglePlayback(startingAt: 12)
+        #expect(!session.playWhenReady)
+        model.togglePlayback()
+        #expect(session.playWhenReady)
 
         #expect(!session.requestMove(.forward))
         #expect(session.pendingMove?.direction == .forward)
@@ -444,26 +455,6 @@ import Testing
         #expect(session.entryID == library.entries[1].id)
     }
 
-    @Test func readingMovesAskByTheSameRuleAndDecliningOpensNothing() {
-        let session = PlaybackSession(
-            context: (try? bookContext())!, publishesNowPlaying: false,
-            defaults: UserDefaults(suiteName: "koro-nav-\(UUID().uuidString)")!)
-        var opened = 0
-
-        #expect(session.requestReadingMove(.forward, progress: 0.0099) { opened += 1 })
-        #expect(opened == 1)
-        #expect(!session.requestReadingMove(.forward, progress: 0.01) { opened += 1 })
-        #expect(session.pendingMove == .init(direction: .forward, isReading: true, chapter: nil))
-        session.cancelPendingMove()
-        #expect(session.pendingMove == nil)
-        #expect(opened == 1)
-
-        #expect(!session.requestReadingMove(.backward, progress: 0.5) { opened += 1 })
-        #expect(!session.confirmPendingMove())
-        #expect(opened == 2)
-        #expect(session.pendingMove == nil)
-    }
-
     @Test func anAutomaticAdvanceWhileTheQuestionIsOpenWithdrawsIt() async throws {
         let library = try BookLibrary(chapters: [.audio, .audio, .audio])
         defer { library.cleanUp() }
@@ -480,21 +471,6 @@ import Testing
         #expect(session.pendingMove == nil)
         #expect(!session.confirmPendingMove())
         #expect(session.entryID == library.entries[1].id)
-    }
-
-    @Test func aReadingQuestionIsWithdrawnWhenTheSessionMovesToAnotherChapter() async throws {
-        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
-        defer { library.cleanUp() }
-        let session = library.session
-        session.play(library.entries[0].id)
-        var opened = false
-        #expect(!session.requestReadingMove(.forward, progress: 0.5) { opened = true })
-
-        session.play(library.entries[2].id)
-
-        #expect(session.pendingMove == nil)
-        #expect(!session.confirmPendingMove())
-        #expect(!opened)
     }
 
     // MARK: - Collections

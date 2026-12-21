@@ -471,7 +471,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let later = try #require(entry.words.last)
 
             // Choosing a note leaves the listening position alone.
-            playback.choosePlace(.note)
+            playback.apply(.chosePlace)
             #expect(!playback.isFollowing)
             #expect(playback.listeningPlace != later.nsRange)
 

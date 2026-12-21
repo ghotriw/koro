@@ -233,16 +233,17 @@ No next entry means the end of the folder. The order is read at the moment of th
   replaced. This holds for an automatic advance, Next, Previous and a contents item; only "Resume" opens at the
   saved place. It is the same for a file, a stream, a prepared buffer and a chapter that waits for its audio, and a
   prepared buffer is used when there is one. A collection is unchanged: saved positions, no questions.
-- **Confirmation of Next and Previous in a book.** Every on-screen Next and Previous of a book asks first when the
-  position in the current chapter is 1% or more of it (`PlaybackSession.confirmationProgress`, the boundary
-  included): "Go to the next chapter?" with "Stay Here". Below 1% it moves at once. This covers the player bar,
-  the buttons of a chapter without audio or still waiting for it, and Markdown chapters of a book; a collection
-  never asks. Files use elapsed time divided by duration. Streams use the spoken offset divided by text length.
-  While waiting for audio, progress and Resume use the chosen offset (including zero) or, if none was chosen,
-  the chapter's saved text offset. Reading without audio uses the visible place or the session's progress in
-  that chapter, whichever is further. The move goes through `requestMove` (the session moves) or
-  `requestReadingMove` (the reader only opens the chapter); both set `pendingMove`, which one dialog
-  (`confirmsChapterMove`) shows. Declining changes nothing: chapter, position and playing or pausing stay.
+- **Reader controls.** The continuous reader and Markdown chapters share `PlayerBar`. Previous and Next move
+  the session. Each is enabled when the session holds the displayed chapter and has a neighbour in that direction,
+  including while waiting for audio. The slider and timed skips stay disabled until there is an audio source.
+  The slider seeks by elapsed time for a file with known duration and by text position for streamed speech.
+  Tap the right timer to switch between total and remaining time.
+- **Confirmation of Next and Previous in a book.** At 1% or more of the current chapter (boundary included),
+  `requestMove` sets `pendingMove` and `confirmsChapterMove` asks whether to leave. Below 1% the session moves
+  immediately. Collections never ask. Files use elapsed time divided by duration. Streams use the spoken offset
+  divided by text length. While waiting for audio, progress and Resume use the chosen offset (including zero)
+  or, if none was chosen, the chapter's saved text offset. Declining leaves the chapter, position and playback
+  state unchanged.
   Confirming opens the chapter at its beginning. Nothing is asked when there is no chapter to go to. A question
   is withdrawn when the session loads another chapter (an automatic advance included), stops, or the screen shows
   another chapter or goes away; a late "yes" then does nothing. An automatic advance never asks. The system
@@ -256,10 +257,11 @@ No next entry means the end of the folder. The order is read at the moment of th
 - **Contents.** A contents item opens its chapter at the start, also when it names an anchor
   (`ChapterOpening.fromContents`); the reader's preview of that chapter is loaded at 0:00, and Play, which plays
   from the place the reader shows, starts at 0:00 for a file with or without timings, a stream or a chapter
-  waiting for its audio. A Markdown chapter of a book opened this way, or by Previous and Next, does the same on its
-  first Play. A skip or seek before Play takes precedence over the opening position. The keyboard and the
+  waiting for its audio. In a Markdown chapter without audio, scrolling before Play replaces the opening
+  position with the visible text offset, even before the delayed reading-place save.
+  A skip or seek before Play takes precedence over the opening position. The keyboard and the
   player button use the same Play action. When another chapter is playing, the preview and relative skips
-  still start at zero. The same applies when reading into the next or previous chapter without moving the player.
+  still start at zero.
   Back to playback discards the preview and resumes at the session’s exact position. Starting playback outside
   the reader also clears the preview, so a later pause shows the listening position. All of this holds for a paused
   stream too: its progress shows 0% and a skip counts from the start of the chapter.

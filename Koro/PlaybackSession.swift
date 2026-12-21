@@ -495,15 +495,12 @@ final class PlaybackSession {
     /// A move between chapters of a book that waits for the user's answer.
     struct PendingMove: Equatable {
         let direction: PlaybackDirection
-        /// Set for a move of the reading, which opens a chapter without moving the session.
-        let isReading: Bool
         /// The session's chapter when it was asked: an answer for another chapter is stale.
         let chapter: UUID?
     }
 
     /// The move the user must still confirm: set while the screens show the question.
     private(set) var pendingMove: PendingMove?
-    @ObservationIgnored private var pendingReading: (() -> Void)?
 
     /// How far into a book chapter a move needs the user's confirmation: this share of the chapter or more.
     nonisolated static let confirmationProgress = 0.01
@@ -537,41 +534,19 @@ final class PlaybackSession {
     func requestMove(_ direction: PlaybackDirection) -> Bool {
         guard hasNeighbour(direction) else { return false }
         if entry?.folder?.kind == .book, Self.movingNeedsConfirmation(progress: chapterProgress) {
-            pendingReading = nil
-            pendingMove = PendingMove(direction: direction, isReading: false, chapter: entryID)
+            pendingMove = PendingMove(direction: direction, chapter: entryID)
             return false
         }
         move(direction)
         return true
     }
 
-    /// Previous or Next that opens a chapter of a book for reading, without moving the session (a chapter without
-    /// audio has no player bar). It asks by the same rule as `requestMove`, from `progress` of the chapter shown.
-    /// - Parameter open: opens the other chapter; called at once or once the user confirms.
-    /// - Returns: whether it was opened now.
-    @discardableResult
-    func requestReadingMove(_ direction: PlaybackDirection, progress: Double, open: @escaping () -> Void) -> Bool {
-        guard Self.movingNeedsConfirmation(progress: progress) else {
-            open()
-            return true
-        }
-        pendingReading = open
-        pendingMove = PendingMove(direction: direction, isReading: true, chapter: entryID)
-        return false
-    }
-
-    /// The user confirmed the pending move. A move of the reading is carried out here.
+    /// The user confirmed the pending move.
     /// - Returns: whether the session moved, which the screens follow.
     @discardableResult
     func confirmPendingMove() -> Bool {
         guard let pending = pendingMove else { return false }
         pendingMove = nil
-        if pending.isReading {
-            let open = pendingReading
-            pendingReading = nil
-            open?()
-            return false
-        }
         guard pending.chapter == entryID, hasNeighbour(pending.direction) else { return false }
         move(pending.direction)
         return true
@@ -581,7 +556,6 @@ final class PlaybackSession {
     /// were.
     func cancelPendingMove() {
         pendingMove = nil
-        pendingReading = nil
     }
 
     private func move(_ direction: PlaybackDirection) {

@@ -59,12 +59,4 @@ nonisolated enum NextEntry: Equatable {
         return (ordered[..<index], ordered[(index + 1)...])
     }
 
-    /// The chapters the reader moves to from `current` in a book, by reading order alone: auxiliary chapters are
-    /// skipped, audio does not matter. Nil at either end or when `current` is not among the candidates.
-    static func readingNeighbours(of current: UUID, in candidates: [PlaybackCandidate]) -> (
-        previous: UUID?, next: UUID?
-    ) {
-        guard let (before, after) = around(current, in: candidates) else { return (nil, nil) }
-        return (before.last(where: \.isPrimary)?.id, after.first(where: \.isPrimary)?.id)
-    }
 }

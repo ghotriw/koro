@@ -150,7 +150,6 @@ func theBookReaderOpensOnlyForAPrimaryDocumentChapterOfABook(
     // (cause, saves)
     (ReadingPlaceSaving.Cause.manualScroll, true),
     (.opening(range: NSRange(location: 4, length: 3)), true),  // a contents item with an anchor, a note
-    (.neighbouringChapter, true),
     (.note, true),
     // A contents item without an anchor, a row of the chapter list: the chapter's start is named.
     (.opening(range: nil), true),
@@ -163,7 +162,7 @@ func eachRowOfTheReadingPlaceTableSavesOrNot(cause: ReadingPlaceSaving.Cause, sa
 
 @Test(arguments: [
     ReadingPlaceSaving.Cause.manualScroll, .opening(range: NSRange(location: 4, length: 3)), .opening(range: nil),
-    .neighbouringChapter, .note, .restoringOrFollowing,
+    .note, .restoringOrFollowing,
 ])
 func nothingIsSavedWhilePlaybackIntendsToPlayAChapterOfTheBook(cause: ReadingPlaceSaving.Cause) {
     #expect(!ReadingPlaceSaving.saves(cause, playbackHoldsBook: true))
@@ -497,18 +496,14 @@ private func bookWithAnAsideBetweenChapters() -> TestEPUB {
 }
 
 @MainActor
-@Test func previousAndNextChapterSkipAnAuxiliaryChapter() async throws {
+@Test func readingOrderExcludesAuxiliaryChapters() async throws {
     let library = try ImportedLibrary()
     defer { library.cleanUp() }
     let folder = try await library.importBook(bookWithAnAsideBetweenChapters())
     let order = BookTextBuilder.readingOrder(of: folder)
     let aside = try #require(folder.entries.first { !$0.isPrimary })
     #expect(order.count == 2 && !order.contains { $0.id == aside.id })
-    let ids = order.map(\.id)
-    #expect(BookOpening.neighbour(of: ids[0], by: 1, in: ids) == ids[1])
-    #expect(BookOpening.neighbour(of: ids[1], by: -1, in: ids) == ids[0])
-    #expect(BookOpening.neighbour(of: ids[0], by: -1, in: ids) == nil)
-    #expect(BookOpening.neighbour(of: ids[1], by: 1, in: ids) == nil)
+
 }
 
 @MainActor

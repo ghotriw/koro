@@ -76,11 +76,7 @@ struct ReaderView: View {
                 entry: shown, startRange: !changedBookChapter && shown.id == firstEntryID ? startRange : nil,
                 startsAtBeginning: shown.folder?.kind == .book
                     && (bookEntry == .chapterStart || changedBookChapter),
-                onPlayerMove: { followsSession = session.state == .preparing },
-                onShow: { target in
-                    changedBookChapter = target.folder?.kind == .book
-                    shown = target
-                }
+                onPlayerMove: { followsSession = session.state == .preparing }
             )
             // A new screen state for the new entry; the session is not touched by the old one going away.
             .id(shown.id)
@@ -102,8 +98,6 @@ private struct ReaderScreen: View {
     @Bindable var entry: Entry
     /// The user moved the session with Previous or Next in this reader's player bar.
     let onPlayerMove: () -> Void
-    /// Replaces this screen's chapter with another one of the book, for reading without audio.
-    let onShow: (Entry) -> Void
     @State private var viewModel: PlaybackViewModel
     @ObservedObject private var ttsService = TTSService.shared
 
@@ -124,14 +118,12 @@ private struct ReaderScreen: View {
     @State private var visibleOffset: Int?
 
     init(
-        entry: Entry, startRange: NSRange?, startsAtBeginning: Bool, onPlayerMove: @escaping () -> Void,
-        onShow: @escaping (Entry) -> Void
+        entry: Entry, startRange: NSRange?, startsAtBeginning: Bool, onPlayerMove: @escaping () -> Void
     ) {
         self.entry = entry
         self.startRange = startRange
         _visibleOffset = State(initialValue: startsAtBeginning ? 0 : nil)
         self.onPlayerMove = onPlayerMove
-        self.onShow = onShow
         _viewModel = State(initialValue: PlaybackViewModel(entry: entry, startsAtBeginning: startsAtBeginning))
         let entryId = entry.id
         _notes = Query(filter: #Predicate<Note> { $0.entryId == entryId })
@@ -182,7 +174,8 @@ private struct ReaderScreen: View {
     @State private var exportItems: [URL] = []
     @State private var isExporting = false
 
-    private var showsPlayer: Bool { hasAudio || (session.entryID == entry.id && session.liveSpeech != nil) }
+    private var hasPlaybackSource: Bool { hasAudio || (session.entryID == entry.id && session.liveSpeech != nil) }
+    private var showsPlayer: Bool { folderIsBook || hasPlaybackSource }
     private var hasAudio: Bool { entry.audioFileURL != nil }
 
     var body: some View {
@@ -208,7 +201,7 @@ private struct ReaderScreen: View {
                             Label("Reader Settings", systemImage: "textformat.size")
                         }
 
-                        if showsPlayer {
+                        if hasPlaybackSource {
                             Button(action: { showingPlayerSettings = true }) {
                                 Label("Player Settings", systemImage: "slider.horizontal.3")
                             }
@@ -246,6 +239,8 @@ private struct ReaderScreen: View {
                                 Label("Share…", systemImage: "square.and.arrow.up")
                             }
                             .disabled(isExporting)
+                        } else if folderIsBook && !hasPlaybackSource {
+                            addAudioActions.disabled(hasNoText)
                         }
                     } label: {
                         Label("More", systemImage: "ellipsis")
@@ -346,7 +341,10 @@ private struct ReaderScreen: View {
                 session.rate = Float(newValue)
             }
             .onChange(of: viewModel.isPlaying) { _, playing in
-                if playing { viewModel.clearPendingStart() }
+                if playing {
+                    viewModel.clearPendingStart()
+                    visibleOffset = nil
+                }
             }
             // The session follows the audio itself; only the timings are the reader's own.
             .onChange(of: entry.tokens) {
@@ -391,16 +389,10 @@ private struct ReaderScreen: View {
             if showsPlayer {
                 playerBar
             } else {
-                HStack(spacing: 12) {
-                    if folderIsBook {
-                        readingMoveButtons
-                    } else {
-                        addAudioButton
-                    }
-                }
-                #if os(iOS)
-                    .environment(\.colorScheme, readerScheme)
-                #endif
+                addAudioButton
+                    #if os(iOS)
+                        .environment(\.colorScheme, readerScheme)
+                    #endif
             }
         }
         .padding(.bottom, showsPlayer ? 0 : 8)
@@ -444,12 +436,12 @@ private struct ReaderScreen: View {
                 onAddNote: addNote,
                 onPlaybackKey: { key in
                     switch key {
-                    case .togglePlayback: viewModel.togglePlayback()
+                    case .togglePlayback: togglePlayback()
                     case .skipBackward: viewModel.skip(by: -Double(skipSeconds))
                     case .skipForward: viewModel.skip(by: Double(skipSeconds))
                     }
                 },
-                handlesPlaybackKeys: showsPlayer
+                handlesPlaybackKeys: hasPlaybackSource
             )
             #if os(macOS)
                 .withReaderBar { bottomBar.environment(session) }
@@ -472,12 +464,15 @@ private struct ReaderScreen: View {
     /// Without audio the reader is the only thing that moves the place: it saves where the user has read to, once
     /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
     private func readingMoved(_ offset: Int) {
-        guard !showsPlayer else { return }
-        if folderIsBook { visibleOffset = offset }
+        guard !hasPlaybackSource else { return }
+        if folderIsBook {
+            viewModel.clearPendingStart()
+            visibleOffset = offset
+        }
         readingSave?.cancel()
         readingSave = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, !showsPlayer else { return }
+            guard !Task.isCancelled, !hasPlaybackSource else { return }
             entry.recordReadingPlace(offset: offset)
         }
     }
@@ -513,60 +508,18 @@ private struct ReaderScreen: View {
         if session.requestMove(direction) { onPlayerMove() }
     }
 
-    /// The book chapters before and after this one in reading order, whether or not they have audio. Worked out
-    /// once for both buttons.
-    private var readingNeighbours: (previous: Entry?, next: Entry?) {
-        guard let folder = entry.folder, folder.kind == .book else { return (nil, nil) }
-        let entries = folder.entries.filter { !$0.isDeleted }
-        let candidates = entries.map {
-            PlaybackCandidate(
-                id: $0.id, createdAt: $0.createdAt, sortOrder: $0.sortOrder, hasAudio: false, isPrimary: $0.isPrimary)
-        }
-        let ids = NextEntry.readingNeighbours(of: entry.id, in: candidates)
-        return (entries.first { $0.id == ids.previous }, entries.first { $0.id == ids.next })
-    }
-
-    /// Previous and Next for a chapter without audio, which has no player bar: the text is read in book order.
-    @ViewBuilder private var readingMoveButtons: some View {
-        let neighbours = readingNeighbours
-        readingMoveButton(neighbours.previous, .backward, systemImage: "chevron.left", label: "Previous chapter")
-        addAudioButton
-        readingMoveButton(neighbours.next, .forward, systemImage: "chevron.right", label: "Next chapter")
-    }
-
-    /// How far the chapter is read or listened to, 0...1: the visible place, or the session's place when it holds
-    /// this chapter and is further.
-    private var chapterProgress: Double {
-        let read = PlaybackSession.share(
-            visibleOffset ?? entry.readingPlace ?? 0, of: entry.projection.text.utf16.count)
-        return session.entryID == entry.id ? max(read, session.chapterProgress) : read
-    }
-
-    private func readingMoveButton(
-        _ target: Entry?, _ direction: PlaybackDirection, systemImage: String, label: String
-    ) -> some View {
-        Button {
-            if let target {
-                session.requestReadingMove(direction, progress: chapterProgress) { onShow(target) }
-            }
-        } label: {
-            Image(systemName: systemImage)
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(in: Circle())
-        .disabled(target == nil)
-        .accessibilityLabel(label)
-    }
-
     private var folderIsBook: Bool { entry.folder?.kind == .book }
+
+    private func togglePlayback() {
+        // A scroll updates the visible position before the delayed reading-place save.
+        viewModel.togglePlayback(startingAt: hasPlaybackSource ? nil : visibleOffset)
+    }
 
     private var playerBar: some View {
         PlayerBar(
-            viewModel: viewModel, scheme: readerScheme, canMove: movesSession, move: move,
-            toggle: viewModel.togglePlayback)
+            viewModel: viewModel, scheme: readerScheme, hasSource: hasPlaybackSource,
+            canPlay: hasPlaybackSource || !hasNoText, canMove: movesSession, move: move,
+            toggle: togglePlayback)
     }
 
     /// Stands in for the player bar until the entry has audio. Stays while another entry is being
@@ -576,22 +529,26 @@ private struct ReaderScreen: View {
         entry.contentKind == .document ? (entry.renderedTextLength ?? 0) == 0 : entry.body.isEmpty
     }
 
+    @ViewBuilder private var addAudioActions: some View {
+        Button {
+            readerSheet = .generation
+        } label: {
+            Label("Generate Audio…", systemImage: "waveform.badge.plus")
+        }
+        .disabled(ttsService.isGenerating)
+
+        Button {
+            showingAlignmentSheet = true
+        } label: {
+            Label("Align with Audio File…", systemImage: "waveform")
+        }
+        // Generation would overwrite the alignment of the entry it is working on.
+        .disabled(ttsService.generatingEntryID == entry.id)
+    }
+
     private var addAudioButton: some View {
         Menu {
-            Button {
-                readerSheet = .generation
-            } label: {
-                Label("Generate Audio…", systemImage: "waveform.badge.plus")
-            }
-            .disabled(ttsService.isGenerating)
-
-            Button {
-                showingAlignmentSheet = true
-            } label: {
-                Label("Align with Audio File…", systemImage: "waveform")
-            }
-            // Generation would overwrite the alignment of the entry it is working on.
-            .disabled(ttsService.generatingEntryID == entry.id)
+            addAudioActions
         } label: {
             Image(systemName: "waveform.badge.plus")
                 .font(.title2)

@@ -5,6 +5,8 @@ import SwiftUI
 struct PlayerBar: View {
     let viewModel: PlaybackViewModel
     let scheme: ColorScheme
+    let hasSource: Bool
+    let canPlay: Bool
     /// Whether Previous or Next apply: they drive the session, so they need it to hold this chapter.
     let canMove: (PlaybackDirection) -> Bool
     let move: (PlaybackDirection) -> Void
@@ -12,59 +14,11 @@ struct PlayerBar: View {
     let toggle: () -> Void
 
     @AppStorage("playerSkipSeconds") private var skipSeconds: Int = 10
-    @AppStorage("playerShowsRemainingTime") private var showsRemainingTime = false
-
-    @State private var dragging: Double?
 
     var body: some View {
         VStack(spacing: 0) {
-            PlaybackTimeScope {
-                if let progress = viewModel.speechProgress {
-                    HStack {
-                        Slider(
-                            value: Binding(get: { dragging ?? progress }, set: { dragging = $0 }),
-                            onEditingChanged: { editing in
-                                if !editing, let dragging {
-                                    viewModel.seekSpeech(to: dragging)
-                                    self.dragging = nil
-                                }
-                            }
-                        )
-                        .accessibilityLabel("Chapter progress")
-                        Text((dragging ?? progress).formatted(.percent.precision(.fractionLength(0))))
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(height: 32)
-                    .onChange(of: viewModel.entryID) { dragging = nil }
-                } else {
-                    let duration = viewModel.duration ?? 0
-                    let elapsed = viewModel.currentTime
-                    let progress = duration > 0 ? min(max(elapsed / duration, 0), 1) : 0
-                    Button {
-                        showsRemainingTime.toggle()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(formatTimer(elapsed))
-                            Capsule()
-                                .fill(.primary.opacity(0.15))
-                                .overlay {
-                                    Capsule()
-                                        .fill(.primary.opacity(0.75))
-                                        .scaleEffect(x: progress, y: 1, anchor: .leading)
-                                }
-                                .frame(height: 3)
-                            Text(timerText)
-                        }
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(showsRemainingTime ? "Elapsed and remaining time" : "Elapsed and total time")
-                    .accessibilityValue(Text("\(formatTimer(elapsed)), \(timerText)"))
-                }
-            }
+            PlayerProgress(viewModel: viewModel, hasSource: hasSource)
+                .id(viewModel.entryID)
 
             HStack(spacing: 0) {
                 Button(action: { move(.backward) }) {
@@ -76,6 +30,7 @@ struct PlayerBar: View {
                 Button(action: { viewModel.skip(by: -Double(skipSeconds)) }) {
                     transportIcon("gobackward.\(skipSeconds)", size: 21)
                 }
+                .disabled(!hasSource)
                 .accessibilityLabel("Skip back \(skipSeconds) seconds")
                 #if os(macOS)
                     .keyboardShortcut(.leftArrow, modifiers: [])
@@ -87,6 +42,7 @@ struct PlayerBar: View {
                         .frame(width: 64, height: 44)
                         .contentShape(Circle())
                 }
+                .disabled(!canPlay)
                 .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
                 #if os(macOS)
                     .keyboardShortcut(.space, modifiers: [])
@@ -95,6 +51,7 @@ struct PlayerBar: View {
                 Button(action: { viewModel.skip(by: Double(skipSeconds)) }) {
                     transportIcon("goforward.\(skipSeconds)", size: 21)
                 }
+                .disabled(!hasSource)
                 .accessibilityLabel("Skip forward \(skipSeconds) seconds")
                 #if os(macOS)
                     .keyboardShortcut(.rightArrow, modifiers: [])
@@ -122,10 +79,63 @@ struct PlayerBar: View {
             .contentShape(Rectangle())
     }
 
-    private var timerText: String {
+}
+
+private struct PlayerProgress: View {
+    let viewModel: PlaybackViewModel
+    let hasSource: Bool
+    @AppStorage("playerShowsRemainingTime") private var showsRemainingTime = false
+    @State private var dragging: Double?
+
+    var body: some View {
+        let speech = viewModel.speechProgress
+        let duration = viewModel.duration ?? 0
+        let elapsed = dragging.map { $0 * duration } ?? viewModel.currentTime
+        let progress = speech ?? (duration > 0 ? min(max(elapsed / duration, 0), 1) : 0)
+        let value = dragging ?? progress
+        HStack(spacing: 10) {
+            if hasSource && speech == nil {
+                Text(formatTimer(elapsed))
+            }
+            Slider(
+                value: Binding(get: { value }, set: { dragging = $0 }),
+                onEditingChanged: { editing in
+                    guard !editing, let dragging else { return }
+                    self.dragging = nil
+                    if speech != nil {
+                        viewModel.seekSpeech(to: dragging)
+                    } else if duration > 0 {
+                        viewModel.seek(to: dragging * duration)
+                    }
+                }
+            )
+            .disabled(!hasSource || (speech == nil && duration <= 0))
+            .accessibilityLabel("Chapter progress")
+            if speech != nil {
+                Text(value.formatted(.percent.precision(.fractionLength(0))))
+            } else if hasSource {
+                Button {
+                    showsRemainingTime.toggle()
+                } label: {
+                    Text(timerText(elapsed: elapsed))
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(showsRemainingTime ? "Remaining time" : "Total time")
+                .accessibilityValue(Text(timerText(elapsed: elapsed)))
+            }
+        }
+        .font(.system(size: 12, weight: .medium).monospacedDigit())
+        .foregroundStyle(.secondary)
+        .frame(height: 32)
+        .onChange(of: speech != nil) { dragging = nil }
+        .onChange(of: hasSource) { dragging = nil }
+    }
+
+    private func timerText(elapsed: TimeInterval) -> String {
         guard let duration = viewModel.duration else { return "–:––" }
         guard showsRemainingTime else { return formatTimer(duration) }
-        let remaining = max(0, duration - viewModel.currentTime)
+        let remaining = max(0, duration - elapsed)
         return remaining > 0 ? "−" + formatTimer(remaining.rounded(.up)) : "0:00"
     }
 

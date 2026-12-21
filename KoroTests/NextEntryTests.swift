@@ -123,15 +123,4 @@ import Testing
         #expect(NextEntry.choose(from: entries, after: id(1), policy: .book) == .none)
     }
 
-    @Test func readingNeighboursIgnoreAudioAndSkipAuxiliaryChapters() {
-        let entries = [
-            candidate(1, order: 0, audio: true), candidate(2, order: 1, audio: false),
-            candidate(3, order: 2, audio: false, primary: false), candidate(4, order: 3, audio: true),
-        ]
-
-        #expect(NextEntry.readingNeighbours(of: id(1), in: entries) == (nil, id(2)))
-        #expect(NextEntry.readingNeighbours(of: id(2), in: entries) == (id(1), id(4)))
-        #expect(NextEntry.readingNeighbours(of: id(4), in: entries) == (id(2), nil))
-        #expect(NextEntry.readingNeighbours(of: id(9), in: entries) == (nil, nil))
-    }
 }

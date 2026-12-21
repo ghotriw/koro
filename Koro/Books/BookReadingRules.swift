@@ -30,8 +30,7 @@ extension Entry {
 /// The current chapter of the book reader (decision 6): the last event decides.
 nonisolated enum CurrentChapter {
     enum Event: Equatable {
-        /// The user chose a chapter or a place in it: the book screen, Resume, the contents, the chapter list, a note,
-        /// previous or next chapter.
+        /// The user chose a chapter or a place in it: the book screen, Resume, the contents, the chapter list, a note.
         case chose(UUID)
         /// A manual scroll stopped with the reading line at this book offset.
         case scrolled(toOffset: Int)
@@ -99,8 +98,6 @@ nonisolated enum ReadingPlaceSaving {
         /// A chapter opened at a place the user named: from a contents anchor or a note, `range` is the place; from a
         /// contents item without an anchor or a row of the chapter list there is none, and it is the chapter's start.
         case opening(range: NSRange?)
-        /// Previous or next chapter.
-        case neighbouringChapter
         /// A note chosen in the notes sheet.
         case note
         /// Resume, opening after a relaunch, restoring the place after a font change, following playback.
@@ -110,7 +107,7 @@ nonisolated enum ReadingPlaceSaving {
     static func saves(_ cause: Cause, playbackHoldsBook: Bool) -> Bool {
         guard !playbackHoldsBook else { return false }
         switch cause {
-        case .manualScroll, .opening, .neighbouringChapter, .note: return true
+        case .manualScroll, .opening, .note: return true
         case .restoringOrFollowing: return false
         }
     }
@@ -126,12 +123,6 @@ nonisolated enum BookOpening {
         if let savedPlace, let book = map.bookOffset(chapter: chapter, offset: savedPlace) { return book }
         if let start = map.bookRange(of: chapter)?.location { return start }
         return map.placeholderRange(of: chapter)?.location ?? 0
-    }
-
-    /// The chapter `delta` places from `id` in reading order, auxiliary chapters included.
-    static func neighbour(of id: UUID, by delta: Int, in order: [UUID]) -> UUID? {
-        guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return nil }
-        return order[index + delta]
     }
 
     /// A range that scrolls to the start of a chapter: its first character. A chapter without text has none: the
@@ -187,7 +178,7 @@ nonisolated enum PlaybackFollowing {
         case wentBack
         /// The user pressed Previous or Next in the player: the session moved and the screen goes with it.
         case movedPlayer
-        /// The user chose a place: a contents item, a note, previous or next chapter.
+        /// The user chose a place: a contents item or a note.
         case chosePlace
         /// A manual scroll stopped. `wordOnScreen` is nil when no word is highlighted; `playing` is whether playback
         /// intends to play.

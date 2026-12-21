@@ -33,8 +33,8 @@ struct BookReaderView: View {
     @State private var listeningAtOpen: NSRange?
     /// The shown place (docs/books-plan.md, "Three coordinates"): where the reader is, in memory only. Play in a
     /// free reader starts here, which can differ from the stored reading place after reading while playback had
-    /// priority. Set by the events of decision 6: the place the book opened at, a named place, previous or next
-    /// chapter, and the place at the reading line after a manual scroll.
+    /// priority. Set by the events of decision 6: the place the book opened at, a named place,
+    /// and the place at the reading line after a manual scroll.
     @State private var shownPlace: BookPlace?
 
     @Query private var notes: [Note]
@@ -75,7 +75,7 @@ struct BookReaderView: View {
 
     private var readerScheme: ColorScheme { appearance.resolve(systemScheme) }
     private var readerBackground: Color { ReaderBackground.color(for: readerScheme, softness: backgroundSoftness) }
-    private var showsPlayer: Bool { hasAudio || (session.entryID == current.id && session.liveSpeech != nil) }
+    private var hasPlaybackSource: Bool { hasAudio || (session.entryID == current.id && session.liveSpeech != nil) }
     private var hasAudio: Bool { current.audioFileURL != nil }
 
     init(folder: Folder, entry: Entry, entryPoint: BookEntryPoint = .session) {
@@ -222,7 +222,7 @@ struct BookReaderView: View {
                     case .skipForward: playback?.player?.skip(by: Double(skipSeconds))
                     }
                 },
-                handlesPlaybackKeys: showsPlayer
+                handlesPlaybackKeys: hasPlaybackSource
             )
             #if os(macOS)
                 .withReaderBar { bottomBar.environment(session) }
@@ -243,7 +243,7 @@ struct BookReaderView: View {
                     Label("Reader Settings", systemImage: "textformat.size")
                 }
 
-                if showsPlayer {
+                if hasPlaybackSource {
                     Button(action: { showingPlayerSettings = true }) {
                         Label("Player Settings", systemImage: "slider.horizontal.3")
                     }
@@ -279,7 +279,7 @@ struct BookReaderView: View {
                     guard let book, let identity = book.map.identity(of: current.id),
                         let range = note.range(in: identity)
                     else { return }
-                    open(current, range: range, cause: .note, in: book.map)
+                    openNote(range, in: book.map)
                 }
             )
             #if os(macOS)
@@ -318,25 +318,15 @@ struct BookReaderView: View {
             if session.state == .waiting, session.entryID == current.id {
                 WaitingStatusView()
             }
-            if showsPlayer, let player = playback?.player {
-                // As in the reader of one entry. Its Previous and Next move the session, not the reading.
+            if let player = playback?.player {
                 PlayerBar(
                     viewModel: player, scheme: readerScheme,
+                    hasSource: hasPlaybackSource, canPlay: hasPlaybackSource || (current.renderedTextLength ?? 0) > 0,
                     canMove: { session.entryID == current.id && session.hasNeighbour($0) },
                     move: { playerMoved($0) },
                     toggle: { togglePlayback(in: book?.map) })
-            } else {
-                HStack(spacing: 12) {
-                    moveButton(-1, systemImage: "chevron.left", label: "Previous chapter")
-                    playButton
-                    moveButton(1, systemImage: "chevron.right", label: "Next chapter")
-                }
-                #if os(iOS)
-                    .environment(\.colorScheme, readerScheme)
-                #endif
             }
         }
-        .padding(.bottom, showsPlayer ? 0 : 8)
         .animation(.spring(duration: 0.3), value: toast)
     }
 
@@ -362,52 +352,6 @@ struct BookReaderView: View {
         #if os(iOS)
             .environment(\.colorScheme, readerScheme)
         #endif
-    }
-
-    /// How far the shown chapter is read or listened to, 0...1: the place the reader shows, or the session's place when
-    /// it holds this chapter and is further.
-    private var chapterProgress: Double {
-        let shown = shownPlace.flatMap { $0.chapter == current.id ? $0.offset : nil } ?? 0
-        let read = PlaybackSession.share(shown, of: current.renderedTextLength ?? current.projection.text.utf16.count)
-        return session.entryID == current.id ? max(read, session.chapterProgress) : read
-    }
-
-    private func moveButton(_ delta: Int, systemImage: String, label: String) -> some View {
-        let target = neighbour(delta)
-        return Button {
-            guard let target, let book else { return }
-            session.requestReadingMove(delta < 0 ? .backward : .forward, progress: chapterProgress) {
-                open(target, range: nil, cause: .neighbouringChapter, in: book.map)
-            }
-        } label: {
-            Image(systemName: systemImage)
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(in: Circle())
-        .disabled(target == nil || book == nil)
-        .accessibilityLabel(label)
-    }
-
-    /// Without a local file, Play speaks the text or waits for the chosen file.
-    private var playButton: some View {
-        let waiting = session.entryID == current.id && session.playWhenReady
-        return Button {
-            togglePlayback(in: book?.map)
-        } label: {
-            Image(systemName: waiting ? "pause.fill" : "play.fill")
-                .font(.title2)
-                .frame(width: 52, height: 52)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(in: Circle())
-        .fixedSize()
-        .disabled((current.renderedTextLength ?? 0) == 0)
-        .accessibilityLabel(waiting ? "Pause" : "Play")
-        .help(waiting ? "Pause" : "Play")
     }
 
     // MARK: - Loading and opening
@@ -458,29 +402,13 @@ struct BookReaderView: View {
 
     // MARK: - Moving
 
-    /// The chapter `delta` places from the current one in reading order, auxiliary chapters included, whether or not
-    /// it has audio.
-    private func neighbour(_ delta: Int) -> Entry? {
-        let order = BookTextBuilder.readingOrder(of: folder)
-        guard let id = BookOpening.neighbour(of: current.id, by: delta, in: order.map(\.id)) else { return nil }
-        return order.first { $0.id == id }
-    }
-
-    /// A choice of the user: the chapter becomes current and the view scrolls to the place (`range` in the chapter's
-    /// own offsets) or to the chapter's start.
-    private func open(_ entry: Entry, range: NSRange?, cause: ReadingPlaceSaving.Cause, in map: BookTextMap) {
-        let target =
-            range.flatMap { map.bookRange(chapter: entry.id, range: $0) }
-            ?? BookOpening.startRange(of: entry.id, in: map)
-        setCurrent(entry)
-        // The user chose a place: the view stays there until they go back to playback (decision 8).
-        playback?.choosePlace(cause)
-        if let target {
-            navigationRange = target
-            navigationID += 1
-        }
-        shownPlace = BookPlace(chapter: entry.id, offset: range?.location ?? 0)
-        savePlace(of: entry, offset: range?.location ?? 0, cause: cause)
+    private func openNote(_ range: NSRange, in map: BookTextMap) {
+        guard let target = map.bookRange(chapter: current.id, range: range) else { return }
+        playback?.apply(.chosePlace)
+        navigationRange = target
+        navigationID += 1
+        shownPlace = BookPlace(chapter: current.id, offset: range.location)
+        savePlace(of: current, offset: range.location, cause: .note)
     }
 
     private func setCurrent(_ entry: Entry) {

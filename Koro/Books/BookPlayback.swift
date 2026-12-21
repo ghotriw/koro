@@ -89,12 +89,6 @@ final class BookPlayback {
         other?.loadTokens()
     }
 
-    /// Reading navigation leaves the session alone. Only chapter moves preview the beginning.
-    func choosePlace(_ cause: ReadingPlaceSaving.Cause) {
-        apply(.chosePlace)
-        if cause == .neighbouringChapter { player?.previewChapterStart() }
-    }
-
     /// Previous or Next in the player: the session moves and the reader follows it. A chapter being listened to asks
     /// first; the answer reaches `moved()`.
     /// - Returns: whether the session moved now.
@@ -194,11 +188,7 @@ final class BookPlayback {
     func togglePlayback(startingAt shownOffset: Int? = nil) {
         guard let player else { return }
         let starts = !player.isPlaying
-        if starts, !isFollowing, !player.hasManualSeek, let shownOffset {
-            player.play(fromTextOffset: shownOffset)
-        } else {
-            player.togglePlayback()
-        }
+        player.togglePlayback(startingAt: isFollowing ? nil : shownOffset)
         if starts { apply(.pressedPlay) }
     }
 }

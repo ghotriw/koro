@@ -59,7 +59,7 @@ Open (answered by the device check, step 5):
 
 1. **Books only; auxiliary chapters stay out of the flow.** The continuous reader opens for a primary chapter
    (`isPrimary`) of a folder of kind `book` whose chapters are documents. It holds the book's primary chapters in
-   reading order, the order of `NextEntry.readingNeighbours`; previous and next chapter move through the same order.
+   reading order (`BookTextBuilder.readingOrder`). Playback follows the same order.
    An auxiliary chapter (`isPrimary == false`, EPUB `linear="no"`) is meant to be reached by a link, not read in
    sequence, so it is never part of the flow (decided 2026-12-19, superseding an earlier draft that put it there):
    - a note reference into it opens the note in the read-only sheet, as today (`NoteReferenceText`);
@@ -83,8 +83,8 @@ Open (answered by the device check, step 5):
    (`Entry.projection`): a document that arrives or is repaired with the same hash shows on the next build.
 6. **The current chapter** gives the title, the menu (player settings, regenerate, realign, share), the notes sheet,
    the bottom bar, and the chapter passed to `session.noteReading`. It is set by the last of these events:
-   - The user chose a chapter or a place in it (the book screen, Resume, contents, the chapter list, a note,
-     previous or next chapter): that chapter is current, even when it is too short to reach the reading line or
+   - The user chose a chapter or a place in it (the book screen, Resume, contents, the chapter list or a note):
+     that chapter is current, even when it is too short to reach the reading line or
      sits at the end of the book. A dedication of two lines opened from the contents is current, so its audio can
      be generated.
    - The reader starts following playback (decision 8), or follows it into another chapter: the chapter of the
@@ -104,7 +104,6 @@ Open (answered by the device check, step 5):
    |---|---|---|
    | A manual scroll stops | — | yes, the place at the reading line |
    | A contents item, a row of the chapter list | the chapter's start, also when the item names an anchor (decided 2026-12-21) | yes, the chapter's start |
-   | Previous or next chapter | the chapter's start | yes, the chapter's start |
    | A note | the note's start | yes, the note's start |
    | Resume, the book screen, opening after a relaunch | the reading place | no |
    | A font change | the place it shows | no |
@@ -122,8 +121,8 @@ Open (answered by the device check, step 5):
 8. **Highlighting, scrolling and following are separate.**
    - *Highlight:* the session's word, mapped into the book, whenever the session holds a chapter of this book. It
      never moves the view by itself.
-   - *Where to scroll*, in this order: an explicit navigation by the user (a note, contents, previous or next
-     chapter); the place the reader opens at; the spoken word, only while the reader follows playback.
+   - *Where to scroll*, in this order: an explicit navigation by the user (a note or contents);
+     the place the reader opens at; the spoken word, only while the reader follows playback.
    - *Following* is a state of the reader, not a timeout:
 
      | State | Behaviour |
@@ -136,14 +135,14 @@ Open (answered by the device check, step 5):
      the offset, the chapter's start when that chapter has no current timings (decision 7). The mini-player opens
      at the session's place, so it always opens following. Free otherwise, even in the session's chapter. It becomes following when the user presses Play (which also scrolls to the word), taps a word,
      presses Previous or Next in the player bar, or goes back to playback (below). It becomes free when the user
-     chooses a place (a contents item, a note, previous or next chapter), when a manual scroll stops while playback
+     chooses a place (a contents item or a note), when a manual scroll stops while playback
      is paused or stopped (it moves the reading place, decision 7), or when a manual scroll stops during playback
      with the spoken word off screen. During playback, a manual scroll that leaves the word on screen keeps
      following, with today's three seconds of pause after the touch. Following across a chapter boundary takes the session's change of chapter
      directly, not the shown place; following into a chapter that waits for audio scrolls to its start.
 
-   - *Choosing a place never moves the audio* (decided 2026-12-19): a note, a contents item or previous or next
-     chapter leaves the session's position and the chapter's saved position as they are, whether the chapter
+   - *Choosing a place never moves the audio* (decided 2026-12-19): a note or a contents item
+     leaves the session's position and the chapter's saved position as they are, whether the chapter
      plays, is paused or is not loaded. Listening from there is a tap on a word. Today's one-entry reader keeps its
      own behaviour.
 
@@ -227,7 +226,9 @@ audio shows no player bar there; that intermediate state is accepted, as Koro ha
   to the book; that chapter is current by decision 6.
 - Notes of every chapter of the book, mapped to the book for underlining; the notes sheet shows the current
   chapter's. "Add Note" by decision 9. A tap on a note reference resolves in its chapter.
-- Previous and next chapter buttons scroll to the chapter's start (a `jump`) and make it current.
+- Previous and Next move playback and the reader follows. They remain available while the session waits for
+  audio if the displayed chapter is the session's chapter and there is a neighbour in that direction. To change
+  chapters independently of playback, scroll or use the contents.
 - Tests: which reader opens; the current chapter after a choice, a manual scroll, a short chapter opened from the
   contents and the last chapter of the book; every row of the table in decision 7; a note in chapter 3 underlined
   at the right book range. A test book with a dedication and a short poem before chapter 1, so that
@@ -348,7 +349,7 @@ build). Not checked on a device.
   reading place equals `session.audioTextPlace` (`PlaybackFollowing.opens`); before comparing, a playing session saves
   once so that its place is current. A manual scroll while paused makes the reader free.
 - Play: a free reader plays from the shown place (`BookReaderView.shownPlace`, set by the opening place, a named
-  place, previous or next chapter and the place at the reading line after a scroll): the seconds of the word there,
+  place and the place at the reading line after a scroll): the seconds of the word there,
   else the session's own seconds when it holds the chapter, else the chapter's start
   (`PlaybackViewModel.play(fromTextOffset:)`). A following reader, the mini-player and the system controls
   continue the session.

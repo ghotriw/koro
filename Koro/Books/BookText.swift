@@ -287,7 +287,7 @@ nonisolated struct BookChapterSource: Sendable {
 }
 
 nonisolated enum BookTextBuilder {
-    /// The book's primary chapters in reading order, the order of `NextEntry.readingNeighbours`. Auxiliary chapters
+    /// The book's primary chapters in reading order. Auxiliary chapters
     /// are not part of the scroll: they open by a link or from the book screen, in a read-only sheet.
     @MainActor
     static func readingOrder(of folder: Folder) -> [Entry] {

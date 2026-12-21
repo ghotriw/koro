@@ -25,7 +25,6 @@ final class PlaybackViewModel {
     private enum PendingStart { case chapterStart, manualSeek }
     private var pendingStart: PendingStart?
     var startsAtBeginning: Bool { pendingStart == .chapterStart }
-    var hasManualSeek: Bool { pendingStart == .manualSeek }
 
     init(entry: Entry, startsAtBeginning: Bool = false) {
         pendingStart = startsAtBeginning ? .chapterStart : nil
@@ -62,7 +61,7 @@ final class PlaybackViewModel {
     }
 
     /// Start the display and relative skips at zero without loading audio or moving the session.
-    func previewChapterStart() {
+    private func previewChapterStart() {
         if !isPlaying { pendingStart = .chapterStart }
     }
 
@@ -147,9 +146,9 @@ final class PlaybackViewModel {
         pendingStart = nil
     }
 
-    func togglePlayback() {
-        if startsAtBeginning && !isPlaying {
-            play(fromTextOffset: 0)
+    func togglePlayback(startingAt shownOffset: Int? = nil) {
+        if !isPlaying, pendingStart != .manualSeek, let offset = shownOffset ?? (startsAtBeginning ? 0 : nil) {
+            play(fromTextOffset: offset)
             return
         }
         clearPendingStart()
@@ -226,11 +225,15 @@ final class PlaybackViewModel {
     /// another entry, the place is kept for the next Play here.
     func show(_ nsRange: NSRange) {
         guard let token = token(in: nsRange) else { return }
+        seek(to: token.startTime)
+    }
+
+    func seek(to time: TimeInterval) {
         pendingStart = isPlaying ? nil : .manualSeek
         if let active {
-            active.seek(to: token.startTime)
+            active.seek(to: time)
         } else {
-            session?.cue(entryID, at: token.startTime)
+            session?.cue(entryID, at: time)
         }
     }
 
