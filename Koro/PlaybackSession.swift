@@ -82,7 +82,7 @@ final class PlaybackSession {
     @ObservationIgnored let queue: AudioQueue
     /// The place in the chapter's text that Play was pressed at while the chapter has no audio. The reading place
     /// takes it, and when the audio arrives the session seeks to its seconds from the new timings.
-    @ObservationIgnored private var chosenOffset: (entryID: UUID, offset: Int)?
+    @ObservationIgnored private var chosenOffset: (entryID: UUID, offset: Int, tappedWord: Bool)?
     private(set) var liveSpeech: LiveSpeech?
     @ObservationIgnored var synthesize: LiveSpeech.Synthesize = { text, start, settings, stream in
         try await TTSService.shared.stream(
@@ -315,13 +315,14 @@ final class PlaybackSession {
     }
 
     /// Starts speech at a projected UTF-16 offset, or holds it while waiting for alignment.
-    func play(_ id: UUID, fromTextOffset offset: Int) {
+    func play(_ id: UUID, fromTextOffset offset: Int, tappedWord: Bool = false) {
         if entryID == id, liveSpeech != nil {
             seekSpeech(to: offset)
+            liveSpeech?.tappedWord = tappedWord
             play()
             return
         }
-        chosenOffset = (id, offset)
+        chosenOffset = (id, offset, tappedWord)
         if entryID == id, player != nil, let entry, !hasPlayableFile(entry) {
             // A prepared item can outlive its file.
             load(id)
@@ -422,6 +423,21 @@ final class PlaybackSession {
         }
     }
 
+    /// Skips from the beginning of the chapter, whatever place the session holds in it.
+    func skipFromStart(by seconds: TimeInterval) {
+        let target = max(0, seconds)
+        guard let speech = liveSpeech else {
+            seek(to: target)
+            return
+        }
+        // Only a stream made from the start of the text has the start of the chapter at frame zero.
+        if speech.startsWithChapter, speech.seek(to: Int((target * SpeechOutput.sampleRate).rounded())) {
+            didSeekSpeech()
+        } else {
+            seekSpeech(to: speech.estimatedOffset(fromStart: target))
+        }
+    }
+
     func seekSpeech(to proposed: Int) {
         guard let speech = liveSpeech, let entry else { return }
         let offset = speech.wordOffset(near: proposed)
@@ -438,6 +454,7 @@ final class PlaybackSession {
 
     private func didSeekSpeech() {
         guard let liveSpeech else { return }
+        liveSpeech.tappedWord = false
         isAtStart = false
         currentTime = Double(liveSpeech.buffer.position) / SpeechOutput.sampleRate
         savePosition(force: true)
@@ -457,18 +474,126 @@ final class PlaybackSession {
     }
 
     /// Moves to the next entry. Playing continues and a pause stays; `finishedAt` is not set. Nothing happens on
-    /// the last entry. Works whether or not the folder has continuous playback.
+    /// the last entry. Works whether or not the folder has continuous playback. In a book the chapter opens at its
+    /// beginning, in a collection at its saved position. Screens go through `requestMove`, which asks first when a
+    /// book move would leave a chapter that is listened to.
     func next() {
         guard let entryID, let target = neighbour(of: entryID, .forward) else { return }
         moveManually(to: target, .forward)
     }
 
-    /// Moves to the previous entry, from its saved position, with playing or pausing as it was. It never restarts
-    /// the current entry: a press in the middle of a long chapter must not lose the place. Nothing happens on the
-    /// first entry.
+    /// Moves to the previous entry, with playing or pausing as it was. Nothing happens on the first entry. It never
+    /// restarts the current entry. In a book the chapter opens at its beginning, in a collection at its saved
+    /// position.
     func previous() {
         guard let entryID, let target = neighbour(of: entryID, .backward) else { return }
         moveManually(to: target, .backward)
+    }
+
+    // MARK: - Moving by the user's choice
+
+    /// A move between chapters of a book that waits for the user's answer.
+    struct PendingMove: Equatable {
+        let direction: PlaybackDirection
+        /// Set for a move of the reading, which opens a chapter without moving the session.
+        let isReading: Bool
+        /// The session's chapter when it was asked: an answer for another chapter is stale.
+        let chapter: UUID?
+    }
+
+    /// The move the user must still confirm: set while the screens show the question.
+    private(set) var pendingMove: PendingMove?
+    @ObservationIgnored private var pendingReading: (() -> Void)?
+
+    /// How far into a book chapter a move needs the user's confirmation: this share of the chapter or more.
+    nonisolated static let confirmationProgress = 0.01
+
+    nonisolated static func movingNeedsConfirmation(progress: Double) -> Bool {
+        progress >= confirmationProgress
+    }
+
+    /// How far the session is in the chapter it holds, 0...1: audio time in the audio, the spoken or chosen place in
+    /// the text of a chapter that is streamed or waits for its audio.
+    var chapterProgress: Double {
+        guard let entry else { return 0 }
+        if let liveSpeech { return Self.share(liveSpeech.offset, of: liveSpeech.length) }
+        if state == .waiting {
+            return Self.share(waitingOffset(for: entry), of: entry.projection.text.utf16.count)
+        }
+        guard let duration, duration > 0 else { return 0 }
+        return min(1, max(0, currentTime / duration))
+    }
+
+    /// `part` of `whole`, 0...1.
+    nonisolated static func share(_ part: Int, of whole: Int) -> Double {
+        whole > 0 ? min(1, max(0, Double(part) / Double(whole))) : 0
+    }
+
+    /// Next or Previous pressed on screen. A collection moves at once. A book moves at once from the start of its
+    /// chapter, and otherwise asks first (`pendingMove`), because the move opens the other chapter at its
+    /// beginning. Nothing is asked when there is nowhere to go.
+    /// - Returns: whether the session moved.
+    @discardableResult
+    func requestMove(_ direction: PlaybackDirection) -> Bool {
+        guard hasNeighbour(direction) else { return false }
+        if entry?.folder?.kind == .book, Self.movingNeedsConfirmation(progress: chapterProgress) {
+            pendingReading = nil
+            pendingMove = PendingMove(direction: direction, isReading: false, chapter: entryID)
+            return false
+        }
+        move(direction)
+        return true
+    }
+
+    /// Previous or Next that opens a chapter of a book for reading, without moving the session (a chapter without
+    /// audio has no player bar). It asks by the same rule as `requestMove`, from `progress` of the chapter shown.
+    /// - Parameter open: opens the other chapter; called at once or once the user confirms.
+    /// - Returns: whether it was opened now.
+    @discardableResult
+    func requestReadingMove(_ direction: PlaybackDirection, progress: Double, open: @escaping () -> Void) -> Bool {
+        guard Self.movingNeedsConfirmation(progress: progress) else {
+            open()
+            return true
+        }
+        pendingReading = open
+        pendingMove = PendingMove(direction: direction, isReading: true, chapter: entryID)
+        return false
+    }
+
+    /// The user confirmed the pending move. A move of the reading is carried out here.
+    /// - Returns: whether the session moved, which the screens follow.
+    @discardableResult
+    func confirmPendingMove() -> Bool {
+        guard let pending = pendingMove else { return false }
+        pendingMove = nil
+        if pending.isReading {
+            let open = pendingReading
+            pendingReading = nil
+            open?()
+            return false
+        }
+        guard pending.chapter == entryID, hasNeighbour(pending.direction) else { return false }
+        move(pending.direction)
+        return true
+    }
+
+    /// The user declined, or the question went stale: the chapter, the position and playing or pausing stay as they
+    /// were.
+    func cancelPendingMove() {
+        pendingMove = nil
+        pendingReading = nil
+    }
+
+    private func move(_ direction: PlaybackDirection) {
+        if direction == .forward { next() } else { previous() }
+    }
+
+    /// A book opens a chapter that playback reaches by a move or by itself at its beginning, whatever place it had.
+    private func startAtBeginningIfBook(_ id: UUID) {
+        guard let target = entry(with: id), target.folder?.kind == .book else { return }
+        target.restartPlace()
+        cues[id] = 0
+        saveContext("the start of the chapter")
     }
 
     /// The entry Next or Previous reaches from `id`, by the folder's policy: a collection skips entries without
@@ -506,6 +631,7 @@ final class PlaybackSession {
         unplayableWhileAdvancing = []
         advanceOrigin = nil
         skippedTitle = nil
+        startAtBeginningIfBook(id)
         // The user's wish to play carries over: Next while playing plays, on a pause it loads paused.
         load(id, keepingPlayback: true)
         hasPlayed = true
@@ -599,6 +725,8 @@ final class PlaybackSession {
     ///   advance; otherwise moving to another entry pauses.
     private func load(_ id: UUID, at time: TimeInterval? = nil, keepingPlayback: Bool = false) {
         if entryID != id {
+            // An answer to a question about another chapter is stale.
+            cancelPendingMove()
             savePosition()
             if !keepingPlayback { pause() }
             hasPlayed = false
@@ -791,6 +919,7 @@ final class PlaybackSession {
             nothingToAdvanceTo(from: id)
             return
         }
+        if manualMove == nil { startAtBeginningIfBook(next) }
         load(next, keepingPlayback: keepingPlayback)
         // The user chose to listen, and this is where it went.
         hasPlayed = true
@@ -866,7 +995,7 @@ final class PlaybackSession {
         guard next.audioSource == .book, let settings = folder.speechSettings,
             queue.work.modelAvailable(settings.engine)
         else { return nil }
-        return NextTarget(id: id, source: .speech(settings, next.textIdentity, offset: next.readingPlace ?? 0))
+        return NextTarget(id: id, source: .speech(settings, next.textIdentity, offset: 0))
     }
 
     private func prepareNext(remaining: TimeInterval) {
@@ -937,6 +1066,7 @@ final class PlaybackSession {
         currentTime = 0
         knownStamp = entry.positionStamp
         liveSpeech = speech
+        speech.tappedWord = chosenOffset?.tappedWord ?? false
         chosenOffset = nil
         speech.player.setRate(rate)
         if playWhenReady { playSpeech(speech) }
@@ -1003,13 +1133,19 @@ final class PlaybackSession {
         self.liveSpeech = nil
     }
 
+    /// An explicit choice, including the beginning, takes precedence over the chapter's saved place.
+    private func waitingOffset(for entry: Entry) -> Int {
+        if let chosenOffset, chosenOffset.entryID == entry.id { return chosenOffset.offset }
+        return entry.readingPlace ?? 0
+    }
+
     private func startWaiting(prepared: LiveSpeech? = nil) {
         guard let entry, entry.folder?.kind == .book else { return }
         let job = queue.job(for: entry.id)
         switch decision(for: entry, job: job) {
         case .stream:
             guard let settings = entry.folder?.speechSettings else { return }
-            let offset = chosenOffset?.offset ?? entry.readingPlace ?? 0
+            let offset = waitingOffset(for: entry)
             if let prepared {
                 attachSpeech(prepared, to: entry)
             } else {
@@ -1098,10 +1234,7 @@ final class PlaybackSession {
         guard playWhenReady, entryID == id, let entry, entry.isPrimary, let folder = entry.folder,
             folder.kind == .book
         else { return }
-        // While the chapter waits for its audio the place is the one the user chose, not the start of the chapter.
-        let offset =
-            state == .waiting && chosenOffset?.entryID == id
-            ? chosenOffset?.offset ?? 0 : audioTextOffset(of: entry, at: currentTime)
+        let offset = audioTextOffset(of: entry, at: currentTime)
         folder.setReadingPlace(chapter: entry, offset: offset)
         saveContext("the book's reading place")
     }
@@ -1134,7 +1267,10 @@ final class PlaybackSession {
     /// audio has played through; the chapter's start without current timings. The same place a save gives the
     /// reading place.
     func audioTextOffset(of entry: Entry, at time: TimeInterval) -> Int {
-        if let liveSpeech, entry.id == entryID { return liveSpeech.offset }
+        if entry.id == entryID {
+            if let liveSpeech { return liveSpeech.offset }
+            if state == .waiting { return waitingOffset(for: entry) }
+        }
         let words = timings.words(of: entry)
         guard !words.isEmpty else { return 0 }
         var place = ReadingPosition()
@@ -1256,6 +1392,8 @@ final class PlaybackSession {
     }
 
     private func stop() {
+        cancelPendingMove()
+        chosenOffset = nil
         unload()
         entryID = nil
         hasPlayed = false
@@ -1344,9 +1482,11 @@ final class PlaybackSession {
             // the chapter had none: then it starts there, by the new timings.
             var time: TimeInterval?
             if let liveSpeech, let entry {
-                time = ReadingPosition.time(of: liveSpeech.offset, in: timings.words(of: entry))
+                time = ReadingPosition.resumeTime(
+                    of: liveSpeech.offset, in: timings.words(of: entry), includeLeadIn: !liveSpeech.tappedWord)
             } else if let chosen = chosenOffset, chosen.entryID == change.entryID, state == .waiting, let entry {
-                time = ReadingPosition.time(of: chosen.offset, in: timings.words(of: entry))
+                time = ReadingPosition.resumeTime(
+                    of: chosen.offset, in: timings.words(of: entry), includeLeadIn: !chosen.tappedWord)
             }
             chosenOffset = nil
             load(change.entryID, at: time)

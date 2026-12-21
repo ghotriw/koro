@@ -470,8 +470,8 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let playing = session.playWhenReady
             let later = try #require(entry.words.last)
 
-            // A note or a contents anchor later in the chapter, and the chapter's neighbours.
-            playback.choosePlace()
+            // Choosing a note leaves the listening position alone.
+            playback.choosePlace(.note)
             #expect(!playback.isFollowing)
             #expect(playback.listeningPlace != later.nsRange)
 

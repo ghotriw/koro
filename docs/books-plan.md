@@ -193,6 +193,13 @@ coordinate of the audio position, from current word timings; a chapter without c
 its start when playback enters it. When the last primary chapter plays to its end, the place goes to its end, with
 or without timings. Paused or stopped, playback has no priority: reading moves the place as in the table.
 
+**Moving between chapters** (decided 2026-12-21). A book is one whole, so a chapter heard halfway earlier does not
+pull the listener into its middle. A chapter that playback reaches by itself, by Next or Previous, or from the
+contents starts at its beginning, and the place it had before (its saved audio position and text offset) is
+replaced by that start. Only "Resume" opens at the book's reading place. A move the user makes on screen asks
+first when the position in the current chapter is 1% or more of it; below that it moves at once, and declining
+changes nothing. See [books-playback.md](books-playback.md#manual-moves). Collections keep their saved positions.
+
 **Three coordinates.** The *reading place* is stored on the folder and synced. The *shown place* is where an open reader
 is, held only in memory, by the same events as the current chapter (decision 6 of
 [books-continuous-reading.md](books-continuous-reading.md)): the target of the last explicit navigation (a contents

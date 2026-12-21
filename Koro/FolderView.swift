@@ -321,23 +321,16 @@ struct FolderView: View {
         }
     }
 
-    /// Opens the target's chapter at its anchor, or at its start when the chapter no longer knows the anchor.
+    /// Opens the target's chapter at its start, whatever place the contents item names inside it or the chapter
+    /// had before.
     private func openContents(_ node: ContentsNode) {
         guard let id = node.entryID, let entry = folder.entries.first(where: { $0.id == id }) else { return }
-        // An auxiliary chapter shows from its start; the anchor is not used.
+        // An auxiliary chapter shows from its start too.
         if entry.readerKind == .sheet {
             auxiliaryToShow = entry
             return
         }
-        var range: NSRange?
-        if node.anchor != nil {
-            let projection = entry.projection
-            range = BookContents.openingRange(
-                at: BookContents.offset(of: node.anchor, in: projection), in: projection)
-        }
-        // An item without an anchor, or whose anchor the chapter no longer knows, opens the chapter's start, not an
-        // older place inside it.
-        chapterToOpen = ChapterOpening(entry, range: range, bookEntry: .chapterStart)
+        chapterToOpen = .fromContents(entry)
     }
 
     @ViewBuilder private var chapterRows: some View {
@@ -547,6 +540,12 @@ struct ChapterOpening: Hashable {
     let range: NSRange?
     /// How a book's reader is entered when `range` names no place.
     let bookEntry: BookEntryPoint?
+
+    /// A chapter chosen from the contents: it opens at its beginning, whatever place the item names inside it or the
+    /// chapter had before.
+    static func fromContents(_ entry: Entry) -> ChapterOpening {
+        ChapterOpening(entry, bookEntry: .chapterStart)
+    }
 
     init(_ entry: Entry, range: NSRange? = nil, bookEntry: BookEntryPoint? = nil) {
         self.entry = entry

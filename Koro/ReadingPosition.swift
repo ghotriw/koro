@@ -46,13 +46,15 @@ nonisolated struct ReadingPosition: Equatable {
     // MARK: - Choosing
 
     /// Where playback of the audio with `hash` starts; nil means the beginning.
-    func start(audioHash hash: String?, words: () -> [WordToken], text: () -> TextProjection) -> TimeInterval? {
+    func start(audioHash hash: String?, isBook: Bool, words: () -> [WordToken], text: () -> TextProjection)
+        -> TimeInterval?
+    {
         let usable = secondsBelong(to: hash) ? seconds : nil
         guard let textOffset else { return usable }
         if let usable, !textIsNewer { return usable }
         // Nothing is left to hear, so it starts over.
         if textOffset >= text().text.utf16.count { return nil }
-        return Self.time(of: textOffset, in: words()) ?? usable
+        return Self.resumeTime(of: textOffset, in: words(), includeLeadIn: isBook) ?? usable
     }
 
     // MARK: - Changing
@@ -114,14 +116,16 @@ nonisolated struct ReadingPosition: Equatable {
 
     /// Settles the seconds for the audio with `hash` that was just installed. They keep the date of the
     /// user's action: replacing audio is not progress through the text.
-    mutating func settle(audioHash hash: String, words: () -> [WordToken], text: () -> TextProjection) {
+    mutating func settle(audioHash hash: String, isBook: Bool, words: () -> [WordToken], text: () -> TextProjection) {
         // Seconds written during the installation without a hash are for the new audio.
         if secondsBelong(to: hash), !textIsNewer {
             audioHash = hash
             return
         }
         // At the end there are no seconds to give: playback starts over.
-        if let textOffset, textOffset < text().text.utf16.count, let time = Self.time(of: textOffset, in: words()) {
+        if let textOffset, textOffset < text().text.utf16.count,
+            let time = Self.resumeTime(of: textOffset, in: words(), includeLeadIn: isBook)
+        {
             seconds = time
             secondsUpdatedAt = textOffsetUpdatedAt
             audioHash = hash
@@ -214,6 +218,14 @@ nonisolated struct ReadingPosition: Equatable {
         return covered >= text.length || text.substring(from: covered).rangeOfCharacter(from: .alphanumerics) == nil
     }
 
+    /// Where audio resumes for a saved text place: the time of the word there, except that the start of a book chapter
+    /// is the start of the audio, whether or not a pause comes before the first word. A word the user chose is
+    /// `time(of:)`.
+    static func resumeTime(of offset: Int, in words: [WordToken], includeLeadIn: Bool) -> TimeInterval? {
+        guard !words.isEmpty else { return nil }
+        return includeLeadIn && offset == 0 ? 0 : time(of: offset, in: words)
+    }
+
     /// When the word at `offset` is spoken: the one containing it, or the nearest following one, or the
     /// nearest preceding one.
     static func time(of offset: Int, in words: [WordToken]) -> TimeInterval? {
@@ -265,7 +277,7 @@ nonisolated extension Entry {
     ///     keeps them decoded.
     ///   - text: the text projection, likewise.
     func startTime(words: () -> [WordToken], text: () -> TextProjection) -> TimeInterval? {
-        position.start(audioHash: audioHash, words: words, text: text)
+        position.start(audioHash: audioHash, isBook: folder?.kind == .book, words: words, text: text)
     }
 
     func recordPosition(seconds: TimeInterval, duration: TimeInterval?, at date: Date = .now) {
@@ -286,6 +298,13 @@ nonisolated extension Entry {
     /// The visible place of an entry read without audio: saves it with the identity of the text on screen.
     func recordReadingPlace(offset: Int, at date: Date = .now) {
         position.readTo(max(0, min(offset, projection.text.utf16.count)), at: date, identity: textIdentity)
+    }
+
+    /// The place is the start of the chapter: playback came to it from the previous chapter of a book, whatever
+    /// the listener left here earlier.
+    func restartPlace(at date: Date = .now) {
+        position.clearSeconds()
+        position.readTo(0, at: date, identity: textIdentity)
     }
 
     /// Where an entry without audio opens: its saved text position, when it was made in the text on screen.

@@ -141,3 +141,32 @@ struct PlayerBar: View {
         return String(format: "%d:%02d", m, s)
     }
 }
+
+extension View {
+    /// Asks before Next or Previous leaves a book chapter that is already listened to. The move opens the other
+    /// chapter at its beginning; declining changes nothing.
+    /// - Parameters:
+    ///   - shown: the chapter the screen shows; a question about another one is stale and withdrawn.
+    ///   - onMoved: called after the user confirmed and the session moved.
+    func confirmsChapterMove(in session: PlaybackSession, shown: UUID, onMoved: @escaping () -> Void) -> some View {
+        let direction = session.pendingMove?.direction
+        let title = direction == .backward ? "Go to the previous chapter?" : "Go to the next chapter?"
+        let action = direction == .backward ? "Go to the previous chapter" : "Go to the next chapter"
+        return confirmationDialog(
+            title,
+            isPresented: Binding(
+                get: { session.pendingMove != nil },
+                set: { if !$0 { session.cancelPendingMove() } }),
+            titleVisibility: .visible
+        ) {
+            Button(action) {
+                if session.confirmPendingMove() { onMoved() }
+            }
+            Button("Stay Here", role: .cancel) {}
+        } message: {
+            Text("It starts from the beginning. You have already gone through part of this chapter.")
+        }
+        .onChange(of: shown) { session.cancelPendingMove() }
+        .onDisappear { session.cancelPendingMove() }
+    }
+}

@@ -84,7 +84,8 @@ final class AudioLibrary {
         entry.localAudioState = .available
         entry.fileSize = (try? fm.attributesOfItem(atPath: destination.path))?[.size] as? Int64
 
-        entry.position.settle(audioHash: hash, words: { entry.words }, text: { entry.projection })
+        entry.position.settle(
+            audioHash: hash, isBook: entry.folder?.kind == .book, words: { entry.words }, text: { entry.projection })
         // Seconds that came with the audio may be newer than the text position.
         if previousHash == hash {
             entry.keepPlaceAsText(previousTimings: previousTokens)

@@ -21,7 +21,14 @@ final class PlaybackViewModel {
     /// The session was told that a reader of this entry is open, and not yet that it is closed.
     @ObservationIgnored private var isRegistered = false
 
-    init(entry: Entry) {
+    /// A manual seek supersedes the reader's opening position until Play or another navigation.
+    private enum PendingStart { case chapterStart, manualSeek }
+    private var pendingStart: PendingStart?
+    var startsAtBeginning: Bool { pendingStart == .chapterStart }
+    var hasManualSeek: Bool { pendingStart == .manualSeek }
+
+    init(entry: Entry, startsAtBeginning: Bool = false) {
+        pendingStart = startsAtBeginning ? .chapterStart : nil
         self.entry = entry
         entryID = entry.id
     }
@@ -54,8 +61,18 @@ final class PlaybackViewModel {
         session.readerClosed(entryID)
     }
 
+    /// Start the display and relative skips at zero without loading audio or moving the session.
+    func previewChapterStart() {
+        if !isPlaying { pendingStart = .chapterStart }
+    }
+
+    func prepareChapter(restorePosition: Bool) {
+        if !restorePosition { previewChapterStart() }
+        prepare(restorePosition: restorePosition)
+    }
+
     /// Loads the entry's audio, paused, for a reader that opened on it. Does nothing without audio.
-    func prepare(restorePosition: Bool) {
+    private func prepare(restorePosition: Bool) {
         guard let session, entry.audioFileURL != nil else { return }
         session.prepare(entryID, restorePosition: restorePosition)
     }
@@ -65,6 +82,8 @@ final class PlaybackViewModel {
     ///   playback itself, such as when opening at a note.
     func attach(to session: PlaybackSession, restorePosition: Bool) {
         register(on: session)
+        // An already playing chapter may be paused remotely before the view observes a change.
+        if isPlaying { clearPendingStart() }
         prepare(restorePosition: restorePosition)
     }
 
@@ -94,18 +113,21 @@ final class PlaybackViewModel {
     var isActive: Bool { active != nil }
 
     var currentTime: TimeInterval {
-        active?.currentTime ?? session?.cuedTime(for: entryID) ?? entry.startTime(words: wordTokens) ?? 0
+        if startsAtBeginning && !isPlaying { return 0 }
+        return active?.currentTime ?? session?.cuedTime(for: entryID) ?? entry.startTime(words: wordTokens) ?? 0
     }
     var duration: TimeInterval? { active?.duration }
     var isPlaying: Bool { active?.playWhenReady ?? false }
 
     var speechProgress: Double? {
         guard let speech = active?.liveSpeech else { return nil }
+        if startsAtBeginning && !isPlaying { return 0 }
         return Double(speech.offset) / Double(speech.length)
     }
 
     func seekSpeech(to fraction: Double) {
         guard let active, let speech = active.liveSpeech else { return }
+        pendingStart = isPlaying ? nil : .manualSeek
         active.seekSpeech(to: Int(fraction * Double(speech.length)))
     }
 
@@ -121,7 +143,16 @@ final class PlaybackViewModel {
         return wordTokens.last { $0.startTime <= time }?.nsRange
     }
 
+    func clearPendingStart() {
+        pendingStart = nil
+    }
+
     func togglePlayback() {
+        if startsAtBeginning && !isPlaying {
+            play(fromTextOffset: 0)
+            return
+        }
+        clearPendingStart()
         if let active {
             active.togglePlayback()
         } else {
@@ -129,14 +160,19 @@ final class PlaybackViewModel {
         }
     }
 
-    /// Plays from the place at `offset` in the entry's text, which the reader shows: the seconds of the word there
-    /// from current timings. Without them it continues at the entry's own seconds when the session holds the entry,
-    /// else starts it from its beginning.
+    /// Plays from the visible place in the text. The start of a chapter includes the pause before the first word.
     func play(fromTextOffset offset: Int) {
+        clearPendingStart()
         if entry.folder?.kind == .book, entry.audioSource == .book, AudioLibrary.existingFile(for: entry) == nil {
             session?.play(entryID, fromTextOffset: offset)
-        } else if let time = ReadingPosition.time(of: offset, in: wordTokens) {
+        } else if let time = ReadingPosition.resumeTime(
+            of: offset, in: wordTokens, includeLeadIn: entry.folder?.kind == .book)
+        {
             session?.play(entryID, at: time)
+        } else if offset == 0, entry.folder?.kind == .book, entry.audioFileURL != nil {
+            // The start of the text is the start of the audio, with or without timings; the chapter's saved
+            // position is not where it starts.
+            session?.play(entryID, at: 0)
         } else if let active, active.state != .waiting {
             active.play()
         } else if entry.audioFileURL == nil {
@@ -148,10 +184,15 @@ final class PlaybackViewModel {
     }
 
     func skip(by seconds: TimeInterval) {
-        if let active {
+        let fromStart = startsAtBeginning && !isPlaying
+        let target = max(0, currentTime + seconds)
+        pendingStart = isPlaying ? nil : .manualSeek
+        if let active, fromStart {
+            active.skipFromStart(by: seconds)
+        } else if let active {
             active.skip(by: seconds)
         } else {
-            session?.cue(entryID, at: max(0, currentTime + seconds))
+            session?.cue(entryID, at: target)
         }
     }
 
@@ -162,10 +203,12 @@ final class PlaybackViewModel {
 
     func seekToWord(at nsRange: NSRange) {
         if speaksText {
-            play(fromTextOffset: nsRange.location)
+            clearPendingStart()
+            session?.play(entryID, fromTextOffset: nsRange.location, tappedWord: true)
             return
         }
         guard let token = token(in: nsRange) else { return }
+        clearPendingStart()
         session?.play(entryID, at: token.startTime)
     }
 
@@ -183,6 +226,7 @@ final class PlaybackViewModel {
     /// another entry, the place is kept for the next Play here.
     func show(_ nsRange: NSRange) {
         guard let token = token(in: nsRange) else { return }
+        pendingStart = isPlaying ? nil : .manualSeek
         if let active {
             active.seek(to: token.startTime)
         } else {

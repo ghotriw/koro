@@ -121,11 +121,21 @@ final class BookLibrary {
     }
 
     /// Installs a second of silence into the entry the way generation and sync do.
-    func installAudio(in entry: Entry) throws {
+    /// With `words`, the audio comes with those timings of the chapter's current text.
+    func installAudio(in entry: Entry, words: [WordToken]? = nil, hash: String = UUID().uuidString) throws {
         let destination = newFile()
         try AudioLibrary.install(
-            try Self.silence(), as: destination, in: entry, tokens: nil, hash: UUID().uuidString, update: { _ in },
+            try Self.silence(), as: destination, in: entry, tokens: try words.map { try JSONEncoder().encode($0) },
+            timingsIdentity: words == nil ? nil : entry.textIdentity, hash: hash, update: { _ in },
             commit: { try context.save() })
+    }
+
+    /// "alpha beta gamma delta" with a pause of `lead` seconds before the first word.
+    static func wordsAfterPause(of text: String, lead: TimeInterval) -> [WordToken] {
+        evenWords(of: text, duration: 1 - lead).map {
+            WordToken(
+                word: $0.word, nsRange: $0.nsRange, startTime: $0.startTime + lead, endTime: $0.endTime + lead)
+        }
     }
 
     /// One word timing per word of `text`, each sharing `duration` equally.
@@ -191,6 +201,182 @@ final class BookLibrary {
 
         #expect(session.entryID == library.entries[2].id)
         #expect(session.playWhenReady)
+    }
+
+    @Test func continuousPlaybackStartsTheNextChapterAtItsBeginningNotWhereItWasLeft() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        let next = library.entries[1]
+        next.recordPosition(seconds: 0.3, duration: 1)
+        session.play(library.entries[0].id)
+
+        try await library.endCurrentItem()
+        try await library.settle()
+
+        #expect(session.entryID == next.id)
+        #expect(session.currentTime < 0.25)
+        #expect(next.position.seconds == nil)
+    }
+
+    @Test(arguments: [
+        (0.0, false), (0.0099, false), (PlaybackSession.confirmationProgress, true), (0.0101, true), (1, true),
+    ])
+    func movingAsksFromOnePercentOfTheChapter(progress: Double, asks: Bool) {
+        #expect(PlaybackSession.movingNeedsConfirmation(progress: progress) == asks)
+    }
+
+    @Test func nextAndPreviousOpenAFileChapterAtItsBeginningFromAnyPlace() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        library.entries[0].recordPosition(seconds: 0.3, duration: 1)
+        library.entries[2].recordPosition(seconds: 0.3, duration: 1)
+        session.play(library.entries[1].id, at: 0)
+        try await library.settle()
+
+        session.moveConfirmingIfAsked(.forward)
+        try await library.settle()
+        #expect(session.entryID == library.entries[2].id)
+        #expect(session.currentTime < 0.25)
+        #expect(library.entries[2].position.seconds == nil)
+
+        session.moveConfirmingIfAsked(.backward)
+        try await library.settle()
+        #expect(session.entryID == library.entries[1].id)
+
+        session.moveConfirmingIfAsked(.backward)
+        try await library.settle()
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.currentTime < 0.25)
+        #expect(library.entries[0].position.seconds == nil)
+    }
+
+    @Test func movingFromTheMiddleAsksAndDecliningChangesNothing() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await library.settle()
+        session.seek(to: 0.5)
+        let item = session.currentItem
+
+        #expect(!session.requestMove(.forward))
+        #expect(session.pendingMove?.direction == .forward)
+        session.cancelPendingMove()
+
+        #expect(session.pendingMove == nil)
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.currentItem === item)
+        #expect(session.playWhenReady)
+        #expect(session.currentTime >= 0.25)
+    }
+
+    @Test func confirmingTheMoveOpensTheChapterAtItsBeginning() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        library.entries[1].recordPosition(seconds: 0.3, duration: 1)
+        session.play(library.entries[0].id)
+        try await library.settle()
+        session.seek(to: 0.5)
+
+        #expect(!session.requestMove(.forward))
+        #expect(session.confirmPendingMove())
+        try await library.settle()
+
+        #expect(session.pendingMove == nil)
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.currentTime < 0.25)
+    }
+
+    @Test func aMoveWithNowhereToGoDoesNotAsk() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await library.settle()
+        session.seek(to: 0.5)
+
+        #expect(!session.requestMove(.backward))
+        #expect(session.pendingMove == nil)
+        #expect(!session.confirmPendingMove())
+    }
+
+    @Test func aPausedChapterPastOnePercentAsksAndStaysPausedWhenDeclined() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await library.settle()
+        session.seek(to: 0.5)
+        session.pause()
+
+        #expect(!session.requestMove(.forward))
+        session.cancelPendingMove()
+
+        #expect(!session.playWhenReady)
+        #expect(session.entryID == library.entries[0].id)
+    }
+
+    @Test func aFileThatArrivesForAWaitedChapterStartsAtItsBeginning() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent])
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await library.endCurrentItem()
+        #expect(session.state == .waiting)
+
+        try library.installAudio(in: library.entries[1])
+        try await library.settle()
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.currentTime < 0.25)
+    }
+
+    @Test func installedAudioWithAPauseBeforeTheFirstWordStartsAtZero() throws {
+        let library = try BookLibrary(chapters: [.silent])
+        defer { library.cleanUp() }
+        let entry = library.entries[0]
+        let words = BookLibrary.wordsAfterPause(of: entry.projection.text, lead: 0.8)
+        entry.restartPlace()
+
+        try library.installAudio(in: entry, words: words)
+
+        #expect(entry.words.first?.startTime == 0.8)
+        #expect(entry.startTime() == 0)
+    }
+
+    @Test func installedAudioKeepsASavedPlaceInsideTheFirstWord() throws {
+        let library = try BookLibrary(chapters: [.silent])
+        defer { library.cleanUp() }
+        let entry = library.entries[0]
+        let words = BookLibrary.wordsAfterPause(of: entry.projection.text, lead: 0.8)
+        try library.installAudio(in: entry, words: words, hash: "same")
+        entry.recordPosition(seconds: 0.9, duration: 1)
+
+        try library.installAudio(in: entry, words: words, hash: "same")
+
+        #expect(entry.startTime() == 0.9)
+    }
+
+    @Test func aFileForAWaitedChapterStartsAtZeroWhateverTheFirstWordTime() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent])
+        defer { library.cleanUp() }
+        let session = library.session
+        let chapter = library.entries[1]
+        session.play(library.entries[0].id)
+        try await library.endCurrentItem()
+        #expect(session.state == .waiting)
+
+        try library.installAudio(
+            in: chapter, words: BookLibrary.wordsAfterPause(of: chapter.projection.text, lead: 0.8))
+        // What the session loads the arrived file at, before playback moves the saved position.
+        #expect(chapter.startTime() == 0)
+        try await library.settle()
+
+        #expect(session.entryID == chapter.id)
+        #expect(session.currentTime < 0.25)
     }
 
     @Test func aChapterWithoutAudioIsWaitedForNotSkipped() async throws {
@@ -560,3 +746,10 @@ final class BookLibrary {
         }
     }
 #endif
+
+extension PlaybackSession {
+    /// Next or Previous as the user does it, answering yes when the session asks.
+    func moveConfirmingIfAsked(_ direction: PlaybackDirection) {
+        if !requestMove(direction) { confirmPendingMove() }
+    }
+}

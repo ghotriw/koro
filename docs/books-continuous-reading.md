@@ -103,8 +103,7 @@ Open (answered by the device check, step 5):
    | Event | Opens at | Saves the reading place |
    |---|---|---|
    | A manual scroll stops | — | yes, the place at the reading line |
-   | A contents item with an anchor | the anchor | yes, the anchor |
-   | A contents item without an anchor, a row of the chapter list | the chapter's start | yes, the chapter's start |
+   | A contents item, a row of the chapter list | the chapter's start, also when the item names an anchor (decided 2026-12-21) | yes, the chapter's start |
    | Previous or next chapter | the chapter's start | yes, the chapter's start |
    | A note | the note's start | yes, the note's start |
    | Resume, the book screen, opening after a relaunch | the reading place | no |
@@ -344,8 +343,8 @@ build). Not checked on a device.
   version was raised.
 - Reader: `ReadingPlaceSaving.saves(_:playbackHoldsBook:)` has no exception for audio and saves nothing while
   `session.intendsToPlay(in:)`; a save writes only the folder, never a chapter's `textOffset`. The reader is
-  entered by a `BookEntryPoint`: `resume` (the book's place), `chapterStart` (a contents item without an anchor, a
-  row of the chapter list), `place` (an anchor, a note) and `session` (the mini-player). It follows only when the
+  entered by a `BookEntryPoint`: `resume` (the book's place), `chapterStart` (a contents item, a
+  row of the chapter list), `place` (a note) and `session` (the mini-player). It follows only when the
   reading place equals `session.audioTextPlace` (`PlaybackFollowing.opens`); before comparing, a playing session saves
   once so that its place is current. A manual scroll while paused makes the reader free.
 - Play: a free reader plays from the shown place (`BookReaderView.shownPlace`, set by the opening place, a named

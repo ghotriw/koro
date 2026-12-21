@@ -40,6 +40,7 @@ enum ReaderBackground {
 /// from the Lock Screen or headphones, the reader stays where it is.
 struct ReaderView: View {
     @Environment(PlaybackSession.self) private var session
+    @State private var changedBookChapter = false
     @State private var shown: Entry
     private let firstEntryID: UUID
     private let startRange: NSRange?
@@ -72,15 +73,23 @@ struct ReaderView: View {
             AuxiliaryChapterScreen(entry: shown)
         } else {
             ReaderScreen(
-                entry: shown, startRange: shown.id == firstEntryID ? startRange : nil,
+                entry: shown, startRange: !changedBookChapter && shown.id == firstEntryID ? startRange : nil,
+                startsAtBeginning: shown.folder?.kind == .book
+                    && (bookEntry == .chapterStart || changedBookChapter),
                 onPlayerMove: { followsSession = session.state == .preparing },
-                onShow: { shown = $0 }
+                onShow: { target in
+                    changedBookChapter = target.folder?.kind == .book
+                    shown = target
+                }
             )
             // A new screen state for the new entry; the session is not touched by the old one going away.
             .id(shown.id)
             .onChange(of: SessionPlace(entryID: session.entryID, isPreparing: session.state == .preparing)) {
                 guard followsSession else { return }
-                if let target = session.currentEntry, target.id != shown.id { shown = target }
+                if let target = session.currentEntry, target.id != shown.id {
+                    changedBookChapter = target.folder?.kind == .book
+                    shown = target
+                }
                 if session.state != .preparing { followsSession = false }
             }
         }
@@ -112,14 +121,18 @@ private struct ReaderScreen: View {
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
+    @State private var visibleOffset: Int?
+
     init(
-        entry: Entry, startRange: NSRange?, onPlayerMove: @escaping () -> Void, onShow: @escaping (Entry) -> Void
+        entry: Entry, startRange: NSRange?, startsAtBeginning: Bool, onPlayerMove: @escaping () -> Void,
+        onShow: @escaping (Entry) -> Void
     ) {
         self.entry = entry
         self.startRange = startRange
+        _visibleOffset = State(initialValue: startsAtBeginning ? 0 : nil)
         self.onPlayerMove = onPlayerMove
         self.onShow = onShow
-        _viewModel = State(initialValue: PlaybackViewModel(entry: entry))
+        _viewModel = State(initialValue: PlaybackViewModel(entry: entry, startsAtBeginning: startsAtBeginning))
         let entryId = entry.id
         _notes = Query(filter: #Predicate<Note> { $0.entryId == entryId })
     }
@@ -183,6 +196,7 @@ private struct ReaderScreen: View {
             #endif
             .navigationTitle(entry.title)
             .inlineTitle()
+            .confirmsChapterMove(in: session, shown: entry.id, onMoved: onPlayerMove)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button(action: { showingNotes = true }) {
@@ -322,7 +336,7 @@ private struct ReaderScreen: View {
                 let openAtNote = startRange != nil && !didApplyStartRange
                 session.noteReading(entry)
                 session.rate = Float(playbackRate)
-                viewModel.attach(to: session, restorePosition: !openAtNote)
+                viewModel.attach(to: session, restorePosition: !openAtNote && !viewModel.startsAtBeginning)
                 if openAtNote, let startRange {
                     navigateToNote(startRange)
                 }
@@ -330,6 +344,9 @@ private struct ReaderScreen: View {
             }
             .onChange(of: playbackRate) { _, newValue in
                 session.rate = Float(newValue)
+            }
+            .onChange(of: viewModel.isPlaying) { _, playing in
+                if playing { viewModel.clearPendingStart() }
             }
             // The session follows the audio itself; only the timings are the reader's own.
             .onChange(of: entry.tokens) {
@@ -422,7 +439,7 @@ private struct ReaderScreen: View {
                 onCharacterTapped: noteReferenceTapped,
                 imagePlacements: entry.imagePlacements,
                 blockStyles: entry.readerBlockStyles,
-                restoreOffset: hasAudio || startRange != nil ? nil : entry.readingPlace,
+                restoreOffset: hasAudio || startRange != nil ? nil : (visibleOffset ?? entry.readingPlace),
                 onVisibleOffset: readingMoved,
                 onAddNote: addNote,
                 onPlaybackKey: { key in
@@ -456,6 +473,7 @@ private struct ReaderScreen: View {
     /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
     private func readingMoved(_ offset: Int) {
         guard !showsPlayer else { return }
+        if folderIsBook { visibleOffset = offset }
         readingSave?.cancel()
         readingSave = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
@@ -492,8 +510,7 @@ private struct ReaderScreen: View {
     }
 
     private func move(_ direction: PlaybackDirection) {
-        if direction == .forward { session.next() } else { session.previous() }
-        onPlayerMove()
+        if session.requestMove(direction) { onPlayerMove() }
     }
 
     /// The book chapters before and after this one in reading order, whether or not they have audio. Worked out
@@ -512,14 +529,26 @@ private struct ReaderScreen: View {
     /// Previous and Next for a chapter without audio, which has no player bar: the text is read in book order.
     @ViewBuilder private var readingMoveButtons: some View {
         let neighbours = readingNeighbours
-        readingMoveButton(neighbours.previous, systemImage: "chevron.left", label: "Previous chapter")
+        readingMoveButton(neighbours.previous, .backward, systemImage: "chevron.left", label: "Previous chapter")
         addAudioButton
-        readingMoveButton(neighbours.next, systemImage: "chevron.right", label: "Next chapter")
+        readingMoveButton(neighbours.next, .forward, systemImage: "chevron.right", label: "Next chapter")
     }
 
-    private func readingMoveButton(_ target: Entry?, systemImage: String, label: String) -> some View {
+    /// How far the chapter is read or listened to, 0...1: the visible place, or the session's place when it holds
+    /// this chapter and is further.
+    private var chapterProgress: Double {
+        let read = PlaybackSession.share(
+            visibleOffset ?? entry.readingPlace ?? 0, of: entry.projection.text.utf16.count)
+        return session.entryID == entry.id ? max(read, session.chapterProgress) : read
+    }
+
+    private func readingMoveButton(
+        _ target: Entry?, _ direction: PlaybackDirection, systemImage: String, label: String
+    ) -> some View {
         Button {
-            if let target { onShow(target) }
+            if let target {
+                session.requestReadingMove(direction, progress: chapterProgress) { onShow(target) }
+            }
         } label: {
             Image(systemName: systemImage)
                 .font(.title3)

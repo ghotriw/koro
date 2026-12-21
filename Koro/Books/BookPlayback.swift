@@ -62,12 +62,12 @@ final class BookPlayback {
         refreshSpoken()
     }
 
-    /// The reader opened: loads the audio of the current chapter, paused. Never called by a scroll: a chapter that
+    /// The reader opened: loads the audio of the current chapter, paused, if it has a file. Never called by a scroll: a chapter that
     /// is only scrolled past is not loaded, and Play of one goes through `session.play`.
-    /// - Parameter restorePosition: start at the chapter's saved position. The reader always does: a place named
-    ///   by a note or an anchor never moves the audio.
+    /// - Parameter restorePosition: start at the chapter's saved position. Every entry does but a chapter chosen
+    ///   from the contents, which starts at its beginning; a place named by a note never moves the audio.
     func prepareCurrent(restorePosition: Bool) {
-        player?.prepare(restorePosition: restorePosition)
+        player?.prepareChapter(restorePosition: restorePosition)
     }
 
     /// The session moved: keeps a timings model for the session's chapter exactly while it holds a chapter of this
@@ -89,16 +89,24 @@ final class BookPlayback {
         other?.loadTokens()
     }
 
-    /// The user chose a place (a note, a contents anchor, previous or next chapter): the reader is free. The audio
-    /// is never touched: reading a note again must not move where the user stopped listening. To listen from the
-    /// place, the user taps a word.
-    func choosePlace() {
+    /// Reading navigation leaves the session alone. Only chapter moves preview the beginning.
+    func choosePlace(_ cause: ReadingPlaceSaving.Cause) {
         apply(.chosePlace)
+        if cause == .neighbouringChapter { player?.previewChapterStart() }
     }
 
-    /// Previous or Next in the player: the session moves and the reader follows it.
-    func move(_ direction: PlaybackDirection) {
-        if direction == .forward { session.next() } else { session.previous() }
+    /// Previous or Next in the player: the session moves and the reader follows it. A chapter being listened to asks
+    /// first; the answer reaches `moved()`.
+    /// - Returns: whether the session moved now.
+    @discardableResult
+    func move(_ direction: PlaybackDirection) -> Bool {
+        guard session.requestMove(direction) else { return false }
+        moved()
+        return true
+    }
+
+    /// The session moved by the user's choice.
+    func moved() {
         apply(.movedPlayer)
     }
 
@@ -161,6 +169,11 @@ final class BookPlayback {
     // MARK: - Following
 
     func apply(_ event: PlaybackFollowing.Event) {
+        switch event {
+        case .scrollStopped, .chosePlace: player?.clearPendingStart()
+        case .wentBack, .movedPlayer: spoken?.clearPendingStart()
+        case .pressedPlay, .tappedWord: break
+        }
         isFollowing = PlaybackFollowing.after(event, following: isFollowing)
     }
 
@@ -181,7 +194,7 @@ final class BookPlayback {
     func togglePlayback(startingAt shownOffset: Int? = nil) {
         guard let player else { return }
         let starts = !player.isPlaying
-        if starts, !isFollowing, let shownOffset {
+        if starts, !isFollowing, !player.hasManualSeek, let shownOffset {
             player.play(fromTextOffset: shownOffset)
         } else {
             player.togglePlayback()

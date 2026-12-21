@@ -98,6 +98,7 @@ struct BookReaderView: View {
             .navigationTitle(current.title)
             .inlineTitle()
             .toolbar { toolbar }
+            .confirmsChapterMove(in: session, shown: current.id, onMoved: confirmedMove)
             .alert(
                 "Error",
                 isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -158,6 +159,10 @@ struct BookReaderView: View {
             // The session moved, by itself at the end of a chapter or by the user: the highlight goes with it, and a
             // reader that follows playback goes with it into the chapter (decision 6).
             .onChange(of: session.entryID) { sessionMoved() }
+            // Playback may also start from outside the reader while a chapter is being previewed.
+            .onChange(of: playback?.player?.isPlaying) { _, playing in
+                if playing == true { playback?.player?.clearPendingStart() }
+            }
             .onChange(of: current.tokens) { playback?.reloadTimings() }
             .onChange(of: current.timingsAreCurrent) { playback?.reloadTimings() }
             // The session's chapter may be realigned or regenerated while another one is current.
@@ -359,10 +364,21 @@ struct BookReaderView: View {
         #endif
     }
 
+    /// How far the shown chapter is read or listened to, 0...1: the place the reader shows, or the session's place when
+    /// it holds this chapter and is further.
+    private var chapterProgress: Double {
+        let shown = shownPlace.flatMap { $0.chapter == current.id ? $0.offset : nil } ?? 0
+        let read = PlaybackSession.share(shown, of: current.renderedTextLength ?? current.projection.text.utf16.count)
+        return session.entryID == current.id ? max(read, session.chapterProgress) : read
+    }
+
     private func moveButton(_ delta: Int, systemImage: String, label: String) -> some View {
         let target = neighbour(delta)
         return Button {
-            if let target, let book { open(target, range: nil, cause: .neighbouringChapter, in: book.map) }
+            guard let target, let book else { return }
+            session.requestReadingMove(delta < 0 ? .backward : .forward, progress: chapterProgress) {
+                open(target, range: nil, cause: .neighbouringChapter, in: book.map)
+            }
         } label: {
             Image(systemName: systemImage)
                 .font(.title3)
@@ -458,7 +474,7 @@ struct BookReaderView: View {
             ?? BookOpening.startRange(of: entry.id, in: map)
         setCurrent(entry)
         // The user chose a place: the view stays there until they go back to playback (decision 8).
-        playback?.choosePlace()
+        playback?.choosePlace(cause)
         if let target {
             navigationRange = target
             navigationID += 1
@@ -528,7 +544,8 @@ struct BookReaderView: View {
         model.show(current)
         // Before the session loads the chapter, which moves its position.
         listeningAtOpen = model.listeningPlace
-        if hasAudio { model.prepareCurrent(restorePosition: true) }
+        // A chapter chosen from the contents starts at its beginning, so its preview does too, with a file or without.
+        model.prepareCurrent(restorePosition: entryPoint != .chapterStart)
         playback = model
     }
 
@@ -593,7 +610,13 @@ struct BookReaderView: View {
 
     /// Previous or Next in the player: the session moves, and the reader follows it to the word of the new chapter.
     private func playerMoved(_ direction: PlaybackDirection) {
-        playback?.move(direction)
+        guard playback?.move(direction) == true else { return }
+        scrollToSession()
+    }
+
+    /// The user confirmed a move the session asked about.
+    private func confirmedMove() {
+        playback?.moved()
         scrollToSession()
     }
 

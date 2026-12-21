@@ -225,9 +225,44 @@ No next entry means the end of the folder. The order is read at the moment of th
 | Another entry from a reader | no | plays |
 
 - Previous always goes to the previous entry in the shared order (collection policy: entries without audio are
-  skipped), from that entry's saved position. It never restarts the current entry: the position of the current one
+  skipped), from that entry's saved position; in a book, from the chapter's beginning (below). It never restarts the current entry: the position of the current one
   is saved when the session moves, and a press, or three presses on headphones, in the middle of a long chapter
   must not lose the place. Koro plays information, not music, where restarting a track only gets in the way.
+- **Book chapters** (decided 2026-12-21, replacing the earlier rule that Next and Previous open a chapter at its
+  saved place): every move opens the chapter at its beginning, whatever place it had, and the old place is
+  replaced. This holds for an automatic advance, Next, Previous and a contents item; only "Resume" opens at the
+  saved place. It is the same for a file, a stream, a prepared buffer and a chapter that waits for its audio, and a
+  prepared buffer is used when there is one. A collection is unchanged: saved positions, no questions.
+- **Confirmation of Next and Previous in a book.** Every on-screen Next and Previous of a book asks first when the
+  position in the current chapter is 1% or more of it (`PlaybackSession.confirmationProgress`, the boundary
+  included): "Go to the next chapter?" with "Stay Here". Below 1% it moves at once. This covers the player bar,
+  the buttons of a chapter without audio or still waiting for it, and Markdown chapters of a book; a collection
+  never asks. Files use elapsed time divided by duration. Streams use the spoken offset divided by text length.
+  While waiting for audio, progress and Resume use the chosen offset (including zero) or, if none was chosen,
+  the chapter's saved text offset. Reading without audio uses the visible place or the session's progress in
+  that chapter, whichever is further. The move goes through `requestMove` (the session moves) or
+  `requestReadingMove` (the reader only opens the chapter); both set `pendingMove`, which one dialog
+  (`confirmsChapterMove`) shows. Declining changes nothing: chapter, position and playing or pausing stay.
+  Confirming opens the chapter at its beginning. Nothing is asked when there is no chapter to go to. A question
+  is withdrawn when the session loads another chapter (an automatic advance included), stops, or the screen shows
+  another chapter or goes away; a late "yes" then does nothing. An automatic advance never asks. The system
+  controls (lock screen, headphones) have no place for a question: they move at once, to the chapter's beginning
+  (current behaviour, kept on purpose; the exception is not extended to the screen buttons).
+- **The beginning of the audio is 0:00**, including a pause before the first word. For book chapters,
+  `ReadingPosition.resumeTime(of:in:includeLeadIn:)` gives 0 for text offset 0, and `settle` after an install, `start`
+  and the arrival of a file for a waited chapter use it. A word the user chose is still `time(of:)`: tapping the
+  first word starts at that word. Seconds that were really saved, also inside the first word, are kept when they
+  belong to the audio. Collections keep the timing of the first word for text offset 0.
+- **Contents.** A contents item opens its chapter at the start, also when it names an anchor
+  (`ChapterOpening.fromContents`); the reader's preview of that chapter is loaded at 0:00, and Play, which plays
+  from the place the reader shows, starts at 0:00 for a file with or without timings, a stream or a chapter
+  waiting for its audio. A Markdown chapter of a book opened this way, or by Previous and Next, does the same on its
+  first Play. A skip or seek before Play takes precedence over the opening position. The keyboard and the
+  player button use the same Play action. When another chapter is playing, the preview and relative skips
+  still start at zero. The same applies when reading into the next or previous chapter without moving the player.
+  Back to playback discards the preview and resumes at the session’s exact position. Starting playback outside
+  the reader also clears the preview, so a later pause shows the listening position. All of this holds for a paused
+  stream too: its progress shows 0% and a skip counts from the start of the chapter.
 - Next and previous work whether or not `continuousPlayback` is on; it only decides what happens at a natural end.
 - Next on the last entry and previous on the first do nothing; their buttons are disabled, in the reader and in
   the system controls.
@@ -240,6 +275,9 @@ No next entry means the end of the folder. The order is read at the moment of th
 - From the beginning when there is no position, or it is within 0.5 seconds of the end (the position a natural end
   saves, with rounding).
 - `finishedAt` does not change where playback starts.
+- Exception, a book: a chapter that playback reaches by itself, by Next or Previous, or from the contents, starts at
+  its beginning, whether it is a file, a stream, a prepared buffer or a wait for audio. The chapter's earlier saved
+  place is replaced by the start. Only "Resume" starts at the saved place. See "Manual moves".
 
 ### Saving the position
 

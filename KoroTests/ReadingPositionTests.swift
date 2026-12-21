@@ -22,6 +22,29 @@ import Testing
         #expect(device.entry.lastPositionAudioHash == sha("B"))
     }
 
+    @Test func aCollectionKeepsTheFirstWordTimingAtTextOffsetZero() throws {
+        let device = try Device()
+        defer { device.cleanUp() }
+        let collection = Folder(name: "Collection")
+        device.context.insert(collection)
+        device.entry.folder = collection
+        try device.install("B", words: [word("one two three", at: 0, from: 0.8)])
+
+        device.entry.recordReadingPlace(offset: 0)
+        #expect(device.entry.startTime() == 0.8)
+        try device.install("C", words: [word("one two three", at: 0, from: 0.6)])
+        #expect(device.entry.lastPosition == 0.6)
+    }
+
+    @Test func aChosenFirstWordStillStartsAtItsOwnTimeAndTheStartOfTheTextAtZero() {
+        let words = [word("one two three", at: 0, from: 0.8)]
+
+        #expect(ReadingPosition.time(of: 0, in: words) == 0.8)
+        #expect(ReadingPosition.resumeTime(of: 0, in: words, includeLeadIn: true) == 0)
+        #expect(ReadingPosition.resumeTime(of: 3, in: words, includeLeadIn: true) == 0.8)
+        #expect(ReadingPosition.resumeTime(of: 0, in: [], includeLeadIn: true) == nil)
+    }
+
     /// Engines split words differently; converting back and forth would creep.
     @Test func voiceChangesWithoutListeningDoNotMoveThePlace() throws {
         let device = try Device()

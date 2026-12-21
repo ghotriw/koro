@@ -7,6 +7,9 @@ import Observation
 @MainActor
 @Observable
 final class LiveSpeech {
+    /// When the file arrives, a tapped first word starts at its timing even if its text offset is zero.
+    var tappedWord = false
+
     typealias Synthesize = @MainActor (String, SpeechStart, BookSpeechSettings, SpeechStream) async throws -> Int
 
     let settings: BookSpeechSettings
@@ -26,6 +29,7 @@ final class LiveSpeech {
     private(set) var activeRange: NSRange?
 
     var buffer: SpeechBuffer { player.buffer }
+    var startsWithChapter: Bool { start == 0 }
 
     init(text: String, offset: Int, settings: BookSpeechSettings, synthesize: @escaping Synthesize) throws {
         self.text = text
@@ -155,12 +159,23 @@ final class LiveSpeech {
         return range.isEmpty ? index.utf16Offset(in: text) : range.lowerBound.utf16Offset(in: text)
     }
 
+    /// UTF-16 units spoken per second, measured on the buffered words when there are any.
+    private func unitsPerSecond(in words: [WordToken]) -> Double {
+        guard let first = words.first, let last = words.last, last.endTime > first.startTime else {
+            return 15 * Double(settings.speed)
+        }
+        return Double(NSMaxRange(last.nsRange) - first.nsRange.location) / (last.endTime - first.startTime)
+    }
+
+    /// The text spoken about `seconds` after the start of the chapter.
+    func estimatedOffset(fromStart seconds: Double) -> Int {
+        Int(seconds * unitsPerSecond(in: buffer.timedWords))
+    }
+
     func estimatedOffset(after seconds: Double) -> Int {
         let words = buffer.timedWords
-        var unitsPerSecond = 15 * Double(settings.speed)
+        let unitsPerSecond = unitsPerSecond(in: words)
         if let first = words.first, let last = words.last, last.endTime > first.startTime {
-            let units = NSMaxRange(last.nsRange) - first.nsRange.location
-            unitsPerSecond = Double(units) / (last.endTime - first.startTime)
             let target = Double(buffer.position) / SpeechOutput.sampleRate + seconds
             if target > last.endTime {
                 return NSMaxRange(last.nsRange) + Int((target - last.endTime) * unitsPerSecond)

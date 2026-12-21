@@ -276,6 +276,100 @@ import Testing
         try await library.wait { session.state == .ready }
     }
 
+    @Test func nextUsesThePreparedStreamAndStartsItAtTheBeginning() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        library.entries[1].recordReadingPlace(offset: 11)
+        session.rate = 0.1
+        session.play(library.entries[0].id)
+        try await library.wait { session.preparedSpeech?.buffer.continuation != nil }
+        let prepared = try #require(session.preparedSpeech)
+
+        session.seek(to: 0.5)
+        #expect(!session.requestMove(.forward))
+        #expect(session.confirmPendingMove())
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.liveSpeech === prepared)
+        #expect(prepared.offset == 0)
+    }
+
+    @Test func nextToAnUnpreparedStreamStartsAtTheBeginning() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        library.entries[1].recordReadingPlace(offset: 11)
+        session.play(library.entries[0].id)
+        try await library.settle()
+
+        session.moveConfirmingIfAsked(.forward)
+
+        #expect(session.liveSpeech?.offset == 0)
+    }
+
+    @Test func previousToAStreamStartsAtTheBeginning() async throws {
+        let library = try BookLibrary(chapters: [.silent, .audio], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        library.entries[0].recordReadingPlace(offset: 11)
+        session.play(library.entries[1].id)
+        try await library.settle()
+
+        session.moveConfirmingIfAsked(.backward)
+
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.liveSpeech?.offset == 0)
+    }
+
+    @Test func aStreamPastOnePercentAsksAndDecliningKeepsItPlaying() async throws {
+        let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.play(library.entries[0].id)
+        session.seekSpeech(to: 5)
+        let speech = try #require(session.liveSpeech)
+        #expect(session.chapterProgress >= PlaybackSession.confirmationProgress)
+        let entry = session.entryID
+
+        #expect(!session.requestMove(.forward))
+        #expect(session.pendingMove?.direction == .forward)
+        session.cancelPendingMove()
+
+        #expect(session.pendingMove == nil)
+        #expect(session.entryID == entry)
+        #expect(session.liveSpeech === speech)
+        #expect(session.playWhenReady)
+    }
+
+    @Test func continuousPlaybackStreamsTheNextChapterFromItsBeginning() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        library.entries[1].recordReadingPlace(offset: 3)
+        session.play(library.entries[0].id)
+        try await library.settle()
+        try await library.endCurrentItem()
+
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.liveSpeech?.offset == 0)
+    }
+
     @Test func continuousPlaybackEntersAStreamAndAnArrivingFileReplacesIt() async throws {
         let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
         let session = library.session
@@ -396,7 +490,7 @@ extension BookSpeechPlaybackTests {
         try await library.wait { session.preparedSpeech?.buffer.continuation != nil }
         let prepared = try #require(session.preparedSpeech)
         #expect(!prepared.player.playing)
-        #expect(prepared.offset == 11)
+        #expect(prepared.offset == 0)
         #expect(library.folder.readingPlace?.entryID == library.entries[0].id)
         #expect(library.queue?.jobs().isEmpty == true)
         #expect(target.audioFileURL == nil)
@@ -455,7 +549,7 @@ extension BookSpeechPlaybackTests {
         #expect(session.entryID == library.entries[0].id)
     }
 
-    @Test func aChangedPlaceOrArrivingFileReplacesUpcomingSpeech() async throws {
+    @Test func anArrivingFileReplacesUpcomingSpeechButASavedPlaceDoesNot() async throws {
         let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
         let session = library.session
         defer {
@@ -476,14 +570,13 @@ extension BookSpeechPlaybackTests {
         session.skip(by: 5)
         try await library.wait { session.preparedSpeech?.buffer.continuation != nil }
         let first = try #require(session.preparedSpeech)
+        // The next chapter's own saved place does not matter: a book continues at its start.
         next.recordReadingPlace(offset: 11)
         try library.context.save()
-        try await library.wait { session.preparedSpeech?.offset == 11 }
-        #expect(first.buffer.available.isEmpty)
-        let second = try #require(session.preparedSpeech)
+        #expect(session.preparedSpeech === first)
         try library.installAudio(in: next)
         try await library.wait { session.preparedFile != nil }
-        #expect(second.buffer.available.isEmpty)
+        #expect(first.buffer.available.isEmpty)
         #expect(session.preparedSpeech == nil)
         session.next()
         #expect(session.entryID == next.id)
