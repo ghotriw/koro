@@ -121,6 +121,33 @@ import Testing
         #expect(entry.version == 1)
     }
 
+    /// The peer has an entry whose audio file it lost or freed. The entry arrives with its text, its audio missing,
+    /// whether the peer says so before or after sending the text.
+    @MainActor
+    @Test(arguments: [true, false]) func aNewEntryWithoutItsAudioFileArrivesWithItsText(audioFirst: Bool) throws {
+        let context = try Self.inMemoryContext()
+        let remote = Entry(title: "Remote", body: "edited")
+        let manager = P2PManager.shared
+        let peer = UUID()
+        manager.peers.append(PeerInfo(id: peer, displayName: "test", state: .exchangingManifest))
+        defer { manager.peers.removeAll { $0.id == peer } }
+
+        SyncEngine.merge(
+            remote: Self.editedRecord(of: remote, audioHash: "remote-audio", fileSize: 123), remotePeerUUID: peer,
+            context: context, manager: manager)
+        let unavailable = "unavailable:audio:\(remote.id.uuidString)"
+        if audioFirst { try Self.receive(unavailable, from: peer, context: context) }
+        #expect(try context.fetch(FetchDescriptor<Entry>()).isEmpty)
+        try Self.receive("body:\(remote.id.uuidString)", Data("edited".utf8), from: peer, context: context)
+        if !audioFirst { try Self.receive(unavailable, from: peer, context: context) }
+
+        let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
+        #expect(entry.id == remote.id && entry.body == "edited" && entry.version == 2)
+        #expect(entry.audioHash == "remote-audio" && entry.audioFileURL == nil)
+        #expect(entry.localAudioState == .missing)
+        #expect(manager.peers.first { $0.id == peer }?.state == .synced)
+    }
+
     /// An unavailable cover ends the wait; the folder keeps its own cover.
     @MainActor
     @Test func unavailableCoverEndsTheWait() throws {

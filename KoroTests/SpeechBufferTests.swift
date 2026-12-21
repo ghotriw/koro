@@ -141,6 +141,36 @@ struct SpeechBufferTests {
 }
 
 extension SpeechBufferTests {
+    /// The engine stops by itself when the output's format changes.
+    @MainActor @Test func playbackContinuesFromItsPlaceAfterTheEngineStops() throws {
+        let engine = AVAudioEngine()
+        let buffer = SpeechBuffer()
+        let player = try SpeechPlayer(buffer: buffer, engine: engine)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+        let stream = try fill(buffer)
+        stream.audio([Float](repeating: 0.1, count: 72000))
+        stream.completed(.init(source: 0..<5, frames: 0..<72000, words: []))
+        func render() throws {
+            for _ in 0..<8 {
+                _ = try engine.renderOffline(1024, to: pcm)
+                try player.tick()
+            }
+        }
+        try player.tick()
+        try render()
+        let place = buffer.position
+        #expect(place > 0)
+
+        engine.stop()
+        try player.tick()
+        #expect(engine.isRunning && player.playing)
+        #expect(buffer.position >= place)
+        try render()
+        #expect(buffer.position > place)
+    }
+
     @MainActor @Test func offlinePlaybackRendersAndSeeksBufferedSpeech() throws {
         let engine = AVAudioEngine()
         let buffer = SpeechBuffer()

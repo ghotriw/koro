@@ -135,9 +135,19 @@ nonisolated extension BookStorage {
             try? Self.move(staged, destination)
             return
         }
-        for url in (try? fm.contentsOfDirectory(at: staged, includingPropertiesForKeys: nil)) ?? [] {
+        try? join(staged, into: destination)
+    }
+
+    /// Moves the files of `staged` that `destination` lacks and `accepts` lets through, then removes `staged`.
+    /// Throws, with the files that did not move still in `staged`, when one cannot be checked or moved.
+    func join(
+        _ staged: URL, into destination: URL, accepts: (URL) throws -> Bool = { _ in true },
+        move: (URL, URL) throws -> Void = Self.move
+    ) throws {
+        let fm = FileManager.default
+        for url in try fm.contentsOfDirectory(at: staged, includingPropertiesForKeys: nil) {
             let target = destination.appending(path: url.lastPathComponent)
-            if !fm.fileExists(atPath: target.path) { try? fm.moveItem(at: url, to: target) }
+            if !fm.fileExists(atPath: target.path), try accepts(url) { try move(url, target) }
         }
         try? fm.removeItem(at: staged)
     }

@@ -678,6 +678,74 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try #require(try third.folders().first).bookManifest?.sourceFileName == "source.epub")
     }
 
+    /// The app was killed between the save of a restore and the move of the files it staged.
+    @Test func launchFinishesARestoreThatGaveABookTheFilesItLacked() async throws {
+        let (a, book, _, _) = try await library()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        _ = try sync(from: a, to: b)
+        let name = BookImportService.sourceFileName
+        let resource = try #require(try book.bookDataPayload()?.resources.first?.hash)
+        let resourceFile = b.storage.directory(of: book.id).appending(path: resource)
+        try FileManager.default.removeItem(at: resourceFile)
+        let source = try #require(a.storage.file(named: name, of: book.id))
+        try b.storage.stage(
+            [name: source, resource: #require(a.storage.file(named: resource, of: book.id)), "stray": source],
+            of: book.id)
+        try #require(try b.folders().first?.bookManifest).sourceFileName = name
+        try b.context.save()
+
+        struct Failure: Error {}
+        let failed = try b.storage.resolveStaging(in: b.context, move: { _, _ in throw Failure() })
+        #expect(failed.failed == [book.id])
+        #expect(b.storage.file(named: name, of: book.id) != nil)
+
+        #expect(try b.storage.resolveStaging(in: b.context).completed == [book.id])
+        let directory = b.storage.directory(of: book.id)
+        #expect(try Data(contentsOf: directory.appending(path: name)) == Data(contentsOf: source))
+        #expect(FileManager.default.fileExists(atPath: resourceFile.path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "stray").path))
+        #expect(!FileManager.default.fileExists(atPath: b.storage.stagingDirectory(of: book.id).path))
+    }
+
+    /// A staged file that cannot be read may be the only copy: it waits for the next launch.
+    @Test func launchKeepsAStagedFileItCannotRead() async throws {
+        let (a, book, _, _) = try await library()
+        defer { a.cleanUp() }
+        let fm = FileManager.default
+        let resource = try #require(try book.bookDataPayload()?.resources.first?.hash)
+        let file = a.storage.directory(of: book.id).appending(path: resource)
+        let staging = a.storage.stagingDirectory(of: book.id)
+        let staged = staging.appending(path: resource)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try fm.moveItem(at: file, to: staged)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: staged.path)
+        #expect(try a.storage.resolveStaging(in: a.context).failed == [book.id])
+        #expect(fm.fileExists(atPath: staged.path))
+
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: staged.path)
+        #expect(try a.storage.resolveStaging(in: a.context).completed == [book.id])
+        #expect(fm.fileExists(atPath: file.path) && !fm.fileExists(atPath: staging.path))
+    }
+
+    /// A file cut short while it was copied is not taken for the book's own.
+    @Test func launchDropsAStagedFileThatWasNotCopiedWhole() async throws {
+        let (a, book, _, _) = try await library()
+        defer { a.cleanUp() }
+        let resource = try #require(try book.bookDataPayload()?.resources.first?.hash)
+        let file = a.storage.directory(of: book.id).appending(path: resource)
+        try FileManager.default.removeItem(at: file)
+        let staging = a.storage.stagingDirectory(of: book.id)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data([1]).write(to: staging.appending(path: resource))
+        try a.storage.resolveStaging(in: a.context)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+    }
+
     /// Unpacks the archive, changes it, and packs it again.
     private func tampered(_ archive: URL, in device: Device, _ change: (URL) throws -> Void) throws -> URL {
         let fm = FileManager.default

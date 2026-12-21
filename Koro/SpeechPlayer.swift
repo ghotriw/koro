@@ -36,7 +36,9 @@ final class SpeechPlayer {
     func tick() throws {
         updatePosition()
         let position = buffer.position
-        if playing && position == scheduled {
+        // The engine stops by itself when the output changes, such as on connecting Bluetooth: what was scheduled is
+        // lost and is scheduled again from here.
+        if playing && (position == scheduled || !engine.isRunning) {
             node.stop()
             playing = false
         }

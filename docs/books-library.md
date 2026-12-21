@@ -118,7 +118,9 @@ What happens on a failure depends on whether the save succeeded:
 | After a successful save (the rename fails) | Keep the staging directory; the book's resources are there. Retry the rename at the next launch |
 
 At launch, only after the store has opened, each staging directory is resolved: if the store has a folder with its
-ID, the rename is finished; otherwise the directory is an import that never committed and is removed. Until the
+ID, the rename is finished; otherwise the directory is an import that never committed and is removed. If the book's own
+directory exists already (a restore gave the book files it lacked), the staged files its manifest names and whose hash
+matches join it, and nothing there is replaced; if one cannot be read or moved, staging stays for the next launch. Until the
 rename succeeds, the book reads its resources from the staging directory. Nothing outside `Books/Staging/` is ever
 removed by this cleanup, and nothing is removed when the store fails to open.
 
@@ -537,7 +539,8 @@ IPA build pass; nothing checked on a device).**
   `bookDataHash`, a resource against its name, a document against `documentHash`. The source file is never sent.
   Sending is decided by hashes alone: a peer without the folder gets the payload and every resource; a document goes
   when the peer lacks the chapter or its `documentHash` differs; a peer with the same hash gets nothing. A resource or
-  document the sender lacks is announced with `unavailable:`.
+  document the sender lacks is announced with `unavailable:`. An ordinary entry this device lacks is taken even when
+  the peer announces that its audio file is unavailable: the text arrives and the audio is missing here.
 - **A book arrives whole.** A book folder this device lacks is a `PendingBook` that holds the peer's chapter records,
   their notes and the staged, verified files outside the library. When the payload, every document and every resource
   are in, the files go to `Books/Staging/<folder>/` and the folder, manifest, chapters (with documents), notes and

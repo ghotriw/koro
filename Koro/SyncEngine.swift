@@ -70,7 +70,8 @@ enum SyncEngine {
         let peerUUID: UUID
         let isInsert: Bool  // true → create new Entry; false → update existing
         let needsBody: Bool
-        let needsAudio: Bool
+        /// Cleared for an insert when the peer says it has no file to send.
+        var needsAudio: Bool
         let needsTokens: Bool
 
         /// The peer's text edit dropped the audio: remove ours when the entry is applied.
@@ -1530,8 +1531,15 @@ enum SyncEngine {
             if target[0] == "audio", let pending = pendingEntryResources[id], pending.peerUUID == fromPeerUUID,
                 pending.needsAudio, !pending.audioReceived
             {
-                syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — entry left as it is")
-                discardPending(entryId: id)
+                if pending.isInsert {
+                    // A new entry comes without its audio, which is then missing here, rather than not at all.
+                    syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — taken without it")
+                    pendingEntryResources[id]?.needsAudio = false
+                    flushIfComplete(entryId: id, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
+                } else {
+                    syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — entry left as it is")
+                    discardPending(entryId: id)
+                }
             } else if target[0] == "cover", pendingFolderCovers[id] == fromPeerUUID {
                 // The folder already took the peer's version, so the cover is not asked for again until the
                 // folder changes. Lowering the version to force a retry would let stale tombstones win.

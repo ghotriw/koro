@@ -62,24 +62,38 @@ nonisolated extension BookStorage {
         let fm = FileManager.default
         guard fm.fileExists(atPath: staging.path) else { return StagingResolution() }
         // Asked before anything is removed: a failing store ends here with every directory in place.
-        let committed = Set(try context.fetch(FetchDescriptor<Folder>()).map(\.id))
+        let committed = Dictionary(
+            try context.fetch(FetchDescriptor<Folder>()).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result = StagingResolution()
         for url in try fm.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil) {
             let name = url.lastPathComponent
-            guard let id = UUID(uuidString: name), id.uuidString == name, committed.contains(id) else {
+            guard let id = UUID(uuidString: name), id.uuidString == name, let folder = committed[id] else {
                 try? fm.removeItem(at: url)
                 result.removed.append(name)
                 continue
             }
             let destination = directory(of: id)
-            if fm.fileExists(atPath: destination.path) {
-                // Two directories of one book: the finished one stays, and the import's leftovers are not needed.
-                try? fm.removeItem(at: url)
-                result.completed.append(id)
-                continue
-            }
             do {
-                try move(url, destination)
+                if fm.fileExists(atPath: destination.path) {
+                    // A restore gave the book files it lacked and was cut off before or after its save: those the
+                    // book names join it, if they were copied whole. Nothing there is replaced.
+                    let manifest = folder.bookManifest
+                    let resources = try manifest?.resources.map {
+                        try JSONDecoder().decode([BookResourceRef].self, from: $0)
+                    }
+                    let hashes = Set((resources ?? []).map(\.hash))
+                    try join(
+                        url, into: destination,
+                        accepts: { file in
+                            let name = file.lastPathComponent
+                            let expected = name == manifest?.sourceFileName ? manifest?.sourceHash : name
+                            guard let expected, expected != name || hashes.contains(name) else { return false }
+                            // A file that cannot be read now is not a wrong one: the error keeps staging for the next launch.
+                            return try FileHashing.sha256(url: file) == expected
+                        }, move: move)
+                } else {
+                    try move(url, destination)
+                }
                 result.completed.append(id)
             } catch {
                 result.failed.append(id)

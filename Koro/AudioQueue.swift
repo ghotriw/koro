@@ -116,7 +116,11 @@ final class AudioQueue {
     /// until `resume()`.
     func suspend() {
         suspended = true
-        for (_, driver) in drivers { driver.task.cancel() }
+        for (entryID, driver) in drivers {
+            driver.task.cancel()
+            // Frees the chapter's key at once: `resume()` may come before the cancelled work has unwound.
+            work.cancel(entryID)
+        }
         drivers.removeAll()
         for job in jobs() where job.state == .running || job.state == .blocked { job.state = .queued }
         save()

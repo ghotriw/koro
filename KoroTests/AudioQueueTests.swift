@@ -486,6 +486,19 @@ import Testing
         #expect(s.fake.installed.count == 2)
     }
 
+    @Test func returningBeforeTheCancelledJobHasEndedDoesNotFailIt() async throws {
+        let s = try setup(chapters: 2, held: true)
+        for chapter in s.chapters { s.queue.enqueue(chapter, intent: .create, priority: .batch) }
+        await settle { s.fake.count(s.chapters[0].id) == 1 }
+        s.queue.suspend()
+        s.queue.resume()
+        await settle { s.fake.count(s.chapters[0].id) == 2 || s.queue.jobs().contains { $0.state == .failed } }
+        #expect(s.queue.jobs().allSatisfy { $0.state != .failed })
+        s.fake.releaseAll()
+        await settle { s.fake.installed.count == 2 || s.queue.jobs().contains { $0.state == .failed } }
+        #expect(Set(s.fake.installed) == Set(s.chapters.map(\.id)))
+    }
+
     // MARK: Cancelling and deleting
 
     @Test func cancellingRemovesTheJobAndDiscardsItsResult() async throws {

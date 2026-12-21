@@ -15,6 +15,7 @@ enum FileHashing {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The hash of the whole file. Throws when the file cannot be opened or read to its end.
     nonisolated static func sha256(url: URL) throws -> String {
         let bufferSize = 1024 * 1024
         let stream = InputStream(url: url)!
@@ -30,6 +31,8 @@ enum FileHashing {
             guard bytesRead > 0 else { break }
             hasher.update(data: Data(bytes: buffer, count: bytesRead))
         }
+        // A failed open or read ends the loop too: what was read so far is not the file.
+        if stream.streamStatus == .error { throw stream.streamError ?? CocoaError(.fileReadUnknown) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
