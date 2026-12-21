@@ -1,0 +1,85 @@
+import AVFoundation
+
+/// Driven by the session's playback tick. Keep only a short queue in AVAudioEngine
+/// so cancellation and seeking never require scheduling the entire chapter again.
+final class SpeechPlayer {
+    let buffer: SpeechBuffer
+    private let engine: AVAudioEngine
+    private let node = AVAudioPlayerNode()
+    private let pitch = AVAudioUnitTimePitch()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: SpeechOutput.sampleRate, channels: 1)!
+    private var origin = 0
+    private var scheduled = 0
+    private(set) var playing = false
+
+    init(buffer: SpeechBuffer, engine: AVAudioEngine = AVAudioEngine()) {
+        self.engine = engine
+        self.buffer = buffer
+        engine.attach(node)
+        engine.attach(pitch)
+        engine.connect(node, to: pitch, format: format)
+        engine.connect(pitch, to: engine.mainMixerNode, format: format)
+    }
+
+    func setRate(_ rate: Float) {
+        pitch.rate = rate
+        buffer.setRate(Double(pitch.rate))
+    }
+
+    private func updatePosition() {
+        guard playing, let time = node.lastRenderTime, let local = node.playerTime(forNodeTime: time) else { return }
+        let frame = min(scheduled, origin + Int(local.sampleTime))
+        if frame > buffer.position { _ = buffer.move(to: frame) }
+    }
+
+    /// Call while playback is requested, including during preparation and underruns.
+    func tick() throws {
+        updatePosition()
+        let position = buffer.position
+        if playing && position == scheduled {
+            node.stop()
+            playing = false
+        }
+        if !playing {
+            origin = position
+            scheduled = position
+        }
+        let target = position + SpeechBuffer.hz * 2
+        while scheduled < target, let samples = buffer.samples(from: scheduled, limit: target - scheduled) {
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
+            else { throw CocoaError(.fileReadUnknown) }
+            pcm.frameLength = pcm.frameCapacity
+            samples.withUnsafeBufferPointer {
+                pcm.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count)
+            }
+            if !engine.isRunning { try engine.start() }
+            node.scheduleBuffer(pcm)
+            scheduled += samples.count
+        }
+        guard scheduled > position, !playing else { return }
+        node.play()
+        playing = true
+    }
+
+    func seek(to frame: Int) -> Bool {
+        guard buffer.move(to: frame) else { return false }
+        node.stop()
+        playing = false
+        return true
+    }
+
+    func pause() {
+        updatePosition()
+        node.stop()
+        engine.pause()
+        playing = false
+        buffer.endFill()
+    }
+
+    func stop() {
+        node.stop()
+        engine.stop()
+        playing = false
+        buffer.clear()
+    }
+}

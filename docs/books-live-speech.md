@@ -209,6 +209,15 @@ Settle decision 13 from the results and record them in the measurements.
 
 ## Decision log
 
+- 2026-12-21, step 3a. `SpeechBuffer` tracks chapter frames across fills and keeps 30 seconds
+  behind the cursor, rounded to PCM chunks. `SpeechPlayer` schedules up to two seconds from it.
+  The session will drive the player and request fills in step 3b. Phonon 0.10.0-koro.1 uses
+  tokenizer offsets for source mapping. Its Core ML path still speaks without a map if
+  `TimestampPlan::new` fails, reporting only the final boundary. As a safety limit, more
+  than 120 seconds of PCM in **one uncommitted group** invalidates the fill and signals
+  `onOverflow`. The session must cancel the producer and surface the error. This limit is
+  independent of playback rate and the normal listening lead.
+
 - 2026-12-21, step 2. `TTSService.stream` takes a projected chapter and a UTF-16 word or resume
   offset. Kokoro carries Misaki source ends through normalization, compound joining and bucket
   retries. Phonon 0.9.0-koro.2 reports contiguous UTF-8 ranges after audio and timings. Convert
