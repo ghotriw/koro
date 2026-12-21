@@ -3,6 +3,7 @@ import SwiftUI
 /// The player of the reader's chapter: time, progress and the transport buttons. Shared by the reader of one entry
 /// and the continuous reader of a book.
 struct PlayerBar: View {
+    @Environment(PlaybackSession.self) private var session
     let viewModel: PlaybackViewModel
     let scheme: ColorScheme
     let hasSource: Bool
@@ -17,6 +18,13 @@ struct PlayerBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if session.entryID == viewModel.entryID {
+                if let message = session.failureMessage {
+                    Text(message).font(.caption).foregroundStyle(.red)
+                } else if session.preparingSpeech {
+                    Text("Preparing speech…").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             PlayerProgress(viewModel: viewModel, hasSource: hasSource)
                 .id(viewModel.entryID)
 
@@ -78,16 +86,39 @@ struct PlayerBar: View {
             .frame(minWidth: 44, maxWidth: 56, minHeight: 44)
             .contentShape(Rectangle())
     }
+}
 
+struct ScrubPosition {
+    private let initial: Double
+    private let travel: CGFloat
+    private let grabbedThumb: Bool
+    private(set) var preview: Double
+
+    init(start: CGFloat, progress: Double, width: CGFloat, thumb: CGFloat) {
+        travel = max(1, width - thumb)
+        grabbedThumb = abs(start - (thumb / 2 + progress * travel)) <= thumb / 2
+        initial = grabbedThumb ? progress : (start - thumb / 2) / travel
+        preview = min(1, max(0, initial))
+    }
+
+    mutating func update(translation: CGFloat) {
+        preview = target(translation: translation) ?? initial
+    }
+
+    func target(translation: CGFloat) -> Double? {
+        guard !grabbedThumb || translation != 0 else { return nil }
+        return min(1, max(0, initial + translation / travel))
+    }
 }
 
 private struct PlayerProgress: View {
     let viewModel: PlaybackViewModel
     let hasSource: Bool
     @AppStorage("playerShowsRemainingTime") private var showsRemainingTime = false
-    @State private var dragging: Double?
+    @GestureState private var scrub: ScrubPosition?
 
     var body: some View {
+        let dragging = scrub?.preview
         let speech = viewModel.speechProgress
         let duration = viewModel.duration ?? 0
         let elapsed = dragging.map { $0 * duration } ?? viewModel.currentTime
@@ -97,22 +128,17 @@ private struct PlayerProgress: View {
             if hasSource && speech == nil {
                 Text(formatTimer(elapsed))
             }
-            Slider(
-                value: Binding(get: { value }, set: { dragging = $0 }),
-                onEditingChanged: { editing in
-                    guard !editing, let dragging else { return }
-                    self.dragging = nil
-                    if speech != nil {
-                        viewModel.seekSpeech(to: dragging)
-                    } else if duration > 0 {
-                        viewModel.seek(to: dragging * duration)
-                    }
-                }
-            )
-            .disabled(!hasSource || (speech == nil && duration <= 0))
-            .accessibilityLabel("Chapter progress")
+            let enabled = hasSource && (speech != nil || duration > 0)
+            track(value: value)
+                .opacity(enabled ? 1 : 0.4)
+                .allowsHitTesting(enabled)
+                .disabled(!enabled)
+                .id(speech != nil)
             if speech != nil {
-                Text(value.formatted(.percent.precision(.fractionLength(0))))
+                ZStack(alignment: .trailing) {
+                    Text(1.0.formatted(.percent)).hidden()
+                    Text(value.formatted(.percent.precision(.fractionLength(0))))
+                }
             } else if hasSource {
                 Button {
                     showsRemainingTime.toggle()
@@ -128,8 +154,57 @@ private struct PlayerProgress: View {
         .font(.system(size: 12, weight: .medium).monospacedDigit())
         .foregroundStyle(.secondary)
         .frame(height: 32)
-        .onChange(of: speech != nil) { dragging = nil }
-        .onChange(of: hasSource) { dragging = nil }
+    }
+
+    // The gesture owns the preview. A cancellation discards it, and release uses the
+    // final pointer location even when there was no intervening SwiftUI update.
+    private func track(value: Double) -> some View {
+        #if os(iOS)
+            let grabWidth: CGFloat = 24
+        #else
+            let grabWidth: CGFloat = 14
+        #endif
+        let thickness: CGFloat = 4
+        let diameter = thickness + 2
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            let travel = max(0, width - grabWidth)
+            let x = travel * value
+            ZStack(alignment: .leading) {
+                Capsule().fill(.primary.opacity(0.18))
+                    .frame(width: travel + thickness, height: thickness)
+                Capsule().fill(Color.accentColor)
+                    .frame(width: x + thickness, height: thickness)
+                Circle().fill(Color.accentColor)
+                    .frame(width: diameter, height: diameter)
+                    .offset(x: x - (diameter - thickness) / 2)
+            }
+            .frame(width: width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($scrub) { event, state, _ in
+                        if state == nil {
+                            state = ScrubPosition(
+                                start: event.startLocation.x, progress: value, width: width, thumb: grabWidth)
+                        }
+                        state?.update(translation: event.translation.width)
+                    }
+                    .onEnded { event in
+                        let drag =
+                            scrub
+                            ?? ScrubPosition(
+                                start: event.startLocation.x, progress: value, width: width, thumb: grabWidth)
+                        if let target = drag.target(translation: event.translation.width) {
+                            viewModel.seekProgress(to: target)
+                        }
+                    }
+            )
+        }
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: { viewModel.seekProgress(to: $0) }))
+                .accessibilityLabel("Chapter progress")
+        }
     }
 
     private func timerText(elapsed: TimeInterval) -> String {

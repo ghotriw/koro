@@ -124,10 +124,14 @@ final class PlaybackViewModel {
         return Double(speech.offset) / Double(speech.length)
     }
 
-    func seekSpeech(to fraction: Double) {
-        guard let active, let speech = active.liveSpeech else { return }
-        pendingStart = isPlaying ? nil : .manualSeek
-        active.seekSpeech(to: Int(fraction * Double(speech.length)))
+    func seekProgress(to fraction: Double) {
+        guard let active else { return }
+        if let speech = active.liveSpeech {
+            pendingStart = isPlaying ? nil : .manualSeek
+            active.seekSpeech(to: Int(fraction * Double(speech.length)))
+        } else if let duration, duration > 0 {
+            seek(to: fraction * duration)
+        }
     }
 
     var activeRange: NSRange? {

@@ -148,15 +148,25 @@ final class LiveSpeech {
     }
 
     func wordOffset(near proposed: Int) -> Int {
-        let position = min(max(0, proposed), length - 1)
-        var index = String.Index(utf16Offset: position, in: text)
-        if index.samePosition(in: text.unicodeScalars) == nil {
-            index = String.Index(utf16Offset: position - 1, in: text)
-        }
+        guard proposed > 0, length > 0 else { return 0 }
+        let position = min(proposed, length - 1)
+        let character = (text as NSString).rangeOfComposedCharacterSequence(at: position)
+        var index = String.Index(utf16Offset: character.location, in: text)
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = text
-        let range = tokenizer.tokenRange(at: index)
-        return range.isEmpty ? index.utf16Offset(in: text) : range.lowerBound.utf16Offset(in: text)
+        // Slider positions can land inside a separator or a paragraph break.
+        // Seek to the next word, or the last word for trailing punctuation.
+        while index < text.endIndex {
+            let range = tokenizer.tokenRange(at: index)
+            if !range.isEmpty { return range.lowerBound.utf16Offset(in: text) }
+            text.formIndex(after: &index)
+        }
+        while index > text.startIndex {
+            text.formIndex(before: &index)
+            let range = tokenizer.tokenRange(at: index)
+            if !range.isEmpty { return range.lowerBound.utf16Offset(in: text) }
+        }
+        return 0
     }
 
     /// UTF-16 units spoken per second, measured on the buffered words when there are any.

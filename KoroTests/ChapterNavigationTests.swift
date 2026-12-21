@@ -100,13 +100,46 @@ import Testing
         #expect(session.currentTime == paused)
     }
 
+    @Test(arguments: [88.0, 100.0, 112.0])
+    func grabbingTheThumbPreservesTheOffsetAndOnlySeeksAfterMoving(start: Double) {
+        var drag = ScrubPosition(start: start, progress: 0.5, width: 200, thumb: 24)
+        #expect(drag.target(translation: 0) == nil)
+        drag.update(translation: 44)
+        #expect(drag.preview == 0.75)
+        #expect(drag.target(translation: -44) == 0.25)
+        drag.update(translation: 0)
+        #expect(drag.preview == 0.5)
+        #expect(drag.target(translation: 0) == nil)
+    }
+
+    @Test func pressingTheTrackSeeksToThePointerAndClampsAtBothEnds() {
+        let drag = ScrubPosition(start: 56, progress: 0.5, width: 200, thumb: 24)
+        #expect(drag.target(translation: 0) == 0.25)
+        #expect(drag.target(translation: -66) == 0)
+        #expect(drag.target(translation: 154) == 1)
+    }
+
+    @Test func scrubbingAPlayingFileMovesTheSessionWithoutPausing() async throws {
+        let library = try BookLibrary(chapters: [.audio])
+        defer { library.cleanUp() }
+        let model = PlaybackViewModel(entry: library.entries[0])
+        model.attach(to: library.session, restorePosition: false)
+        model.togglePlayback()
+        try await library.settle()
+        model.seekProgress(to: 0.75)
+        #expect(abs(library.session.currentTime - 0.75) < 0.02)
+        model.seekProgress(to: 0.25)
+        #expect(abs(library.session.currentTime - 0.25) < 0.02)
+        #expect(model.isPlaying)
+    }
+
     @Test func playAfterScrubbingAPausedChapterUsesTheChosenTime() async throws {
         let library = try BookLibrary(chapters: [.audio])
         defer { library.cleanUp() }
         let playback = openFromContents(library.entries[0], in: library)
         try await library.settle()
         let player = try #require(playback.player)
-        player.seek(to: 0.5)
+        player.seekProgress(to: 0.5)
         #expect(!player.isPlaying)
         #expect(abs(player.currentTime - 0.5) < 0.05)
         playback.togglePlayback(startingAt: 0)

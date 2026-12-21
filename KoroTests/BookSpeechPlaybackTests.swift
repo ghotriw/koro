@@ -168,6 +168,51 @@ import Testing
         #expect(chapter.readingPlace == 6)
     }
 
+    @Test func scrubbingAcrossUnicodeAndMarkdownUsesRenderedWordOffsets() throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.body = "**Cafe\u{301}** 👩‍💻.\n\nNext word."
+        session.play(chapter.id)
+        let speech = try #require(session.liveSpeech)
+        let text = chapter.projection.text as NSString
+        let emoji = text.range(of: "👩‍💻")
+        let next = text.range(of: "Next")
+        #expect(speech.wordOffset(near: 4) == 0)
+        #expect(speech.wordOffset(near: emoji.location + 1) == speech.wordOffset(near: emoji.location))
+        #expect(speech.wordOffset(near: next.location - 1) == next.location)
+    }
+
+    @Test func repeatedScrubsRestartSpeechAtTheLastRequestedWord() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.body = "alpha beta.  Gamma delta."
+        let model = PlaybackViewModel(entry: chapter)
+        model.bind(to: session)
+        session.play(chapter.id)
+        let original = try #require(session.liveSpeech)
+        #expect(original.wordOffset(near: 11) == 13)
+        #expect(original.wordOffset(near: original.length) == 19)
+        model.seekProgress(to: 0.8)
+        model.seekProgress(to: 0.5)
+        try await library.wait { session.state == .ready && session.liveSpeech?.activeRange != nil }
+        #expect(session.liveSpeech !== original)
+        #expect(session.liveSpeech?.activeRange?.location == 13)
+        #expect(session.liveSpeech?.player.playing == true)
+        model.seekProgress(to: 0.25)
+        try await library.wait { session.liveSpeech?.player.playing == true }
+        #expect(session.liveSpeech?.activeRange?.location == 6)
+    }
+
     @Test func speechSeeksInBufferedPCMAndRestartsOutsideIt() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session

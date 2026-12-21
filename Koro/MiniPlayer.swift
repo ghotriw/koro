@@ -31,7 +31,7 @@ struct MiniPlayer: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            if let message = failureMessage {
+                            if let message = session.failureMessage {
                                 Text(message)
                                     .font(.caption)
                                     .foregroundStyle(.red)
@@ -122,9 +122,11 @@ struct MiniPlayer: View {
         .buttonStyle(.plain)
         .accessibilityLabel(session.playWhenReady ? "Pause" : "Play")
     }
+}
 
-    private var failureMessage: String? {
-        guard case .failed(let failure) = session.state else { return nil }
+extension PlaybackSession {
+    var failureMessage: String? {
+        guard case .failed(let failure) = state else { return nil }
         switch failure {
         case .missing: return "The audio file is missing"
         case .removed: return "The audio was removed"
