@@ -80,9 +80,8 @@ import Testing
 
     @Test func importTakesTheLastSelectedVoiceAndSpeed() throws {
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
-        #expect(BookSpeechSettings.lastSelected(defaults: defaults, now: early).voice == "af_heart")
-        defaults.set("phonon:aria", forKey: "lastSelectedVoice")
-        defaults.set(1.25, forKey: "lastSelectedSpeed")
+        #expect(BookSpeechSettings.lastSelected(defaults: defaults, now: early).voice == "phonon:Teddy")
+        BookSpeechSettings.select(voice: "phonon:aria", speed: 1.25, defaults: defaults)
         let settings = BookSpeechSettings.lastSelected(defaults: defaults, now: early)
         #expect(settings == BookSpeechSettings(voice: "phonon:aria", speed: 1.25, updatedAt: early))
     }

@@ -315,7 +315,7 @@ final class TTSService: ObservableObject {
     // Voice choices survive idle unloading. Generation reloads the engine on demand.
     func canGenerate(voice voiceID: String) -> Bool {
         let kind = SpeechEngineKind(voiceID: voiceID)
-        return !isGenerating && !isLoading(voice: voiceID) && !voices(for: kind).isEmpty
+        return !isGenerating && !isLoading(voice: voiceID) && voices(for: kind).contains { $0.id == voiceID }
             && (kind == .phonon ? isPhononInstalled : isKokoroInstalled)
     }
 
@@ -374,7 +374,7 @@ final class TTSService: ObservableObject {
     /// Makes the audio of `entry` and installs it. The making waits for its turn in `SpeechWork`; `validate` runs
     /// between the making and the installing, and may throw to discard the result.
     func generateAudio(
-        for entry: Entry, voiceName: String, speed: Double, priority: SpeechWork.Priority = .listen,
+        for entry: Entry, voiceName: String, speed: Double, priority: SpeechWork.Priority = .request,
         order: Int = 0, validate: (StagedSpeech) throws -> Void = { _ in }
     ) async throws {
         let characters = entry.renderedTextLength ?? entry.body.utf16.count

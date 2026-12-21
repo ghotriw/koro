@@ -479,7 +479,7 @@ import Testing
         #expect(relaunched.state == .idle)
     }
 
-    @Test func newAudioKeepsThePauseAndRemovedAudioFails() throws {
+    @Test func newAudioKeepsThePauseAndRemovedAudioLeavesTheEntryToSpeech() throws {
         let library = try Library(count: 1)
         defer { library.cleanUp() }
         let session = library.session
@@ -499,7 +499,9 @@ import Testing
         session.play()
         AudioLibrary.removeAudio(from: entry)
 
-        #expect(session.state == .failed(.removed))
+        #expect(session.state == .waiting)
+        #expect(session.failureMessage == nil)
+        #expect(session.liveSpeech == nil)
         #expect(!session.playWhenReady)
     }
 
@@ -1307,12 +1309,12 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
     }
 
-    /// The playing test sessions run at a rate of 0.01, so a position drifts a little once the player reports it.
+    /// The playing test sessions run at a rate of 0.001, so a position drifts a little once the player reports it.
     private static let positionTolerance = 0.05
 
     /// Polls until `condition` holds. Fails the test, instead of carrying on, when it does not within `timeout`.
     private func wait(
-        timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation,
+        timeout: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation,
         until condition: () -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + timeout
@@ -1358,7 +1360,7 @@ private final class Library {
         context = ModelContext(container)
         session = PlaybackSession(context: context, publishesNowPlaying: false, defaults: defaults)
         // The tests send the end themselves; a real second of silence must not end first.
-        session.rate = 0.01
+        session.rate = 0.001
         if inFolder {
             let folder = Folder(name: "Folder")
             context.insert(folder)

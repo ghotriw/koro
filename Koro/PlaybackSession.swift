@@ -100,6 +100,8 @@ final class PlaybackSession {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var itemSubscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var saveObserver: NSObjectProtocol?
+    @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
+    @ObservationIgnored private var speechRefreshScheduled = false
     @ObservationIgnored private var audioObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private var replacementObserver: NotificationCenter.ObservationToken?
     #if os(macOS)
@@ -184,6 +186,12 @@ final class PlaybackSession {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.contextDidSave() }
         }
+        // The app's voice, which speaks the entries outside books, is kept there.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.defaultsDidChange() }
+        }
         audioObserver = NotificationCenter.default.addObserver(for: AudioLibrary.Change.self) { [weak self] change in
             self?.audioDidChange(change)
         }
@@ -206,6 +214,7 @@ final class PlaybackSession {
     isolated deinit {
         unload()
         if let saveObserver { NotificationCenter.default.removeObserver(saveObserver) }
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         if let replacementObserver { NotificationCenter.default.removeObserver(replacementObserver) }
         #if os(iOS)
@@ -717,8 +726,8 @@ final class PlaybackSession {
         entryID = id
         let cue = cues.removeValue(forKey: id)
         guard let entry, let url = AudioLibrary.existingFile(for: entry) else {
-            if entry?.folder?.kind == .book {
-                // A book does not skip a chapter without audio: it waits there.
+            if let entry, entry.folder?.kind == .book || entry.liveSpeechSettings(defaults: defaults) != nil {
+                // A book does not skip a chapter without audio: it waits there. An entry outside books is spoken.
                 enterWaiting(prepared: readySpeech)
             } else {
                 fail(.missing)
@@ -1114,11 +1123,11 @@ final class PlaybackSession {
     }
 
     private func startWaiting(prepared: LiveSpeech? = nil) {
-        guard let entry, entry.folder?.kind == .book else { return }
+        guard let entry else { return }
         let job = queue.job(for: entry.id)
         switch decision(for: entry, job: job) {
         case .stream:
-            guard let settings = entry.folder?.speechSettings else { return }
+            guard let settings = entry.liveSpeechSettings(defaults: defaults) else { return }
             let offset = waitingOffset(for: entry)
             if let prepared {
                 attachSpeech(prepared, to: entry)
@@ -1401,21 +1410,51 @@ final class PlaybackSession {
             stop()
             return
         }
-        if let liveSpeech {
-            guard loaded.audioSource == .book, let settings = loaded.folder?.speechSettings else {
-                load(loaded.id)
-                return
-            }
-            let arrived = !playWhenReady && loaded.positionStamp != knownStamp
-            if arrived || settings.voice != liveSpeech.settings.voice || settings.speed != liveSpeech.settings.speed {
-                let offset = arrived ? loaded.readingPlace ?? 0 : liveSpeech.offset
-                stopSpeech()
-                startSpeech(loaded, settings: settings, offset: offset)
-                if !playWhenReady { updateNowPlaying() }
-            }
+        if liveSpeech != nil { refreshSpeech(of: loaded) } else { adoptArrivedPosition(of: loaded) }
+    }
+
+    /// One choice writes several values, each announced on its own: they are read together, once all are written.
+    private func defaultsDidChange() {
+        guard liveSpeech != nil, !speechRefreshScheduled else { return }
+        speechRefreshScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            speechRefreshScheduled = false
+            if let entry { refreshSpeech(of: entry) }
+        }
+    }
+
+    /// Restarts the speech when what it speaks changed: the text, the voice or speed, or, while paused, the place.
+    private func refreshSpeech(of entry: Entry) {
+        guard let liveSpeech else { return }
+        // Outside a book, audio known from a peer whose file is not here yet does not interrupt the speech.
+        let current = entry.folder?.kind == .book ? nil : liveSpeech.settings
+        guard entry.audioSource == .book, let settings = entry.liveSpeechSettings(defaults: defaults) ?? current
+        else {
+            load(entry.id)
             return
         }
-        adoptArrivedPosition(of: loaded)
+        let text = timings.text(of: entry)
+        // By UTF-16, as the offsets are: strings that differ only in normalization are equal to `==`.
+        let edited = !text.text.utf16.elementsEqual(liveSpeech.text.utf16)
+        let arrived = !playWhenReady && entry.positionStamp != knownStamp
+        let offset: Int
+        if edited, !playWhenReady, let place = entry.readingPlace {
+            // The new text came with a place made in it, such as a peer's: it stays as it is, with its date.
+            offset = place
+        } else if edited {
+            offset = LiveSpeech.offset(liveSpeech.offset, in: liveSpeech.text, movedTo: text.text)
+            entry.recordReadingPlace(offset: offset)
+        } else {
+            offset = arrived ? entry.readingPlace ?? 0 : liveSpeech.offset
+        }
+        guard
+            edited || arrived || settings.voice != liveSpeech.settings.voice
+                || settings.speed != liveSpeech.settings.speed
+        else { return }
+        stopSpeech()
+        startSpeech(entry, settings: settings, offset: offset)
+        if !playWhenReady { updateNowPlaying() }
     }
 
     /// A position that arrived from elsewhere moves a session that is loaded but not playing, without starting
@@ -1470,8 +1509,18 @@ final class PlaybackSession {
         case .removed:
             // A chapter that is waited for has no audio to lose.
             guard state != .waiting else { return }
-            teardownPlayer()
-            fail(.removed)
+            guard let entry, entry.liveSpeechSettings(defaults: defaults) != nil else {
+                teardownPlayer()
+                fail(.removed)
+                return
+            }
+            // The entry is spoken from now on, once the user asks: its text may be about to change.
+            if hasPlayed {
+                playWhenReady = false
+                load(change.entryID)
+            } else {
+                stop()
+            }
         }
     }
 

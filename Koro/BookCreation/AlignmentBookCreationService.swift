@@ -94,7 +94,7 @@ final class AlignmentBookCreationService: ObservableObject {
         if case .existing(let entry) = target, entry.contentKind == .document { chapter = entry.projection }
         let chapterProjection = chapter
         let request = SpeechWork.Request(
-            key: key, kind: .align, priority: .listen,
+            key: key, kind: .align, priority: .request,
             spaceNeeded: {
                 let duration = try await AVURLAsset(url: audioURL).load(.duration).seconds
                 let size = (try? FileManager.default.attributesOfItem(atPath: audioURL.path)[.size] as? Int64) ?? 0

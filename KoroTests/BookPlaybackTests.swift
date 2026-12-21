@@ -25,7 +25,7 @@ final class BookLibrary {
     let folder: Folder
     private(set) var entries: [Entry] = []
     private var files: [URL] = []
-    private let defaults = UserDefaults(suiteName: "koro-book-tests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: "koro-book-tests-\(UUID().uuidString)")!
 
     /// With `speech`, the book has a voice and the session a queue that makes a second of silence per chapter,
     /// held until `fake.releaseAll()` or `fake.release(id)`.
@@ -91,10 +91,12 @@ final class BookLibrary {
                     words: BookLibrary.evenWords(of: text, duration: 10)))
             return text.utf16.count
         }
-        session.rate = 0.01
+        session.rate = 0.001
         folder = Folder(name: "Book")
         folder.kind = kind
-        if speech { folder.setSpeechSettings(voice: "af_heart", speed: 1, now: Date(timeIntervalSince1970: 1_000)) }
+        if speech && kind == .book {
+            folder.setSpeechSettings(voice: "af_heart", speed: 1, now: Date(timeIntervalSince1970: 1_000))
+        }
         context.insert(folder)
         for (index, chapter) in chapters.enumerated() {
             let entry = Entry(
@@ -703,7 +705,7 @@ final class BookLibrary {
             let session = PlaybackSession(
                 context: library.context, publishesNowPlaying: false,
                 defaults: UserDefaults(suiteName: "koro-fixture-\(UUID().uuidString)")!)
-            session.rate = 0.01
+            session.rate = 0.001
             let helper = BookLibraryWaiter(session: session)
 
             session.play(entries[0].id)

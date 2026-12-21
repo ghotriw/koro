@@ -215,9 +215,14 @@ Settle decision 13 from the results and record them in the measurements.
 ## Open questions
 
 - Warm-up: what to prepare and when (decision 13), after step 1.
-- Speaking ordinary entries on the fly: after books, if wanted.
 
 ## Decision log
+
+- 2026-12-21, entries outside books. Play speaks an entry without audio with the app's voice and speed
+  (Settings → Voice, kept on the device, Phonon until the user chooses). An entry whose audio exists but is not
+  here still fails as missing. Continuous playback in a collection still passes over entries without audio.
+  Editing the text or changing the voice restarts the speech at the current word. Audio asked for on one entry
+  has the *request* priority: before a book's batch, interrupted by listening. Not yet checked on a device.
 
 - 2026-12-21, step 3d. Implemented decision 15. The 30-second window allows time for
   the measured cold starts while limiting work if the listener stops. A chapter shorter

@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import NaturalLanguage
 import Observation
@@ -14,7 +15,7 @@ final class LiveSpeech {
 
     let settings: BookSpeechSettings
     let player: SpeechPlayer
-    private let text: String
+    let text: String
     let length: Int
     private let start: Int
     private let synthesize: Synthesize
@@ -147,9 +148,16 @@ final class LiveSpeech {
         if let range, offset != range.location { offset = range.location }
     }
 
-    func wordOffset(near proposed: Int) -> Int {
-        guard proposed > 0, length > 0 else { return 0 }
-        let position = min(proposed, length - 1)
+    func wordOffset(near proposed: Int) -> Int { Self.wordOffset(near: proposed, in: text) }
+
+    static func wordOffset(near proposed: Int, in text: String) -> Int {
+        proposed > 0 ? wordRange(near: proposed, in: text)?.location ?? 0 : 0
+    }
+
+    private static func wordRange(near proposed: Int, in text: String) -> NSRange? {
+        let length = text.utf16.count
+        guard length > 0 else { return nil }
+        let position = min(max(proposed, 0), length - 1)
         let character = (text as NSString).rangeOfComposedCharacterSequence(at: position)
         var index = String.Index(utf16Offset: character.location, in: text)
         let tokenizer = NLTokenizer(unit: .word)
@@ -158,15 +166,33 @@ final class LiveSpeech {
         // Seek to the next word, or the last word for trailing punctuation.
         while index < text.endIndex {
             let range = tokenizer.tokenRange(at: index)
-            if !range.isEmpty { return range.lowerBound.utf16Offset(in: text) }
+            if !range.isEmpty { return NSRange(range, in: text) }
             text.formIndex(after: &index)
         }
         while index > text.startIndex {
             text.formIndex(before: &index)
             let range = tokenizer.tokenRange(at: index)
-            if !range.isEmpty { return range.lowerBound.utf16Offset(in: text) }
+            if !range.isEmpty { return NSRange(range, in: text) }
         }
-        return 0
+        return nil
+    }
+
+    /// Where the word at `offset` of `old` is in the edited text: always the start of a word there, as an edit can
+    /// join the old word to its neighbours. A word the edit changed or removed gives the word where the edit begins.
+    /// The end of the text stays the end, also when text is appended.
+    static func offset(_ offset: Int, in old: String, movedTo new: String) -> Int {
+        guard offset < old.utf16.count else { return new.utf16.count }
+        if let range = wordRange(near: offset, in: old) {
+            // The whole word is carried, not its start: text inserted right before it belongs to neither side.
+            let token = WordToken(word: "", nsRange: range, startTime: 0, endTime: 0)
+            let moved = WordToken.remapped(try? JSONEncoder().encode([token]), from: old, to: new)
+            if let word = try? JSONDecoder().decode([WordToken].self, from: moved).first {
+                return wordOffset(near: word.nsRange.location, in: new)
+            }
+        }
+        // The edit is measured in UTF-16 and can begin inside a character, where speech cannot start.
+        let edit = TextEdit(from: TextIdentity(version: TextProjection.version, hash: ""), old: old, new: new)
+        return wordOffset(near: edit.prefix, in: new)
     }
 
     /// UTF-16 units spoken per second, measured on the buffered words when there are any.

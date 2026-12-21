@@ -8,6 +8,7 @@ struct AudioSpeedSection: View {
 
     @Binding var speed: Double
     var speeds = Self.continuousSpeeds
+    var footer = "This speed is applied to the saved audio."
     /// Told when a drag of the slider starts (true) and ends (false), for a caller that saves only the end.
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -33,14 +34,19 @@ struct AudioSpeedSection: View {
                     .fixedSize()
             }
         } footer: {
-            Text("This speed is applied to the saved audio.")
+            Text(footer)
         }
     }
 }
 
-/// The voice and speed each engine starts with and remembers. `SpeechSettings` and the book's audio screen both
-/// resolve an engine switch here, so they end on the same voice and speed.
+/// Where the app's voice and speed are kept on this device, and what each engine starts with and remembers.
 nonisolated enum RememberedSpeech {
+    static let voiceKey = "lastSelectedVoice"
+    static let speedKey = "lastSelectedSpeed"
+
+    /// The app's voice until the user chooses one. Phonon is faster than Kokoro and takes less memory.
+    static var initialVoice: String { defaultPhonon }
+
     static let defaultKokoro = "af_heart"
     static var defaultPhonon: String { PhononVoices.idPrefix + "Teddy" }
 
@@ -78,65 +84,48 @@ nonisolated enum RememberedSpeech {
     }
 }
 
+/// The engine, voice and speed pickers. They show the caller's settings and report the user's choice; nothing is
+/// changed or remembered here. A stored voice that is not in the list is shown as unavailable and kept.
 struct SpeechSettings: View {
-    @ObservedObject private var ttsService = TTSService.shared
-    @Binding var selectedVoice: String
-    @Binding var selectedSpeed: Double
-    @AppStorage(RememberedSpeech.key(for: .kokoro)) private var lastKokoroVoice = RememberedSpeech.defaultKokoro
-    @AppStorage(RememberedSpeech.key(for: .phonon)) private var lastPhononVoice = RememberedSpeech.defaultPhonon
-    @AppStorage(RememberedSpeech.speedKey(for: .kokoro)) private var lastKokoroSpeed = RememberedSpeech.defaultSpeed
-    @AppStorage(RememberedSpeech.speedKey(for: .phonon)) private var lastPhononSpeed = RememberedSpeech.defaultSpeed
+    let voice: String
+    let speed: Double
+    let footer: String
+    /// Loads the chosen engine while the settings are open, for a screen that generates right after.
+    var loadsEngine = true
+    let change: (_ voice: String, _ speed: Double) -> Void
 
-    private var engine: SpeechEngineKind { SpeechEngineKind(voiceID: selectedVoice) }
+    @ObservedObject private var tts = TTSService.shared
+    /// The speed shown while the slider is dragged, not yet the user's choice.
+    @State private var draftSpeed: Double?
+    @State private var isDraggingSpeed = false
 
-    /// A build without a Phonon manifest has no Phonon voices, and Kokoro is the only engine.
-    private var hasPhonon: Bool { !ttsService.phononVoices.isEmpty }
+    private var engine: SpeechEngineKind { SpeechEngineKind(voiceID: voice) }
 
-    /// Switching engines picks that engine's last voice, or its first one, and its last speed.
-    private var engineSelection: Binding<SpeechEngineKind> {
-        Binding(
-            get: { engine },
-            set: { kind in
-                guard kind != engine else { return }
-                guard let choice = RememberedSpeech.switchTo(kind, available: ttsService.voices(for: kind)) else {
-                    return  // No voice to switch to: leave the voice and the speed as they are.
-                }
-                selectedSpeed = choice.speed
-                selectedVoice = choice.voice
-            })
-    }
+    /// A build without a Phonon manifest has no Phonon voices. A stored Phonon voice can still be left there.
+    private var offersEngines: Bool { !tts.phononVoices.isEmpty || engine == .phonon }
 
     var body: some View {
         Group {
             Section("Voice") {
-                if hasPhonon {
-                    Picker("Engine", selection: engineSelection) {
+                if offersEngines {
+                    Picker("Engine", selection: Binding(get: { engine }, set: { switchEngine(to: $0) })) {
                         ForEach(SpeechEngineKind.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }
-
-                Picker("Select Voice", selection: $selectedVoice) {
-                    let voices = ttsService.voices(for: engine)
-                    if voices.isEmpty {
-                        Text("Loading voices…").tag(selectedVoice)
-                    } else {
-                        ForEach(voices) { voice in
-                            Text(voice.displayName).tag(voice.id)
-                        }
+                Picker("Select Voice", selection: Binding(get: { voice }, set: { change($0, speed) })) {
+                    ForEach(BookVoiceChoices.options(stored: voice, available: tts.voices(for: engine))) { option in
+                        Text(option.label).tag(option.id)
                     }
                 }
                 .pickerStyle(.menu)
-
-                if engine == .kokoro && !ttsService.isKokoroInstalled {
+                if engine == .kokoro && !tts.isKokoroInstalled {
                     ModelDownloadRow(modelID: "kokoro", title: "Kokoro")
                 }
-
-                if engine == .phonon && !ttsService.isPhononInstalled {
+                if engine == .phonon && !tts.isPhononInstalled {
                     ModelDownloadRow(modelID: PhononVoices.packID, title: "Phonon")
                 }
-
-                if ttsService.isLoading(voice: selectedVoice) {
+                if loadsEngine && tts.isLoading(voice: voice) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Preparing voices…")
@@ -146,39 +135,80 @@ struct SpeechSettings: View {
                 }
             }
 
-            // Phonon's rate has its own measured steps.
+            // A drag is one choice, made when it ends: each step would otherwise be a change to save, sync and speak
+            // with. A change made without a drag (the keyboard, VoiceOver) is taken at once. Phonon's rate has its own
+            // measured steps.
             AudioSpeedSection(
-                speed: $selectedSpeed,
-                speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds)
+                speed: Binding(
+                    get: { draftSpeed ?? speed },
+                    set: { if isDraggingSpeed { draftSpeed = $0 } else { change(voice, $0) } }),
+                speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds,
+                footer: footer,
+                onEditingChanged: { editing in
+                    isDraggingSpeed = editing
+                    guard !editing, let speed = draftSpeed else { return }
+                    draftSpeed = nil
+                    change(voice, speed)
+                })
         }
         // Runs again when a download finishes, which loads that engine.
-        .task(id: "\(engine.rawValue) \(ttsService.isKokoroInstalled) \(ttsService.isPhononInstalled)") {
-            await ttsService.prepare(engine: engine)
+        .task(id: "\(engine.rawValue) \(tts.isKokoroInstalled) \(tts.isPhononInstalled)") {
+            if loadsEngine { await tts.prepare(engine: engine) }
         }
         // Whatever the settings loaded is freed a minute later unless a generation starts.
-        .onDisappear { ttsService.scheduleIdleUnload() }
-        .onChange(of: ttsService.availableVoices, initial: true) { _, _ in keepSelectedVoiceAvailable() }
-        .onChange(of: selectedSpeed, initial: true) { _, speed in
-            if engine == .phonon { lastPhononSpeed = speed } else { lastKokoroSpeed = speed }
-        }
-        .onChange(of: selectedVoice, initial: true) { _, voice in
-            keepSelectedVoiceAvailable()
-            if SpeechEngineKind(voiceID: voice) == .phonon { lastPhononVoice = voice } else { lastKokoroVoice = voice }
-        }
+        .onDisappear { if loadsEngine { tts.scheduleIdleUnload() } }
     }
 
-    /// A saved voice the engine no longer has falls back to the engine's first voice, and a saved
-    /// Phonon voice to the last Kokoro one when this build has no Phonon manifest.
-    private func keepSelectedVoiceAvailable() {
-        if engine == .phonon && !hasPhonon {
-            selectedSpeed = lastKokoroSpeed
-            selectedVoice = lastKokoroVoice
-            return
+    /// The engine's last or default voice and its last speed: the old engine's speed may be a step the new one does
+    /// not have. Without a voice to switch to nothing changes.
+    private func switchEngine(to kind: SpeechEngineKind) {
+        guard kind != engine, let choice = RememberedSpeech.switchTo(kind, available: tts.voices(for: kind))
+        else { return }
+        change(choice.voice, choice.speed)
+    }
+}
+
+/// The app's voice and speed, in the settings and in the reader of an entry outside books.
+struct AppVoiceSettings: View {
+    @AppStorage(RememberedSpeech.voiceKey) private var voice = RememberedSpeech.initialVoice
+    @AppStorage(RememberedSpeech.speedKey) private var speed = RememberedSpeech.defaultSpeed
+
+    var body: some View {
+        SpeechSettings(
+            voice: voice, speed: speed,
+            footer: "Used for all entries outside books. New books start with it and then keep their own.",
+            loadsEngine: false
+        ) { BookSpeechSettings.select(voice: $0, speed: $1) }
+    }
+}
+
+/// The voice of what the reader shows: the book's own, or the app's for an entry outside books.
+struct VoiceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let folder: Folder?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let folder, folder.kind == .book {
+                    BookVoiceSection(folder: folder, loadsEngine: false)
+                } else {
+                    AppVoiceSettings()
+                }
+            }
+            #if os(macOS)
+                .formStyle(.grouped)
+                .frame(width: 480, height: 350)
+            #endif
+            .navigationTitle("Voice")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: dialogConfirmationPlacement) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
-        let voices = ttsService.voices(for: engine)
-        if let first = voices.first, !voices.contains(where: { $0.id == selectedVoice }) {
-            selectedVoice = first.id
-        }
+        .presentationDetents([.medium, .large])
     }
 }
 

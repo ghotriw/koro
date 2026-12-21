@@ -71,8 +71,8 @@ struct BookCreationView: View {
     @State private var confirmingAlignmentChanges = false
     @State private var replacingText = false
     @ObservedObject private var speech = TTSService.shared
-    @AppStorage("lastSelectedVoice") private var voice = RememberedSpeech.defaultKokoro
-    @AppStorage("lastSelectedSpeed") private var speed = RememberedSpeech.defaultSpeed
+    /// Starts from the app's voice, and becomes it when the user generates.
+    @State private var voice = BookSpeechSettings.lastSelected()
 
     private var title: String {
         if case .existing(let entry) = target { return entry.title }
@@ -91,7 +91,7 @@ struct BookCreationView: View {
             aligningChapter || markdown.contains(where: { !$0.isWhitespace })
         else { return false }
         switch mode {
-        case .speech: return speech.canGenerate(voice: voice)
+        case .speech: return speech.canGenerate(voice: voice.voice)
         case .alignment: return audioURL != nil
         case .text: return true
         }
@@ -131,7 +131,12 @@ struct BookCreationView: View {
 
     @ViewBuilder private var settings: some View {
         if mode == .speech {
-            SpeechSettings(selectedVoice: $voice, selectedSpeed: $speed)
+            SpeechSettings(
+                voice: voice.voice, speed: voice.speed, footer: "This speed is applied to the saved audio."
+            ) {
+                voice.voice = $0
+                voice.speed = $1
+            }
         } else if mode == .alignment {
             AudioSpeedSection(speed: $tempo)
         }
@@ -411,7 +416,8 @@ struct BookCreationView: View {
                     guard case .new(let folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
                     if mode == .speech {
-                        try await speech.generateAudio(for: entry, voiceName: voice, speed: speed)
+                        BookSpeechSettings.select(voice: voice.voice, speed: voice.speed)
+                        try await speech.generateAudio(for: entry, voiceName: voice.voice, speed: voice.speed)
                     } else {
                         entry.recordBodyIdentity()
                     }

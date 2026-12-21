@@ -72,6 +72,8 @@ struct EntryEditView: View {
         }
         if titleChanged || bodyChanged {
             entry.markAsUpdated()
+            // Speech of the old text restarts in the new one now, not at the next autosave.
+            try? modelContext.save()
         }
     }
 

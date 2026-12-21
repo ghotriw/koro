@@ -131,6 +131,28 @@ import Testing
             ])
     }
 
+    /// Audio asked for on one entry goes before a book's batch, and Play does not wait for it.
+    @Test func requestInterruptsBatchAndGivesWayToListen() async throws {
+        let work = work()
+        let log = Log()
+        let batch = Gate()
+        let asked = Gate()
+        async let first = work.run(request(.batch), operation: job("batch", log, gate: batch))
+        await settle { log.events == ["start batch"] }
+        async let second = work.run(request(.request), operation: job("request", log, gate: asked))
+        await settle { log.events.last == "start request" }
+        async let third = work.run(request(.listen), operation: job("listen", log))
+        _ = try await third
+        asked.release()
+        _ = try await second
+        batch.release()
+        _ = try await first
+        #expect(
+            log.events.filter { $0.hasPrefix("start") } == [
+                "start batch", "start request", "start listen", "start request", "start batch",
+            ])
+    }
+
     @Test func listenDoesNotInterruptListen() async throws {
         let work = work()
         let log2 = Log()

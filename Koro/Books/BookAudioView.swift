@@ -395,113 +395,39 @@ private struct BookAudioRowMenu: View {
     }
 }
 
-/// The book's voice and speed. Unlike the settings of a new entry it never changes them by itself: a stored voice
-/// that is not in the list is shown as unavailable and kept, and the app's per-engine memory of last voices is
-/// only read. Only the user's choice sets the voice, with a new date that syncs and outdates generated audio.
-private struct BookVoiceSection: View {
+/// The book's voice and speed. Only the user's choice sets them, with a new date that syncs and outdates generated
+/// audio; the app's own voice is only read.
+struct BookVoiceSection: View {
     @Environment(\.modelContext) private var modelContext
     let folder: Folder
-    let outdatedChapters: Int
-    @ObservedObject private var tts = TTSService.shared
-    /// The speed shown while the slider is dragged, not yet the book's.
-    @State private var draftSpeed: Double?
-    @State private var isDraggingSpeed = false
-
-    private var settings: BookSpeechSettings {
-        folder.speechSettings ?? BookSpeechSettings.lastSelected(now: .distantPast)
-    }
-
-    private var engine: SpeechEngineKind { settings.engine }
-
-    private var hasPhonon: Bool { !tts.phononVoices.isEmpty }
+    var outdatedChapters = 0
+    var loadsEngine = true
 
     var body: some View {
-        Section("Voice") {
-            if hasPhonon {
-                Picker(
-                    "Engine",
-                    selection: Binding(get: { engine }, set: { switchEngine(to: $0) })
-                ) {
-                    ForEach(SpeechEngineKind.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-            Picker(
-                "Select Voice",
-                selection: Binding(get: { settings.voice }, set: { change(voice: $0, speed: nil) })
-            ) {
-                ForEach(
-                    BookVoiceChoices.options(stored: settings.voice, available: tts.voices(for: engine))
-                ) { option in
-                    Text(option.label).tag(option.id)
-                }
-            }
-            .pickerStyle(.menu)
-            if engine == .kokoro && !tts.isKokoroInstalled {
-                ModelDownloadRow(modelID: "kokoro", title: "Kokoro")
-            }
-            if engine == .phonon && !tts.isPhononInstalled {
-                ModelDownloadRow(modelID: PhononVoices.packID, title: "Phonon")
-            }
+        let settings = folder.speechSettings ?? BookSpeechSettings.lastSelected(now: .distantPast)
+        SpeechSettings(
+            voice: settings.voice, speed: settings.speed,
+            footer: outdatedChapters == 0
+                ? "Changing the voice or speed marks the book's generated audio outdated. Nothing is generated until you ask."
+                : "\(outdatedChapters) chapters have audio made with other settings. It keeps playing until you generate it again.",
+            loadsEngine: loadsEngine
+        ) { voice, speed in
+            folder.setSpeechSettings(voice: voice, speed: speed)
+            try? modelContext.save()
         }
-        // Loads the engine's voices; changes nothing in the book.
-        .task(id: "\(engine.rawValue) \(tts.isKokoroInstalled) \(tts.isPhononInstalled)") {
-            await tts.prepare(engine: engine)
-        }
-        .onDisappear { tts.scheduleIdleUnload() }
-
-        // While the slider is dragged its speed stays here: each step written to the book would be a new dated
-        // setting to sync, a save, and a rebuild of the whole book's rows. The book takes the speed when the drag
-        // ends; a change made without a drag (the keyboard, VoiceOver) is taken at once.
-        AudioSpeedSection(
-            speed: Binding(
-                get: { draftSpeed ?? settings.speed },
-                set: { speed in
-                    if isDraggingSpeed { draftSpeed = speed } else { change(voice: nil, speed: speed) }
-                }),
-            speeds: engine == .phonon ? PhononSpeed.steps.map(\.speed) : AudioSpeedSection.continuousSpeeds,
-            onEditingChanged: { editing in
-                isDraggingSpeed = editing
-                guard !editing, let speed = draftSpeed else { return }
-                draftSpeed = nil
-                change(voice: nil, speed: speed)
-            })
-
-        Section {
-            EmptyView()
-        } footer: {
-            Text(
-                outdatedChapters == 0
-                    ? "Changing the voice or speed marks the book's generated audio outdated. Nothing is generated until you ask."
-                    : "\(outdatedChapters) chapters have audio made with other settings. It keeps playing until you generate it again."
-            )
-        }
-    }
-
-    /// The engine's last or default voice and its last speed (read from the app's memory, never written), as
-    /// `SpeechSettings` picks them: the old engine's speed may be a step the new one does not have.
-    private func switchEngine(to kind: SpeechEngineKind) {
-        guard kind != engine else { return }
-        guard let choice = RememberedSpeech.switchTo(kind, available: tts.voices(for: kind)) else { return }
-        change(voice: choice.voice, speed: choice.speed)
-    }
-
-    private func change(voice: String?, speed: Double?) {
-        folder.setSpeechSettings(voice: voice ?? settings.voice, speed: speed ?? settings.speed)
-        try? modelContext.save()
     }
 }
 
-/// The voices the book's picker offers.
+/// The voices the picker of `SpeechSettings` offers.
 nonisolated enum BookVoiceChoices {
     struct Option: Identifiable, Equatable {
         let id: String
         let label: String
     }
 
-    /// The available voices, and the book's own voice when it is not among them, marked unavailable and kept so
-    /// that showing the picker never changes the book. While the engine's list is empty, because its voices are still
-    /// loading or the engine is not installed (the model row below says so), the book's voice shows by name alone.
+    /// The available voices, and the stored voice when it is not among them, marked unavailable and kept so
+    /// that showing the picker never changes it. While the engine's list is empty, because its voices are still
+    /// loading or the engine is not installed (the model row below says so), the stored voice shows by name alone.
     static func options(stored: String, available: [TTSService.VoiceInfo]) -> [Option] {
         var options = available.map { Option(id: $0.id, label: $0.displayName) }
         if !options.contains(where: { $0.id == stored }) {

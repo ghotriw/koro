@@ -12,7 +12,8 @@ nonisolated struct WorkProgress: Equatable, Sendable {
 }
 
 nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
-    case batch, listen
+    /// `request`: audio the user asked for on one entry. It goes before a book's batch and gives way to listening.
+    case batch, request, listen
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -21,8 +22,8 @@ nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
 /// ordinary entries (docs/books-speech.md, decisions 2 to 4, 16 and 17).
 ///
 /// A request waits for its turn, runs, and is either finished, failed or cancelled. Requests are ordered by
-/// priority, then by `order` (a book's chapter order), then by arrival. A *listen* request interrupts a running one of
-/// lower priority: the running work is cancelled and starts over later with its current priority, which
+/// priority, then by `order` (a book's chapter order), then by arrival. A *request* or *listen* one interrupts a running
+/// one of lower priority: the running work is cancelled and starts over later with its current priority, which
 /// `run` does itself, so a caller sees only the final result. Equal priorities never interrupt.
 /// A request whose engine's model is not installed is blocked: it is skipped, and runs once the model is.
 @MainActor @Observable
@@ -294,9 +295,9 @@ final class SpeechWork {
         else { return }
 
         if let runningID {
-            // Only a *listen* request interrupts, a running job of lower priority, and once.
+            // A running job is interrupted only by one of higher priority, and once.
             guard let running = items.first(where: { $0.id == runningID }),
-                next.request.priority == .listen, running.request.priority < .listen, let hold = holds[runningID],
+                running.request.priority < next.request.priority, let hold = holds[runningID],
                 !hold.interrupted
             else { return }
             hold.interrupted = true

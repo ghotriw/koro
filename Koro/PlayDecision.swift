@@ -67,7 +67,7 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
             return "\(aligning ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %"
         case .blocked(let reason): return reason
         case .failed(let message): return "Failed: \(message)"
-        case .stream: return "Play to hear this chapter."
+        case .stream: return "Press Play to listen."
         case .align: return "This chapter has no audio yet."
         case .missing: return "The audio is not on this device. It comes with the next sync."
         case .freed: return "The audio was freed on this device."

@@ -544,6 +544,11 @@ struct LibrarySettingsView: View {
     @AppStorage("libraryDisplayMode") private var libraryDisplayMode: DisplayMode = .grid
     @AppStorage("entryDisplayMode") private var entryDisplayMode: DisplayMode = .grid
 
+    @AppStorage(RememberedSpeech.voiceKey) private var voice = RememberedSpeech.initialVoice
+    private var voiceName: String {
+        "\(SpeechEngineKind(voiceID: voice).title) · \(PhononVoices.name(fromVoiceID: voice) ?? TTSService.VoiceInfo.kokoro(id: voice).name)"
+    }
+
     @Environment(LibraryLauncher.self) private var launcher: LibraryLauncher?
     @State private var isExporting = false
     @State private var exportItems: [URL] = []
@@ -570,6 +575,19 @@ struct LibrarySettingsView: View {
                             Label(mode.rawValue.capitalized, systemImage: mode.icon)
                                 .tag(mode)
                         }
+                    }
+                }
+
+                Section(header: Text("Speech")) {
+                    NavigationLink {
+                        Form { AppVoiceSettings() }
+                            #if os(macOS)
+                                .formStyle(.grouped)
+                            #endif
+                            .navigationTitle("Voice")
+                            .inlineTitle()
+                    } label: {
+                        LabeledContent("Voice") { Text(voiceName) }
                     }
                 }
 

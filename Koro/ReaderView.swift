@@ -150,7 +150,7 @@ private struct ReaderScreen: View {
     @AppStorage("readerInvertHighlightedText") private var invertHighlightedText = false
     @AppStorage("readerHighlightColor") private var highlightColor: HighlightColor = .yellow
     private enum ReaderSheet: Identifiable {
-        case settings, generation
+        case settings, generation, voice
 
         var id: Self { self }
     }
@@ -175,7 +175,7 @@ private struct ReaderScreen: View {
     @State private var isExporting = false
 
     private var hasPlaybackSource: Bool { hasAudio || (session.entryID == entry.id && session.liveSpeech != nil) }
-    private var showsPlayer: Bool { folderIsBook || hasPlaybackSource }
+    private var showsPlayer: Bool { folderIsBook || hasPlaybackSource || viewModel.speaksText }
     private var hasAudio: Bool { entry.audioFileURL != nil }
 
     var body: some View {
@@ -204,6 +204,13 @@ private struct ReaderScreen: View {
                         if hasPlaybackSource {
                             Button(action: { showingPlayerSettings = true }) {
                                 Label("Player Settings", systemImage: "slider.horizontal.3")
+                            }
+                        }
+
+                        // Recorded or generated audio of an entry outside books does not follow the app's voice.
+                        if folderIsBook || !hasAudio {
+                            Button(action: { readerSheet = .voice }) {
+                                Label("Voice…", systemImage: "person.wave.2")
                             }
                         }
 
@@ -239,7 +246,7 @@ private struct ReaderScreen: View {
                                 Label("Share…", systemImage: "square.and.arrow.up")
                             }
                             .disabled(isExporting)
-                        } else if folderIsBook && !hasPlaybackSource {
+                        } else if showsPlayer {
                             addAudioActions.disabled(hasNoText)
                         }
                     } label: {
@@ -279,6 +286,8 @@ private struct ReaderScreen: View {
                             invertHighlightedText: $invertHighlightedText)
                     case .generation:
                         generationSheet
+                    case .voice:
+                        VoiceSheet(folder: entry.folder)
                     }
                 }
                 .presentationDetents([.medium, .large])
@@ -465,7 +474,7 @@ private struct ReaderScreen: View {
     /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
     private func readingMoved(_ offset: Int) {
         guard !hasPlaybackSource else { return }
-        if folderIsBook {
+        if showsPlayer {
             viewModel.clearPendingStart()
             visibleOffset = offset
         }
@@ -522,7 +531,7 @@ private struct ReaderScreen: View {
             toggle: togglePlayback)
     }
 
-    /// Stands in for the player bar until the entry has audio. Stays while another entry is being
+    /// Stands in for the player bar when the entry has nothing to play here. Stays while another entry is being
     /// generated: alignment doesn't depend on speech generation.
     /// A chapter keeps its text in a document, so its `body` is empty; its projected length says whether it has text.
     private var hasNoText: Bool {

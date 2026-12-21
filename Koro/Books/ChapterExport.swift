@@ -1,19 +1,23 @@
 import Foundation
 import SwiftUI
 
-/// The sheet that asks for a voice and a speed before audio is generated for a chapter. Both readers use it; the
-/// choice is remembered across them.
+/// The sheet that asks for a voice and a speed before audio is generated for an entry. It starts from the app's voice;
+/// Start makes the choice the app's, Cancel changes nothing.
 struct GenerationSheet: View {
     @ObservedObject private var ttsService = TTSService.shared
-    @AppStorage("lastSelectedVoice") private var selectedVoice = RememberedSpeech.defaultKokoro
-    @AppStorage("lastSelectedSpeed") private var selectedSpeed: Double = RememberedSpeech.defaultSpeed
+    @State private var settings = BookSpeechSettings.lastSelected()
     let onCancel: () -> Void
     let onStart: (_ voice: String, _ speed: Double) -> Void
 
     var body: some View {
         NavigationStack {
             Form {
-                SpeechSettings(selectedVoice: $selectedVoice, selectedSpeed: $selectedSpeed)
+                SpeechSettings(
+                    voice: settings.voice, speed: settings.speed, footer: "This speed is applied to the saved audio."
+                ) {
+                    settings.voice = $0
+                    settings.speed = $1
+                }
             }
             #if os(macOS)
                 .formStyle(.grouped)
@@ -26,10 +30,11 @@ struct GenerationSheet: View {
                     Button("Cancel", action: onCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(ttsService.isLoading(voice: selectedVoice) ? "Loading…" : "Start") {
-                        onStart(selectedVoice, selectedSpeed)
+                    Button(ttsService.isLoading(voice: settings.voice) ? "Loading…" : "Start") {
+                        BookSpeechSettings.select(voice: settings.voice, speed: settings.speed)
+                        onStart(settings.voice, settings.speed)
                     }
-                    .disabled(!ttsService.canGenerate(voice: selectedVoice))
+                    .disabled(!ttsService.canGenerate(voice: settings.voice))
                 }
             }
         }

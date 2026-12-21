@@ -19,13 +19,22 @@ nonisolated struct BookSpeechSettings: Codable, Equatable, Sendable {
 
     var engine: SpeechEngineKind { SpeechEngineKind(voiceID: voice) }
 
-    /// The choices `GenerationSheet` and the book creation screen remember. Their defaults are those of the
-    /// `@AppStorage` properties there.
+    /// The app's voice and speed: the user's last choice on this device, or the built-in one before any choice.
+    /// Entries outside books are spoken with it, and new books and generation start from it.
     static func lastSelected(defaults: UserDefaults = .standard, now: Date = .now) -> BookSpeechSettings {
         BookSpeechSettings(
-            voice: defaults.string(forKey: "lastSelectedVoice") ?? RememberedSpeech.defaultKokoro,
-            speed: defaults.object(forKey: "lastSelectedSpeed") as? Double ?? RememberedSpeech.defaultSpeed,
+            voice: defaults.string(forKey: RememberedSpeech.voiceKey) ?? RememberedSpeech.initialVoice,
+            speed: defaults.object(forKey: RememberedSpeech.speedKey) as? Double ?? RememberedSpeech.defaultSpeed,
             updatedAt: now)
+    }
+
+    /// Makes the user's choice the app's voice and speed, and the engine's remembered ones.
+    static func select(voice: String, speed: Double, defaults: UserDefaults = .standard) {
+        let engine = SpeechEngineKind(voiceID: voice)
+        defaults.set(voice, forKey: RememberedSpeech.key(for: engine))
+        defaults.set(speed, forKey: RememberedSpeech.speedKey(for: engine))
+        defaults.set(voice, forKey: RememberedSpeech.voiceKey)
+        defaults.set(speed, forKey: RememberedSpeech.speedKey)
     }
 
     /// Whether `other` replaces this value: it is dated later, or dated equally and ordered after it, so two
@@ -66,6 +75,18 @@ extension Folder {
         if let stored = speechSettings, !stored.isReplaced(by: other) { return false }
         store(other)
         return true
+    }
+}
+
+extension Entry {
+    /// What the entry is spoken with on the fly when its file is not here: the book's settings in a book, the app's
+    /// elsewhere. Nil when it is not spoken: its source is the user's file, or it is an entry outside books whose
+    /// audio exists but is not on this device.
+    func liveSpeechSettings(defaults: UserDefaults = .standard) -> BookSpeechSettings? {
+        guard audioSource == .book else { return nil }
+        if let folder, folder.kind == .book { return folder.speechSettings }
+        guard audioFileURL == nil, audioHash == nil else { return nil }
+        return .lastSelected(defaults: defaults, now: .distantPast)
     }
 }
 

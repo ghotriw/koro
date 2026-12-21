@@ -166,7 +166,7 @@ final class PlaybackViewModel {
     /// Plays from the visible place in the text. The start of a chapter includes the pause before the first word.
     func play(fromTextOffset offset: Int) {
         clearPendingStart()
-        if entry.folder?.kind == .book, entry.audioSource == .book, AudioLibrary.existingFile(for: entry) == nil {
+        if speaksText {
             session?.play(entryID, fromTextOffset: offset)
         } else if let time = ReadingPosition.resumeTime(
             of: offset, in: wordTokens, includeLeadIn: entry.folder?.kind == .book)
@@ -199,9 +199,10 @@ final class PlaybackViewModel {
         }
     }
 
-    private var speaksText: Bool {
-        entry.folder?.kind == .book && entry.folder?.speechSettings != nil && entry.audioSource == .book
-            && AudioLibrary.existingFile(for: entry) == nil
+    /// Play speaks the entry's text on the fly, or already does: it has no file here.
+    var speaksText: Bool {
+        active?.liveSpeech != nil
+            || entry.liveSpeechSettings() != nil && AudioLibrary.existingFile(for: entry) == nil
     }
 
     func seekToWord(at nsRange: NSRange) {
