@@ -887,7 +887,8 @@ final class PlaybackSession {
             guard let next = entry(with: target.id) else { return }
             let text = next.projection.text
             guard !text.isEmpty else { return }
-            let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+            guard let speech = try? LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+            else { return }
             preparedSpeech = speech
             speech.player.setRate(rate)
             speech.prepare(work: queue.work) { [weak self, weak speech] error in
@@ -924,8 +925,12 @@ final class PlaybackSession {
             fail(.unplayable)
             return
         }
-        let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
-        attachSpeech(speech, to: entry)
+        do {
+            let speech = try LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+            attachSpeech(speech, to: entry)
+        } catch {
+            speechFailed(error)
+        }
     }
 
     private func attachSpeech(_ speech: LiveSpeech, to entry: Entry) {

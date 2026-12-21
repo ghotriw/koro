@@ -144,7 +144,7 @@ extension SpeechBufferTests {
     @MainActor @Test func offlinePlaybackRendersAndSeeksBufferedSpeech() throws {
         let engine = AVAudioEngine()
         let buffer = SpeechBuffer()
-        let player = SpeechPlayer(buffer: buffer, engine: engine)
+        let player = try SpeechPlayer(buffer: buffer, engine: engine)
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
         let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))

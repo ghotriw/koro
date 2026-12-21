@@ -27,7 +27,7 @@ final class LiveSpeech {
 
     var buffer: SpeechBuffer { player.buffer }
 
-    init(text: String, offset: Int, settings: BookSpeechSettings, synthesize: @escaping Synthesize) {
+    init(text: String, offset: Int, settings: BookSpeechSettings, synthesize: @escaping Synthesize) throws {
         self.text = text
         length = text.utf16.count
         start = (0..<length).contains(offset) ? offset : 0
@@ -35,7 +35,7 @@ final class LiveSpeech {
         self.offset = offset == length ? length : start
         self.settings = settings
         self.synthesize = synthesize
-        player = SpeechPlayer(buffer: SpeechBuffer(waitForWord: start == 0 ? nil : start))
+        player = try SpeechPlayer(buffer: SpeechBuffer(waitForWord: start == 0 ? nil : start))
     }
 
     func play(work: SpeechWork, tick: @escaping () -> Void, failed: @escaping @MainActor @Sendable (Error) -> Void) {

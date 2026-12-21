@@ -12,13 +12,13 @@ final class SpeechPlayer {
     private var scheduled = 0
     private(set) var playing = false
 
-    init(buffer: SpeechBuffer, engine: AVAudioEngine = AVAudioEngine()) {
+    init(buffer: SpeechBuffer, engine: AVAudioEngine = AVAudioEngine()) throws {
         self.engine = engine
         self.buffer = buffer
         engine.attach(node)
         engine.attach(pitch)
-        engine.connect(node, to: pitch, format: format)
-        engine.connect(pitch, to: engine.mainMixerNode, format: format)
+        try engine.connectNode(node, to: pitch, format: format)
+        try engine.connectNode(pitch, to: engine.mainMixerNode, format: format)
     }
 
     func setRate(_ rate: Float) {
@@ -57,7 +57,7 @@ final class SpeechPlayer {
             scheduled += samples.count
         }
         guard scheduled > position, !playing else { return }
-        node.play()
+        try node.playAudio()
         playing = true
     }
 
