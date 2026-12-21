@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ghotriw/xn-ptts",
       "state" : {
-        "revision" : "8fa7a31b73950ec9cae1769bd375ff09266833a9",
-        "version" : "0.10.0-koro.1"
+        "revision" : "427fab104d52c4a4471a56e3313ce97ae0a2b5e4",
+        "version" : "0.10.0-koro.2"
       }
     },
     {

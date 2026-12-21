@@ -27,6 +27,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Koro uses a local network to synchronize between your devices.</string>
 	<key>NSBonjourServices</key>
