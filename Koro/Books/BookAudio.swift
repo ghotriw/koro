@@ -123,13 +123,11 @@ extension AudioQueue {
     struct QueueResult: Equatable {
         /// Chapters that got a job now.
         var queued = 0
-        /// Chapters that had a job already. It is the user's now, as the command asked for the chapter, and it
-        /// keeps its priority if that is higher.
+        /// Chapters that already had a job.
         var alreadyQueued = 0
     }
 
-    /// Queues a plan as *batch* jobs of the user. A chapter that already has a job never gets a second one: its
-    /// job becomes the user's (decision 3), so generating ahead no longer removes it when playback stops.
+    /// Queues batch jobs without duplicating existing requests.
     @discardableResult
     func queue(_ plan: GenerationPlan, in chapters: [Entry]) -> QueueResult {
         let byID = Dictionary(chapters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -138,7 +136,7 @@ extension AudioQueue {
             for id in ids {
                 guard let chapter = byID[id] else { continue }
                 let had = job(for: id) != nil
-                guard enqueue(chapter, intent: intent, origin: .user, priority: .batch) != nil else { continue }
+                guard enqueue(chapter, intent: intent, priority: .batch) != nil else { continue }
                 if had { result.alreadyQueued += 1 } else { result.queued += 1 }
             }
         }
@@ -149,7 +147,7 @@ extension AudioQueue {
     @discardableResult
     func regenerate(_ chapter: Entry) -> Bool {
         guard chapter.audioSource == .book else { return false }
-        return enqueue(chapter, intent: .regenerate, origin: .user, priority: .batch) != nil
+        return enqueue(chapter, intent: .regenerate, priority: .batch) != nil
     }
 
     /// Removes the book's jobs that are not running: queued, blocked and failed. A running job is left to finish.

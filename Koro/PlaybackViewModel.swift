@@ -121,7 +121,9 @@ final class PlaybackViewModel {
     /// from current timings. Without them it continues at the entry's own seconds when the session holds the entry,
     /// else starts it from its beginning.
     func play(fromTextOffset offset: Int) {
-        if let time = ReadingPosition.time(of: offset, in: wordTokens) {
+        if entry.folder?.kind == .book, entry.audioSource == .book, AudioLibrary.existingFile(for: entry) == nil {
+            session?.play(entryID, fromTextOffset: offset)
+        } else if let time = ReadingPosition.time(of: offset, in: wordTokens) {
             session?.play(entryID, at: time)
         } else if let active, active.state != .waiting {
             active.play()

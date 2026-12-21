@@ -1,0 +1,121 @@
+import Foundation
+
+/// One chapter's in-memory playback. Each Play owns a fresh SpeechWork request,
+/// independent of any persistent job for the same entry.
+@MainActor
+final class LiveSpeech {
+    typealias Synthesize = @MainActor (String, SpeechStart, BookSpeechSettings, SpeechStream) async throws -> Int
+
+    let settings: BookSpeechSettings
+    let player: SpeechPlayer
+    private let text: String
+    private let length: Int
+    private let start: Int
+    private let synthesize: Synthesize
+    private var producer: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
+    private var refill: AsyncStream<Void>.Continuation?
+    private var fillPending = false
+    private var finished = false
+    private(set) var key = UUID()
+    private(set) var offset: Int
+
+    var buffer: SpeechBuffer { player.buffer }
+
+    init(text: String, offset: Int, settings: BookSpeechSettings, synthesize: @escaping Synthesize) {
+        self.text = text
+        length = text.utf16.count
+        start = (0..<length).contains(offset) ? offset : 0
+        self.offset = start
+        self.settings = settings
+        self.synthesize = synthesize
+        player = SpeechPlayer(buffer: SpeechBuffer(waitForWord: start == 0 ? nil : start))
+    }
+
+    func play(work: SpeechWork, tick: @escaping () -> Void, failed: @escaping @MainActor @Sendable (Error) -> Void) {
+        key = UUID()
+        let request = SpeechWork.Request(key: key, kind: .generate, priority: .listen, engine: settings.engine)
+        let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        refill = signal
+        // Pause can race the producer returning after its final callback.
+        finished = buffer.continuation == length
+        fillPending = false
+        requestFillIfNeeded()
+        producer = Task { [weak self] in
+            do {
+                try await work.run(request) { _ in
+                    // Keep the slot even with a full buffer. A batch job would
+                    // otherwise lose its work at every refill.
+                    for await _ in events {
+                        try Task.checkCancellation()
+                        guard let self else { return }
+                        try await self.fill(key: request.key, failed: failed)
+                        guard self.key == request.key else { return }
+                        self.fillPending = false
+                    }
+                }
+            } catch {
+                if !Task.isCancelled, self?.key == request.key { failed(error) }
+            }
+        }
+        ticker = Task {
+            while !Task.isCancelled {
+                tick()
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
+    private func requestFillIfNeeded() {
+        guard !finished, !fillPending, buffer.lead.needsRefill else { return }
+        fillPending = true
+        refill?.yield()
+    }
+
+    private func fill(key: UUID, failed: @escaping @MainActor @Sendable (Error) -> Void) async throws {
+        guard self.key == key, !finished,
+            let stream = buffer.beginFill(onOverflow: { [weak self] in
+                Task { @MainActor in
+                    guard self?.key == key else { return }
+                    failed(Failure.missingBoundary)
+                }
+            })
+        else { return }
+        let previous = buffer.continuation
+        let end = try await synthesize(text, previous.map(SpeechStart.resume) ?? .word(start), settings, stream)
+        try Task.checkCancellation()
+        guard self.key == key else { return }
+        buffer.endFill()
+        // A rate change can make a requested refill unnecessary before TTS starts.
+        if end == previous && !buffer.lead.needsRefill { return }
+        guard end > (previous ?? -1), end == buffer.continuation else { throw Failure.missingBoundary }
+        finished = end >= length
+    }
+
+    enum Failure: Error { case missingBoundary }
+
+    /// Returns true once the last committed frame has played.
+    func tick() throws -> Bool {
+        try player.tick()
+        let frame = buffer.position
+        if let word = buffer.word(at: frame) { offset = word.nsRange.location }
+        requestFillIfNeeded()
+        return finished && !player.playing && frame >= buffer.available.upperBound
+    }
+
+    func pause() {
+        key = UUID()
+        ticker?.cancel()
+        ticker = nil
+        producer?.cancel()
+        producer = nil
+        refill?.finish()
+        refill = nil
+        player.pause()
+    }
+
+    func stop() {
+        pause()
+        player.stop()
+    }
+}

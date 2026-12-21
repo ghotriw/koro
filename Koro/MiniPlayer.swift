@@ -36,6 +36,10 @@ struct MiniPlayer: View {
                                     .font(.caption)
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
+                            } else if session.preparingSpeech {
+                                Text("Preparing speech…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             } else if session.state == .waiting {
                                 Text(session.waitingStatus?.text ?? "No audio for this chapter yet")
                                     .font(.caption)

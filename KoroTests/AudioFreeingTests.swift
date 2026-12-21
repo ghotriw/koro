@@ -94,7 +94,7 @@ import Testing
         #expect(entry.audioHash == "hash-1")
     }
 
-    @Test func aBookWaitsAtAChapterFreedWhileItPlays() async throws {
+    @Test func aBookStreamsAChapterFreedWhileItPlays() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         defer { library.cleanUp() }
         let entry = library.entries[0]
@@ -105,17 +105,12 @@ import Testing
         try await library.settle()
 
         try AudioLibrary.free(entry)
-        #expect(library.session.state == .waiting)
-        #expect(library.session.waitingStatus?.decision == .freed(.generate))
-        // Freed audio can be fetched from another device, next to making it here.
-        #expect(library.session.waitingStatus?.actions == [.fetch, .generate])
-        #expect(entry.audioHash != nil)  // the chapter still has its audio, elsewhere
-
-        library.session.performWaitingAction(.fetch)
-        #expect(entry.localAudioState == .missing)
-        #expect(library.session.waitingStatus?.decision == .missing(.generate))
-        #expect(library.session.waitingStatus?.actions == [.generate])
-        #expect(library.session.waitingStatus?.text.contains("next sync") == true)
+        #expect(library.session.liveSpeech != nil)
+        #expect(library.session.playWhenReady)
+        #expect(library.queue?.jobs().isEmpty == true)
+        #expect(entry.audioHash != nil)
+        #expect(entry.localAudioState == .evicted)
+        library.session.shutDown()
     }
 
     @Test func theChapterThePlayerHoldsIsNotFreed() async throws {

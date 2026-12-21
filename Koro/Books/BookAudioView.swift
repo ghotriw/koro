@@ -241,7 +241,7 @@ private struct BookAudioContent: View, Equatable {
         if result.queued + result.alreadyQueued == 0 {
             notice = "No chapter has an audio file chosen on this device. Choose a file for a chapter first."
         } else if result.alreadyQueued > 0 {
-            notice = "\(result.queued) chapters queued. \(result.alreadyQueued) already had a job, which is now yours."
+            notice = "\(result.queued) chapters queued. \(result.alreadyQueued) were already queued."
         }
     }
 
@@ -249,7 +249,7 @@ private struct BookAudioContent: View, Equatable {
         let result = queue.queue(plan, in: chapters)
         selection = []
         if result.alreadyQueued > 0 {
-            notice = "\(result.queued) chapters queued. \(result.alreadyQueued) already had a job, which is now yours."
+            notice = "\(result.queued) chapters queued. \(result.alreadyQueued) were already queued."
         }
     }
 }

@@ -107,11 +107,11 @@ import Testing
         let occupant = Task { try await work.run(request(.listen), operation: job("occupant", log, gate: gate)) }
         await settle { log.events == ["start occupant"] }
         let batch = Task { try await work.run(request(.batch), operation: job("batch", log)) }
-        let ahead = Task { try await work.run(request(.ahead), operation: job("ahead", log)) }
+        let listener = Task { try await work.run(request(.listen), operation: job("listener", log)) }
         await settle { work.items.count == 3 }
         gate.release()
-        _ = try await (occupant.value, batch.value, ahead.value)
-        #expect(log.events.filter { $0.hasPrefix("start") } == ["start occupant", "start ahead", "start batch"])
+        _ = try await (occupant.value, batch.value, listener.value)
+        #expect(log.events.filter { $0.hasPrefix("start") } == ["start occupant", "start listener", "start batch"])
     }
 
     @Test func listenInterruptsABatchJobWhichRunsAgainFromTheStart() async throws {
@@ -131,32 +131,8 @@ import Testing
             ])
     }
 
-    @Test func listenInterruptsAnAheadJob() async throws {
+    @Test func listenDoesNotInterruptListen() async throws {
         let work = work()
-        let log = Log()
-        let gate = Gate()
-        let ahead = Task { try await work.run(request(.ahead), operation: job("ahead", log, gate: gate)) }
-        await settle { log.events == ["start ahead"] }
-        let listen = Task { try await work.run(request(.listen), operation: job("listen", log)) }
-        _ = try await listen.value
-        gate.release()
-        _ = try await ahead.value
-        #expect(log.events.first(where: { $0.hasPrefix("cancel") }) == "cancel ahead")
-    }
-
-    @Test func aheadDoesNotInterruptBatchAndListenDoesNotInterruptListen() async throws {
-        let work = work()
-        let log = Log()
-        let gate = Gate()
-        let batch = Task { try await work.run(request(.batch), operation: job("batch", log, gate: gate)) }
-        await settle { log.events == ["start batch"] }
-        let ahead = Task { try await work.run(request(.ahead), operation: job("ahead", log)) }
-        await settle { work.items.count == 2 }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(log.events == ["start batch"])
-        gate.release()
-        _ = try await (batch.value, ahead.value)
-
         let log2 = Log()
         let gate2 = Gate()
         let first = Task { try await work.run(request(.listen), operation: job("first", log2, gate: gate2)) }

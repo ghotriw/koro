@@ -158,7 +158,7 @@ import Testing
         let result = s.queue.queueAlignment(of: s.chapters)
         #expect(result == .init(queued: 1, alreadyQueued: 0))
         let job = try #require(s.queue.job(for: s.chapters[0].id))
-        #expect(job.intent == .align && job.origin == .user && job.priority == .batch)
+        #expect(job.intent == .align && job.priority == .batch)
         #expect(job.chosenFileID == s.queue.chosenFile(for: s.chapters[0].id)?.fileID)
         #expect(s.queue.jobs().count == 1)
         s.fake.releaseAll()

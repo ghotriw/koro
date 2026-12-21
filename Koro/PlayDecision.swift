@@ -1,7 +1,6 @@
 import Foundation
 
-/// What Play does on a chapter of a book (docs/books-speech.md, decision 7). The first row that applies, top to
-/// bottom; moving on to the next chapter in continuous playback uses the same rows.
+/// A local file wins. Only user files wait for alignment.
 nonisolated enum PlayDecision: Equatable, Sendable {
     /// The chapter's audio file is here, current or outdated: it plays, whatever its job is doing. A failed
     /// regeneration never stops listening.
@@ -17,8 +16,7 @@ nonisolated enum PlayDecision: Equatable, Sendable {
     case missing(AudioOffer)
     /// The audio was freed here: waits and offers to fetch it, or the offer of the row above.
     case freed(AudioOffer)
-    /// No audio, source *book*: generation is queued as *listen*.
-    case generate
+    case stream
     /// No audio, source *user file*, a file chosen here: its alignment is queued as *listen*.
     case align
     /// No audio, source *user file*, no file chosen here: waits and offers "Choose File…".
@@ -28,19 +26,15 @@ nonisolated enum PlayDecision: Equatable, Sendable {
     enum AudioOffer: Equatable, Sendable {
         /// Align with the chosen file.
         case align
-        /// Generate with the book's voice; offered only for a source *book*.
-        case generate
         case nothing
     }
-
-    /// Whether the decision queues a job itself.
-    var queuesJob: Bool { self == .generate || self == .align }
 
     static func decide(
         fileHere: Bool, audioHash: String?, localState: LocalAudioState, source: AudioSource,
         chosenFileHere: Bool, job: (state: AudioJobState, message: String?)?
     ) -> PlayDecision {
         if fileHere { return .play }
+        if source == .book { return .stream }
         if let job {
             switch job.state {
             case .queued, .running: return .waitForJob
@@ -48,15 +42,11 @@ nonisolated enum PlayDecision: Equatable, Sendable {
             case .failed: return .failed(job.message ?? "The audio could not be made")
             }
         }
-        let offer: AudioOffer =
-            source == .userFile ? (chosenFileHere ? .align : .nothing) : .generate
+        let offer: AudioOffer = chosenFileHere ? .align : .nothing
         if audioHash != nil {
             return localState == .evicted ? .freed(offer) : .missing(offer)
         }
-        switch source {
-        case .book: return .generate
-        case .userFile: return chosenFileHere ? .align : .chooseFile
-        }
+        return chosenFileHere ? .align : .chooseFile
     }
 }
 
@@ -77,7 +67,8 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
             return "\(aligning ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %"
         case .blocked(let reason): return reason
         case .failed(let message): return "Failed: \(message)"
-        case .generate, .align: return "This chapter has no audio yet."
+        case .stream: return "Play to hear this chapter."
+        case .align: return "This chapter has no audio yet."
         case .missing: return "The audio is not on this device. It comes with the next sync."
         case .freed: return "The audio was freed on this device."
         case .chooseFile: return "Choose an audio file for this chapter."
@@ -89,7 +80,6 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
         switch decision {
         case .failed: return [.retry]
         // No job: it was cancelled, or has not been queued yet. The user decides.
-        case .generate: return [.generate]
         case .align: return [.align]
         case .missing(let offer), .freed(let offer):
             // Freed audio can be fetched from a device that has it; missing audio is on its way already.
@@ -97,7 +87,6 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
             if case .freed = decision { actions.append(.fetch) }
             switch offer {
             case .align: actions.append(.align)
-            case .generate: actions.append(.generate)
             case .nothing: break
             }
             return actions
@@ -106,7 +95,7 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
     }
 
     enum Action: Equatable, Sendable {
-        case retry, align, generate
+        case retry, align
         /// Freed audio: asks for it back, to come with the next sync with a device that has it.
         case fetch
     }

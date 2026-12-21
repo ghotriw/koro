@@ -7,6 +7,8 @@ import Testing
 
 #if os(macOS)
     import AppKit
+#elseif os(iOS)
+    import UIKit
 #endif
 
 /// Markdown that exercises the offsets: surrogate pairs, combining marks, right-to-left text, emoji sequences and

@@ -75,8 +75,6 @@ final class AudioQueue {
     let work: SpeechWork
     private(set) var context: ModelContext?
 
-    /// The chapters in the ahead window (decision 5), as last computed.
-    private(set) var aheadWindow: Set<UUID> = []
     /// The chapter the session waits at, which has *listen* priority.
     private(set) var listeningEntryID: UUID?
 
@@ -128,7 +126,6 @@ final class AudioQueue {
     func shutDown() {
         suspend()
         context = nil
-        aheadWindow = []
         listeningEntryID = nil
     }
 
@@ -150,21 +147,20 @@ final class AudioQueue {
 
     /// Queues a job for `entry`, or raises the one it has: a chapter never gets a second job. Returns nil when
     /// the chapter does not need one (the check of decision 8 applied now) or there is no library.
-    /// - A job that exists keeps its intent, rises to `priority` if that is higher, and becomes *user* when asked
-    ///   by the user. A failed job is queued again.
+    /// Existing jobs keep their intent. A failed job is queued again.
     @discardableResult
     func enqueue(
-        _ entry: Entry, intent: AudioJobIntent, origin: AudioJobOrigin, priority: SpeechPriority
+        _ entry: Entry, intent: AudioJobIntent, priority: SpeechPriority
     ) -> AudioJob? {
         guard let context else { return nil }
         if let existing = job(for: entry.id) {
-            raise(existing, to: priority, origin: origin)
+            raise(existing, to: priority)
             if existing.state == .failed { retry(entry.id) }
             return existing
         }
         let chosen = intent == .align ? chosenFile(for: entry.id) : nil
         let new = AudioJob(
-            entry: entry, intent: intent, origin: origin, priority: priority, chosenFileID: chosen?.fileID)
+            entry: entry, intent: intent, priority: priority, chosenFileID: chosen?.fileID)
         guard
             new.isStillNeeded(
                 entry: entry, settings: entry.folder?.speechSettings, chosen: chosen, modelVersion: hooks.modelVersion)
@@ -175,9 +171,8 @@ final class AudioQueue {
         return new
     }
 
-    /// Raises a job's priority, and makes it the user's when the user asks. Never lowers; see `lower`.
-    func raise(_ job: AudioJob, to priority: SpeechPriority, origin: AudioJobOrigin) {
-        if origin == .user, job.origin != .user { job.origin = .user }
+    /// Raises a job’s priority without lowering an existing request.
+    func raise(_ job: AudioJob, to priority: SpeechPriority) {
         if priority > job.priority { setPriority(priority, of: job) }
         save()
     }
@@ -231,41 +226,16 @@ final class AudioQueue {
         }
     }
 
-    // MARK: Priorities and the ahead window
-
-    /// The chapter the session waits at (`nil` when it waits at none). Its job has *listen* priority and
-    /// becomes the user's; the job of the chapter the session left drops to *ahead* if that chapter is in the
-    /// ahead window, else to *batch* (decision 3). Playing does not queue anything by itself.
+    /// Only the alignment the session waits for takes priority over batch jobs.
     func setListening(_ entryID: UUID?) {
         listeningEntryID = entryID
         // At most one book job has *listen*: any other that has it is one the session left, even one it left
         // before this queue was told it waited there.
         for left in jobs() where left.priority == .listen && left.entryID != entryID {
-            setPriority(aheadWindow.contains(left.entryID) ? .ahead : .batch, of: left)
+            setPriority(.batch, of: left)
         }
-        if let entryID, let waiting = job(for: entryID) { raise(waiting, to: .listen, origin: .user) }
+        if let entryID, let waiting = job(for: entryID) { raise(waiting, to: .listen) }
         save()
-    }
-
-    /// The ahead window: the next `count` primary chapters after `entry`, while the session intends to play a
-    /// chapter of `book` and the app is active (decisions 5 and 6). Chapters with no audio at all whose source is
-    /// the book get *ahead* jobs. Queued jobs of origin *ahead* outside the window are removed and a running one
-    /// is cancelled; jobs of origin *user* stay. An empty window follows from not playing or being inactive.
-    func updateAheadWindow(after entry: Entry?, in book: Folder?, intendsToPlay: Bool, active: Bool, count: Int = 2) {
-        var window: [Entry] = []
-        if let entry, let book, intendsToPlay, active {
-            let chapters = book.entries.filter(\.isPrimary).inLibraryOrder()
-            if let index = chapters.firstIndex(where: { $0.id == entry.id }) {
-                window = Array(chapters[(index + 1)...].prefix(count))
-            }
-        }
-        aheadWindow = Set(window.map(\.id))
-        for chapter in window where chapter.audioHash == nil && chapter.audioSource == .book {
-            enqueue(chapter, intent: .create, origin: .ahead, priority: .ahead)
-        }
-        for job in jobs() where job.origin == .ahead && job.state != .failed && !aheadWindow.contains(job.entryID) {
-            cancel(job.entryID)
-        }
     }
 
     private func setPriority(_ priority: SpeechPriority, of job: AudioJob) {
@@ -508,7 +478,7 @@ final class AudioQueue {
         var result = QueueResult()
         for chapter in chapters where chapter.audioSource == .userFile && chosenFile(for: chapter.id) != nil {
             let had = job(for: chapter.id) != nil
-            guard enqueue(chapter, intent: .align, origin: .user, priority: .batch) != nil else { continue }
+            guard enqueue(chapter, intent: .align, priority: .batch) != nil else { continue }
             if had { result.alreadyQueued += 1 } else { result.queued += 1 }
         }
         return result

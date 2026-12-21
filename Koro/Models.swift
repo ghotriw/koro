@@ -280,7 +280,7 @@ nonisolated final class Entry: Versionable, Orderable {
     var sourceRefs: Data?
     /// UTF-16 length of the main-flow projection, for progress without loading the chapter.
     var renderedTextLength: Int?
-    /// False for an auxiliary chapter: continuous playback and generating ahead skip it.
+    /// False for an auxiliary chapter: continuous playback skips it.
     var isPrimary: Bool = true
     /// Hash of the word timings (the hash of empty data without them), so a sync never loads `content`.
     var tokensHash: String = FileHashing.emptyHash

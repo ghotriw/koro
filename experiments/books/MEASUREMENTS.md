@@ -647,3 +647,22 @@ lowercasing and splitting on nonletters gave exactly the expected word sequence 
 This checks the text and timings, without evaluating pronunciation, intonation or audible joins.
 Phonon's first fill exceeded the target by 19.84 s while finishing a native group. These are single
 observations with working source maps. Without a map Phonon may report only the end of the input.
+
+## Phase 4b step 3b — PlaybackSession on iPhone
+
+2026-12-21, iPhone 14 Pro, foreground Debug test hosted by Koro. A temporary test used
+an in-memory book, the experimental pack copies and real TTSService synthesis through
+PlaybackSession. It requested “boat” at UTF-16 offset 29 in a short chapter starting
+“An old café. Before dawn the boat arrived.” Both synthesis and playback were at 1×.
+Each row is one run, including engine setup. The time is to the session reporting ready,
+not acoustic latency.
+
+| Voice | Play to ready | Initial offset | PCM frames at pause | Frames after resume |
+|---|---:|---:|---:|---:|
+| Kokoro af_heart | 16.140 s | 29 | 39,640 | 44,760 |
+| Phonon Alfie | 10.287 s | 29 | 31,480 | 36,600 |
+
+The test paused after 450 ms, waited for SpeechWork to go idle, resumed the same stream,
+then sampled the cursor after it advanced by at least 4,800 frames. Both reached offset
+34 and had zero persistent jobs. This check did not exercise the reader UI, model downloads,
+long-chapter refills or background playback.

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What a session waiting at a chapter without audio says: the job's progress or the reason it waits, and the
-/// actions that apply (Retry, Generate, Align).
+/// actions that apply (Retry, Align, Fetch).
 struct WaitingStatusView: View {
     @Environment(PlaybackSession.self) private var session
 
@@ -11,6 +11,9 @@ struct WaitingStatusView: View {
                 Label(status.text, systemImage: status.aligning ? "waveform" : "hourglass")
                     .font(.subheadline.weight(.medium))
                     .multilineTextAlignment(.center)
+                if case .blocked = status.decision, let engine = session.liveSpeech?.settings.engine {
+                    ModelDownloadRow(modelID: engine.rawValue, title: engine.title)
+                }
                 if !status.actions.isEmpty {
                     HStack {
                         ForEach(status.actions, id: \.self) { action in
@@ -29,7 +32,6 @@ struct WaitingStatusView: View {
     private func title(of action: WaitingStatus.Action) -> String {
         switch action {
         case .retry: "Retry"
-        case .generate: "Generate"
         case .align: "Align"
         case .fetch: "Fetch"
         }

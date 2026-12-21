@@ -209,6 +209,16 @@ Settle decision 13 from the results and record them in the measurements.
 
 ## Decision log
 
+- 2026-12-21, step 3b. `PlaybackSession` uses `LiveSpeech` when the book supplies the voice
+  and there is no playable file. Each Play holds a separate `listen` request in `SpeechWork`,
+  even between fills, so an explicit job for the same chapter stays queued. Pause releases
+  that request and keeps committed PCM and the continuation. A voice or synthesis speed
+  change starts a new stream at the last known word. The audio queue keeps explicit jobs
+  and alignment only. Removed the ahead window, priority and job origin. A missing model
+  blocks the stream and the reader offers its download. Overflow cancels the request and
+  reports a playback failure. Text position persistence, reader highlighting, skips and
+  the player controls follow in 3c. Preparing the next chapter in advance follows in 3d.
+
 - 2026-12-21, step 3a. `SpeechBuffer` tracks chapter frames across fills and keeps 30 seconds
   behind the cursor, rounded to PCM chunks. `SpeechPlayer` schedules up to two seconds from it.
   The session will drive the player and request fills in step 3b. Phonon 0.10.0-koro.1 uses

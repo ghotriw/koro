@@ -18,14 +18,6 @@ nonisolated enum AudioJobIntent: String, Codable, Sendable {
     var isGeneration: Bool { self != .align }
 }
 
-/// Who asked for the job. Separate from the priority, which says how soon it is needed now.
-nonisolated enum AudioJobOrigin: String, Codable, Sendable {
-    /// Play or the audio screen. Stays until it finishes, fails or the user cancels it.
-    case user
-    /// Generating ahead of the listener. Removed when it leaves the ahead window.
-    case ahead
-}
-
 nonisolated enum AudioJobState: String, Codable, Sendable {
     case queued, running
     /// Waits for a model this device lacks; `message` says which.
@@ -45,7 +37,6 @@ nonisolated final class AudioJob {
     /// The book, so that deleting it can remove its jobs.
     var folderID: UUID?
     var intent: AudioJobIntent
-    var origin: AudioJobOrigin
     var priority: SpeechPriority
     var state: AudioJobState = AudioJobState.queued
     /// The error or the reason the job is blocked.
@@ -62,13 +53,12 @@ nonisolated final class AudioJob {
     var createdAt: Date
 
     init(
-        entry: Entry, intent: AudioJobIntent, origin: AudioJobOrigin, priority: SpeechPriority,
+        entry: Entry, intent: AudioJobIntent, priority: SpeechPriority,
         chosenFileID: UUID? = nil, createdAt: Date = .now
     ) {
         entryID = entry.id
         folderID = entry.folder?.id
         self.intent = intent
-        self.origin = origin
         self.priority = priority
         recordedAudioHash = entry.audioHash
         self.chosenFileID = chosenFileID

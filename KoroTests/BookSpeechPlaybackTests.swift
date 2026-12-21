@@ -7,8 +7,6 @@ import Testing
 
 @testable import Koro
 
-/// Phase 4a, step 4: Play on a book's chapter by the rows of decision 7, waiting with the job's progress, starting
-/// at the chosen place, and generating ahead.
 @MainActor
 @Suite struct BookSpeechPlaybackTests {
     // MARK: The rows of decision 7
@@ -25,46 +23,16 @@ import Testing
         // The file is here: it plays whatever its job is doing.
         #expect(decide(fileHere: true, hash: "h", state: .available, job: (.failed, "x")) == .play)
         #expect(decide(fileHere: true, hash: "h", state: .available, job: (.running, nil)) == .play)
-        // No playable audio: the job decides, before anything about the audio.
-        #expect(decide(job: (.queued, nil)) == .waitForJob)
-        #expect(decide(hash: "h", state: .missing, job: (.running, nil)) == .waitForJob)
-        #expect(decide(job: (.blocked, "Phonon is not installed")) == .blocked("Phonon is not installed"))
-        #expect(decide(job: (.failed, "Boom")) == .failed("Boom"))
-        // Audio missing or freed here.
-        #expect(decide(hash: "h", state: .missing) == .missing(.generate))
-        #expect(decide(hash: "h", state: .none) == .missing(.generate))
+        #expect(decide() == .stream)
+        #expect(decide(job: (.queued, nil)) == .stream)
+        #expect(decide(hash: "h", state: .missing, job: (.running, nil)) == .stream)
+        #expect(decide(hash: "h", state: .evicted, job: (.failed, "x")) == .stream)
+        #expect(decide(source: .userFile, job: (.running, nil)) == .waitForJob)
+        #expect(decide(source: .userFile, job: (.failed, "Boom")) == .failed("Boom"))
         #expect(decide(hash: "h", state: .missing, source: .userFile, chosen: true) == .missing(.align))
-        #expect(decide(hash: "h", state: .missing, source: .userFile) == .missing(.nothing))
-        #expect(decide(hash: "h", state: .evicted) == .freed(.generate))
-        #expect(decide(hash: "h", state: .evicted, source: .userFile, chosen: true) == .freed(.align))
-        // No audio at all.
-        #expect(decide() == .generate)
+        #expect(decide(hash: "h", state: .evicted, source: .userFile) == .freed(.nothing))
         #expect(decide(source: .userFile, chosen: true) == .align)
         #expect(decide(source: .userFile) == .chooseFile)
-    }
-
-    @Test func playOnAChapterWithoutAudioQueuesItsGenerationAsListenAndPlaysWhenItArrives() async throws {
-        let library = try BookLibrary(chapters: [.silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        let chapter = library.entries[0]
-
-        session.play(chapter.id)
-        #expect(session.state == .waiting)
-        let job = try #require(queue.job(for: chapter.id))
-        #expect(job.intent == .create && job.origin == .user && job.priority == .listen)
-        try await library.wait { queue.job(for: chapter.id)?.state == .running }
-        #expect(session.waitingStatus?.decision == .waitForJob)
-        #expect(session.waitingStatus?.text == "Waiting for other audio" || session.waitingStatus?.fraction != nil)
-
-        library.fake.releaseAll()
-        try await library.wait { session.state == .ready || session.state == .preparing }
-        try await library.settle()
-        #expect(session.playWhenReady)
-        #expect(session.entryID == chapter.id)
-        #expect(queue.jobs().isEmpty)
-        #expect(chapter.audioOrigin?.generated?.voice == "af_heart")
     }
 
     @Test func aPreviewOfAChapterWithoutAudioAsksForNothing() async throws {
@@ -74,107 +42,6 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         #expect(library.session.state == .waiting)
         #expect(library.queue?.jobs().isEmpty == true)
-    }
-
-    @Test func playOnAChapterWithAJobRaisesItWithoutASecondOne() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let queue = try #require(library.queue)
-        let chapter = library.entries[2]
-        let ahead = try #require(queue.enqueue(chapter, intent: .create, origin: .ahead, priority: .ahead))
-
-        library.session.play(chapter.id)
-        #expect(queue.jobs().filter { $0.entryID == chapter.id }.count == 1)
-        #expect(ahead.priority == .listen)
-        #expect(ahead.origin == .user)
-        queue.cancel(chapter.id)
-    }
-
-    @Test func aBlockedJobIsShownWithItsReason() async throws {
-        let library = try BookLibrary(chapters: [.silent], speech: true)
-        defer { library.cleanUp() }
-        let queue = try #require(library.queue)
-        library.folder.setSpeechSettings(voice: "phonon:aria", speed: 1, now: Date(timeIntervalSince1970: 2_000))
-        queue.work.modelAvailable = { _ in false }
-        library.session.play(library.entries[0].id)
-        try await library.wait { queue.job(for: library.entries[0].id)?.state == .blocked }
-        #expect(library.session.waitingStatus?.decision == .blocked("Phonon is not installed"))
-        #expect(library.session.waitingStatus?.text == "Phonon is not installed")
-        queue.cancel(library.entries[0].id)
-    }
-
-    @Test func aFailedJobIsShownWithRetryWhichQueuesItAgain() async throws {
-        let library = try BookLibrary(chapters: [.silent], speech: true)
-        defer { library.cleanUp() }
-        let queue = try #require(library.queue)
-        let chapter = library.entries[0]
-        let job = AudioJob(entry: chapter, intent: .create, origin: .user, priority: .listen)
-        job.state = .failed
-        job.message = "The engine broke."
-        library.context.insert(job)
-
-        library.session.play(chapter.id)
-        #expect(library.session.waitingStatus?.decision == .failed("The engine broke."))
-        #expect(library.session.waitingStatus?.actions == [.retry])
-        #expect(library.fake.started.isEmpty)
-
-        library.fake.releaseAll()
-        library.session.performWaitingAction(.retry)
-        try await library.wait { library.session.state == .ready || library.session.state == .preparing }
-        #expect(chapter.audioHash != nil)
-        #expect(queue.jobs().isEmpty)
-    }
-
-    @Test func missingAndFreedAudioWaitWithoutQueueingAndOfferGenerate() async throws {
-        let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let queue = try #require(library.queue)
-        library.entries[0].audioHash = "h"
-        library.entries[0].localAudioState = .missing
-        library.session.play(library.entries[0].id)
-        #expect(library.session.waitingStatus?.decision == .missing(.generate))
-        #expect(library.session.waitingStatus?.actions == [.generate])
-        #expect(library.session.waitingStatus?.text.contains("next sync") == true)
-        #expect(queue.jobs().isEmpty)
-
-        library.entries[1].audioHash = "h2"
-        library.entries[1].localAudioState = .evicted
-        library.session.play(library.entries[1].id)
-        #expect(library.session.waitingStatus?.decision == .freed(.generate))
-        #expect(queue.jobs().isEmpty)
-
-        // Generate Again on a freed chapter: its audio is replaced by new audio.
-        library.session.performWaitingAction(.generate)
-        let job = try #require(queue.job(for: library.entries[1].id))
-        #expect(job.intent == .regenerate && job.priority == .listen)
-        queue.cancel(library.entries[1].id)
-    }
-
-    /// The user cancels the waited-for chapter's job on the audio screen: the session shows what to do, and does
-    /// not queue the chapter again by itself.
-    @Test func cancellingTheWaitedForJobLeavesTheSessionOfferingGenerate() async throws {
-        let library = try BookLibrary(chapters: [.silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        let chapter = library.entries[0]
-        session.play(chapter.id)
-        try await library.wait { queue.job(for: chapter.id)?.state == .running }
-
-        queue.cancel(chapter.id)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(queue.job(for: chapter.id) == nil)
-        #expect(session.state == .waiting)
-        #expect(session.waitingStatus?.decision == .generate)
-        #expect(session.waitingStatus?.actions == [.generate])
-
-        library.fake.releaseAll()
-        session.performWaitingAction(.generate)
-        let job = try #require(queue.job(for: chapter.id))
-        #expect(job.intent == .create && job.priority == .listen)
-        // The audio arrived and the session left the wait; whether the player then loads it is checked elsewhere.
-        try await library.wait { chapter.audioHash != nil && session.state != .waiting }
-        #expect(chapter.audioHash != nil)
     }
 
     @Test func aChapterWhoseSourceIsAFileIsNeverGenerated() async throws {
@@ -195,149 +62,268 @@ import Testing
         queue.cancel(chapter.id)
     }
 
-    // MARK: Moving on and priorities
+    @Test func playSpeaksFromTheChosenWordWithoutInstallingOrQueueingAudio() async throws {
+        let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        session.play(chapter.id, fromTextOffset: 11)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { session.state == .ready }
+        #expect(speech.buffer.position >= 5 * SpeechBuffer.hz)
+        #expect(speech.offset == 11)
+        #expect(library.folder.readingPlace?.offset == 11)
+        #expect(library.queue?.jobs().isEmpty == true)
+        #expect(chapter.audioFileURL == nil)
+        session.play(library.entries[1].id)
+        #expect(speech.buffer.available.isEmpty)
+        #expect(session.liveSpeech?.offset == 0)
+    }
 
-    @Test func continuousPlaybackMovingToAChapterWithoutAudioQueuesItAsListen() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
+    @Test func pauseReleasesTheSlotAndResumeInterruptsGenerationOfTheSameChapter() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session
         let queue = try #require(library.queue)
+        let chapter = library.entries[0]
+        defer {
+            session.shutDown()
+            queue.cancel(chapter.id)
+            library.cleanUp()
+        }
+        session.play(chapter.id)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { session.state == .ready }
+        let job = try #require(queue.enqueue(chapter, intent: .create, priority: .batch))
+        try await library.wait { queue.work.status(of: chapter.id) == .waiting }
+        #expect(library.fake.started.isEmpty)
+        session.pause()
+        let frames = speech.buffer.available
+        #expect(!frames.isEmpty)
+        try await library.wait { library.fake.started == [chapter.id] }
+        session.play()
+        try await library.wait { queue.work.status(of: speech.key) == .running }
+        #expect(session.liveSpeech === speech)
+        #expect(speech.buffer.available == frames)
+        #expect(job.priority == .batch)
+        #expect(queue.work.status(of: chapter.id) == .waiting)
+        session.pause()
+        try await library.wait { library.fake.started.count == 2 }
+    }
+
+    @Test func missingModelBlocksOnlyTheStreamUntilInstallation() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let queue = try #require(library.queue)
+        queue.work.modelAvailable = { _ in false }
+        session.play(library.entries[0].id)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { queue.work.status(of: speech.key) == .blocked("Kokoro is not installed") }
+        #expect(session.waitingStatus?.decision == .blocked("Kokoro is not installed"))
+        #expect(queue.jobs().isEmpty)
+        queue.work.modelAvailable = { _ in true }
+        queue.work.modelsChanged()
+        try await library.wait { session.state == .ready }
+    }
+
+    @Test func changingTheVoiceRestartsAtTheSpokenWord() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.play(library.entries[0].id, fromTextOffset: 11)
+        try await library.wait { session.state == .ready }
+        let original = try #require(session.liveSpeech)
+        library.folder.setSpeechSettings(voice: "af_bella", speed: 1.2)
+        try library.context.save()
+        let replacement = try #require(session.liveSpeech)
+        #expect(replacement !== original)
+        #expect(replacement.offset == 11)
+        #expect(replacement.settings.voice == "af_bella")
+        #expect(replacement.settings.speed == 1.2)
+        #expect(original.buffer.available.isEmpty)
+        try await library.wait { session.state == .ready }
+    }
+
+    @Test func continuousPlaybackEntersAStreamAndAnArrivingFileReplacesIt() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
         session.play(library.entries[0].id)
         try await library.settle()
         try await library.endCurrentItem()
-
-        #expect(session.entryID == library.entries[1].id)
-        #expect(session.state == .waiting)
-        let job = try #require(queue.job(for: library.entries[1].id))
-        #expect(job.priority == .listen && job.origin == .user)
-        queue.cancel(library.entries[1].id)
-        queue.cancel(library.entries[2].id)
+        let chapter = library.entries[1]
+        #expect(session.entryID == chapter.id)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { session.state == .ready }
+        try library.installAudio(in: chapter)
+        #expect(session.liveSpeech == nil)
+        #expect(speech.buffer.available.isEmpty)
+        #expect(session.currentItem != nil)
+        #expect(session.playWhenReady)
+        #expect(library.queue?.jobs().isEmpty == true)
     }
+}
 
-    @Test func playOnAnotherChapterLowersTheJobOfTheOneLeft() async throws {
-        let library = try BookLibrary(chapters: [.silent, .silent, .silent, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
+extension BookSpeechPlaybackTests {
+    @Test func aFullStreamCanBeReplacedDuringCancellationWithoutLateAudio() async throws {
+        let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
         let session = library.session
-        let queue = try #require(library.queue)
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let normal = session.synthesize
+        session.rate = 1
+        var stale: SpeechStream?
+        session.synthesize = { _, _, _, stream in
+            stale = stream
+            let second = [Float](repeating: 0, count: SpeechBuffer.hz)
+            for _ in 0..<120 { stream.audio(second) }
+            stream.completed(.init(source: 0..<5, frames: 0..<(120 * second.count), words: []))
+            try await Task.sleep(for: .seconds(60))
+            return 5
+        }
         session.play(library.entries[0].id)
-        try await library.wait { queue.job(for: library.entries[0].id)?.priority == .listen }
-        session.play(library.entries[4].id)
-        try await library.wait { queue.job(for: library.entries[4].id)?.priority == .listen }
-        // The window around the new chapter is empty (it is the last one), so the left chapter drops to batch.
-        try await library.wait { queue.job(for: library.entries[0].id)?.priority == .batch }
-        for job in queue.jobs() { queue.cancel(job.entryID) }
-    }
-
-    @Test func theChapterLeftDropsToAheadWhenItIsInTheNewWindow() async throws {
-        let library = try BookLibrary(chapters: [.silent, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        session.play(library.entries[1].id)
-        try await library.wait { queue.job(for: library.entries[1].id)?.priority == .listen }
-        // Playing chapter 0 puts chapters 1 and 2 in the window: the window is computed before the hand-over.
-        session.play(library.entries[0].id)
-        try await library.wait { queue.job(for: library.entries[0].id)?.priority == .listen }
-        try await library.wait { queue.job(for: library.entries[1].id)?.priority == .ahead }
-        for job in queue.jobs() { queue.cancel(job.entryID) }
-    }
-
-    // MARK: Generating ahead
-
-    @Test func whilePlayingTheNextTwoChaptersWithoutAudioAreGeneratedAhead() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        session.play(library.entries[0].id)
-        try await library.wait { queue.jobs().count == 2 }
-        #expect(Set(queue.jobs().map(\.entryID)) == [library.entries[1].id, library.entries[2].id])
-        #expect(queue.jobs().allSatisfy { $0.origin == .ahead && $0.intent == .create })
-
-        // Pausing ends the intent to play: the ahead jobs go.
+        let old = try #require(session.liveSpeech)
+        try await library.wait { old.buffer.continuation == 5 }
         session.pause()
-        try await library.wait { queue.jobs().isEmpty }
+        session.synthesize = normal
+        session.play(library.entries[1].id)
+        stale?.audio([99])
+        stale?.completed(.init(source: 5..<7, frames: 0..<1, words: []))
+        try await library.wait { session.state == .ready }
+        #expect(old.buffer.available.isEmpty)
+        #expect(old.buffer.continuation == nil)
+        #expect(session.liveSpeech?.buffer.continuation == library.entries[1].projection.text.utf16.count)
     }
 
-    @Test func nothingIsGeneratedAheadWhileTheAppIsInactive() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        session.generatesAheadWhenInactive = false
-        session.sceneDidChange(to: .background)
-        session.play(library.entries[0].id)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(queue.jobs().isEmpty)
-        session.sceneDidChange(to: .active)
-        try await library.wait { queue.jobs().count == 2 }
-        for job in queue.jobs() { queue.cancel(job.entryID) }
-    }
-
-    /// macOS keeps generating while the window is minimized or unfocused; iOS stops (decision 15).
-    @Test(arguments: [ScenePhase.inactive, .background])
-    func theWindowStaysWhenTheSceneLeavesActiveOnPlatformsThatKeepWorking(phase: ScenePhase) async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        session.generatesAheadWhenInactive = true
-        session.play(library.entries[0].id)
-        try await library.wait { queue.jobs().count == 2 }
-        session.sceneDidChange(to: phase)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(queue.jobs().count == 2)
-        #expect(queue.aheadWindow.count == 2)
-        for job in queue.jobs() { queue.cancel(job.entryID) }
-    }
-
-    @Test func theWindowEmptiesWhenTheSceneLeavesActiveOnPlatformsThatStop() async throws {
-        let library = try BookLibrary(chapters: [.audio, .silent, .silent], speech: true)
-        defer { library.cleanUp() }
-        let session = library.session
-        let queue = try #require(library.queue)
-        session.generatesAheadWhenInactive = false
-        session.play(library.entries[0].id)
-        try await library.wait { queue.jobs().count == 2 }
-        session.sceneDidChange(to: .background)
-        try await library.wait { queue.jobs().isEmpty }
-    }
-
-    // MARK: The chosen place
-
-    @Test func theChosenPlaceIsTheReadingPlaceWhileWaitingAndPlaybackStartsThereWhenAudioArrives() async throws {
+    @Test func resumeUsesTheLastCommittedOffsetAfterAnInterruptedFill() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
-        defer { library.cleanUp() }
         let session = library.session
-        let chapter = library.entries[0]
-        let offset = (chapter.projection.text as NSString).range(of: "gamma").location
-        #expect(offset > 0)
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.rate = 1
+        session.synthesize = { text, start, _, stream in
+            if case .word = start {
+                stream.audio([0, 0])
+                stream.completed(.init(source: 0..<6, frames: 0..<2, words: []))
+                stream.audio([0])
+                try await Task.sleep(for: .seconds(60))
+                return 6
+            }
+            guard case .resume(6) = start else { throw CocoaError(.fileReadCorruptFile) }
+            stream.audio(Array(repeating: 0, count: SpeechBuffer.hz * 10))
+            stream.completed(.init(source: 6..<text.utf16.count, frames: 0..<(SpeechBuffer.hz * 10), words: []))
+            return text.utf16.count
+        }
+        session.play(library.entries[0].id)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { speech.buffer.continuation == 6 }
+        session.pause()
+        #expect(speech.buffer.available == 0..<2)
+        session.play()
+        try await library.wait { speech.buffer.continuation == library.entries[0].projection.text.utf16.count }
+        #expect(speech.buffer.available.count == SpeechBuffer.hz * 10 + 2)
+    }
 
-        session.play(chapter.id, fromTextOffset: offset)
-        #expect(session.state == .waiting)
-        // Not the start of the chapter, which is what the current seconds would give without timings.
-        #expect(library.folder.readingPlace?.offset == offset)
-        #expect(library.folder.readingPlace?.entryID == chapter.id)
+    @Test func anUnboundedGroupCancelsSpeechAndReleasesTheSlot() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.synthesize = { _, _, _, stream in
+            let second = [Float](repeating: 0, count: SpeechBuffer.hz)
+            for _ in 0...120 { stream.audio(second) }
+            try await Task.sleep(for: .seconds(60))
+            return 0
+        }
+        session.play(library.entries[0].id)
+        try await library.wait { session.state == .failed(.unplayable) && session.queue.work.isIdle }
+        #expect(session.liveSpeech == nil)
+        #expect(!session.playWhenReady)
+    }
 
-        library.fake.releaseAll()
-        try await library.wait { session.state == .ready || session.state == .preparing }
-        try await library.settle()
-        // "gamma" is the third of four words of a one-second chapter.
-        #expect(abs(session.currentTime - 0.5) < 0.1)
+    @Test func endOfStreamAdvancesToTheNextFile() async throws {
+        let library = try BookLibrary(chapters: [.silent, .audio], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.rate = 1
+        session.synthesize = { text, _, _, stream in
+            stream.audio(Array(repeating: 0, count: 4800))
+            stream.completed(.init(source: 0..<text.utf16.count, frames: 0..<4800, words: []))
+            return text.utf16.count
+        }
+        session.play(library.entries[0].id)
+        try await library.wait { session.currentItem != nil }
+        #expect(session.entryID == library.entries[1].id)
+        #expect(session.liveSpeech == nil)
+        #expect(library.entries[0].finishedAt != nil)
         #expect(session.playWhenReady)
     }
+}
 
-    @Test func aChosenPlaceIsForgottenWhenTheSessionMovesToAnotherChapter() async throws {
-        let library = try BookLibrary(chapters: [.silent, .silent], speech: true)
-        defer { library.cleanUp() }
+extension BookSpeechPlaybackTests {
+    @Test(arguments: [false, true])
+    func aMissingReferencedFilePreservesTheSelectedWord(prepared: Bool) throws {
+        let library = try BookLibrary(chapters: [.audio], speech: true)
         let session = library.session
-        session.play(library.entries[0].id, fromTextOffset: 12)
-        session.play(library.entries[1].id)
-        library.fake.releaseAll()
-        try await library.wait { session.state == .ready || session.state == .preparing }
-        try await library.settle()
-        #expect(session.currentTime < 0.1)
-        #expect(library.folder.readingPlace?.entryID == library.entries[1].id)
-        #expect(library.folder.readingPlace?.offset == 0)
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        let model = PlaybackViewModel(entry: chapter)
+        model.bind(to: session)
+        model.wordTokens = BookLibrary.evenWords(of: chapter.projection.text, duration: 10)
+        chapter.recordReadingPlace(offset: 6)
+        if prepared { session.prepare(chapter.id) }
+        chapter.audioFileURL = library.newFile()
+        model.play(fromTextOffset: 11)
+        #expect(session.liveSpeech?.offset == 11)
+        #expect(library.folder.readingPlace?.offset == 11)
+    }
+
+    @Test func installingAModelWhilePausedOffersPlayWithoutRestartingSpeech() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let work = session.queue.work
+        work.modelAvailable = { _ in false }
+        session.play(library.entries[0].id)
+        let speech = try #require(session.liveSpeech)
+        try await library.wait { work.status(of: speech.key) == .blocked("Kokoro is not installed") }
+        session.pause()
+        try await library.wait { work.isIdle }
+        work.modelAvailable = { _ in true }
+        work.modelsChanged()
+        #expect(session.waitingStatus?.decision == .stream)
+        #expect(!session.playWhenReady)
+        #expect(speech.buffer.available.isEmpty)
+        #expect(work.isIdle)
+        session.play()
+        try await library.wait { session.state == .ready }
+        #expect(session.liveSpeech === speech)
     }
 }

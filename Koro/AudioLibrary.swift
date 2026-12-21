@@ -149,6 +149,12 @@ final class AudioLibrary {
         if entry.localAudioState == .evicted { entry.localAudioState = .missing }
     }
 
+    static func existingFile(for entry: Entry) -> URL? {
+        guard let url = entry.audioFileURL.map(file(of:)), FileManager.default.fileExists(atPath: url.path)
+        else { return nil }
+        return url
+    }
+
     /// Where a saved audio URL points now: the container's path changes between launches.
     static func file(of url: URL) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

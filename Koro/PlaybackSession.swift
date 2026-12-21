@@ -71,28 +71,22 @@ final class PlaybackSession {
         didSet {
             guard rate != oldValue else { return }
             if playWhenReady { player?.rate = rate }
+            liveSpeech?.player.setRate(rate)
             updateNowPlaying()
         }
     }
 
     private let context: ModelContext
-    /// The queue that makes the audio a waiting session waits for.
+    /// Explicit book jobs and live speech share the queue’s engine slot.
     @ObservationIgnored let queue: AudioQueue
     /// The place in the chapter's text that Play was pressed at while the chapter has no audio. The reading place
     /// takes it, and when the audio arrives the session seeks to its seconds from the new timings.
     @ObservationIgnored private var chosenOffset: (entryID: UUID, offset: Int)?
-    /// Whether the app is active: generating ahead runs only then.
-    @ObservationIgnored private var appIsActive = true
-    /// Whether generating ahead goes on while the app is not active. macOS keeps working (decision 15): a
-    /// minimized or unfocused window is not a reason to stop, as the user listens while working in other apps.
-    /// On iOS the queue is suspended in the background, so the window empties.
-    @ObservationIgnored var generatesAheadWhenInactive: Bool = {
-        #if os(macOS)
-            true
-        #else
-            false
-        #endif
-    }()
+    private(set) var liveSpeech: LiveSpeech?
+    @ObservationIgnored var synthesize: LiveSpeech.Synthesize = { text, start, settings, stream in
+        try await TTSService.shared.stream(
+            text: text, from: start, voiceName: settings.voice, speed: settings.speed, to: stream)
+    }
     @ObservationIgnored private var tracksWaitingProgress = false
     @ObservationIgnored private var queueSyncScheduled = false
     private let publishesNowPlaying: Bool
@@ -179,7 +173,7 @@ final class PlaybackSession {
         queue: AudioQueue? = nil
     ) {
         self.context = context
-        // Without a queue the session makes nothing: only the app passes the one that has a library.
+        // Only the app supplies a queue configured with a persistent library.
         self.queue = queue ?? AudioQueue(work: SpeechWork())
         self.publishesNowPlaying = publishesNowPlaying
         self.defaults = defaults
@@ -235,7 +229,7 @@ final class PlaybackSession {
         guard !playWhenReady else { return }
         if entryID == id {
             // Audio that failed to load gets another try.
-            if player == nil { load(id, at: restorePosition ? nil : 0) }
+            if player == nil && liveSpeech == nil { load(id, at: restorePosition ? nil : 0) }
         } else if !hasPlayed {
             load(id, at: restorePosition ? nil : 0)
         }
@@ -309,7 +303,7 @@ final class PlaybackSession {
 
     /// Moves the session to the entry and plays it, from `time` or its saved position.
     func play(_ id: UUID, at time: TimeInterval? = nil) {
-        if entryID != id || player == nil {
+        if entryID != id || (player == nil && (liveSpeech == nil || time != nil)) {
             load(id, at: time)
         } else if let time {
             seek(to: time)
@@ -319,16 +313,21 @@ final class PlaybackSession {
         play()
     }
 
-    /// Moves the session to the entry and plays it from the place at `offset` in its text. Without audio the
-    /// session waits for it with that place, and starts there when the audio arrives.
+    /// Starts speech at a projected UTF-16 offset, or holds it while waiting for alignment.
     func play(_ id: UUID, fromTextOffset offset: Int) {
         chosenOffset = (id, offset)
-        play(id, at: 0)
+        if entryID == id, player != nil, let entry, !hasPlayableFile(entry) {
+            // A prepared item can outlive its file.
+            load(id)
+            play()
+        } else {
+            play(id, at: 0)
+        }
     }
 
     func play() {
         guard let entryID else { return }
-        if player == nil && state != .waiting { load(entryID) }
+        if player == nil && liveSpeech == nil && state != .waiting { load(entryID) }
         // The user chose this entry, even if its audio fails.
         hasPlayed = true
         skippedTitle = nil
@@ -336,6 +335,17 @@ final class PlaybackSession {
         advanceOrigin = nil
         manualMove = nil
         restingFinished = false
+        if let liveSpeech {
+            guard !playWhenReady else {
+                enterBookPlace(of: entryID)
+                return
+            }
+            playWhenReady = true
+            noteListened(entryID)
+            claimNowPlaying()
+            playSpeech(liveSpeech)
+            return
+        }
         if state == .waiting {
             // The audio may have arrived while the session held another entry: nothing will announce it again.
             if let entry, hasPlayableFile(entry) {
@@ -377,6 +387,7 @@ final class PlaybackSession {
         #endif
         guard playWhenReady else { return }
         player?.pause()
+        liveSpeech?.pause()
         playWhenReady = false
         // A position that arrived while playing loses to this save, however little was played since.
         // The pause is the last save of the listening that held the book's place, though the wish to play is gone.
@@ -511,11 +522,6 @@ final class PlaybackSession {
 
     /// The app moved between foreground and background.
     func sceneDidChange(to phase: ScenePhase) {
-        let active = phase == .active
-        if active != appIsActive {
-            appIsActive = active
-            scheduleQueueSync()
-        }
         switch phase {
         case .background: savePosition()
         #if os(iOS)
@@ -555,9 +561,7 @@ final class PlaybackSession {
         restingFinished = false
         entryID = id
         let cue = cues.removeValue(forKey: id)
-        guard let entry, let url = entry.audioFileURL.map(AudioLibrary.file(of:)),
-            FileManager.default.fileExists(atPath: url.path)
-        else {
+        guard let entry, let url = AudioLibrary.existingFile(for: entry) else {
             if entry?.folder?.kind == .book {
                 // A book does not skip a chapter without audio: it waits there.
                 enterWaiting()
@@ -676,6 +680,7 @@ final class PlaybackSession {
     private func didPlayToEnd() {
         guard state == .ready || state == .preparing else { return }
         let wanted = playWhenReady
+        stopSpeech()
         seekTarget = nil
         if let duration { currentTime = duration }
         isAtStart = false
@@ -726,8 +731,7 @@ final class PlaybackSession {
         noteListened(next)
     }
 
-    /// The entry to play has no audio and belongs to a book: hold it, and start it when audio is installed for it,
-    /// if the user still wants to listen.
+    /// Hold a preview without audio. Only a request to play starts work.
     private func enterWaiting() {
         state = .waiting
         unplayableWhileAdvancing = nil
@@ -736,7 +740,6 @@ final class PlaybackSession {
         startedFromSavedPosition = false
         // Nothing plays while waiting, so the audio session is let go; `load` takes it again when audio comes.
         releaseAudioSession()
-        // Only a chapter the user wants to hear is made: a reader that merely previews it asks for nothing.
         if playWhenReady { startWaiting() }
         updateNowPlaying()
         trackWaitingProgress()
@@ -748,6 +751,14 @@ final class PlaybackSession {
     /// can do. Nil unless the session waits.
     var waitingStatus: WaitingStatus? {
         guard state == .waiting, let entry else { return nil }
+        if let liveSpeech {
+            let engine = liveSpeech.settings.engine
+            if queue.work.modelAvailable(engine) {
+                return WaitingStatus(decision: .stream, fraction: nil)
+            }
+            let reason = "\(engine.title) is not installed"
+            return WaitingStatus(decision: .blocked(reason), fraction: nil)
+        }
         let job = queue.job(for: entry.id)
         let decision = decision(for: entry, job: job)
         let progress = queue.work.progress(of: entry.id)
@@ -763,36 +774,100 @@ final class PlaybackSession {
             job: job.map { ($0.state, $0.message) })
     }
 
-    /// The session waits for a chapter's audio and the user wants it: the row of decision 7 that applies, which
-    /// queues the chapter's generation or alignment as *listen* or raises its job.
+    // MARK: - Live chapter speech
+
+    private func startSpeech(_ entry: Entry, settings: BookSpeechSettings, offset: Int) {
+        let text = timings.text(of: entry).text
+        guard !text.isEmpty else {
+            fail(.unplayable)
+            return
+        }
+        let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+        liveSpeech = speech
+        chosenOffset = nil
+        speech.player.setRate(rate)
+        if playWhenReady { playSpeech(speech) }
+    }
+
+    private func playSpeech(_ speech: LiveSpeech) {
+        state = queue.work.modelAvailable(speech.settings.engine) ? .preparing : .waiting
+        if state == .waiting { trackWaitingProgress() }
+        var needsActivation = true
+        speech.play(work: queue.work) { [weak self, weak speech] in
+            guard let self, let speech, self.liveSpeech === speech, self.playWhenReady else { return }
+            do {
+                if needsActivation, !speech.buffer.available.isEmpty {
+                    needsActivation = false
+                    self.audioSessionHeld = true
+                    #if os(iOS)
+                        self.reconcile(AudioSessionController.shared.acquire(self.audioSessionToken))
+                    #endif
+                }
+                if try speech.tick() {
+                    self.didPlayToEnd()
+                    return
+                }
+                self.currentTime = Double(speech.buffer.position) / SpeechOutput.sampleRate
+                let next: State
+                if speech.player.playing {
+                    next = .ready
+                    self.isAtStart = false
+                } else if case .blocked = self.queue.work.status(of: speech.key) {
+                    next = .waiting
+                } else {
+                    next = .preparing
+                }
+                if self.state != next {
+                    self.state = next
+                    self.trackWaitingProgress()
+                    self.updateNowPlaying()
+                }
+            } catch { self.speechFailed(error) }
+        } failed: { [weak self, weak speech] error in
+            guard let self, let speech, self.liveSpeech === speech else { return }
+            self.speechFailed(error)
+        }
+        updateNowPlaying()
+    }
+
+    private func speechFailed(_ error: Error) {
+        print("PlaybackSession: speech failed: \(error)")
+        stopSpeech()
+        fail(.unplayable)
+    }
+
+    private func stopSpeech() {
+        guard let liveSpeech else { return }
+        liveSpeech.stop()
+        self.liveSpeech = nil
+    }
+
     private func startWaiting() {
         guard let entry, entry.folder?.kind == .book else { return }
         let job = queue.job(for: entry.id)
         switch decision(for: entry, job: job) {
+        case .stream:
+            guard let settings = entry.folder?.speechSettings else { return }
+            let offset = chosenOffset?.offset ?? entry.readingPlace ?? 0
+            startSpeech(entry, settings: settings, offset: offset)
         case .waitForJob:
-            if let job { queue.raise(job, to: .listen, origin: .user) }
-        case .generate:
-            queue.enqueue(entry, intent: .create, origin: .user, priority: .listen)
+            if let job { queue.raise(job, to: .listen) }
         case .align:
-            queue.enqueue(entry, intent: .align, origin: .user, priority: .listen)
+            queue.enqueue(entry, intent: .align, priority: .listen)
         default: break
         }
         scheduleQueueSync()
     }
 
-    /// Retry, Generate or Align on the waiting chapter, as the user chose.
+    /// Retry, fetch or align on the waiting chapter, as the user chose.
     func performWaitingAction(_ action: WaitingStatus.Action) {
-        guard let entry, state == .waiting else { return }
+        guard let entry, state == .waiting, liveSpeech == nil else { return }
         switch action {
         case .retry:
             queue.retry(entry.id)
-            if let job = queue.job(for: entry.id) { queue.raise(job, to: .listen, origin: .user) }
-        case .generate:
-            // A chapter with no audio is created; one that has audio is made anew.
-            queue.enqueue(
-                entry, intent: entry.audioHash == nil ? .create : .regenerate, origin: .user, priority: .listen)
+            if let job = queue.job(for: entry.id) { queue.raise(job, to: .listen) }
         case .align:
-            queue.enqueue(entry, intent: .align, origin: .user, priority: .listen)
+            queue.enqueue(entry, intent: .align, priority: .listen)
         case .fetch:
             AudioLibrary.requestFetch(of: entry)
             saveContext("the request for the freed audio")
@@ -801,15 +876,9 @@ final class PlaybackSession {
         updateNowPlaying()
     }
 
-    /// The chapter being waited for, which has *listen* priority, and the ahead window around the session. Called
-    /// after the session's chapter or intent changes. The window is computed first, so the chapter the session
-    /// left drops to *ahead* when it has just entered the new window.
     func syncQueue() {
-        let book = entry?.folder.flatMap { $0.kind == .book ? $0 : nil }
-        queue.updateAheadWindow(
-            after: book == nil ? nil : entry, in: book, intendsToPlay: playWhenReady && book != nil,
-            active: appIsActive || generatesAheadWhenInactive)
-        queue.setListening(state == .waiting && playWhenReady ? entryID : nil)
+        let waitingForFile = state == .waiting && playWhenReady && entry?.audioSource == .userFile
+        queue.setListening(waitingForFile ? entryID : nil)
     }
 
     private func scheduleQueueSync() {
@@ -839,12 +908,13 @@ final class PlaybackSession {
         }
     }
 
-    /// Play on a waiting session: the wish to listen is recorded, so the audio starts when it arrives.
+    /// Play from a preview starts speech or waits for the user’s file.
     private func waitForAudio() {
         guard !playWhenReady, let entryID else { return }
         playWhenReady = true
-        noteListened(entryID)
         startWaiting()
+        guard playWhenReady else { return }
+        noteListened(entryID)
         claimNowPlaying()
         updateNowPlaying()
     }
@@ -899,6 +969,7 @@ final class PlaybackSession {
     /// audio has played through; the chapter's start without current timings. The same place a save gives the
     /// reading place.
     func audioTextOffset(of entry: Entry, at time: TimeInterval) -> Int {
+        if let liveSpeech, entry.id == entryID { return liveSpeech.offset }
         let words = timings.words(of: entry)
         guard !words.isEmpty else { return 0 }
         var place = ReadingPosition()
@@ -969,8 +1040,7 @@ final class PlaybackSession {
     }
 
     private func hasPlayableFile(_ entry: Entry) -> Bool {
-        guard let url = entry.audioFileURL.map(AudioLibrary.file(of:)) else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        AudioLibrary.existingFile(for: entry) != nil
     }
 
     /// The item could not be played. During an automatic advance that entry is skipped and noted; otherwise it is
@@ -990,6 +1060,7 @@ final class PlaybackSession {
 
     private func teardownPlayer() {
         generation += 1
+        stopSpeech()
         player?.pause()
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -1049,6 +1120,19 @@ final class PlaybackSession {
             stop()
             return
         }
+        if let liveSpeech {
+            guard loaded.audioSource == .book, let settings = loaded.folder?.speechSettings else {
+                load(loaded.id)
+                return
+            }
+            if settings.voice != liveSpeech.settings.voice || settings.speed != liveSpeech.settings.speed {
+                let offset = liveSpeech.offset
+                stopSpeech()
+                currentTime = 0
+                startSpeech(loaded, settings: settings, offset: offset)
+            }
+            return
+        }
         adoptArrivedPosition(of: loaded)
     }
 
@@ -1086,7 +1170,9 @@ final class PlaybackSession {
             // The installer left the position that suits the new audio, unless the user chose a place while
             // the chapter had none: then it starts there, by the new timings.
             var time: TimeInterval?
-            if let chosen = chosenOffset, chosen.entryID == change.entryID, state == .waiting, let entry {
+            if let liveSpeech, let entry {
+                time = ReadingPosition.time(of: liveSpeech.offset, in: timings.words(of: entry))
+            } else if let chosen = chosenOffset, chosen.entryID == change.entryID, state == .waiting, let entry {
                 time = ReadingPosition.time(of: chosen.offset, in: timings.words(of: entry))
             }
             chosenOffset = nil
@@ -1141,10 +1227,10 @@ final class PlaybackSession {
         /// on failure, show the player as paused; on success, restart the player if a deactivation
         /// that was already in flight stopped it in the meantime.
         private func reconcileAfterActivation(activated: Bool, generation started: Int) {
-            guard started == generation, playWhenReady, let player else { return }
+            guard started == generation, playWhenReady else { return }
             if !activated {
                 pause()
-            } else if player.rate == 0 {
+            } else if let player, player.rate == 0 {
                 player.play()
                 player.rate = rate
                 updateNowPlaying()
@@ -1230,14 +1316,16 @@ final class PlaybackSession {
         if nowPlaying.canGoPrevious != canGoPrevious { nowPlaying.canGoPrevious = canGoPrevious }
     }
 
+    var preparingSpeech: Bool { liveSpeech != nil && state == .preparing && playWhenReady }
+
     private func updateNowPlayingContent() {
         guard let entry else { return }
+        let author = entry.folder?.name ?? "Koro"
+        let status = preparingSpeech ? "Preparing speech…" : waitingStatus?.text
         let content = PublishedContent(
             id: entry.id,
             title: entry.title,
-            authorName: state == .waiting
-                ? "\(waitingStatus?.text ?? "No audio yet") · \(entry.folder?.name ?? "Koro")"
-                : entry.folder?.name ?? "Koro",
+            authorName: status.map { "\($0) · \(author)" } ?? author,
             duration: duration,
             coverImageName: entry.folder?.coverImageName
         )
@@ -1280,7 +1368,7 @@ final class PlaybackSession {
     private func updateNowPlayingSnapshot() {
         let now = Date.now
         // A waiting session wants to play but has nothing to: the Lock Screen shows it paused.
-        let playing = playWhenReady && state != .waiting
+        let playing = playWhenReady && state != .waiting && !preparingSpeech
         publishedPlayback = (currentTime, now, playing ? Double(rate) : 0)
         nowPlaying.playbackSnapshot = MediaPlaybackSnapshot(
             state: playing ? .playing(rate: rate) : .paused,

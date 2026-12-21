@@ -372,8 +372,7 @@ struct BookReaderView: View {
         .accessibilityLabel(label)
     }
 
-    /// Play on a chapter without audio: the session waits for its audio, which the book's queue makes, and says
-    /// how it goes. The book's audio screen holds the rest (generating, files, alignment).
+    /// Without a local file, Play speaks the text or waits for the chosen file.
     private var playButton: some View {
         let waiting = session.entryID == current.id && session.playWhenReady
         return Button {

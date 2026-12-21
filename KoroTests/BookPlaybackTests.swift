@@ -82,6 +82,15 @@ final class BookLibrary {
         }
         session = PlaybackSession(
             context: context, publishesNowPlaying: false, defaults: defaults, queue: queue)
+        session.synthesize = { text, _, _, stream in
+            let frames = 10 * SpeechBuffer.hz
+            stream.audio(Array(repeating: 0, count: frames))
+            stream.completed(
+                .init(
+                    source: 0..<text.utf16.count, frames: 0..<frames,
+                    words: BookLibrary.evenWords(of: text, duration: 10)))
+            return text.utf16.count
+        }
         session.rate = 0.01
         folder = Folder(name: "Book")
         folder.kind = kind

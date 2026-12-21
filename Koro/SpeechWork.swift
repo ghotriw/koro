@@ -11,10 +11,8 @@ nonisolated struct WorkProgress: Equatable, Sendable {
     var stagePercent: Int?
 }
 
-/// In increasing urgency: *batch* (the audio screen), *ahead* (generating ahead of the listener) and *listen*
-/// (the chapter the user waits for, or an ordinary entry's own command).
 nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
-    case batch, ahead, listen
+    case batch, listen
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -25,14 +23,12 @@ nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
 /// A request waits for its turn, runs, and is either finished, failed or cancelled. Requests are ordered by
 /// priority, then by `order` (a book's chapter order), then by arrival. A *listen* request interrupts a running one of
 /// lower priority: the running work is cancelled and starts over later with its current priority, which
-/// `run` does itself, so a caller sees only the final result. Other requests wait their turn: equal priority, or
-/// *ahead* over *batch*, never interrupts. A request whose engine's model is not installed is blocked: it is skipped, and runs once the model is.
+/// `run` does itself, so a caller sees only the final result. Equal priorities never interrupt.
+/// A request whose engine's model is not installed is blocked: it is skipped, and runs once the model is.
 @MainActor @Observable
 final class SpeechWork {
     static let shared = SpeechWork()
 
-    /// In increasing urgency: *batch* (the audio screen), *ahead* (generating ahead of the listener) and *listen*
-    /// (the chapter the user waits for, or an ordinary entry's own command).
     typealias Priority = SpeechPriority
 
     enum Kind: Sendable { case generate, align }
