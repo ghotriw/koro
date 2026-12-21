@@ -40,6 +40,17 @@ final class LiveSpeech {
 
     func play(work: SpeechWork, tick: @escaping () -> Void, failed: @escaping @MainActor @Sendable (Error) -> Void) {
         if offset == length { offset = start }
+        if producer == nil { prepare(work: work, failed: failed) }
+        ticker = Task {
+            while !Task.isCancelled {
+                tick()
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
+    /// A prepared chapter owns a producer but has no playback clock until promoted.
+    func prepare(work: SpeechWork, failed: @escaping @MainActor @Sendable (Error) -> Void) {
         key = UUID()
         let request = SpeechWork.Request(key: key, kind: .generate, priority: .listen, engine: settings.engine)
         let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -65,11 +76,27 @@ final class LiveSpeech {
                 if !Task.isCancelled, self?.key == request.key { failed(error) }
             }
         }
-        ticker = Task {
-            while !Task.isCancelled {
-                tick()
-                try? await Task.sleep(for: .milliseconds(40))
-            }
+    }
+
+    var remainingTime: TimeInterval? {
+        guard finished else { return nil }
+        let lead = buffer.lead
+        return lead.seconds / lead.rate
+    }
+
+    /// All of this chapter is committed. Let the next producer take the listen slot.
+    func yieldToNextChapter() {
+        guard finished else { return }
+        refill?.finish()
+        refill = nil
+        producer = nil
+    }
+
+    /// If a prepared successor was discarded, hold listen priority again until pause or end.
+    func reclaimIfNeeded(work: SpeechWork) {
+        guard finished, producer == nil, ticker != nil else { return }
+        prepare(work: work) { _ in
+            // All PCM is committed. Losing the reservation cannot affect playback.
         }
     }
 

@@ -140,6 +140,16 @@ refilling the buffer still need measurement. With the screen locked both engines
     Continuous generation reached serious thermal state after about 6 minutes. Check heat and battery with
     actual refills in the two-hour test.
 
+15. **Continuous playback prepares one chapter in memory.** With 30 seconds of listening
+    left at the current playback rate, prepare the next primary chapter. For speech, wait
+    until synthesis of the current chapter has finished. A local file gets a paused
+    `AVPlayer`. Otherwise, a book voice with its model installed gets a `LiveSpeech`
+    producer without a playback clock. It takes the listen slot and fills the usual bounded
+    buffer. A user file without audio or a missing model waits for the normal Play decision.
+    No queue job, file, saved place or listening history is created by preparation.
+    Pause, a rewind outside the window or disabling continuous playback cancels preparation.
+    Recheck the target at the boundary. If it changed or preparation failed, use normal Play.
+
 ## Changes to 4a
 
 - **Decision 7 (Play).** "No audio, source *book*: queues generation and waits" becomes "speaks on the fly". The
@@ -208,6 +218,11 @@ Settle decision 13 from the results and record them in the measurements.
 - Speaking ordinary entries on the fly: after books, if wanted.
 
 ## Decision log
+
+- 2026-12-21, step 3d. Implemented decision 15. The 30-second window allows time for
+  the measured cold starts while limiting work if the listener stops. A chapter shorter
+  than the cold start can still leave a wait. Both engines reused prepared audio across
+  file → speech → speech → file on the iPhone (see `experiments/books/MEASUREMENTS.md`).
 
 - 2026-12-21, step 3c. The reader highlights the streamed word in projected UTF-16 coordinates.
   The session saves its text offset at the same checkpoints as file playback. The player bar

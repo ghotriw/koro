@@ -682,3 +682,19 @@ For both voices the test skipped forward one second in the same stream, sought b
 “boat”, checked the view model’s highlight range and the saved text offset (29) with no
 saved seconds, then paused and resumed. The reader and system Now Playing UI were not
 visually checked.
+
+## Phase 4b step 3d — Preparing the next chapter
+
+2026-12-21, iPhone 14 Pro, foreground Debug, 1×. A temporary in-memory book played a
+27-second local CAF of silence, the step 3c chapter from “boat”, another short spoken
+chapter and a one-second local CAF. Each engine used the same experimental pack copies
+as in 3c. The test let the chapters end naturally and checked that playback reused both
+prepared speech instances and the prepared final player item. The queue had no jobs.
+
+| Voice | First speech buffer committed | First stream playing | Second stream playing | Final file advancing |
+|---|---:|---:|---:|---:|
+| Kokoro af_heart | 15.881 s | 27.359 s | 34.361 s | 38.739 s |
+| Phonon Alfie | 10.041 s | 27.297 s | 33.783 s | 37.910 s |
+
+Each column gives elapsed wall time from the first Play in one run per voice. The test
+polled playback state. It did not record acoustic gaps or test a locked screen.

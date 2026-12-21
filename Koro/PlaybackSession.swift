@@ -72,6 +72,7 @@ final class PlaybackSession {
             guard rate != oldValue else { return }
             if playWhenReady { player?.rate = rate }
             liveSpeech?.player.setRate(rate)
+            preparedSpeech?.player.setRate(rate)
             updateNowPlaying()
         }
     }
@@ -391,6 +392,7 @@ final class PlaybackSession {
             resumeAfterInterruption = false
         #endif
         guard playWhenReady else { return }
+        discardPreparation()
         player?.pause()
         if let liveSpeech {
             liveSpeech.pause()
@@ -602,6 +604,12 @@ final class PlaybackSession {
             hasPlayed = false
         }
         if chosenOffset?.entryID != id { chosenOffset = nil }
+        let usePrepared =
+            keepingPlayback && playWhenReady && preparedTarget?.id == id
+            && preparedTarget == nextTarget()
+        let readyFile = usePrepared && preparedFile?.currentItem?.status != .failed ? preparedFile : nil
+        let readySpeech = usePrepared ? preparedSpeech : nil
+        if usePrepared { preparedSpeech = nil }
         teardownPlayer()
         restingFinished = false
         entryID = id
@@ -609,7 +617,7 @@ final class PlaybackSession {
         guard let entry, let url = AudioLibrary.existingFile(for: entry) else {
             if entry?.folder?.kind == .book {
                 // A book does not skip a chapter without audio: it waits there.
-                enterWaiting()
+                enterWaiting(prepared: readySpeech)
             } else {
                 fail(.missing)
             }
@@ -617,8 +625,11 @@ final class PlaybackSession {
         }
         state = .preparing
         let current = generation
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
+        let player = readyFile ?? AVPlayer(url: url)
+        guard let item = player.currentItem else {
+            loadFailed()
+            return
+        }
         self.player = player
 
         item.publisher(for: \.duration)
@@ -682,6 +693,9 @@ final class PlaybackSession {
                     self.seekTarget = nil
                 }
                 self.currentTime = time.seconds
+                if let duration = self.duration {
+                    self.prepareNext(remaining: (duration - time.seconds) / Double(self.rate))
+                }
                 self.correctNowPlayingDrift()
                 self.savePositionIfDue(generation: current)
             }
@@ -726,7 +740,7 @@ final class PlaybackSession {
         guard state == .ready || state == .preparing else { return }
         let wanted = playWhenReady
         let spokenLength = liveSpeech?.length
-        stopSpeech()
+        stopSpeech(keepingPreparation: true)
         seekTarget = nil
         if let duration { currentTime = duration }
         isAtStart = false
@@ -753,6 +767,7 @@ final class PlaybackSession {
 
     /// The entry ended and nothing follows.
     private func finish() {
+        discardPreparation()
         unplayableWhileAdvancing = nil
         advanceOrigin = nil
         playWhenReady = false
@@ -783,15 +798,15 @@ final class PlaybackSession {
     }
 
     /// Hold a preview without audio. Only a request to play starts work.
-    private func enterWaiting() {
+    private func enterWaiting(prepared: LiveSpeech? = nil) {
         state = .waiting
         unplayableWhileAdvancing = nil
         advanceOrigin = nil
         manualMove = nil
         startedFromSavedPosition = false
-        // Nothing plays while waiting, so the audio session is let go; `load` takes it again when audio comes.
-        releaseAudioSession()
-        if playWhenReady { startWaiting() }
+        // Keep the audio session across a prepared handoff.
+        if prepared == nil { releaseAudioSession() }
+        if playWhenReady { startWaiting(prepared: prepared) }
         updateNowPlaying()
         trackWaitingProgress()
     }
@@ -825,6 +840,82 @@ final class PlaybackSession {
             job: job.map { ($0.state, $0.message) })
     }
 
+    // MARK: - Continuous book playback
+
+    private struct NextTarget: Equatable {
+        enum Source: Equatable {
+            case file(URL, revision: Int)
+            case speech(BookSpeechSettings, TextIdentity, offset: Int)
+        }
+        let id: UUID
+        let source: Source
+    }
+
+    @ObservationIgnored private var checkedNext = false
+    @ObservationIgnored private var preparedTarget: NextTarget?
+    @ObservationIgnored private(set) var preparedSpeech: LiveSpeech?
+    @ObservationIgnored private(set) var preparedFile: AVPlayer?
+
+    private func nextTarget() -> NextTarget? {
+        guard let entryID, let folder = entry?.folder, folder.kind == .book, folder.continuousPlayback,
+            let id = neighbour(of: entryID, .forward), let next = entry(with: id)
+        else { return nil }
+        if let url = AudioLibrary.existingFile(for: next) {
+            return NextTarget(id: id, source: .file(url, revision: AudioLibrary.revision(of: id)))
+        }
+        guard next.audioSource == .book, let settings = folder.speechSettings,
+            queue.work.modelAvailable(settings.engine)
+        else { return nil }
+        return NextTarget(id: id, source: .speech(settings, next.textIdentity, offset: next.readingPlace ?? 0))
+    }
+
+    private func prepareNext(remaining: TimeInterval) {
+        guard playWhenReady, remaining > 0 else { return }
+        // A rewind or rate change can take the listener out of the preparation window.
+        if remaining > 30 {
+            if checkedNext { discardPreparation() }
+            return
+        }
+        guard !checkedNext else { return }
+        checkedNext = true
+        guard let target = nextTarget() else { return }
+        preparedTarget = target
+        switch target.source {
+        case .file(let url, _):
+            preparedFile = AVPlayer(url: url)
+        case .speech(let settings, _, let offset):
+            guard let next = entry(with: target.id) else { return }
+            let text = next.projection.text
+            guard !text.isEmpty else { return }
+            let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+            preparedSpeech = speech
+            speech.player.setRate(rate)
+            speech.prepare(work: queue.work) { [weak self, weak speech] error in
+                guard let self, let speech else { return }
+                if self.liveSpeech === speech {
+                    self.speechFailed(error)
+                } else if self.preparedSpeech === speech {
+                    // A speculative failure must not interrupt the current chapter.
+                    speech.stop()
+                    self.preparedSpeech = nil
+                }
+            }
+            liveSpeech?.yieldToNextChapter()
+        }
+    }
+
+    private func validatePreparation() {
+        if checkedNext, preparedTarget != nextTarget() { discardPreparation() }
+    }
+
+    private func discardPreparation() {
+        preparedSpeech?.stop()
+        preparedSpeech = nil
+        preparedFile = nil
+        preparedTarget = nil
+        checkedNext = false
+    }
+
     // MARK: - Live chapter speech
 
     private func startSpeech(_ entry: Entry, settings: BookSpeechSettings, offset: Int) {
@@ -834,6 +925,10 @@ final class PlaybackSession {
             return
         }
         let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+        attachSpeech(speech, to: entry)
+    }
+
+    private func attachSpeech(_ speech: LiveSpeech, to entry: Entry) {
         currentTime = 0
         knownStamp = entry.positionStamp
         liveSpeech = speech
@@ -860,6 +955,10 @@ final class PlaybackSession {
                 if try speech.tick() {
                     self.didPlayToEnd()
                     return
+                }
+                if let remaining = speech.remainingTime {
+                    self.prepareNext(remaining: remaining)
+                    if self.preparedSpeech == nil { speech.reclaimIfNeeded(work: self.queue.work) }
                 }
                 self.currentTime = Double(speech.buffer.position) / SpeechOutput.sampleRate
                 self.savePositionIfDue(generation: self.generation)
@@ -892,20 +991,25 @@ final class PlaybackSession {
         fail(.unplayable)
     }
 
-    private func stopSpeech() {
+    private func stopSpeech(keepingPreparation: Bool = false) {
+        if !keepingPreparation { discardPreparation() }
         guard let liveSpeech else { return }
         liveSpeech.stop()
         self.liveSpeech = nil
     }
 
-    private func startWaiting() {
+    private func startWaiting(prepared: LiveSpeech? = nil) {
         guard let entry, entry.folder?.kind == .book else { return }
         let job = queue.job(for: entry.id)
         switch decision(for: entry, job: job) {
         case .stream:
             guard let settings = entry.folder?.speechSettings else { return }
             let offset = chosenOffset?.offset ?? entry.readingPlace ?? 0
-            startSpeech(entry, settings: settings, offset: offset)
+            if let prepared {
+                attachSpeech(prepared, to: entry)
+            } else {
+                startSpeech(entry, settings: settings, offset: offset)
+            }
         case .waitForJob:
             if let job { queue.raise(job, to: .listen) }
         case .align:
@@ -1131,6 +1235,7 @@ final class PlaybackSession {
     }
 
     private func fail(_ failure: Failure) {
+        discardPreparation()
         state = .failed(failure)
         playWhenReady = false
         releaseAudioSession()
@@ -1169,7 +1274,10 @@ final class PlaybackSession {
 
     /// After every save of the main context, which is where sync, deletion and restores write.
     private func contextDidSave() {
-        defer { refreshCommandAvailability() }
+        defer {
+            refreshCommandAvailability()
+            validatePreparation()
+        }
         guard let entryID else { return }
         guard let loaded = self.entry(with: entryID) else {
             if defaults.string(forKey: Self.lastEntryKey) == entryID.uuidString { forgetLastEntry() }
@@ -1214,7 +1322,10 @@ final class PlaybackSession {
 
     private func audioDidChange(_ change: AudioLibrary.Change) {
         // Any entry of the folder may be the next one.
-        defer { refreshCommandAvailability() }
+        defer {
+            refreshCommandAvailability()
+            validatePreparation()
+        }
         // A place in the previous audio.
         cues[change.entryID] = nil
         guard change.entryID == entryID else {
