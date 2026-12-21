@@ -122,7 +122,7 @@ version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
   playback, speech generation and library sync.
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
   [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
-- [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.9.0-koro.2) provides Phonon speech, word timings and resumable source ranges.
+- [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
 - [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text. The app links
   it; books reach the library in later steps of [Phase 3](docs/books-library.md).
 - [KoroModels](Packages/KoroModels/) downloads, verifies and removes model packs.

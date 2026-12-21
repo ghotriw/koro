@@ -669,7 +669,7 @@
 			repositoryURL = "https://github.com/ghotriw/xn-ptts";
 			requirement = {
 				kind = exactVersion;
-				version = "0.10.0-koro.2";
+				version = "0.10.0-koro.3";
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
