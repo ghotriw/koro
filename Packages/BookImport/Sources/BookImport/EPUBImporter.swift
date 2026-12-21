@@ -92,6 +92,9 @@ public enum EPUBImporter {
         }
         if !drm.isEmpty { throw ImportError.drmProtected(drm) }
 
+        let rawContents = EPUBPackageReader.readContents(archive, package: package, report: &report)
+        converted = converted.flatMap { $0.split(by: rawContents) }
+
         // Every chapter has its IDs now.
         let resolver = LinkResolver(converted)
         var chapters: [Chapter] = []
@@ -100,7 +103,6 @@ public enum EPUBImporter {
             chapters.append(Chapter(id: chapter.id, title: nil, isPrimary: chapter.isPrimary, document: document))
         }
 
-        let rawContents = EPUBPackageReader.readContents(archive, package: package, report: &report)
         let contents = resolveContents(rawContents, chapterIDs: chapterIDs, resolver: resolver, report: &report)
         for index in chapters.indices {
             chapters[index].title =
@@ -124,7 +126,10 @@ public enum EPUBImporter {
 
         var references: [SourceReference] = []
         for chapter in converted {
-            references.append(SourceReference(path: chapter.path, chapter: chapter.id))
+            // The path alone means the start of the document, which is in its first part.
+            if chapter.splitFrom == nil {
+                references.append(SourceReference(path: chapter.path, chapter: chapter.id))
+            }
             for (fragment, location) in chapter.fragments {
                 switch location {
                 case .start:
@@ -161,7 +166,7 @@ public enum EPUBImporter {
             if let path = item.path {
                 if let chapter = chapterIDs[path] {
                     switch resolver.resolve(chapter, fragment: item.fragment) {
-                    case .anchor(let id): result.target = ContentsTarget(chapter: chapter, anchor: id)
+                    case .anchor(let holder, let id): result.target = ContentsTarget(chapter: holder, anchor: id)
                     case .start: result.target = ContentsTarget(chapter: chapter)
                     case .note, .missing:
                         result.target = ContentsTarget(chapter: chapter)

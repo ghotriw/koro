@@ -316,9 +316,9 @@ dependency. The app turns it into a `Folder`, its entries and the manifest, all 
   only. Links between chapters, contents targets and source references use them; the app replaces them with entry IDs
   and book-local resource IDs when it saves the book. Anchor and note IDs (`a17`, `n3`) are issued per chapter and
   stay as they are.
-- **A chapter is a document of the reading order.** For EPUB, one chapter per spine item. Several contents items can
-  target one chapter, each with its own anchor; text before the first target stays in the chapter. A source document
-  the format calls auxiliary (`linear="no"`) keeps its place and has `isPrimary == false`. It stays visible in the
+- **A chapter is a document of the reading order, or a part of one.** For EPUB, one chapter per spine item, unless the
+  contents split it (see [Order and content](#epub-import)). Several contents items can target one chapter, each with
+  its own anchor. A source document the format calls auxiliary (`linear="no"`) keeps its place and has `isPrimary == false`. It stays visible in the
   chapter list; continuous playback and generating ahead skip it (see
   [books-playback.md](books-playback.md#next-entry)).
 - **A chapter's title** is the label of the first contents item that targets its start, else the first item that
@@ -364,9 +364,15 @@ Whether a tolerant parser is needed beyond this is decided on real books.
 **Order and content.**
 
 - The spine defines the order and the content. The contents (EPUB 3 navigation document, else NCX) define navigation
-  only. Text outside the contents is never dropped. A damaged contents file is reported and the other form is tried;
-  without contents the chapter list stays. Contents are damaged when three or more items with different labels
+  and where one file is split into chapters. Text outside the contents is never dropped. A damaged contents file is
+  reported and the other form is tried; without contents the chapter list stays. Contents are damaged when three or more items with different labels
   lead to the start of one file without a fragment (two are common: "Part One" and "Chapter One").
+- A spine document is split into chapters where two or more contents items lead to different top-level blocks of it. An
+  item that leads into the document is a chapter, and the items nested under it are sections that split nothing. An
+  item without a place in the document (a group without a link, a missing fragment, a link to another file) leaves
+  the split to its children. Text before the first such item is a chapter of its own. The parts share the
+  document's `linear` value. A detached note goes to every part that references it; its source reference leads to
+  the first.
 - A spine document listed twice is kept once. A spine item that is an image becomes a chapter with one image block.
   A spine item of another media type becomes an empty chapter and a loss.
 - A contents item that targets a file outside the spine keeps its label and children and has no target. A missing

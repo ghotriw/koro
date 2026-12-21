@@ -8,8 +8,8 @@ import Testing
 ///
 ///     KORO_EPUB_PATH=~/Books/novel.epub swift test --package-path Packages/BookImport --filter RealBookReport
 ///
-/// The report lists, per book, the chapters with their text lengths, whether each chapter's text equals its spine
-/// document's visible text, the losses and warnings the importer recorded, and the errors. A chapter whose text
+/// The report lists, per book, the chapters with their text lengths, whether the chapters of each spine document
+/// hold its visible text, the losses and warnings the importer recorded, and the errors. A document whose text
 /// differs from its source fails the test; an import error does not (a book may be protected), it is printed.
 @Suite struct RealBookReport {
     static let path = ProcessInfo.processInfo.environment["KORO_EPUB_PATH"]
@@ -74,29 +74,30 @@ import Testing
         _ = try EPUBPackageReader.read(archive, report: &ignored)
 
         print(
-            "\nchapter  chars  notes  blocks  kept  source  title / path   (kept and source count characters without ASCII white space)"
+            "\nchapter  chars  notes  blocks  kept  title / path   (kept counts characters without ASCII white space)"
         )
         var mismatches = 0
         var totalChars = 0
+        let parts = Dictionary(grouping: zip(book.chapters, result.report.chapters), by: \.1.path)
         for (chapter, stats) in zip(book.chapters, result.report.chapters) {
-            let source = try SourceText.visible(try archive.read(stats.path), path: stats.path)
-            let (main, notes) = try SourceText.imported(chapter)
-            let same: Bool
-            if notes.isEmpty {
-                same = main == source
-            } else {
-                same = (main + notes).sorted() == source.sorted()
-            }
-            if !same { mismatches += 1 }
             totalChars += stats.textLength
-            let flag = same ? "  " : "!!"
+            let (main, notes) = try SourceText.imported(chapter)
             print(
-                "\(flag)\(chapter.id.padding(toLength: 6, withPad: " ", startingAt: 0)) \(pad(stats.textLength)) \(pad(stats.notesLength)) \(pad(stats.blockCount)) \(pad(main.count + notes.count)) \(pad(source.count)) \(chapter.title ?? "(untitled)") [\(stats.path)]\(chapter.isPrimary ? "" : " (non-linear)")"
+                "  \(chapter.id.padding(toLength: 6, withPad: " ", startingAt: 0)) \(pad(stats.textLength)) \(pad(stats.notesLength)) \(pad(stats.blockCount)) \(pad(main.count + notes.count)) \(chapter.title ?? "(untitled)") [\(stats.path)]\(chapter.isPrimary ? "" : " (non-linear)")"
             )
-            if !same { print("      \(firstDifference(main + notes, source))") }
+            // A document split into chapters is compared as a whole, after its last one.
+            guard let document = parts[stats.path], document.last?.0.id == chapter.id else { continue }
+            let source = try SourceText.visible(try archive.read(stats.path), path: stats.path)
+            let whole = try SourceText.imported(document.map(\.0))
+            let kept = whole.main + whole.notes
+            let same = whole.notes.isEmpty ? kept == source : kept.sorted() == source.sorted()
+            if !same {
+                mismatches += 1
+                print("!! kept \(kept.count), source \(source.count): \(firstDifference(kept, source))")
+            }
             #expect(same, "\(url.lastPathComponent): \(stats.path) differs from its source")
         }
-        print("total text: \(totalChars) UTF-16 units | chapters whose text differs from the spine: \(mismatches)")
+        print("total text: \(totalChars) UTF-16 units | documents whose text differs from the spine: \(mismatches)")
 
         print("\nlosses and warnings (all chapters):")
         var summary: [String: Int] = [:]

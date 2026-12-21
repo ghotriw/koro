@@ -47,21 +47,35 @@ enum SourceText {
         return (main, notes)
     }
 
-    /// Fails when a chapter's text differs from its source. Without detached notes the order must match too.
+    /// The characters of all chapters made from one source document, in order. A note copied to several of them counts
+    /// once.
+    static func imported(_ chapters: [Chapter]) throws -> (main: [Character], notes: [Character]) {
+        var main: [Character] = []
+        var notes: [Character] = []
+        var seen: Set<String> = []
+        for var chapter in chapters {
+            chapter.document.notes = chapter.document.notes.filter { seen.insert($0.key).inserted }
+            let part = try imported(chapter)
+            main += part.main
+            notes += part.notes
+        }
+        return (main, notes)
+    }
+
+    /// Fails when a document's text differs from its chapters'. Without detached notes the order must match too.
     static func expectNoLossOrDuplication(
         _ book: BookDocument, sources: [String: Data], sourceLocation: SourceLocation = #_sourceLocation
     ) throws {
-        for (index, chapter) in book.chapters.enumerated() {
-            let path = book.sourceReferences.first { $0.chapter == chapter.id && $0.fragment == nil }?.path ?? ""
+        let paths = Dictionary(book.sourceReferences.map { ($0.chapter, $0.path) }) { first, _ in first }
+        for (path, chapters) in Dictionary(grouping: book.chapters, by: { paths[$0.id] ?? "" }) {
             guard let data = sources[path] else { continue }
             let source = try visible(data, path: path)
-            let (main, notes) = try imported(chapter)
+            let (main, notes) = try imported(chapters)
             if notes.isEmpty {
-                #expect(
-                    String(main) == String(source), "chapter \(index + 1) (\(path))", sourceLocation: sourceLocation)
+                #expect(String(main) == String(source), "\(path)", sourceLocation: sourceLocation)
             } else {
                 #expect(
-                    String((main + notes).sorted()) == String(source.sorted()), "chapter \(index + 1) (\(path))",
+                    String((main + notes).sorted()) == String(source.sorted()), "\(path)",
                     sourceLocation: sourceLocation)
             }
         }

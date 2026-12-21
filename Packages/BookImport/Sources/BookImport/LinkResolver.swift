@@ -4,20 +4,23 @@ import Foundation
 /// A target that cannot be resolved degrades to the start of its chapter, or to plain text, and is reported.
 struct LinkResolver {
     private let chapters: [ChapterID: ConvertedChapter]
-    private let fragments: [ChapterID: [String: FragmentLocation]]
+    /// By the ID provisional links use for a document, the place of each fragment and the chapter that holds it.
+    private let fragments: [ChapterID: [String: (chapter: ChapterID, location: FragmentLocation)]]
 
     init(_ chapters: [ConvertedChapter]) {
         self.chapters = Dictionary(uniqueKeysWithValues: chapters.map { ($0.id, $0) })
-        var map: [ChapterID: [String: FragmentLocation]] = [:]
+        var map: [ChapterID: [String: (chapter: ChapterID, location: FragmentLocation)]] = [:]
         for chapter in chapters {
-            map[chapter.id] = Dictionary(chapter.fragments.map { ($0.fragment, $0.location) }) { first, _ in first }
+            let places = chapter.fragments.map { ($0.fragment, (chapter: chapter.id, location: $0.location)) }
+            map[chapter.splitFrom ?? chapter.id, default: [:]].merge(places) { first, _ in first }
         }
         self.fragments = map
     }
 
     enum Resolution: Equatable {
         case start
-        case anchor(AnchorID)
+        /// In the chapter that holds it, which can be a later part of the document the link names.
+        case anchor(ChapterID, AnchorID)
         /// The fragment names a detached note, which has no place in the main flow.
         case note
         case missing
@@ -25,11 +28,11 @@ struct LinkResolver {
 
     func resolve(_ chapter: ChapterID, fragment: String?) -> Resolution {
         guard let fragment, !fragment.isEmpty else { return .start }
-        switch fragments[chapter]?[fragment] {
-        case .anchor(let id)?: return .anchor(id)
-        case .start?: return .start
-        case .note?: return .note
-        case nil: return .missing
+        guard let place = fragments[chapter]?[fragment] else { return .missing }
+        switch place.location {
+        case .anchor(let id): return .anchor(place.chapter, id)
+        case .start: return .start
+        case .note: return .note
         }
     }
 
@@ -44,7 +47,8 @@ struct LinkResolver {
                     guard case .entry(let chapter, let fragment) = link.target else { return inline }
                     var result = link
                     switch resolve(chapter, fragment: fragment) {
-                    case .anchor(let id): result.target = chapter == own ? .anchor(id) : .entry(chapter, anchor: id)
+                    case .anchor(let holder, let id):
+                        result.target = holder == own ? .anchor(id) : .entry(holder, anchor: id)
                     case .start: result.target = .entry(chapter, anchor: nil)
                     case .note:
                         result.target = .entry(chapter, anchor: nil)
@@ -57,8 +61,8 @@ struct LinkResolver {
                 case .noteRef(let ref):
                     guard case .qualified(let chapter, let fragment) = ref.target else { return inline }
                     switch resolve(chapter, fragment: fragment) {
-                    case .anchor(let id):
-                        return .noteRef(NoteRef(label: ref.label, target: .qualified(entry: chapter, anchor: id)))
+                    case .anchor(let holder, let id):
+                        return .noteRef(NoteRef(label: ref.label, target: .qualified(entry: holder, anchor: id)))
                     case .note:
                         local.add(.loss, .detachedNoteLink, path: path, fragment)
                     default:

@@ -8,9 +8,9 @@ enum FragmentLocation: Equatable {
     case note(String)
 }
 
-/// One spine document turned into a chapter document. Links to other places of the book are still provisional:
-/// they hold the source fragment in place of an anchor ID, and `LinkResolver` replaces them once every chapter
-/// has its IDs.
+/// One spine document, or a part of one (`split(by:)`), turned into a chapter document. Links to other
+/// places of the book are still provisional: they hold the source fragment in place of an anchor ID, and
+/// `LinkResolver` replaces them once every chapter has its IDs.
 struct ConvertedChapter {
     var id: ChapterID
     var path: String
@@ -18,6 +18,8 @@ struct ConvertedChapter {
     var document: ChapterDocument
     /// Source fragments in document order, with where each went.
     var fragments: [(fragment: String, location: FragmentLocation)]
+    /// For a later part of a split document, the ID provisional links name the document by: that of its first part.
+    var splitFrom: ChapterID?
 }
 
 /// What the converter needs to know about the rest of the book.

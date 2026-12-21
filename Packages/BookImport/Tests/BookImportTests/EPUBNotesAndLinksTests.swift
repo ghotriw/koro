@@ -36,6 +36,62 @@ import Testing
         #expect(back.target == .anchor(reference))
     }
 
+    @Test func linksAndNotesOfASplitFileLeadToTheChapterThatHoldsThem() throws {
+        var epub = EPUBBuilder()
+        epub.chapter(
+            "a.xhtml",
+            """
+            <h1 id="one">One</h1><p>See <a href="#in2">two</a>, <a href="#in1">here</a><a href="#f1">1</a>.</p>
+            <p id="in1">Place.</p>
+            <h1 id="two">Two</h1><p id="in2">Back to <a href="a.xhtml#in1">one</a><a href="#f1">1</a><a href="#f2">2</a>.</p>
+            <aside epub:type="footnote" id="f1"><p>Shared.</p></aside>
+            <aside epub:type="footnote" id="f2"><p>Second. <a href="#one">up</a></p></aside>
+            """)
+        epub.chapter("b.xhtml", "<p><a href=\"a.xhtml#in2\">far</a> <a href=\"a.xhtml\">top</a></p>")
+        epub.navXHTML = EPUBBuilder.nav([("One", "a.xhtml#one", []), ("Two", "a.xhtml#two", []), ("B", "b.xhtml", [])])
+        let book = try importChecked(epub).book
+        try #require(book.chapters.count == 3)
+        let (one, two) = (book.chapters[0], book.chapters[1])
+        func anchor(_ fragment: String) throws -> String {
+            try #require(book.sourceReferences.first { $0.fragment == fragment }?.anchor)
+        }
+        func links(_ chapter: Chapter) -> [String] {
+            var result: [String] = []
+            chapter.document.forEachTarget { target in
+                switch target {
+                case .anchor(let id): result.append(id)
+                case .entry(let chapter, let id): result.append("\(chapter)#\(id ?? "")")
+                case .local(let id): result.append(id)
+                default: break
+                }
+            }
+            return result
+        }
+        let (in1, in2, top) = (try anchor("in1"), try anchor("in2"), try anchor("one"))
+        #expect(links(one) == ["\(two.id)#\(in2)", in1, "n1"])
+        #expect(links(two) == ["\(one.id)#\(in1)", "n1", "n2", "\(one.id)#\(top)"])
+        #expect(links(book.chapters[2]) == ["\(two.id)#\(in2)", "\(one.id)#"])
+        #expect(one.document.notes.keys.sorted() == ["n1"])
+        #expect(two.document.notes.keys.sorted() == ["n1", "n2"])
+        #expect(book.sourceReferences.first { $0.fragment == "f2" }?.chapter == two.id)
+    }
+
+    @Test func unreachableNotesOfASplitFileKeepTheNotesTheyReference() throws {
+        var epub = EPUBBuilder()
+        epub.chapter(
+            "a.xhtml",
+            """
+            <h1 id="one">One</h1><p>Text.</p>
+            <h1 id="two">Two</h1><p>See<a href="#c">3</a>.</p>
+            <aside epub:type="footnote" id="a"><p>A<a href="#b">2</a><a href="#c">3</a></p></aside>
+            <aside epub:type="footnote" id="b"><p>B<a href="#a">1</a></p></aside>
+            <aside epub:type="footnote" id="c"><p>C</p></aside>
+            """)
+        epub.navXHTML = EPUBBuilder.nav([("One", "a.xhtml#one", []), ("Two", "a.xhtml#two", [])])
+        let book = try importChecked(epub).book
+        #expect(book.chapters.map { $0.document.notes.keys.sorted() } == [["n1", "n2", "n3"], ["n3"]])
+    }
+
     @Test func anUnmarkedAsideStaysInTheMainFlowEvenWhenLinked() throws {
         var epub = EPUBBuilder()
         epub.chapter(

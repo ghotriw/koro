@@ -127,28 +127,56 @@ func text(_ chapter: Chapter) throws -> String { try chapter.document.projection
         #expect(book.chapters.map(\.isPrimary) == [true, false, true])
     }
 
-    @Test func severalContentsEntriesCanPointIntoOneFile() throws {
+    @Test func contentsItemsUnderAGroupWithoutALinkSplitTheirFile() throws {
         var epub = EPUBBuilder()
+        epub.chapter("cover.xhtml", "<p>Cover.</p>")
         epub.chapter(
             "part.xhtml",
-            "<p>Before the first entry.</p><h2 id=\"m\">Morning</h2><p>Sun.</p><h2 id=\"e\">Evening</h2><p>Moon.</p>")
+            "<p>Before the first entry.</p><h2 id=\"m\">Morning</h2><p>Sun.</p><h2 id=\"e\">Evening</h2><p>Moon.</p>",
+            linear: false)
         epub.navXHTML = EPUBBuilder.nav([
-            ("Part", nil, [("Morning", "part.xhtml#m", []), ("Evening", "part.xhtml#e", [])] as [Any])
+            ("Part", nil, [("Dawn", "part.xhtml#m", []), ("Dusk", "part.xhtml#e", [])] as [Any])
         ])
         let book = try importChecked(epub).book
-        #expect(book.chapters.count == 1)
-        let group = book.contents[0]
-        #expect(group.target == nil)
-        let morning = try #require(group.children[0].target)
-        let evening = try #require(group.children[1].target)
-        #expect(morning.chapter == "c1" && evening.chapter == "c1")
-        let anchors = try book.chapters[0].document.projection().anchors
-        let projected = try text(book.chapters[0])
-        let eveningOffset = try #require(evening.anchor.flatMap { anchors[$0] })
-        #expect((projected as NSString).substring(from: eveningOffset).hasPrefix("Evening"))
-        // The text before the first entry is part of the chapter.
-        #expect(projected.hasPrefix("Before the first entry."))
-        #expect(book.chapters[0].title == "Morning" || book.chapters[0].title == "Part")
+        #expect(
+            try book.chapters.map(text) == ["Cover.", "Before the first entry.", "Morning\nSun.", "Evening\nMoon."])
+        #expect(book.chapters.map(\.title) == [nil, nil, "Dawn", "Dusk"])
+        #expect(book.chapters.map(\.isPrimary) == [true, false, false, false])
+        #expect(book.contents[0].target == nil)
+        #expect(book.contents[0].children.map(\.target?.chapter) == [book.chapters[2].id, book.chapters[3].id])
+        // The path alone leads to the start of the document only.
+        #expect(
+            book.sourceReferences.filter { $0.path.hasSuffix("part.xhtml") && $0.fragment == nil }.map(\.chapter)
+                == [book.chapters[1].id])
+    }
+
+    @Test func sectionsNestedUnderALinkedItemDoNotSplitItsChapter() throws {
+        var epub = EPUBBuilder()
+        epub.chapter(
+            "a.xhtml",
+            "<h1 id=\"one\">One</h1><h2 id=\"s1\">First</h2><h2 id=\"s2\">Second</h2><h1 id=\"two\">Two</h1><p>End.</p>"
+        )
+        epub.chapter("b.xhtml", "<h1>Three</h1><h2 id=\"s1\">Third</h2><h2 id=\"s2\">Fourth</h2>")
+        epub.navXHTML = EPUBBuilder.nav([
+            ("One", "a.xhtml#one", [("First", "a.xhtml#s1", []), ("Second", "a.xhtml#s2", [])] as [Any]),
+            ("Two", "a.xhtml#two", []),
+            ("Three", "b.xhtml", [("Third", "b.xhtml#s1", []), ("Fourth", "b.xhtml#s2", [])] as [Any]),
+        ])
+        let book = try importChecked(epub).book
+        #expect(
+            try book.chapters.map(text) == ["One\nFirst\nSecond", "Two\nEnd.", "Three\nThird\nFourth"])
+        #expect(book.chapters.map(\.title) == ["One", "Two", "Three"])
+        #expect(book.contents[0].children.map(\.target?.chapter) == ["c1", "c1"])
+    }
+
+    @Test func aFileWithOneContentsItemOrItemsAtOnePlaceStaysWhole() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<p>1</p><h1 id=\"t\">Title</h1>")
+        epub.chapter("b.xhtml", "<div id=\"part\"><h1 id=\"ch\">Two</h1></div><p>Text.</p>")
+        epub.navXHTML = EPUBBuilder.nav([
+            ("One", "a.xhtml#t", []), ("Part", "b.xhtml#part", []), ("Two", "b.xhtml#ch", []),
+        ])
+        #expect(try importChecked(epub).book.chapters.map(\.id) == ["c1", "c2"])
     }
 
     @Test func nestedContentsKeepTheirShape() throws {
