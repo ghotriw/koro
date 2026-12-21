@@ -370,7 +370,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             #expect(playback.isFollowing)
         }
 
-        @Test func aTapInAChapterWithoutCurrentTimingsDoesNothing() async throws {
+        @Test func aTapWithoutAFileStartsSpeechOnlyForBookAudio() async throws {
             let library = try ImportedLibrary()
             defer { library.cleanUp() }
             let (folder, chapters) = try await importBook(library)
@@ -380,11 +380,18 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let silent = try #require(chapters.last)
             #expect(silent.audioFileURL == nil)
 
-            let played = playback.tapWord(in: silent, range: NSRange(location: 0, length: 4))
-
-            #expect(!played)
+            defer { session.shutDown() }
+            let word = NSRange(location: 0, length: 4)
+            silent.setAudioSource(.userFile)
+            #expect(!playback.tapWord(in: silent, range: word))
             #expect(session.entryID == nil)
             #expect(!playback.isFollowing)
+
+            silent.setAudioSource(.book)
+            #expect(playback.tapWord(in: silent, range: word))
+            #expect(session.entryID == silent.id)
+            #expect(session.liveSpeech?.offset == 0)
+            #expect(playback.isFollowing)
         }
 
         @Test func theListeningPlaceAndTheReturnTargetAreTheWordOfTheSavedPosition() async throws {

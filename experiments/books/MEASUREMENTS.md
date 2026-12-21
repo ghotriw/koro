@@ -666,3 +666,19 @@ The test paused after 450 ms, waited for SpeechWork to go idle, resumed the same
 then sampled the cursor after it advanced by at least 4,800 frames. Both reached offset
 34 and had zero persistent jobs. This check did not exercise the reader UI, model downloads,
 long-chapter refills or background playback.
+
+## Phase 4b step 3c — Stream seeking and highlighting
+
+2026-12-21, iPhone 14 Pro, Debug. The temporary test used the same text, voices and
+experimental model copies as step 3b. The regular model directory had no usable Kokoro
+pack on this device. One run per engine with the experimental copies gave these results.
+
+| Voice | Play to ready | Highlight offset | PCM frames at pause | Frames after resume |
+|---|---:|---:|---:|---:|
+| Kokoro af_heart | 15.995 s | 29 | 38,617 | 43,737 |
+| Phonon Alfie | 10.596 s | 29 | 29,944 | 36,088 |
+
+For both voices the test skipped forward one second in the same stream, sought back to
+“boat”, checked the view model’s highlight range and the saved text offset (29) with no
+saved seconds, then paused and resumed. The reader and system Now Playing UI were not
+visually checked.

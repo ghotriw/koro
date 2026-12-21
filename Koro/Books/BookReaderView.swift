@@ -75,6 +75,7 @@ struct BookReaderView: View {
 
     private var readerScheme: ColorScheme { appearance.resolve(systemScheme) }
     private var readerBackground: Color { ReaderBackground.color(for: readerScheme, softness: backgroundSoftness) }
+    private var showsPlayer: Bool { hasAudio || (session.entryID == current.id && session.liveSpeech != nil) }
     private var hasAudio: Bool { current.audioFileURL != nil }
 
     init(folder: Folder, entry: Entry, entryPoint: BookEntryPoint = .session) {
@@ -216,7 +217,7 @@ struct BookReaderView: View {
                     case .skipForward: playback?.player?.skip(by: Double(skipSeconds))
                     }
                 },
-                handlesPlaybackKeys: hasAudio
+                handlesPlaybackKeys: showsPlayer
             )
             #if os(macOS)
                 .withReaderBar { bottomBar.environment(session) }
@@ -237,11 +238,13 @@ struct BookReaderView: View {
                     Label("Reader Settings", systemImage: "textformat.size")
                 }
 
-                if hasAudio {
+                if showsPlayer {
                     Button(action: { showingPlayerSettings = true }) {
                         Label("Player Settings", systemImage: "slider.horizontal.3")
                     }
+                }
 
+                if hasAudio {
                     Divider()
 
                     Button {
@@ -310,7 +313,7 @@ struct BookReaderView: View {
             if session.state == .waiting, session.entryID == current.id {
                 WaitingStatusView()
             }
-            if hasAudio, let player = playback?.player {
+            if showsPlayer, let player = playback?.player {
                 // As in the reader of one entry. Its Previous and Next move the session, not the reading.
                 PlayerBar(
                     viewModel: player, scheme: readerScheme,
@@ -328,7 +331,7 @@ struct BookReaderView: View {
                 #endif
             }
         }
-        .padding(.bottom, hasAudio ? 0 : 8)
+        .padding(.bottom, showsPlayer ? 0 : 8)
         .animation(.spring(duration: 0.3), value: toast)
     }
 

@@ -143,6 +143,8 @@ nonisolated final class SpeechBuffer: Sendable {
         }
     }
 
+    var timedWords: [WordToken] { state.withLock { $0.words } }
+
     func word(at frame: Int) -> WordToken? {
         let time = Double(frame) / Double(Self.hz)
         return state.withLock { s in

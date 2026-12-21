@@ -14,34 +14,56 @@ struct PlayerBar: View {
     @AppStorage("playerSkipSeconds") private var skipSeconds: Int = 10
     @AppStorage("playerShowsRemainingTime") private var showsRemainingTime = false
 
+    @State private var dragging: Double?
+
     var body: some View {
         VStack(spacing: 0) {
             PlaybackTimeScope {
-                let duration = viewModel.duration ?? 0
-                let elapsed = viewModel.currentTime
-                let progress = duration > 0 ? min(max(elapsed / duration, 0), 1) : 0
-                Button {
-                    showsRemainingTime.toggle()
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(formatTimer(elapsed))
-                        Capsule()
-                            .fill(.primary.opacity(0.15))
-                            .overlay {
-                                Capsule()
-                                    .fill(.primary.opacity(0.75))
-                                    .scaleEffect(x: progress, y: 1, anchor: .leading)
+                if let progress = viewModel.speechProgress {
+                    HStack {
+                        Slider(
+                            value: Binding(get: { dragging ?? progress }, set: { dragging = $0 }),
+                            onEditingChanged: { editing in
+                                if !editing, let dragging {
+                                    viewModel.seekSpeech(to: dragging)
+                                    self.dragging = nil
+                                }
                             }
-                            .frame(height: 3)
-                        Text(timerText)
+                        )
+                        .accessibilityLabel("Chapter progress")
+                        Text((dragging ?? progress).formatted(.percent.precision(.fractionLength(0))))
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
                     .frame(height: 32)
-                    .contentShape(Rectangle())
+                    .onChange(of: viewModel.entryID) { dragging = nil }
+                } else {
+                    let duration = viewModel.duration ?? 0
+                    let elapsed = viewModel.currentTime
+                    let progress = duration > 0 ? min(max(elapsed / duration, 0), 1) : 0
+                    Button {
+                        showsRemainingTime.toggle()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(formatTimer(elapsed))
+                            Capsule()
+                                .fill(.primary.opacity(0.15))
+                                .overlay {
+                                    Capsule()
+                                        .fill(.primary.opacity(0.75))
+                                        .scaleEffect(x: progress, y: 1, anchor: .leading)
+                                }
+                                .frame(height: 3)
+                            Text(timerText)
+                        }
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(showsRemainingTime ? "Elapsed and remaining time" : "Elapsed and total time")
+                    .accessibilityValue(Text("\(formatTimer(elapsed)), \(timerText)"))
                 }
-                .accessibilityLabel(showsRemainingTime ? "Elapsed and remaining time" : "Elapsed and total time")
-                .accessibilityValue(Text("\(formatTimer(elapsed)), \(timerText)"))
             }
 
             HStack(spacing: 0) {

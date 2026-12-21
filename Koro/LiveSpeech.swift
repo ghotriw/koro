@@ -1,15 +1,18 @@
 import Foundation
+import NaturalLanguage
+import Observation
 
 /// One chapter's in-memory playback. Each Play owns a fresh SpeechWork request,
 /// independent of any persistent job for the same entry.
 @MainActor
+@Observable
 final class LiveSpeech {
     typealias Synthesize = @MainActor (String, SpeechStart, BookSpeechSettings, SpeechStream) async throws -> Int
 
     let settings: BookSpeechSettings
     let player: SpeechPlayer
     private let text: String
-    private let length: Int
+    let length: Int
     private let start: Int
     private let synthesize: Synthesize
     private var producer: Task<Void, Never>?
@@ -20,19 +23,23 @@ final class LiveSpeech {
     private(set) var key = UUID()
     private(set) var offset: Int
 
+    private(set) var activeRange: NSRange?
+
     var buffer: SpeechBuffer { player.buffer }
 
     init(text: String, offset: Int, settings: BookSpeechSettings, synthesize: @escaping Synthesize) {
         self.text = text
         length = text.utf16.count
         start = (0..<length).contains(offset) ? offset : 0
-        self.offset = start
+        // A synced end remains the displayed and saved place until Play restarts the chapter.
+        self.offset = offset == length ? length : start
         self.settings = settings
         self.synthesize = synthesize
         player = SpeechPlayer(buffer: SpeechBuffer(waitForWord: start == 0 ? nil : start))
     }
 
     func play(work: SpeechWork, tick: @escaping () -> Void, failed: @escaping @MainActor @Sendable (Error) -> Void) {
+        if offset == length { offset = start }
         key = UUID()
         let request = SpeechWork.Request(key: key, kind: .generate, priority: .listen, engine: settings.engine)
         let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -98,9 +105,55 @@ final class LiveSpeech {
     func tick() throws -> Bool {
         try player.tick()
         let frame = buffer.position
-        if let word = buffer.word(at: frame) { offset = word.nsRange.location }
+        updateWord()
         requestFillIfNeeded()
         return finished && !player.playing && frame >= buffer.available.upperBound
+    }
+
+    private func updateWord() {
+        let range = buffer.word(at: buffer.position)?.nsRange
+        if range != activeRange { activeRange = range }
+        if let range, offset != range.location { offset = range.location }
+    }
+
+    func wordOffset(near proposed: Int) -> Int {
+        let position = min(max(0, proposed), length - 1)
+        var index = String.Index(utf16Offset: position, in: text)
+        if index.samePosition(in: text.unicodeScalars) == nil {
+            index = String.Index(utf16Offset: position - 1, in: text)
+        }
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = text
+        let range = tokenizer.tokenRange(at: index)
+        return range.isEmpty ? index.utf16Offset(in: text) : range.lowerBound.utf16Offset(in: text)
+    }
+
+    func estimatedOffset(after seconds: Double) -> Int {
+        let words = buffer.timedWords
+        var unitsPerSecond = 15 * Double(settings.speed)
+        if let first = words.first, let last = words.last, last.endTime > first.startTime {
+            let units = NSMaxRange(last.nsRange) - first.nsRange.location
+            unitsPerSecond = Double(units) / (last.endTime - first.startTime)
+            let target = Double(buffer.position) / SpeechOutput.sampleRate + seconds
+            if target > last.endTime {
+                return NSMaxRange(last.nsRange) + Int((target - last.endTime) * unitsPerSecond)
+            }
+            if target < first.startTime {
+                return first.nsRange.location + Int((target - first.startTime) * unitsPerSecond)
+            }
+        }
+        return offset + Int(seconds * unitsPerSecond)
+    }
+
+    func seek(to frame: Int) -> Bool {
+        guard buffer.available.contains(frame), player.seek(to: frame) else { return false }
+        let time = Double(frame) / SpeechOutput.sampleRate
+        let words = buffer.timedWords
+        if let word = words.last(where: { $0.startTime <= time }) ?? words.first {
+            offset = word.nsRange.location
+        }
+        updateWord()
+        return true
     }
 
     func pause() {
@@ -112,6 +165,7 @@ final class LiveSpeech {
         refill?.finish()
         refill = nil
         player.pause()
+        updateWord()
     }
 
     func stop() {

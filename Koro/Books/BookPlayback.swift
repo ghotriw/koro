@@ -164,8 +164,8 @@ final class BookPlayback {
         isFollowing = PlaybackFollowing.after(event, following: isFollowing)
     }
 
-    /// A tap on a word of `entry`: playback starts there and the reader follows. Nothing happens in a chapter
-    /// without current timings, or on a tap that covers no word.
+    /// A tap on a word of `entry`: playback starts there and the reader follows. A book without a local
+    /// recording can start speech directly from the tapped text.
     @discardableResult
     func tapWord(in entry: Entry, range: NSRange) -> Bool {
         let model = timings(for: entry)

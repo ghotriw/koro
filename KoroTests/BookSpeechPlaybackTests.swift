@@ -83,6 +83,129 @@ import Testing
         #expect(session.liveSpeech?.offset == 0)
     }
 
+    @Test func streamHighlightsAndSavesOnlyProjectedTextAcrossPauseAndRestart() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.body = "An 🍏 **café** before dawn."
+        let text = chapter.projection.text as NSString
+        let target = text.range(of: "before")
+        let model = PlaybackViewModel(entry: chapter)
+        model.bind(to: session)
+        model.seekToWord(at: target)
+        try await library.wait { model.activeRange == target }
+        session.pause()
+        #expect(chapter.readingPlace == target.location)
+        #expect(chapter.lastPosition == nil)
+        #expect(library.folder.readingPlace?.offset == target.location)
+        #expect(!session.nowPlayingCanSeek)
+        #expect(session.duration == nil)
+        #expect(model.speechProgress == Double(target.location) / Double(text.length))
+        session.shutDown()
+        session.play(chapter.id)
+        #expect(session.liveSpeech?.offset == target.location)
+        session.pause()
+        chapter.recordReadingPlace(offset: 0)
+        try library.context.save()
+        try await library.wait { session.liveSpeech?.offset == 0 }
+    }
+
+    @Test func syncedEndSurvivesBackgroundSaveUntilExplicitReplay() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        let length = chapter.projection.text.utf16.count
+        session.play(chapter.id, fromTextOffset: 6)
+        session.pause()
+        chapter.recordReadingPlace(offset: length)
+        let synced = chapter.position
+        try library.context.save()
+        try await library.wait { session.liveSpeech?.offset == length }
+        session.sceneDidChange(to: .background)
+        #expect(chapter.position == synced)
+        #expect(!session.playWhenReady)
+
+        session.play()
+        #expect(session.liveSpeech?.offset == 0)
+        #expect(library.folder.readingPlace?.offset == 0)
+        try await library.wait { session.state == .ready }
+    }
+
+    @Test func rewindIntoLeadingSilenceSavesFirstRetainedWord() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        session.synthesize = { text, _, _, stream in
+            let frames = 10 * SpeechBuffer.hz
+            let words = [
+                WordToken(word: "beta", nsRange: NSRange(location: 6, length: 4), startTime: 2, endTime: 4),
+                WordToken(word: "gamma", nsRange: NSRange(location: 11, length: 5), startTime: 5, endTime: 8),
+            ]
+            stream.audio(Array(repeating: 0, count: frames))
+            stream.completed(.init(source: 0..<text.utf16.count, frames: 0..<frames, words: words))
+            return text.utf16.count
+        }
+        session.play(chapter.id, fromTextOffset: 11)
+        try await library.wait { session.state == .ready }
+        session.pause()
+        let speech = try #require(session.liveSpeech)
+        session.skip(by: -4)
+        #expect(session.liveSpeech === speech)
+        #expect(speech.activeRange == nil)
+        #expect(speech.offset == 6)
+        #expect(chapter.readingPlace == 6)
+    }
+
+    @Test func speechSeeksInBufferedPCMAndRestartsOutsideIt() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.body = "alpha beta gamma delta epsilon zeta eta theta"
+        session.synthesize = { text, _, _, stream in
+            let frames = 10 * SpeechBuffer.hz
+            stream.audio(Array(repeating: 0, count: frames))
+            stream.completed(
+                .init(
+                    source: 0..<11, frames: 0..<frames,
+                    words: BookLibrary.evenWords(of: "alpha beta", duration: 10)))
+            while !Task.isCancelled { try await Task.sleep(for: .seconds(1)) }
+            throw CancellationError()
+        }
+        session.play(chapter.id)
+        try await library.wait { session.state == .ready }
+        let speech = try #require(session.liveSpeech)
+        session.pause()
+        session.seekSpeech(to: 7)
+        #expect(session.liveSpeech === speech)
+        #expect(speech.offset == 6)
+        #expect(session.currentTime == 5)
+        session.skip(by: -3)
+        #expect(session.currentTime == 2)
+        #expect(speech.offset == 0)
+        session.skip(by: 16)
+        #expect(session.liveSpeech !== speech)
+        #expect(speech.buffer.available.isEmpty)
+        #expect(session.liveSpeech?.offset == 17)
+        #expect(chapter.readingPlace == 17)
+        #expect(!session.playWhenReady)
+    }
+
     @Test func pauseReleasesTheSlotAndResumeInterruptsGenerationOfTheSameChapter() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session
@@ -277,6 +400,8 @@ extension BookSpeechPlaybackTests {
         #expect(session.entryID == library.entries[1].id)
         #expect(session.liveSpeech == nil)
         #expect(library.entries[0].finishedAt != nil)
+        #expect(library.entries[0].readingPlace == library.entries[0].projection.text.utf16.count)
+        #expect(session.nowPlayingCanSeek)
         #expect(session.playWhenReady)
     }
 }

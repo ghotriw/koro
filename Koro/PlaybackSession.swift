@@ -315,6 +315,11 @@ final class PlaybackSession {
 
     /// Starts speech at a projected UTF-16 offset, or holds it while waiting for alignment.
     func play(_ id: UUID, fromTextOffset offset: Int) {
+        if entryID == id, liveSpeech != nil {
+            seekSpeech(to: offset)
+            play()
+            return
+        }
         chosenOffset = (id, offset)
         if entryID == id, player != nil, let entry, !hasPlayableFile(entry) {
             // A prepared item can outlive its file.
@@ -341,9 +346,9 @@ final class PlaybackSession {
                 return
             }
             playWhenReady = true
-            noteListened(entryID)
             claimNowPlaying()
             playSpeech(liveSpeech)
+            noteListened(entryID)
             return
         }
         if state == .waiting {
@@ -387,7 +392,10 @@ final class PlaybackSession {
         #endif
         guard playWhenReady else { return }
         player?.pause()
-        liveSpeech?.pause()
+        if let liveSpeech {
+            liveSpeech.pause()
+            currentTime = Double(liveSpeech.buffer.position) / SpeechOutput.sampleRate
+        }
         playWhenReady = false
         // A position that arrived while playing loses to this save, however little was played since.
         // The pause is the last save of the listening that held the book's place, though the wish to play is gone.
@@ -400,10 +408,42 @@ final class PlaybackSession {
     }
 
     func skip(by seconds: TimeInterval) {
-        seek(to: currentTime + seconds)
+        guard let speech = liveSpeech else {
+            seek(to: currentTime + seconds)
+            return
+        }
+        let frame = speech.buffer.position + Int((seconds * SpeechOutput.sampleRate).rounded())
+        if speech.seek(to: frame) {
+            didSeekSpeech()
+        } else {
+            seekSpeech(to: speech.estimatedOffset(after: seconds))
+        }
+    }
+
+    func seekSpeech(to proposed: Int) {
+        guard let speech = liveSpeech, let entry else { return }
+        let offset = speech.wordOffset(near: proposed)
+        if let token = speech.buffer.timedWords.first(where: { NSLocationInRange(offset, $0.nsRange) }),
+            speech.seek(to: Int((token.startTime * SpeechOutput.sampleRate).rounded(.up)))
+        {
+            didSeekSpeech()
+            return
+        }
+        stopSpeech()
+        startSpeech(entry, settings: speech.settings, offset: offset)
+        didSeekSpeech()
+    }
+
+    private func didSeekSpeech() {
+        guard let liveSpeech else { return }
+        isAtStart = false
+        currentTime = Double(liveSpeech.buffer.position) / SpeechOutput.sampleRate
+        savePosition(force: true)
+        updateNowPlaying()
     }
 
     /// What the system's Next and Previous commands are offered as; read by tests.
+    var nowPlayingCanSeek: Bool { nowPlaying.canSeek }
     var nowPlayingCanGoNext: Bool { nowPlaying.canGoNext }
     var nowPlayingCanGoPrevious: Bool { nowPlaying.canGoPrevious }
 
@@ -489,21 +529,26 @@ final class PlaybackSession {
     ///   a late one from earlier audio cannot land on the current one.
     /// - Parameter force: write even when the position did not move.
     /// - Parameter movesBookPlace: whether the save also moves the book's reading place; by default while the
-    ///   session intends to play (`playWhenReady`). A chapter without current timings has no place in its text to
-    ///   give, so only entering it moves the place (`noteListened`).
+    ///   session intends to play (`playWhenReady`). Files need current timings to supply a text position.
+    ///   Streams use the offset of the last word heard.
     func savePosition(generation expected: Int? = nil, force: Bool = false, movesBookPlace: Bool? = nil) {
         if let expected, expected != generation { return }
-        // The player lands within a fraction of a second of where it was sent: that is not a move.
-        guard player != nil, force || abs(currentTime - savedTime) > 0.1, let entry else { return }
-        entry.recordPosition(
-            seconds: currentTime, duration: duration, words: { timings.words(of: entry) },
-            text: { timings.text(of: entry) })
+        guard let entry else { return }
+        if let liveSpeech {
+            guard force || entry.readingPlace != liveSpeech.offset else { return }
+            entry.recordReadingPlace(offset: liveSpeech.offset)
+        } else {
+            guard player != nil, force || abs(currentTime - savedTime) > 0.1 else { return }
+            entry.recordPosition(
+                seconds: currentTime, duration: duration, words: { timings.words(of: entry) },
+                text: { timings.text(of: entry) })
+            savedTime = currentTime
+        }
         if movesBookPlace ?? playWhenReady, let folder = entry.folder, folder.kind == .book, entry.isPrimary,
-            let offset = entry.position.textOffset, !timings.words(of: entry).isEmpty
+            let offset = entry.position.textOffset, liveSpeech != nil || !timings.words(of: entry).isEmpty
         {
             folder.setReadingPlace(chapter: entry, offset: offset)
         }
-        savedTime = currentTime
         knownStamp = entry.positionStamp
         // Not left to autosave: a killed app must not lose what was saved here.
         do {
@@ -680,6 +725,7 @@ final class PlaybackSession {
     private func didPlayToEnd() {
         guard state == .ready || state == .preparing else { return }
         let wanted = playWhenReady
+        let spokenLength = liveSpeech?.length
         stopSpeech()
         seekTarget = nil
         if let duration { currentTime = duration }
@@ -687,7 +733,12 @@ final class PlaybackSession {
         if let entry {
             // One date for both fields, in one save with the position.
             entry.markFinished()
-            savePosition(force: true)
+            if let spokenLength {
+                entry.recordReadingPlace(offset: spokenLength)
+                saveContext("the end of the spoken chapter")
+            } else {
+                savePosition(force: true)
+            }
             if wanted { placeBookAtEnd(after: entry) }
         }
         guard entry?.folder?.continuousPlayback == true, let entryID else {
@@ -783,6 +834,8 @@ final class PlaybackSession {
             return
         }
         let speech = LiveSpeech(text: text, offset: offset, settings: settings, synthesize: synthesize)
+        currentTime = 0
+        knownStamp = entry.positionStamp
         liveSpeech = speech
         chosenOffset = nil
         speech.player.setRate(rate)
@@ -790,6 +843,7 @@ final class PlaybackSession {
     }
 
     private func playSpeech(_ speech: LiveSpeech) {
+        lastSaveDate = .now
         state = queue.work.modelAvailable(speech.settings.engine) ? .preparing : .waiting
         if state == .waiting { trackWaitingProgress() }
         var needsActivation = true
@@ -808,6 +862,8 @@ final class PlaybackSession {
                     return
                 }
                 self.currentTime = Double(speech.buffer.position) / SpeechOutput.sampleRate
+                self.savePositionIfDue(generation: self.generation)
+                self.correctNowPlayingDrift()
                 let next: State
                 if speech.player.playing {
                     next = .ready
@@ -1125,11 +1181,12 @@ final class PlaybackSession {
                 load(loaded.id)
                 return
             }
-            if settings.voice != liveSpeech.settings.voice || settings.speed != liveSpeech.settings.speed {
-                let offset = liveSpeech.offset
+            let arrived = !playWhenReady && loaded.positionStamp != knownStamp
+            if arrived || settings.voice != liveSpeech.settings.voice || settings.speed != liveSpeech.settings.speed {
+                let offset = arrived ? loaded.readingPlace ?? 0 : liveSpeech.offset
                 stopSpeech()
-                currentTime = 0
                 startSpeech(loaded, settings: settings, offset: offset)
+                if !playWhenReady { updateNowPlaying() }
             }
             return
         }
@@ -1309,6 +1366,8 @@ final class PlaybackSession {
     /// Whether Next and Previous can do anything: an entry with audio after or before this one, which sync,
     /// generation, import, deletion and reordering change without the session playing or pausing.
     private func refreshCommandAvailability() {
+        let canSeek = liveSpeech == nil && player != nil
+        if nowPlaying.canSeek != canSeek { nowPlaying.canSeek = canSeek }
         let canGoNext = hasNeighbour(.forward)
         let canGoPrevious = hasNeighbour(.backward)
         // Assigned only on a change: the system is told again of every one.

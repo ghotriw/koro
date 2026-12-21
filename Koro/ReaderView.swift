@@ -169,6 +169,7 @@ private struct ReaderScreen: View {
     @State private var exportItems: [URL] = []
     @State private var isExporting = false
 
+    private var showsPlayer: Bool { hasAudio || (session.entryID == entry.id && session.liveSpeech != nil) }
     private var hasAudio: Bool { entry.audioFileURL != nil }
 
     var body: some View {
@@ -193,7 +194,7 @@ private struct ReaderScreen: View {
                             Label("Reader Settings", systemImage: "textformat.size")
                         }
 
-                        if hasAudio {
+                        if showsPlayer {
                             Button(action: { showingPlayerSettings = true }) {
                                 Label("Player Settings", systemImage: "slider.horizontal.3")
                             }
@@ -370,7 +371,7 @@ private struct ReaderScreen: View {
                 // The session stopped on this chapter: there is nothing to play yet, and it will start by itself.
                 WaitingStatusView()
             }
-            if hasAudio {
+            if showsPlayer {
                 playerBar
             } else {
                 HStack(spacing: 12) {
@@ -385,7 +386,7 @@ private struct ReaderScreen: View {
                 #endif
             }
         }
-        .padding(.bottom, hasAudio ? 0 : 8)
+        .padding(.bottom, showsPlayer ? 0 : 8)
         .animation(.spring(duration: 0.3), value: toast)
     }
 
@@ -431,7 +432,7 @@ private struct ReaderScreen: View {
                     case .skipForward: viewModel.skip(by: Double(skipSeconds))
                     }
                 },
-                handlesPlaybackKeys: hasAudio
+                handlesPlaybackKeys: showsPlayer
             )
             #if os(macOS)
                 .withReaderBar { bottomBar.environment(session) }
@@ -454,11 +455,11 @@ private struct ReaderScreen: View {
     /// Without audio the reader is the only thing that moves the place: it saves where the user has read to, once
     /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
     private func readingMoved(_ offset: Int) {
-        guard !hasAudio else { return }
+        guard !showsPlayer else { return }
         readingSave?.cancel()
         readingSave = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, !hasAudio else { return }
+            guard !Task.isCancelled, !showsPlayer else { return }
             entry.recordReadingPlace(offset: offset)
         }
     }

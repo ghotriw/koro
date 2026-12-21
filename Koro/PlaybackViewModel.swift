@@ -1,3 +1,4 @@
+import BookImport
 import Observation
 import SwiftUI
 
@@ -98,7 +99,18 @@ final class PlaybackViewModel {
     var duration: TimeInterval? { active?.duration }
     var isPlaying: Bool { active?.playWhenReady ?? false }
 
+    var speechProgress: Double? {
+        guard let speech = active?.liveSpeech else { return nil }
+        return Double(speech.offset) / Double(speech.length)
+    }
+
+    func seekSpeech(to fraction: Double) {
+        guard let active, let speech = active.liveSpeech else { return }
+        active.seekSpeech(to: Int(fraction * Double(speech.length)))
+    }
+
     var activeRange: NSRange? {
+        if let speech = active?.liveSpeech { return speech.activeRange }
         let time = currentTime
         if let active, active.isAtStart, !active.playWhenReady { return nil }
         if let token = wordTokens.first(where: { $0.startTime <= time && time < $0.endTime }) {
@@ -143,14 +155,28 @@ final class PlaybackViewModel {
         }
     }
 
+    private var speaksText: Bool {
+        entry.folder?.kind == .book && entry.folder?.speechSettings != nil && entry.audioSource == .book
+            && AudioLibrary.existingFile(for: entry) == nil
+    }
+
     func seekToWord(at nsRange: NSRange) {
+        if speaksText {
+            play(fromTextOffset: nsRange.location)
+            return
+        }
         guard let token = token(in: nsRange) else { return }
         session?.play(entryID, at: token.startTime)
     }
 
     /// Whether `nsRange` covers at least one spoken word (a quote of only punctuation doesn't).
     func canSeek(to nsRange: NSRange) -> Bool {
-        entry.audioFileURL != nil && token(in: nsRange) != nil
+        if speaksText {
+            let text = entry.projection.text
+            guard let range = Range(nsRange, in: text) else { return false }
+            return text[range].contains { $0.isLetter || $0.isNumber }
+        }
+        return entry.audioFileURL != nil && token(in: nsRange) != nil
     }
 
     /// Positions playback at the first word of `nsRange` without starting it. While the session holds

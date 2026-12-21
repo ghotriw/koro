@@ -209,6 +209,13 @@ Settle decision 13 from the results and record them in the measurements.
 
 ## Decision log
 
+- 2026-12-21, step 3c. The reader highlights the streamed word in projected UTF-16 coordinates.
+  The session saves its text offset at the same checkpoints as file playback. The player bar
+  seeks by chapter text. A word tap or skip reuses buffered audio when possible. Beyond the
+  buffer, skips estimate distance from timed text, initially using 15 UTF-16 units per second
+  at 1× until timings arrive. Now Playing publishes elapsed stream time with no duration
+  and disables absolute seeking. Device checks are in `experiments/books/MEASUREMENTS.md`.
+
 - 2026-12-21, step 3b. `PlaybackSession` uses `LiveSpeech` when the book supplies the voice
   and there is no playable file. Each Play holds a separate `listen` request in `SpeechWork`,
   even between fills, so an explicit job for the same chapter stays queued. Pause releases
