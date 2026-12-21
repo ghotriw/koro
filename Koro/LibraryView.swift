@@ -617,7 +617,7 @@ struct LibrarySettingsView: View {
 
                 if !ModelStore.shared.packs.isEmpty {
                     Section(header: Text("Speech Models")) {
-                        ForEach(ModelStore.shared.packs, id: \.id) { pack in
+                        ForEach(ModelStore.shared.packsInEngineOrder, id: \.id) { pack in
                             ModelDownloadRow(modelID: pack.id, title: pack.id.capitalized, allowsRemoval: true)
                         }
                     }

@@ -21,7 +21,7 @@ import os
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
 nonisolated enum SpeechEngineKind: String, CaseIterable, Identifiable, Sendable {
-    case kokoro, phonon
+    case phonon, kokoro
 
     var id: Self { self }
     var title: String { self == .phonon ? "Phonon" : "Kokoro" }

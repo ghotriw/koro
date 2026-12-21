@@ -20,6 +20,12 @@ extension ModelStore {
         }
     }()
 
+    /// The packs in the order engines are offered, then any pack without an engine.
+    var packsInEngineOrder: [ModelPack] {
+        let engines = SpeechEngineKind.allCases.map(\.rawValue)
+        return engines.compactMap { pack($0) } + packs.filter { !engines.contains($0.id) }
+    }
+
     /// The folder an engine loads `id` from, once it is installed.
     func modelDirectory(_ id: String) -> URL? {
         #if DEBUG && os(macOS)
