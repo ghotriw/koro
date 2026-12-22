@@ -97,7 +97,8 @@ final class SyncFolderAccess {
     }
 
     func published(generation: UInt64) {
-        connection?.generation = generation
+        guard let last = connection?.generation else { return }
+        connection?.generation = max(last, generation)
     }
 
     /// Forgets the folder and leaves its files alone.

@@ -116,6 +116,20 @@ struct SyncFolderTests {
         #expect(generation == 8)
     }
 
+    @Test func aFolderRolledBackToAnOldManifestNeverGetsAUsedGenerationAgain() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let mac = UUID()
+        func publish(after last: UInt64) async throws -> UInt64 {
+            try await test.folder.publish(
+                tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac", lastGeneration: last)
+        }
+        #expect(try await publish(after: 0) == 1)
+        // The device went on to generation 10, and iCloud brought the first file back. It says the same as the library.
+        #expect(try await publish(after: 10) == 11)
+        #expect(try await publish(after: 11) == 11)
+    }
+
     @Test func oneManifestOfAnotherVersionRefusesAllOfThem() async throws {
         let test = try TestFolder()
         let library = try await test.folder.createLibrary().libraryID

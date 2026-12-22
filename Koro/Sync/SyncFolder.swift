@@ -157,8 +157,10 @@ nonisolated struct SyncFolder: Sendable {
             // One that cannot be read, or of a version before an update of the app, is this device's to replace.
             if let header = try? DeviceManifest.header(of: data) {
                 generation = max(generation, header.generation)
-                // Versions in conflict are settled by writing again: other devices may have only the older one.
-                if NSFileVersion.unresolvedConflictVersionsOfItem(at: file)?.isEmpty ?? true,
+                // Written again although it says the same: over versions in conflict, since other devices may have only the
+                // older one, and over a file iCloud rolled back, so that no generation is used twice.
+                if header.generation >= lastGeneration,
+                    NSFileVersion.unresolvedConflictVersionsOfItem(at: file)?.isEmpty ?? true,
                     header.versionMismatch == nil, header.libraryID == libraryID, header.deviceName == deviceName,
                     let published = try? JSONDecoder().decode(DeviceManifest.self, from: data),
                     try published.manifest.hasSameContent(as: manifest)
@@ -177,7 +179,7 @@ nonisolated struct SyncFolder: Sendable {
         try FileManager.default.createDirectory(at: devices, withIntermediateDirectories: true)
         try await coordinate(.writingIntent(with: file, options: .forReplacing)) { url in
             try data.write(to: url, options: .atomic)
-            // Versions left by a conflict are this device's own and older.
+            // Versions left by a conflict are this device's own: each says what its library was before, readable or not.
             for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
                 version.isResolved = true
                 try? version.remove()
