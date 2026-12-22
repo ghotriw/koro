@@ -1,0 +1,389 @@
+import Foundation
+import Testing
+
+@testable import Koro
+
+/// A sync folder in a temporary directory, outside iCloud: downloading and eviction are checked on devices only (see
+/// experiments/icloud-folder).
+private final class TestFolder {
+    let root = FileManager.default.temporaryDirectory.appending(
+        path: "SyncFolder-\(UUID().uuidString)", directoryHint: .isDirectory)
+    var folder: SyncFolder { SyncFolder(root: root) }
+
+    init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    func path(_ path: String) -> URL { root.appending(path: path) }
+
+    func write(_ text: String, to path: String) throws {
+        let url = self.path(path)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    func editManifest(of device: UUID, _ edit: (inout [String: Any]) -> Void) throws {
+        let url = path("devices/\(device.uuidString).json")
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        edit(&json)
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+    }
+}
+
+private func tombstones(_ ids: [UUID], at date: Date = Date(timeIntervalSinceReferenceDate: 0.1)) -> SyncManifest {
+    SyncManifest(
+        folders: [], entries: [],
+        tombstones: ids.map { .init(id: $0, entityType: "entry", version: 1, deletedAt: date) }, notes: [])
+}
+
+struct SyncFolderTests {
+    // MARK: Library
+
+    @Test func anEmptyFolderHasNoLibraryUntilOneIsCreated() async throws {
+        let test = try TestFolder()
+        #expect(try await test.folder.library() == nil)
+        let created = try await test.folder.createLibrary()
+        #expect(try await test.folder.library() == created)
+        await #expect(throws: SyncFolderError.alreadyHasLibrary) { try await test.folder.createLibrary() }
+        #expect(try await test.folder.library() == created)
+    }
+
+    @Test func aLibraryStillArrivingIsNeitherEmptyNorReplaced() async throws {
+        let test = try TestFolder()
+        try test.write("{}", to: "devices/\(UUID().uuidString).json")
+        await #expect(throws: SyncFolderError.libraryNotHereYet) { try await test.folder.library() }
+        await #expect(throws: SyncFolderError.libraryNotHereYet) { try await test.folder.createLibrary() }
+    }
+
+    @Test func twoLibraryFilesAreReportedInsteadOfChosenFrom() async throws {
+        let test = try TestFolder()
+        _ = try await test.folder.createLibrary()
+        try test.write("{}", to: "library 2.json")
+        await #expect(throws: SyncFolderError.severalLibraries) { try await test.folder.library() }
+    }
+
+    @Test func aFolderThatIsGoneIsLostAccessNotAnEmptyLibrary() async throws {
+        let test = try TestFolder()
+        try FileManager.default.removeItem(at: test.root)
+        await #expect(throws: SyncFolderError.accessLost) { try await test.folder.library() }
+        await #expect(throws: SyncFolderError.accessLost) {
+            try await test.folder.manifests(of: UUID(), except: UUID())
+        }
+    }
+
+    // MARK: Manifests
+
+    @Test func aPublishedManifestIsReadByOtherDevicesOnly() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let (mac, phone, deleted) = (UUID(), UUID(), UUID())
+        let date = Date.now
+        let generation = try await test.folder.publish(
+            tombstones([deleted], at: date), libraryID: library, deviceID: mac, deviceName: "Mac 🎧")
+        #expect(generation == 1)
+
+        let seen = try await test.folder.manifests(of: library, except: phone).devices
+        #expect(seen.map(\.header.deviceID) == [mac])
+        #expect(seen.first?.header.deviceName == "Mac 🎧")
+        #expect(seen.first?.manifest.tombstones.first?.id == deleted)
+        // To the bit: merging compares dates for equality.
+        #expect(seen.first?.manifest.tombstones.first?.deletedAt == date)
+        #expect(try await test.folder.manifests(of: library, except: mac).devices.isEmpty)
+    }
+
+    @Test func anUnchangedLibraryIsNotPublishedAgainInAnyOrderOfRecords() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let (mac, ids) = (UUID(), [UUID(), UUID(), UUID()])
+        func publish(_ manifest: SyncManifest) async throws -> UInt64 {
+            try await test.folder.publish(manifest, libraryID: library, deviceID: mac, deviceName: "Mac")
+        }
+        let file = test.path("devices/\(mac.uuidString).json")
+        #expect(try await publish(tombstones(ids)) == 1)
+        let bytes = try Data(contentsOf: file)
+        #expect(try await publish(tombstones(ids.reversed())) == 1)
+        #expect(try Data(contentsOf: file) == bytes)
+        #expect(try await publish(tombstones(ids + [UUID()])) == 2)
+    }
+
+    @Test func theGenerationGrowsAfterTheFileIsLostOrDamaged() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let mac = UUID()
+        try test.write("not a manifest", to: "devices/\(mac.uuidString).json")
+        let generation = try await test.folder.publish(
+            tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac", lastGeneration: 7)
+        #expect(generation == 8)
+    }
+
+    @Test func oneManifestOfAnotherVersionRefusesAllOfThem() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let (current, newer) = (UUID(), UUID())
+        for (id, name) in [(current, "Mac"), (newer, "iPad")] {
+            _ = try await test.folder.publish(tombstones([]), libraryID: library, deviceID: id, deviceName: name)
+        }
+        // Its records are of a shape this version cannot decode: the versions are what must be reported.
+        try test.editManifest(of: newer) { json in
+            var header = json["header"] as? [String: Any] ?? [:]
+            header["projection"] = FormatVersions.projection + 1
+            json["header"] = header
+            json["manifest"] = "another shape"
+        }
+        let error = await #expect(throws: FormatVersions.Mismatch.self) {
+            try await test.folder.manifests(of: library, except: UUID())
+        }
+        #expect(error?.format == "text projection")
+        #expect(error?.source == "“iPad”")
+        #expect(try await test.folder.manifests(of: library, except: newer).devices.count == 1)
+    }
+
+    @Test func aManifestWithoutAVersionIsRefused() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let mac = UUID()
+        _ = try await test.folder.publish(tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac")
+        try test.editManifest(of: mac) { json in
+            var header = json["header"] as? [String: Any] ?? [:]
+            header["syncProtocol"] = nil
+            json["header"] = header
+        }
+        await #expect(throws: FormatVersions.Mismatch.self) {
+            try await test.folder.manifests(of: library, except: UUID())
+        }
+    }
+
+    @Test func aManifestUnderAnotherDevicesNameOrOfAnotherLibraryIsRefused() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let (mac, other) = (UUID(), UUID())
+        _ = try await test.folder.publish(tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac")
+        await #expect(throws: SyncFolderError.otherLibrary) {
+            try await test.folder.manifests(of: UUID(), except: other)
+        }
+        await #expect(throws: SyncFolderError.otherLibrary) {
+            try await test.folder.publish(tombstones([]), libraryID: UUID(), deviceID: other, deviceName: "iPad")
+        }
+        try FileManager.default.copyItem(
+            at: test.path("devices/\(mac.uuidString).json"), to: test.path("devices/\(other.uuidString).json"))
+        await #expect(throws: SyncFolderError.damaged("\(other.uuidString).json")) {
+            try await test.folder.manifests(of: library, except: mac)
+        }
+    }
+
+    @Test func aRenamedCopyOfAManifestIsIgnored() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        try test.write("junk", to: "devices/\(UUID().uuidString) 2.json")
+        let found = try await test.folder.manifests(of: library, except: UUID())
+        #expect(found.devices.isEmpty && found.waiting.isEmpty)
+    }
+
+    @Test func ofConflictingVersionsTheHighestGenerationIsTaken() throws {
+        let library = UUID()
+        let versions = try [UInt64(4), 9, 6].map { generation in
+            try DeviceManifest(
+                header: .init(
+                    libraryID: library, deviceID: UUID(), deviceName: "Mac", generation: generation,
+                    publishedAt: .now), manifest: tombstones([])
+            ).encoded()
+        }
+        #expect(SyncFolder.newest(of: versions) == versions[1])
+        #expect(SyncFolder.newest(of: [versions[1], Data("junk".utf8)]) == versions[1])
+        #expect(SyncFolder.newest(of: [Data("junk".utf8), versions[0]]) == versions[0])
+    }
+
+    // MARK: Objects
+
+    @Test func anObjectIsPublishedOnceAndFetchedWhole() async throws {
+        let test = try TestFolder()
+        let data = Data("Привіт 🎧".utf8)
+        let hash = FileHashing.sha256(data: data)
+        let source = test.path("source.m4a")
+        try data.write(to: source)
+        #expect(try !test.folder.hasObject(hash))
+        #expect(try await test.folder.putObject(hash, from: source))
+        #expect(try test.folder.hasObject(hash))
+        #expect(try await !test.folder.putObject(hash, from: source))
+        #expect(try await !test.folder.putObject(hash, data: data))
+        // The library's own file stays where it was.
+        #expect(try Data(contentsOf: source) == data)
+
+        let fetched = test.path("fetched")
+        try await test.folder.fetchObject(hash, to: fetched)
+        #expect(try Data(contentsOf: fetched) == data)
+    }
+
+    @Test func contentsOfAnotherHashAreNeitherPublishedNorFetched() async throws {
+        let test = try TestFolder()
+        let data = Data("text".utf8)
+        let hash = FileHashing.sha256(data: data)
+        await #expect(throws: SyncFolderError.damaged(hash)) {
+            try await test.folder.putObject(hash, data: Data("changed".utf8))
+        }
+        #expect(try !test.folder.hasObject(hash))
+
+        try test.write("tex", to: "objects/\(hash.prefix(2))/\(hash)")
+        let fetched = test.path("fetched")
+        await #expect(throws: SyncFolderError.damaged(hash)) { try await test.folder.fetchObject(hash, to: fetched) }
+        #expect(!FileManager.default.fileExists(atPath: fetched.path))
+        // A device that has the contents repairs an object that was cut off, or damaged at the same size.
+        #expect(try await test.folder.putObject(hash, data: data))
+        try test.write("tExt", to: "objects/\(hash.prefix(2))/\(hash)")
+        #expect(try await test.folder.putObject(hash, data: data))
+        try await test.folder.fetchObject(hash, to: fetched)
+        #expect(try Data(contentsOf: fetched) == data)
+    }
+
+    @Test(arguments: ["", "../../library.json", String(repeating: "A", count: 64), String(repeating: "٣", count: 64)])
+    func aNameThatIsNotAHashNeverBecomesAPath(name: String) async throws {
+        let test = try TestFolder()
+        #expect(throws: SyncFolderError.self) { try test.folder.hasObject(name) }
+        await #expect(throws: SyncFolderError.self) {
+            try await test.folder.fetchObject(name, to: test.path("fetched"))
+        }
+    }
+
+    @Test func anObjectThatIsNotThereIsMissing() async throws {
+        let test = try TestFolder()
+        let hash = FileHashing.sha256(string: "absent")
+        await #expect(throws: SyncFolderError.missing(hash)) {
+            try await test.folder.fetchObject(hash, to: test.path("fetched"))
+        }
+    }
+
+    // MARK: Waiting
+
+    @Test(.timeLimit(.minutes(1))) func aFileHeldByAnotherIsBusyAfterTheWaitAndCanBeCancelled() async throws {
+        let test = try TestFolder()
+        _ = try await test.folder.createLibrary()
+        let (held, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let file = test.path("library.json")
+        let holder = Thread {
+            NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: nil) { _ in
+                held.signal()
+                release.wait()
+            }
+        }
+        holder.start()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                held.wait()
+                continuation.resume()
+            }
+        }
+        defer { release.signal() }
+
+        let folder = SyncFolder(root: test.root, accessTimeout: .milliseconds(200))
+        await #expect(throws: SyncFolderError.busy("library.json")) { try await folder.library() }
+
+        let waiting = Task { [folder = test.folder] in try await folder.library() }
+        try await Task.sleep(for: .milliseconds(100))
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+    }
+}
+
+@MainActor
+struct SyncFolderAccessTests {
+    private let suite = "SyncFolderAccess-\(UUID().uuidString)"
+
+    private func access(_ defaults: UserDefaults) -> SyncFolderAccess {
+        SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
+    }
+
+    @Test func aConnectedFolderOpensAfterARelaunch() async throws {
+        let test = try TestFolder()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = access(defaults)
+        #expect(try first.restore() == nil)
+        let library = try await first.choose(test.root).createLibrary()
+        #expect(first.connection == nil)
+        try first.connect(to: library)
+        first.published(generation: 3)
+
+        let second = access(defaults)
+        let folder = try #require(try second.restore())
+        #expect(try await folder.library() == library)
+        #expect(second.connection?.generation == 3)
+        second.disconnect()
+        #expect(try access(defaults).restore() == nil)
+        #expect(FileManager.default.fileExists(atPath: test.path("library.json").path))
+    }
+
+    @Test func aLostFolderKeepsItsLibraryAndRefusesAnother() async throws {
+        let (test, other) = (try TestFolder(), try TestFolder())
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = access(defaults)
+        let library = try await first.choose(test.root).createLibrary()
+        try first.connect(to: library)
+        try FileManager.default.removeItem(at: test.root)
+
+        let second = access(defaults)
+        #expect(throws: SyncFolderError.accessLost) { try second.restore() }
+        #expect(second.connection?.libraryID == library.libraryID)
+        let another = try await second.choose(other.root).createLibrary()
+        #expect(throws: SyncFolderError.otherLibrary) { try second.connect(to: another) }
+        #expect(second.folder == nil)
+        second.disconnect()
+        try second.choose(other.root)
+        try second.connect(to: another)
+        #expect(second.connection?.libraryID == another.libraryID)
+    }
+
+    @Test func pickingAnotherLibraryByMistakeKeepsTheConnectedFolder() async throws {
+        let (test, other) = (try TestFolder(), try TestFolder())
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = access(defaults)
+        let library = try await access.choose(test.root).createLibrary()
+        try access.connect(to: library)
+
+        let another = try await access.choose(other.root).createLibrary()
+        #expect(access.folder?.root == test.root)
+        #expect(throws: SyncFolderError.otherLibrary) { try access.connect(to: another) }
+        let folder = try #require(access.folder)
+        #expect(try await folder.library() == library)
+    }
+
+    @Test func aFolderInTheTrashIsLostAccess() async throws {
+        let test = try TestFolder()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = access(defaults)
+        let shared = test.path("Koro")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        try first.connect(to: try await first.choose(shared).createLibrary())
+
+        // The bookmark follows the folder, as it does when Finder moves it.
+        let trash = test.path(".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: shared, to: trash.appending(path: "Koro"))
+        #expect(throws: SyncFolderError.accessLost) { try access(defaults).restore() }
+    }
+
+    @Test func aCopyInsideAnAppsContainerIsRefused() throws {
+        let test = try TestFolder()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = SyncFolderAccess(defaults: defaults, isCopy: { _ in true })
+        #expect(throws: SyncFolderError.isCopy) { try access.choose(test.root) }
+        #expect(access.folder == nil)
+
+        #if os(macOS)
+            let (inside, outside) = (
+                "/Users/me/Library/Containers/app/Data/tmp/Koro",
+                "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Koro"
+            )
+        #else
+            let (inside, outside) = (
+                "/private/var/mobile/Containers/Data/Application/1/tmp/Koro",
+                "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Koro"
+            )
+        #endif
+        #expect(SyncFolderAccess.isInsideAppContainer(URL(filePath: inside)))
+        #expect(!SyncFolderAccess.isInsideAppContainer(URL(filePath: outside)))
+    }
+}
