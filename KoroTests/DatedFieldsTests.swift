@@ -69,13 +69,11 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         let context = try emptyContext()
         let peer = UUID()
 
-        SyncEngine.merge(
-            remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(published: remote.manifest(), by: peer, context: context)
         let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try Data(remote.entry.body.utf8).write(to: body)
         SyncEngine.handleReceivedResource(
-            name: "body:\(remote.entry.id.uuidString)", at: body, fromPeerUUID: peer, context: context,
-            manager: P2PManager.shared)
+            name: "body:\(remote.entry.id.uuidString)", at: body, from: peer, context: context)
 
         let folder = try #require(try context.fetch(FetchDescriptor<Folder>()).first)
         let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
@@ -93,24 +91,24 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         try remote.context.save()
         let context = try emptyContext()
         let peer = UUID()
-        SyncEngine.merge(
-            remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+        let manifest = try remote.manifest()
+        try SyncEngine.merge(published: manifest, by: peer, context: context)
 
         let tokens = try #require(remote.entry.tokens)
         for (kind, data) in [
             ("body", Data(remote.entry.body.utf8)), ("tokens", tokens), ("audio", Data("audio".utf8)),
         ] {
+            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
             SyncEngine.handleReceivedResource(
-                name: "\(kind):\(remote.entry.id.uuidString)", at: url, fromPeerUUID: peer, context: context,
-                manager: P2PManager.shared)
+                name: "\(kind):\(remote.entry.id.uuidString)", at: url, from: peer, context: context)
         }
 
-        let entry = try context.fetch(FetchDescriptor<Entry>()).first
-        defer { if let entry { AudioLibrary.removeAudio(from: entry) } }
-        #expect((entry != nil) == isNamed)
-        #expect(entry?.timingsAreCurrent ?? true)
+        let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
+        defer { AudioLibrary.removeAudio(from: entry) }
+        #expect(entry.localAudioState == (isNamed ? .available : .missing))
+        #expect((entry.audioFileURL != nil) == isNamed && entry.timingsAreCurrent)
     }
 
     /// A restore may bring the entry while its resources are still arriving from a peer.
@@ -118,8 +116,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         let remote = try Library(continuous: true, finishedAt: earlier, updatedAt: earlier)
         let context = try emptyContext()
         let peer = UUID()
-        SyncEngine.merge(
-            remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(published: remote.manifest(), by: peer, context: context)
 
         let restored = Entry(id: remote.entry.id, title: "Restored", body: "restored body")
         restored.finishedAt = later
@@ -129,8 +126,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try Data(remote.entry.body.utf8).write(to: body)
         SyncEngine.handleReceivedResource(
-            name: "body:\(remote.entry.id.uuidString)", at: body, fromPeerUUID: peer, context: context,
-            manager: P2PManager.shared)
+            name: "body:\(remote.entry.id.uuidString)", at: body, from: peer, context: context)
 
         let entries = try context.fetch(FetchDescriptor<Entry>())
         #expect(entries.map(\.title) == ["Restored"])
@@ -223,7 +219,7 @@ private struct Library {
     }
 
     func merge(_ manifest: SyncManifest) throws {
-        SyncEngine.merge(remote: manifest, remotePeerUUID: UUID(), context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(published: manifest, by: UUID(), context: context)
     }
 
     func expect(continuous: Bool, finishedAt: Date?, updatedAt: Date?) {

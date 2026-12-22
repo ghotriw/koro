@@ -53,18 +53,13 @@ private final class Device {
         return try JSONDecoder().decode(SyncManifest.self, from: wire)
     }
 
-    /// This device merges the peer's manifest. Returns the names of the resources it would send in answer.
-    @discardableResult
-    func merge(_ peer: SyncManifest, from peerID: UUID) -> [String] {
+    /// This device merges the peer's manifest.
+    func merge(_ peer: SyncManifest, from peerID: UUID) throws {
         SyncEngine.bookStorage = storage
-        var sent: [String] = []
-        SyncEngine.onSend = { sent.append($0) }
-        defer { SyncEngine.onSend = nil }
-        SyncEngine.merge(remote: peer, remotePeerUUID: peerID, context: context, manager: P2PManager.shared)
-        return sent
+        try SyncEngine.merge(published: peer, by: peerID, context: context)
     }
 
-    /// The bytes of a resource this device would send, as a file.
+    /// The bytes of a resource this device has, as a file.
     func resource(named name: String) throws -> URL {
         let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
         let data: Data
@@ -78,7 +73,8 @@ private final class Device {
             return try copy(try #require(storage.file(named: ids[1], of: folderID)))
         case "audio":
             let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
-            return try copy(AudioLibrary.file(of: try #require(entry.audioFileURL)))
+            guard let url = entry.audioFileURL else { throw Skipped() }
+            return try copy(AudioLibrary.file(of: url))
         case "tokens":
             let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
             data = entry.tokens ?? Data()
@@ -102,13 +98,13 @@ private final class Device {
         return url
     }
 
-    /// This device receives the resources the peer sent.
+    /// This device receives the resources from what the peer has.
     func receive(_ names: [String], from peer: Device, peerID: UUID) throws {
         SyncEngine.bookStorage = storage
         for name in names {
             guard let url = try? peer.resource(named: name) else { continue }
             SyncEngine.handleReceivedResource(
-                name: name, at: url, fromPeerUUID: peerID, context: context, manager: P2PManager.shared)
+                name: name, at: url, from: peerID, context: context)
         }
     }
 }
@@ -116,20 +112,44 @@ private final class Device {
 private struct Skipped: Error {}
 private struct Failure: Error {}
 
-/// The peer ends of one sync from `sender` to `receiver`: the receiver merges the sender's manifest, the sender
-/// merges the receiver's and answers with resources.
+/// `receiver` takes what `sender` published: the texts and books first, then missing audio, as `FolderMerge`. Returns the
+/// names of the resources it took, or with `deliver` false of those it waits for, and goes on waiting.
 @MainActor
+@discardableResult
 private func sync(from sender: Device, to receiver: Device, peer: UUID = UUID(), deliver: Bool = true) throws
     -> [String]
 {
-    let receiverManifest = try receiver.manifest()
-    let senderManifest = try sender.manifest()
-    // The sender goes first: the engine's pending state is one per process, and the receiver's would otherwise be
-    // taken for the sender's.
-    let sent = sender.merge(receiverManifest, from: UUID())
-    receiver.merge(senderManifest, from: peer)
-    if deliver { try receiver.receive(sent, from: sender, peerID: peer) }
-    return sent
+    let manifest = try sender.manifest()
+    try receiver.merge(manifest, from: peer)
+    guard deliver else {
+        try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: receiver.context)
+        return try SyncEngine.needs(from: peer).flatMap { need -> [String] in
+            guard need.name.hasPrefix("bookdata:") else { return [need.name] }
+            // The receiver learns of a book's resources from its data.
+            let id = String(need.name.dropFirst("bookdata:".count))
+            let book = try #require(try sender.folders().first { $0.id.uuidString == id })
+            let resources = Set(try #require(try book.bookDataPayload()).resources.map(\.hash))
+            return [need.name] + resources.sorted().map { "bookres:\(id):\($0)" }
+        }
+    }
+    defer { SyncEngine.discard(from: peer) }
+    var asked: Set<String> = []
+    var taken: [String] = []
+    func fetch() throws {
+        while let name = SyncEngine.needs(from: peer).map(\.name).first(where: { !asked.contains($0) }) {
+            asked.insert(name)
+            if (try? sender.resource(named: name)) != nil {
+                taken.append(name)
+                try receiver.receive([name], from: sender, peerID: peer)
+            } else {
+                SyncEngine.resourceUnavailable(name, from: peer, context: receiver.context)
+            }
+        }
+    }
+    try fetch()
+    try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: receiver.context)
+    try fetch()
+    return taken
 }
 
 private func isBookData(_ name: String) -> Bool {
@@ -195,8 +215,8 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try b.context.fetch(FetchDescriptor<BookManifest>()).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
 
-        // The connection ends: what was staged is dropped, and a later arrival of the last one is not taken.
-        SyncEngine.peerDisconnected(peer)
+        // The run ends: what was staged is dropped, and a later arrival of the last one is not taken.
+        SyncEngine.discard(from: peer)
         try b.receive([last], from: a, peerID: peer)
         #expect(try b.folders().isEmpty && b.entries().isEmpty)
 
@@ -221,7 +241,7 @@ private func isBookData(_ name: String) -> Bool {
                     let url = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
                     try Data("not what the hash names".utf8).write(to: url)
                     SyncEngine.handleReceivedResource(
-                        name: name, at: url, fromPeerUUID: peer, context: b.context, manager: P2PManager.shared)
+                        name: name, at: url, from: peer, context: b.context)
                 } else {
                     try b.receive([name], from: a, peerID: peer)
                 }
@@ -234,7 +254,7 @@ private func isBookData(_ name: String) -> Bool {
         }
     }
 
-    @Test func aResourceThePeerCannotSendDropsTheBook() async throws {
+    @Test func aResourceThatCannotBeHadDropsTheBook() async throws {
         let a = try Device()
         let b = try Device()
         defer {
@@ -246,17 +266,9 @@ private func isBookData(_ name: String) -> Bool {
         let sent = try sync(from: a, to: b, peer: peer, deliver: false)
         let resource = try #require(sent.first { $0.hasPrefix("bookres:") })
         try b.receive(sent.filter { isBookData($0) && $0 != resource }, from: a, peerID: peer)
-        SyncEngine.handleReceivedResource(
-            name: "unavailable:\(resource)", at: try writeEmpty(in: b), fromPeerUUID: peer, context: b.context,
-            manager: P2PManager.shared)
+        SyncEngine.resourceUnavailable(resource, from: peer, context: b.context)
         #expect(try b.folders().isEmpty && b.entries().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
-    }
-
-    private func writeEmpty(in device: Device) throws -> URL {
-        let url = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
-        try Data().write(to: url)
-        return url
     }
 
     @Test func anUnchangedBookIsNotSentAgainInEitherDirection() async throws {
@@ -456,7 +468,7 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try b.entries().count == 3)
     }
 
-    @Test func aChapterOfABookTakesItsAudioAndTimingsAsOnEveryEntryWhicheverArrivesFirst() async throws {
+    @Test func aChapterOfABookTakesItsTimingsWithTheBookAndItsAudioAfterIt() async throws {
         let fm = FileManager.default
         let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let a = try Device()
@@ -478,12 +490,15 @@ private func isBookData(_ name: String) -> Bool {
         try a.context.save()
 
         let peer = UUID()
-        let sent = try sync(from: a, to: b, peer: peer, deliver: false)
-        #expect(sent.contains("audio:\(chapter.id.uuidString)") && sent.contains("tokens:\(chapter.id.uuidString)"))
-        // The audio comes before the book is complete: it waits, and the book is not in yet.
-        try b.receive(sent.filter { $0.hasPrefix("audio:") || $0.hasPrefix("tokens:") }, from: a, peerID: peer)
+        let needed = try sync(from: a, to: b, peer: peer, deliver: false)
+        #expect(needed.contains("tokens:\(chapter.id.uuidString)") && !needed.contains { $0.hasPrefix("audio:") })
+        // The timings come before the book is complete: they wait, and the book is not in yet.
+        try b.receive(needed.filter { $0.hasPrefix("tokens:") }, from: a, peerID: peer)
         #expect(try b.folders().isEmpty && b.entries().isEmpty)
-        try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+        try b.receive(needed.filter(isBookData), from: a, peerID: peer)
+        #expect(try b.entries().first { $0.id == chapter.id }?.localAudioState == .missing)
+        try SyncEngine.awaitMissingAudio(in: try a.manifest(), from: peer, context: b.context)
+        try b.receive(["audio:\(chapter.id.uuidString)"], from: a, peerID: peer)
 
         let received = try #require(try b.entries().first { $0.id == chapter.id })
         defer { received.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
@@ -494,7 +509,7 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try b.entries().count == 2)
     }
 
-    @Test func aChapterWhoseAudioDoesNotComeKeepsAnOlderVersionSoTheNextSyncAsksAgain() async throws {
+    @Test func aChapterWhoseTimingsDoNotComeKeepsAnOlderVersionSoTheNextSyncAsksAgain() async throws {
         let fm = FileManager.default
         let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let a = try Device()
@@ -517,20 +532,17 @@ private func isBookData(_ name: String) -> Bool {
         let peer = UUID()
         let sent = try sync(from: a, to: b, peer: peer, deliver: false)
         try b.receive(sent.filter(isBookData), from: a, peerID: peer)
-        SyncEngine.handleReceivedResource(
-            name: "unavailable:audio:\(chapter.id.uuidString)", at: try writeEmpty(in: b), fromPeerUUID: peer,
-            context: b.context, manager: P2PManager.shared)
+        SyncEngine.resourceUnavailable("tokens:\(chapter.id.uuidString)", from: peer, context: b.context)
 
         // The book is whole and readable; the chapter without its audio is older than the peer's.
         #expect(try b.entries().count == 2)
         let received = try #require(try b.entries().first { $0.id == chapter.id })
         #expect(received.audioHash == nil && received.version < chapter.version)
-        let again = try sync(from: a, to: b, peer: peer, deliver: false)
-        #expect(again.contains("audio:\(chapter.id.uuidString)"))
-        #expect(!again.contains { $0.hasPrefix("bookdata:") || $0.hasPrefix("doc:") })
-        try b.receive(again.filter { $0.hasPrefix("audio:") || $0.hasPrefix("tokens:") }, from: a, peerID: peer)
+        let again = try sync(from: a, to: b)
+        #expect(Set(again) == ["tokens:\(chapter.id.uuidString)", "audio:\(chapter.id.uuidString)"])
         let completed = try #require(try b.entries().first { $0.id == chapter.id })
         defer { completed.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
+        #expect(completed.localAudioState == .available)
         #expect(completed.audioHash == chapter.audioHash && completed.version == 3)
     }
 
@@ -584,9 +596,8 @@ private func isBookData(_ name: String) -> Bool {
         var manifest = try a.manifest()
         let missing = try #require(try a.entries().last)
         manifest.entries.removeAll { $0.id == missing.id }
-        let sent = a.merge(try b.manifest(), from: UUID())
-        b.merge(manifest, from: peer)
-        try b.receive(sent.filter(isBookData), from: a, peerID: peer)
+        try b.merge(manifest, from: peer)
+        try b.receive(SyncEngine.needs(from: peer).map(\.name), from: a, peerID: peer)
         #expect(try b.folders().isEmpty && b.entries().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: b.storage.directory(of: book.id).path))
     }
@@ -932,26 +943,6 @@ private func isBookData(_ name: String) -> Bool {
 
     private func audioNames(_ sent: [String]) -> [String] { sent.filter { $0.hasPrefix("audio:") } }
 
-    @Test func theManifestAsksForAudioOnlyWhileItIsMissing() async throws {
-        let (a, b, _) = try await pair()
-        defer {
-            a.cleanUp()
-            b.cleanUp()
-        }
-        let wants = { (device: Device) throws -> Bool in
-            try device.manifest().entries.first { $0.audioHash != nil }?.wantsAudio ?? false
-        }
-        #expect(try !wants(b))
-        let chapter = try loseFile(on: b, state: .evicted)
-        #expect(try !wants(b))  // freed audio is not asked for
-        AudioLibrary.requestFetch(of: chapter)
-        #expect(try wants(b))  // until the user asks
-        let version = chapter.version
-        #expect(chapter.version == version)  // a flag worked out from the state moves no version
-        let wire = try String(decoding: JSONEncoder().encode(try b.manifest()), as: UTF8.self)
-        #expect(!wire.contains("localAudioState"))
-    }
-
     @Test func equalRecordsEqualHashesNoLocalFileTheFileIsFetched() async throws {
         let (a, b, hash) = try await pair()
         defer {
@@ -1099,8 +1090,7 @@ private func isBookData(_ name: String) -> Bool {
         let wrong = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
         try Data("not it".utf8).write(to: wrong)
         SyncEngine.handleReceivedResource(
-            name: "audio:\(chapter.id.uuidString)", at: wrong, fromPeerUUID: UUID(), context: b.context,
-            manager: P2PManager.shared)
+            name: "audio:\(chapter.id.uuidString)", at: wrong, from: UUID(), context: b.context)
         #expect(chapter.localAudioState == .missing)
         #expect(chapter.audioFileURL == nil)
         SyncEngine.discardAllPending()
@@ -1116,42 +1106,22 @@ private func isBookData(_ name: String) -> Bool {
         let stray = b.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
         try bytes.write(to: stray)
         SyncEngine.handleReceivedResource(
-            name: "audio:\(chapter.id.uuidString)", at: stray, fromPeerUUID: UUID(), context: b.context,
-            manager: P2PManager.shared)
+            name: "audio:\(chapter.id.uuidString)", at: stray, from: UUID(), context: b.context)
         #expect(chapter.localAudioState == .evicted)
         #expect(chapter.audioFileURL == nil)
     }
 
-    @Test func whenNeitherSideHasTheFileNothingIsOfferedAndTheChapterStaysMissing() async throws {
-        let (a, b, _) = try await pair()
+    @Test func whenNeitherSideHasTheFileTheChapterStaysMissing() async throws {
+        let (a, b, hash) = try await pair()
         defer {
             a.cleanUp()
             b.cleanUp()
         }
-        // Both lost it: each manifest says it wants the audio, so neither side waits for the other.
         _ = try loseFile(on: a)
         let chapter = try loseFile(on: b)
-        let sent = try sync(from: a, to: b)
-        #expect(audioNames(sent).isEmpty)
-        #expect(chapter.localAudioState == .missing)
-
-        // The peer freed it: it does not say it wants the file, so this side waits, and is told there is none.
-        let freed = try loseFile(on: a, state: .evicted)
-        #expect(freed.localAudioState == .evicted)
-        let again = try sync(from: a, to: b)
-        #expect(audioNames(again).isEmpty)
-        SyncEngine.handleReceivedResource(
-            name: "unavailable:audio:\(chapter.id.uuidString)", at: try emptyFile(on: b), fromPeerUUID: UUID(),
-            context: b.context, manager: P2PManager.shared)
-        #expect(chapter.localAudioState == .missing)
+        #expect(audioNames(try sync(from: a, to: b)).isEmpty)
+        #expect(chapter.localAudioState == .missing && chapter.audioHash == hash)
         #expect(chapter.audioFileURL == nil)
-        SyncEngine.discardAllPending()
-    }
-
-    private func emptyFile(on device: Device) throws -> URL {
-        let url = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
-        try Data().write(to: url)
-        return url
     }
 }
 
@@ -1217,7 +1187,7 @@ private func isBookData(_ name: String) -> Bool {
                 for writer in order where writer != reader {
                     let peer = UUID()
                     let manifest = try devices[writer].manifest()
-                    devices[reader].merge(manifest, from: peer)
+                    try devices[reader].merge(manifest, from: peer)
                     // Whatever the reader does not wait for is discarded.
                     let names = manifest.entries.flatMap { ["body:\($0.id.uuidString)", "tokens:\($0.id.uuidString)"] }
                     try devices[reader].receive(names, from: devices[writer], peerID: peer)
@@ -1350,10 +1320,10 @@ private func isBookData(_ name: String) -> Bool {
         try peer.context.save()
         let before = try state(of: device)
         SyncEngine.willRead = { throw Failure() }
-        #expect(device.merge(try peer.manifest(), from: UUID()).isEmpty)
+        #expect(throws: Failure.self) { try device.merge(peer.manifest(), from: UUID()) }
         #expect(try state(of: device) == before)
         SyncEngine.willRead = nil
-        device.merge(try peer.manifest(), from: UUID())
+        try device.merge(peer.manifest(), from: UUID())
         #expect(try device.entries().map(\.id) == [ids.two])
     }
 
@@ -1368,9 +1338,9 @@ private func isBookData(_ name: String) -> Bool {
         try fill(first, ids)
         try fill(second, Library())
         let peer = UUID()
-        device.merge(try first.manifest(), from: peer)
+        try device.merge(first.manifest(), from: peer)
         SyncEngine.willRead = { throw Failure() }
-        device.merge(try second.manifest(), from: UUID())
+        #expect(throws: Failure.self) { try device.merge(second.manifest(), from: UUID()) }
         SyncEngine.willRead = nil
         try device.receive([ids.one, ids.two].map { "body:\($0.uuidString)" }, from: first, peerID: peer)
         #expect(try device.entries().map(\.id) == [ids.one, ids.two])
@@ -1390,7 +1360,7 @@ private func isBookData(_ name: String) -> Bool {
         defer { try? FileManager.default.removeItem(at: archive) }
         try DeletionService.delete(try #require(try device.folders().first), in: device.context)
         try device.context.save()
-        peer.merge(try device.manifest(), from: UUID())
+        try peer.merge(device.manifest(), from: UUID())
         #expect(try peer.folders().isEmpty)
 
         try await BackupManager.shared.restoreBackup(from: archive, modelContext: device.context)
@@ -1398,7 +1368,7 @@ private func isBookData(_ name: String) -> Bool {
             for (reader, writer) in [(device, peer), (peer, device)] {
                 let id = UUID()
                 let manifest = try writer.manifest()
-                reader.merge(manifest, from: id)
+                try reader.merge(manifest, from: id)
                 try reader.receive(manifest.entries.map { "body:\($0.id.uuidString)" }, from: writer, peerID: id)
             }
         }
@@ -1615,6 +1585,73 @@ private func isBookData(_ name: String) -> Bool {
         if let url = ours.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
     }
 
+    /// Not shared when its record was published, but in the folder now and still in iCloud only.
+    @Test func audioHereStaysWhileUnsharedAudioIsOnItsWay() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let theirs = try addEntry(to: a, audio: "new")
+        theirs.markAsUpdated()
+        let ours = try addEntry(to: b, id: theirs.id, audio: "old")
+        let hash = try #require(theirs.audioHash)
+        let published = try publish(a, sharesAudio: false)
+        try await shared.put(published)
+        var folder = shared.folder
+        folder.isLocal = { $0.lastPathComponent != hash }
+        var merge = FolderMerge(folder: folder, context: b.context, books: b.storage)
+        (merge.timeout, merge.audioTimeout) = (.milliseconds(300), .milliseconds(300))
+        #expect(try await merge.run([published.device]) == [hash: .notDownloaded(hash)])
+        #expect(bytes(of: ours) == "old" && ours.version == 1)
+
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(bytes(of: ours) == "new" && ours.version == theirs.version)
+        if let url = ours.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+    }
+
+    /// Without a network the wait is one timeout, not one for every object, and what is here is taken.
+    @Test func objectsThatDoNotArriveAreWaitedForTogether() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        var bodies: [String] = []
+        for index in 0..<20 {
+            let entry = try addEntry(to: a)
+            entry.replaceBody("text \(index)")
+            entry.recordBodyIdentity()
+            bodies.append(FileHashing.sha256(string: entry.body))
+            entry.bodyHash = bodies[index]
+        }
+        try a.context.save()
+        let published = try publish(a)
+        try await shared.put(published)
+        let here = bodies[7]
+        var folder = shared.folder
+        folder.isLocal = { $0.lastPathComponent == here }
+        var merge = FolderMerge(folder: folder, context: b.context, books: b.storage)
+        merge.timeout = .seconds(1)
+        let start = ContinuousClock.now
+        #expect(try await merge.run([published.device]).count == 19)
+        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(try b.entries().map(\.body) == ["text 7"])
+    }
+
+    /// The text was edited there and brought back: the audio is gone, and the text is the one here.
+    @Test func audioDroppedByAnEditThatWasTakenBackIsDroppedHereToo() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let theirs = try addEntry(to: a, audio: "speech")
+        let ours = try addEntry(to: b, id: theirs.id, audio: "speech")
+        for text in ["alpha", "alpha beta gamma"] {
+            try AudioLibrary.changeText(of: theirs, to: text)
+            theirs.markAsUpdated()
+        }
+        theirs.title = "Renamed"
+        try a.context.save()
+        let published = try publish(a)
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(ours.title == "Renamed" && ours.version == theirs.version && ours.body == "alpha beta gamma")
+        #expect(ours.audioHash == nil && ours.audioFileURL == nil && ours.localAudioState == .none)
+    }
+
     @Test func aCoverThatComesLateIsAskedForAgainAndTheOldOneStaysMeanwhile() async throws {
         let (a, b, shared) = (try Device(), try Device(), try Shared())
         let covers = URL.documentsDirectory.appending(path: "Covers")
@@ -1710,7 +1747,7 @@ private func isBookData(_ name: String) -> Bool {
         theirs.markAsUpdated()
         let peer = UUID()
         try await SyncEngine.separately(books: b.storage) {
-            try SyncEngine.merge(published: try a.manifest(), by: peer, context: b.context)
+            try SyncEngine.merge(published: a.manifest(), by: peer, context: b.context)
             let need = try #require(SyncEngine.needs(from: peer).first)
             #expect(need.name.hasPrefix("body:"))
             for _ in 0..<2 {
@@ -1718,8 +1755,7 @@ private func isBookData(_ name: String) -> Bool {
                 ours.markAsUpdated()
             }
             SyncEngine.handleReceivedResource(
-                name: need.name, at: try a.resource(named: need.name), fromPeerUUID: peer, context: b.context,
-                manager: nil)
+                name: need.name, at: try a.resource(named: need.name), from: peer, context: b.context)
         }
         #expect(ours.title == "Mine" && ours.body == "alpha beta gamma" && ours.version == 3)
     }

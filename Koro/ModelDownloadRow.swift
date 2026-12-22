@@ -32,7 +32,7 @@ struct ModelDownloadRow: View {
                 // A background session waits for the network without saying so.
                 progress(
                     completed, total,
-                    detail: network.interfaceName == "Offline"
+                    detail: network.isOffline
                         ? "Waiting for network"
                         : bytesPerSecond > 0 ? "\(size(bytesPerSecond))/s" : nil)
             }

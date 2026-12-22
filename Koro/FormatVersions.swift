@@ -6,7 +6,7 @@ import Foundation
 /// and projection. Any mismatch refuses the whole exchange before anything changes. The importer version is
 /// informational and is never checked. See `docs/books-data-model.md#versions`.
 nonisolated enum FormatVersions {
-    /// Framing, handshake and manifest of the peer exchange.
+    /// The sync folder: its layout, `library.json` and the devices' manifests.
     static let syncProtocol = 3
     /// Layout and item keys of a backup.
     static let backupFormat = 3
@@ -35,11 +35,11 @@ nonisolated enum FormatVersions {
         }
     }
 
-    /// The first format of a peer's handshake that is not ours, or nil when all match. A missing version never
-    /// matches.
-    static func syncMismatch(protocol peerProtocol: Int?, documentSchema: Int?, projection: Int?) -> Mismatch? {
+    /// The first format of another device's manifest that is not ours, or nil when all match. A missing version
+    /// never matches.
+    static func syncMismatch(protocol theirProtocol: Int?, documentSchema: Int?, projection: Int?) -> Mismatch? {
         compare([
-            ("sync protocol", syncProtocol, peerProtocol),
+            ("sync protocol", syncProtocol, theirProtocol),
             ("chapter document schema", Self.documentSchema, documentSchema),
             ("text projection", Self.projection, projection),
         ])

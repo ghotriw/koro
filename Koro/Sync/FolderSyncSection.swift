@@ -5,8 +5,6 @@ import UniformTypeIdentifiers
 /// The part of the sync screen about the iCloud Drive folder.
 struct FolderSyncSection: View {
     @Bindable var controller: FolderSyncController
-    /// Peer sync is on: both would change the library at once.
-    let isBlocked: Bool
     @Environment(\.modelContext) private var modelContext
     @State private var isChoosing = false
     @State private var isDisconnecting = false
@@ -27,7 +25,6 @@ struct FolderSyncSection: View {
                 connected
             } else {
                 Button("Choose Folder…", systemImage: "folder.badge.plus") { isChoosing = true }
-                    .disabled(isBlocked)
             }
             if let error = controller.error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -133,13 +130,13 @@ struct FolderSyncSection: View {
             }
         } else {
             Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") { controller.sync(modelContext) }
-                .disabled(isBlocked || !controller.canSync)
+                .disabled(!controller.canSync)
         }
         if let summary = controller.summary { result(summary) }
         Toggle("Sync Audio", isOn: $controller.syncsAudio)
             .disabled(controller.isSyncing)
         Button("Choose Folder Again…") { isChoosing = true }
-            .disabled(isBlocked || controller.isSyncing)
+            .disabled(controller.isSyncing)
         Button("Stop Syncing Through This Folder…", role: .destructive) { isDisconnecting = true }
             .disabled(controller.isSyncing)
     }

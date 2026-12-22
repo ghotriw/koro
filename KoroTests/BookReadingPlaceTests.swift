@@ -147,7 +147,7 @@ private let wordOffsets = [0, 4, 8, 14]
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
         let target = try bookContext()
         let peer = UUID()
-        SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: target, manager: P2PManager.shared)
+        try SyncEngine.merge(published: manifest, by: peer, context: target)
 
         // The chapters are here but their text has not arrived: the place is not taken apart from them.
         let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
@@ -157,10 +157,9 @@ private let wordOffsets = [0, 4, 8, 14]
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try Data(chapter.body.utf8).write(to: url)
             SyncEngine.handleReceivedResource(
-                name: "body:\(chapter.id.uuidString)", at: url, fromPeerUUID: peer, context: target,
-                manager: P2PManager.shared)
+                name: "body:\(chapter.id.uuidString)", at: url, from: peer, context: target)
         }
-        SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: target, manager: P2PManager.shared)
+        try SyncEngine.merge(published: manifest, by: peer, context: target)
 
         #expect(received.readingPlace == folder.readingPlace)
         #expect(received.readingPlace?.entryID == second.id)
@@ -193,15 +192,14 @@ private let wordOffsets = [0, 4, 8, 14]
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try Data(chapter.body.utf8).write(to: url)
             SyncEngine.handleReceivedResource(
-                name: "body:\(chapter.id.uuidString)", at: url, fromPeerUUID: peer, context: target,
-                manager: P2PManager.shared)
+                name: "body:\(chapter.id.uuidString)", at: url, from: peer, context: target)
         }
     }
 
     private func merge(_ source: ModelContext, into target: ModelContext, from peer: UUID) throws {
         let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: source)))
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
-        SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: target, manager: P2PManager.shared)
+        try SyncEngine.merge(published: manifest, by: peer, context: target)
     }
 
     @Test func aNewBookArrivesWithItsPlaceInTheSameSync() throws {

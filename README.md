@@ -10,7 +10,7 @@ To keep audio, choose how to make it.
 | **Align** | Match the text to an existing audio file, such as an audiobook. |
 
 Tap or click a word to seek to it, select a passage to add a note, or sync your library
-between nearby devices over the local network.
+between your devices through a folder in iCloud Drive.
 
 ![Koro on macOS in dark mode with the current word highlighted in green](docs/screenshot.webp)
 
@@ -113,7 +113,7 @@ build without publishing, run the workflow from the Actions tab and download the
 from the run.
 
 Bump the major version when a release can no longer exchange libraries with older
-peers, the minor version for features and new model pack revisions, and the patch
+versions, the minor version for features and new model pack revisions, and the patch
 version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
 `KORO_BUILD`, and `KORO_ADHOC_SIGN=1` for the Mac app.
 

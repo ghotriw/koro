@@ -109,7 +109,6 @@ final class LibraryLauncher {
         guard case .ready(_, let playback) = state else { return nil }
         playback.shutDown()
         AudioQueue.shared.shutDown()
-        P2PManager.shared.shutDown()
         // An empty library must not be filled again from the folder, and erasing here deletes nothing elsewhere.
         folderSync?.disconnect()
         state = .erasing

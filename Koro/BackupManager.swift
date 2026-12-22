@@ -89,6 +89,8 @@ class BackupManager {
                 "updatedAt": folder.updatedAt.timeIntervalSince1970,
                 "sortOrder": folder.sortOrder,
                 "iconName": folder.iconName,
+                "version": folder.version,
+                "observedVersion": folder.observedVersion,
             ]
             item["continuousPlayback"] = folder.continuousPlayback
             if let continuousAt = folder.continuousPlaybackUpdatedAt {
@@ -188,6 +190,8 @@ class BackupManager {
                 "updatedAt": entry.updatedAt.timeIntervalSince1970,
                 "sortOrder": entry.sortOrder,
                 "folderId": entry.folder?.id.uuidString ?? "",
+                "version": entry.version,
+                "observedVersion": entry.observedVersion,
             ]
             // Seconds of other audio than the entry's would be read as its own.
             if entry.lastPosition == nil || entry.position.secondsBelong(to: entry.audioHash) {
@@ -854,12 +858,28 @@ class BackupManager {
         var entryMap = Dictionary(uniqueKeysWithValues: existingEntries.map { ($0.id, $0) })
         let tombstones = Dictionary(
             uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Tombstone>()).map { ($0.id, $0) })
-        /// Restoring what was deleted here is deliberate: its tombstone goes, and the version outranks it, so that it
-        /// comes back on the other devices too.
-        func outrankTombstone(of id: UUID) -> Int64? {
-            guard let tombstone = tombstones[id] else { return nil }
+        func versions(_ item: [String: Any]) -> (version: Int64, observed: Int64) {
+            (
+                (item["version"] as? NSNumber)?.int64Value ?? 0,
+                (item["observedVersion"] as? NSNumber)?.int64Value ?? 0
+            )
+        }
+        /// A record that was not here keeps the backup's version, so that sync compares it with what was published
+        /// before. Restoring what was deleted here is deliberate: its tombstone goes, and the version outranks it, so
+        /// that it comes back on the other devices too.
+        func takeVersion<Record: Versionable & Orderable>(of item: [String: Any], as new: Record) {
+            let saved = versions(item)
+            new.version = saved.version
+            new.observedVersion = saved.observed
+            guard let tombstone = tombstones[new.id] else { return }
             modelContext.delete(tombstone)
-            return tombstone.version + 1
+            new.version = max(saved.version, tombstone.version) + 1
+        }
+        /// A record here that took the backup's contents: a local change, which outranks both copies.
+        func outrank(_ item: [String: Any], in existing: some Versionable) {
+            let saved = versions(item)
+            existing.version = max(existing.version, saved.version) + 1
+            existing.observedVersion = max(existing.observedVersion, saved.observed)
         }
         /// Entries whose notes may not match their body (body replaced, or notes imported) — re-anchored at the end.
         var entriesToReanchor: Set<UUID> = []
@@ -912,6 +932,7 @@ class BackupManager {
                     existing.updatedAt = updatedAt
                     existing.sortOrder = sortOrder
                     existing.iconName = iconName
+                    outrank(item, in: existing)
                     Self.readBookMetadata(from: item, into: existing)
                     applyCover(existing, coverImageName)
                 }
@@ -921,7 +942,7 @@ class BackupManager {
                     iconName: iconName)
                 Self.readBookMetadata(from: item, into: newFolder)
                 applyCover(newFolder, coverImageName)
-                if let version = outrankTombstone(of: id) { newFolder.version = version }
+                takeVersion(of: item, as: newFolder)
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
             }
@@ -1063,6 +1084,7 @@ class BackupManager {
                         }
                         Self.readContentFields(from: item, into: existing)
                         existing.updatedAt = updatedAt
+                        outrank(item, in: existing)
                         existing.folder = targetFolder
                         existing.sortOrder = sortOrder
                         if let hash = audio?.hash {
@@ -1084,7 +1106,7 @@ class BackupManager {
                 let newEntry = Entry(
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
                 try applyAssets(to: newEntry, audio: assets.audio) { newEntry in
-                    if let version = outrankTombstone(of: id) { newEntry.version = version }
+                    takeVersion(of: item, as: newEntry)
                     newEntry.deletedRecordings = deletedRecordings
                     newEntry.folder = targetFolder
                     if let document = assets.document {
@@ -1143,9 +1165,7 @@ class BackupManager {
             guard entryMap[entryId] != nil else { continue }
 
             let comment = item["comment"] as? String ?? ""
-            // Absent in backups made before notes carried versions.
-            let version = (item["version"] as? NSNumber)?.int64Value ?? 0
-            let observedVersion = (item["observedVersion"] as? NSNumber)?.int64Value ?? 0
+            let (version, observedVersion) = versions(item)
 
             if let existing = noteMap[id] {
                 if updatedAt > existing.updatedAt {
@@ -1157,9 +1177,7 @@ class BackupManager {
                     existing.projectionVersion = item["projectionVersion"] as? Int
                     existing.renderedTextHash = item["renderedTextHash"] as? String
                     existing.updatedAt = updatedAt
-                    // A restore is a local change: outrank both copies so peers take it.
-                    existing.version = max(existing.version, version) + 1
-                    existing.observedVersion = max(existing.observedVersion, observedVersion)
+                    outrank(item, in: existing)
                     entriesToReanchor.insert(entryId)
                 }
             } else {

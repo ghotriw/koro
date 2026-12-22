@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import SQLite3
 import SwiftData
 import Testing
@@ -156,13 +155,12 @@ private func library() throws -> ModelContext {
     let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
     let target = try library()
     let peer = UUID()
-    SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: target, manager: P2PManager.shared)
+    try SyncEngine.merge(published: manifest, by: peer, context: target)
     for (kind, data) in [("doc", document), ("tokens", Data("[]".utf8))] {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try data.write(to: url)
         SyncEngine.handleReceivedResource(
-            name: "\(kind):\(entry.id.uuidString)", at: url, fromPeerUUID: peer, context: target,
-            manager: P2PManager.shared)
+            name: "\(kind):\(entry.id.uuidString)", at: url, from: peer, context: target)
     }
 
     let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
@@ -193,57 +191,36 @@ private func library() throws -> ModelContext {
     #expect(receivedNote.renderedTextHash == "note hash")
 }
 
-// MARK: - Handshake versions
+// MARK: - Versions of a device's manifest
 
-private func hello(
+private func header(
     protocolVersion: Int? = FormatVersions.syncProtocol, schema: Int? = FormatVersions.documentSchema,
     projection: Int? = FormatVersions.projection
-) -> HelloPayload {
-    HelloPayload(
-        peerUUID: UUID(), displayName: "Peer", manifest: .empty, protocolVersion: protocolVersion,
-        documentSchemaVersion: schema, projectionVersion: projection)
+) -> DeviceManifest.Header {
+    DeviceManifest.Header(
+        libraryID: UUID(), deviceID: UUID(), deviceName: "Phone", generation: 1, publishedAt: .now,
+        syncProtocol: protocolVersion, documentSchema: schema, projection: projection)
 }
 
-@Test func handshakeAcceptsAPeerWithEveryVersionEqual() {
-    #expect(hello().versionMismatch == nil)
-}
-
-@Test func handshakeRefusesEachMismatchedVersionAndNamesTheFormat() throws {
-    let protocolMismatch = try #require(hello(protocolVersion: FormatVersions.syncProtocol + 1).versionMismatch)
-    #expect(protocolMismatch.format == "sync protocol")
-    #expect(protocolMismatch.localizedDescription.contains("sync protocol"))
-
-    let schemaMismatch = try #require(hello(schema: FormatVersions.documentSchema + 1).versionMismatch)
-    #expect(schemaMismatch.format == "chapter document schema")
-    #expect(schemaMismatch.localizedDescription.contains("chapter document schema"))
-
-    let projectionMismatch = try #require(hello(projection: FormatVersions.projection + 1).versionMismatch)
-    #expect(projectionMismatch.format == "text projection")
-    #expect(projectionMismatch.localizedDescription.contains("text projection"))
-}
-
-@Test func handshakeRefusesAPeerThatDeclaresNoVersion() throws {
-    #expect(hello(protocolVersion: nil).versionMismatch?.format == "sync protocol")
-    #expect(hello(schema: nil).versionMismatch?.format == "chapter document schema")
-    #expect(hello(projection: nil).versionMismatch?.format == "text projection")
-
-    // A hello of a build before the versions existed.
-    let old = try JSONEncoder().encode(hello())
-    var object = try #require(try JSONSerialization.jsonObject(with: old) as? [String: Any])
-    ["protocolVersion", "documentSchemaVersion", "projectionVersion"].forEach { object[$0] = nil }
-    let decoded = try JSONDecoder().decode(HelloPayload.self, from: JSONSerialization.data(withJSONObject: object))
-    #expect(decoded.versionMismatch != nil)
-}
-
-@Test func handshakeVersionsSurviveTheWire() throws {
-    let decoded = try JSONDecoder().decode(HelloPayload.self, from: JSONEncoder().encode(hello()))
+@Test func aManifestWithEveryVersionEqualIsAccepted() throws {
+    #expect(header().versionMismatch == nil)
+    let decoded = try JSONDecoder().decode(DeviceManifest.Header.self, from: JSONEncoder().encode(header()))
     #expect(decoded.versionMismatch == nil)
 }
 
-@Test func syncFramesCarryTheRaisedProtocolVersion() {
-    let frame = PeerConnection.makeFrameHeader(type: 0x01, headerLen: 0, dataLen: 1)
-    #expect(frame[4] == UInt8(FormatVersions.syncProtocol))
-    #expect(FormatVersions.syncProtocol >= 2)
+@Test func eachMismatchedOrMissingVersionIsRefusedAndNamesTheFormat() {
+    let mismatched: [(DeviceManifest.Header, String)] = [
+        (header(protocolVersion: FormatVersions.syncProtocol + 1), "sync protocol"),
+        (header(schema: FormatVersions.documentSchema + 1), "chapter document schema"),
+        (header(projection: FormatVersions.projection + 1), "text projection"),
+        (header(protocolVersion: nil), "sync protocol"),
+        (header(schema: nil), "chapter document schema"),
+        (header(projection: nil), "text projection"),
+    ]
+    for (header, format) in mismatched {
+        #expect(header.versionMismatch?.format == format)
+        #expect(header.versionMismatch?.localizedDescription.contains(format) == true)
+    }
 }
 
 // MARK: - Backup versions
@@ -474,7 +451,7 @@ private func twoCopies(of id: UUID) throws -> (
 private func mergeManifest(of remote: ModelContext, into local: ModelContext) throws {
     let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: remote)))
     let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
-    SyncEngine.merge(remote: manifest, remotePeerUUID: UUID(), context: local, manager: P2PManager.shared)
+    try SyncEngine.merge(published: manifest, by: UUID(), context: local)
 }
 
 @MainActor
@@ -841,140 +818,4 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 
     #expect(note.version == version)
     #expect(note.range == NSRange(location: 7, length: 6))
-}
-
-// MARK: - Refused peers
-
-@MainActor
-@Test func refusedPeerIsNotDialedAgainAndTheMessageNamesTheFormat() {
-    let manager = P2PManager.shared
-    let peer = UUID()
-    defer { manager.stop() }
-
-    manager.refuse(
-        peer: "Phone", peerID: peer,
-        mismatch: FormatVersions.Mismatch(format: "text projection", ours: 1, theirs: 2))
-
-    #expect(manager.refusedPeerIDs.contains(peer))
-    #expect(manager.refusals[peer.uuidString]?.contains("text projection") == true)
-}
-
-@MainActor
-@Test func aCompatiblePeerConnectingKeepsAnotherPeersRefusalAndStoppingSyncClearsThem() {
-    let manager = P2PManager.shared
-    let refused = UUID()
-    let other = UUID()
-    defer {
-        manager.activeConnections.removeValue(forKey: other)
-        manager.peers.removeAll { $0.id == other }
-        manager.stop()
-    }
-    manager.refuse(
-        peer: "Phone", peerID: refused, mismatch: FormatVersions.Mismatch(format: "sync protocol", ours: 2, theirs: 3))
-    manager.refuse(
-        peer: "Tablet", peerID: other, mismatch: FormatVersions.Mismatch(format: "sync protocol", ours: 2, theirs: 3))
-    let connection = PeerConnection(
-        connection: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), displayName: "Tablet", isOutbound: false,
-        manager: manager)
-    let hello = HelloPayload(
-        peerUUID: other, displayName: "Tablet", manifest: .empty, protocolVersion: FormatVersions.syncProtocol,
-        documentSchemaVersion: FormatVersions.documentSchema, projectionVersion: FormatVersions.projection)
-
-    manager.handlePeerHello(hello: hello, connection: connection)
-
-    #expect(manager.refusals[other.uuidString] == nil)
-    #expect(manager.refusals[refused.uuidString] != nil)
-
-    manager.stop()
-    #expect(manager.refusals.isEmpty)
-    #expect(manager.refusedPeerIDs.isEmpty)
-}
-
-// MARK: - A peer that closes without answering
-
-@Test(arguments: [
-    // retry, outbound, helloReceived, refused, helloSent → outcome
-    (true, true, false, false, true, PeerConnection.EndOutcome.unanswered),
-    (true, true, false, false, false, .retryOtherEndpoint),
-    (true, true, true, false, true, .none),
-    (true, true, false, true, true, .none),
-    (false, true, false, false, true, .none),
-    (true, false, false, false, true, .none),
-])
-func endOfAnOutboundConnectionIsJudgedByWhatWasExchanged(
-    retry: Bool, outbound: Bool, received: Bool, refused: Bool, sent: Bool, expected: PeerConnection.EndOutcome
-) {
-    #expect(
-        PeerConnection.endOutcome(
-            retry: retry, isOutbound: outbound, helloReceived: received, refused: refused, helloSent: sent)
-            == expected)
-}
-
-@MainActor
-@Test func peerThatKeepsClosingAfterOurHelloIsGivenUpWithoutClaimingAVersionUntilItComesBack() {
-    let manager = P2PManager.shared
-    let peer = UUID()
-    defer { manager.stop() }
-
-    func end() {
-        manager.connectionEnded(
-            .unanswered, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
-    }
-    // A dropped connection or two is no refusal.
-    for _ in 1..<P2PManager.unansweredLimit { end() }
-    #expect(manager.refusals.isEmpty)
-    end()
-
-    #expect(manager.unansweredAttempts[peer] == P2PManager.unansweredLimit)
-    #expect(!manager.refusedPeerIDs.contains(peer))
-    let message = manager.refusals[peer.uuidString] ?? ""
-    #expect(message.contains("iPhone did not answer"))
-    #expect(!message.contains("version 1") && !message.contains("version 2"))
-    #expect(manager.failedEndpoints[peer] == nil)
-
-    manager.forgetUnansweredPeers(notIn: [peer])
-    #expect(manager.unansweredAttempts[peer] != nil)
-    manager.forgetUnansweredPeers(notIn: [])
-    #expect(manager.unansweredAttempts.isEmpty && manager.refusals.isEmpty)
-}
-
-@MainActor
-@Test func connectionThatEndedBeforeOurHelloIsRetriedElsewhereAsBefore() {
-    let manager = P2PManager.shared
-    let peer = UUID()
-    let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
-    defer { manager.stop() }
-
-    manager.connectionEnded(.retryOtherEndpoint, peerName: "iPhone", peerID: peer, endpoint: endpoint)
-
-    #expect(manager.failedEndpoints[peer]?.contains(endpoint) == true)
-    #expect(!manager.refusedPeerIDs.contains(peer))
-    #expect(manager.refusals.isEmpty)
-}
-
-@MainActor
-@Test func connectionThatEndedAfterTheirHelloIsNeitherRefusedNorRetried() {
-    let manager = P2PManager.shared
-    let peer = UUID()
-    defer { manager.stop() }
-
-    manager.connectionEnded(
-        .none, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
-
-    #expect(manager.refusals.isEmpty)
-    #expect(manager.refusedPeerIDs.isEmpty)
-    #expect(manager.failedEndpoints[peer] == nil)
-}
-
-@MainActor
-@Test func stoppingSyncForgetsAnUnansweredPeer() {
-    let manager = P2PManager.shared
-    let peer = UUID()
-    for _ in 0..<P2PManager.unansweredLimit { manager.helloUnanswered(by: "iPhone", peerID: peer) }
-    #expect(!manager.refusals.isEmpty)
-
-    manager.stop()
-
-    #expect(manager.refusals.isEmpty)
-    #expect(manager.unansweredAttempts.isEmpty)
 }

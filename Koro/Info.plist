@@ -27,14 +27,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Koro uses a local network to synchronize between your devices.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_koro-sync._tcp</string>
-		<string>_koro-sync._udp</string>
-		<string>_http._tcp</string>
-	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

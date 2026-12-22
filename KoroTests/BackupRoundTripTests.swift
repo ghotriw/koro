@@ -423,3 +423,50 @@ private func inMemoryContainer() throws -> ModelContainer {
     await #expect(throws: CancellationError.self) { try await restoring.value }
     #expect(try target.fetch(FetchDescriptor<Entry>()).isEmpty)
 }
+
+/// Sync compares versions before dates: a restored record must not lose to what was published before its last edit.
+@MainActor
+@Test func aRestoredRecordKeepsItsVersionAndOneTakenOverALocalCopyOutranksIt() async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    func fill(_ context: ModelContext, _ ids: [UUID], version: Int64, date: Date) throws {
+        let folder = Folder(id: ids[0], name: "v\(version)", createdAt: date, updatedAt: date)
+        let entry = Entry(id: ids[1], title: "v\(version)", body: "text", createdAt: date, updatedAt: date)
+        entry.recordBodyIdentity()
+        (folder.version, folder.observedVersion) = (version, version + 1)
+        (entry.version, entry.observedVersion) = (version, version + 1)
+        context.insert(folder)
+        context.insert(entry)
+        try context.save()
+    }
+    let ids = [UUID(), UUID()]
+    let source = try library()
+    try fill(source, ids, version: 11, date: Date(timeIntervalSince1970: 200))
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+
+    let empty = try library()
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: empty)
+    let older = try library()
+    try fill(older, ids, version: 20, date: Date(timeIntervalSince1970: 100))
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: older)
+    let deleted = try library()
+    for (id, type) in zip(ids, ["folder", "entry"]) {
+        deleted.insert(Tombstone(id: id, entityType: type, version: 5))
+    }
+    try deleted.save()
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: deleted)
+
+    for (context, version, observed) in [(empty, 11, 12), (older, 21, 21), (deleted, 12, 12)]
+        as [(ModelContext, Int64, Int64)]
+    {
+        let folder = try #require(try context.fetch(FetchDescriptor<Folder>()).first)
+        let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
+        #expect(folder.name == "v11" && folder.version == version && folder.observedVersion == observed)
+        #expect(entry.title == "v11" && entry.version == version && entry.observedVersion == observed)
+    }
+    #expect(try deleted.fetch(FetchDescriptor<Tombstone>()).isEmpty)
+}

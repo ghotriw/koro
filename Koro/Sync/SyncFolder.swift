@@ -54,6 +54,13 @@ nonisolated struct SyncFolder: Sendable {
     var accessTimeout: Duration = .seconds(60)
     /// How long to wait for `library.json` and the manifests. Objects have a wait of their own.
     var downloadTimeout: Duration = .seconds(30)
+    /// Whether a file's contents are on this device. Tests replace it.
+    var isLocal: @Sendable (URL) -> Bool = {
+        guard let values = Self.values(of: $0, [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+            values.isUbiquitousItem == true
+        else { return true }
+        return values.ubiquitousItemDownloadingStatus == .current
+    }
 
     private var libraryFile: URL { root.appending(path: "library.json", directoryHint: .notDirectory) }
     private var devices: URL { root.appending(path: "devices", directoryHint: .isDirectory) }
@@ -329,6 +336,25 @@ nonisolated struct SyncFolder: Sendable {
         }
     }
 
+    /// Asks iCloud for objects that are not on this device, without waiting for them.
+    @concurrent
+    func requestObjects(_ hashes: [String]) async {
+        for hash in hashes {
+            guard let file = try? objectFile(hash), FileManager.default.fileExists(atPath: file.path), !isLocal(file)
+            else { continue }
+            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+        }
+    }
+
+    /// The first of the objects that need not be waited for: on this device, or not in the folder at all.
+    @concurrent
+    func firstSettled(of hashes: [String]) async -> String? {
+        hashes.first { hash in
+            guard let file = try? objectFile(hash) else { return true }
+            return !FileManager.default.fileExists(atPath: file.path) || isLocal(file)
+        }
+    }
+
     /// Downloads the object if needed and copies it to `destination`, which must not exist. Nothing is left there
     /// unless the copy has the object's hash.
     @concurrent
@@ -412,18 +438,14 @@ nonisolated struct SyncFolder: Sendable {
     private func download(_ file: URL, timeout: Duration) async throws {
         let name = file.lastPathComponent
         guard FileManager.default.fileExists(atPath: file.path) else { throw SyncFolderError.missing(name) }
-        guard Self.values(of: file, [.isUbiquitousItemKey])?.isUbiquitousItem == true else { return }
-        func isCurrent() -> Bool {
-            Self.values(of: file, [.ubiquitousItemDownloadingStatusKey])?.ubiquitousItemDownloadingStatus == .current
-        }
-        guard !isCurrent() else { return }
+        guard !isLocal(file) else { return }
         do {
             try FileManager.default.startDownloadingUbiquitousItem(at: file)
         } catch {
             throw SyncFolderError.notDownloaded(name)
         }
         let deadline = ContinuousClock.now + timeout
-        while !isCurrent() {
+        while !isLocal(file) {
             guard ContinuousClock.now < deadline else { throw SyncFolderError.notDownloaded(name) }
             try await Task.sleep(for: .milliseconds(250))
         }

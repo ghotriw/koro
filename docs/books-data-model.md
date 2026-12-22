@@ -37,20 +37,20 @@ format changes it in place (see [Compatibility before release](#compatibility-be
 
 | Version | Covers | Carried by | On mismatch |
 |---|---|---|---|
-| Sync protocol | Framing, handshake and manifest of peer exchange | `PeerConnection.protocolVersion` | Connection refused |
+| Sync protocol | The sync folder: its layout and the devices' manifests | Every device's manifest (`DeviceManifest.Header`) | Sync refused |
 | Backup format | Backup layout and item keys | The backup header (today its `version`) | Restore refused |
-| Document schema | Node kinds and fields of a chapter document | Every document; declared in the sync handshake and the backup header | Sync or restore refused |
-| Projection | Rules that turn content into text and ranges | Every stored text identity; declared in the sync handshake and the backup header | Sync or restore refused |
+| Document schema | Node kinds and fields of a chapter document | Every document; declared in a device's manifest and the backup header | Sync or restore refused |
+| Projection | Rules that turn content into text and ranges | Every stored text identity; declared in a device's manifest and the backup header | Sync or restore refused |
 | Importer | Conversion from a source format to documents | The source descriptor of each book | None: informational |
 
 Nested formats are versioned independently. A container's version says nothing
 about what it carries: a backup of the current format can hold documents of
-another schema, and a peer with the same protocol can project text differently.
+another schema, and a device with the same protocol can project text differently.
 Incompatibility is always a refusal, never a partial exchange or a fallback.
 
-- The sync handshake declares the protocol, document schema and projection
-  versions. Peers proceed only when all of them match. Otherwise the connection
-  is refused with a message that names the format, and nothing is exchanged.
+- A device's manifest declares the protocol, document schema and projection
+  versions. All manifests are checked before anything changes. One mismatch
+  refuses the whole sync with a message that names the format.
 - The backup header lists the backup format, document schema and projection
   versions. Restore checks all of them before changing anything and refuses the
   whole backup on any mismatch.

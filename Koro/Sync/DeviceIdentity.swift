@@ -1,10 +1,27 @@
-#if os(macOS)
-    import Foundation
-    import Security
+import Foundation
 
-    enum MacPeerIdentity {
+#if os(iOS)
+    import UIKit
+#else
+    import Security
+#endif
+
+/// This device among those that share a sync folder. The stored keys keep their first names: under another ID the device
+/// would take the manifest it published itself for another device's.
+enum DeviceIdentity {
+    static var name: String {
+        #if os(macOS)
+            Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        #else
+            UIDevice.current.name
+        #endif
+    }
+
+    #if os(macOS)
+        static let id = load()
+
         // Never seed this from standard defaults, which can arrive from another Mac.
-        static func load() -> UUID {
+        private static func load() -> UUID {
             let item: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: Bundle.main.bundleIdentifier ?? "ghotriw.Koro",
@@ -35,7 +52,7 @@
 
             // Ad-hoc builds have no Keychain access group. Keep their ID local to
             // this host, even when the ordinary application preferences are copied.
-            print("Koro peer identity: Keychain status \(status), using host preferences")
+            print("Koro device identity: Keychain status \(status), using host preferences")
             let key = "koro.hostPeerUUID" as CFString
             if let value = CFPreferencesCopyValue(
                 key, kCFPreferencesCurrentApplication,
@@ -50,5 +67,23 @@
                 kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
             return id
         }
-    }
-#endif
+    #else
+        static var id: UUID {
+            let defaults = UserDefaults.standard
+            let vendorKey = "koro.vendorID"
+            let idKey = "koro.peerUUID"
+            let currentVendorID = UIDevice.current.identifierForVendor?.uuidString ?? ""
+
+            if let stored = defaults.string(forKey: idKey),
+                let uuid = UUID(uuidString: stored),
+                defaults.string(forKey: vendorKey) == currentVendorID
+            {
+                return uuid
+            }
+            let fresh = UUID()
+            defaults.set(fresh.uuidString, forKey: idKey)
+            defaults.set(currentVendorID, forKey: vendorKey)
+            return fresh
+        }
+    #endif
+}

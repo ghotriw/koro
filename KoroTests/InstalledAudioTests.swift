@@ -90,17 +90,17 @@ private final class Device {
         let peer = UUID()
         let built = try #require(SyncManifest.build(from: other.context))
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: JSONEncoder().encode(built))
-        SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(published: manifest, by: peer, context: context)
         var resources = [("body", Data(other.entry.body.utf8)), ("tokens", other.entry.tokens ?? Data())]
         if let file = AudioLibrary.existingFile(for: other.entry) {
             resources.append(("audio", try Data(contentsOf: file)))
         }
         for (kind, data) in resources where kinds.contains(kind) {
+            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
             SyncEngine.handleReceivedResource(
-                name: "\(kind):\(other.entry.id.uuidString)", at: url, fromPeerUUID: peer, context: context,
-                manager: P2PManager.shared)
+                name: "\(kind):\(other.entry.id.uuidString)", at: url, from: peer, context: context)
         }
         SyncEngine.discardAllPending()
     }

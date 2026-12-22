@@ -6,7 +6,7 @@ import SwiftData
 /// comes from here.
 @Observable
 final class FolderSyncController {
-    static let shared = FolderSyncController(access: SyncFolderAccess(), deviceID: P2PManager.ownPeerUUID)
+    static let shared = FolderSyncController(access: SyncFolderAccess(), deviceID: DeviceIdentity.id)
 
     /// What a folder just picked turned out to hold. Nothing is created or joined until the user says so.
     enum Found: Equatable {
@@ -177,7 +177,7 @@ final class FolderSyncController {
         let sync = FolderSync(
             folder: folder, context: context,
             device: SyncDevice(
-                libraryID: connection.libraryID, deviceID: deviceID, name: P2PManager.deviceName,
+                libraryID: connection.libraryID, deviceID: deviceID, name: DeviceIdentity.name,
                 generation: connection.generation),
             books: books, syncsAudio: syncsAudio, didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")

@@ -192,7 +192,7 @@ import Testing
         mac.entry.lastPosition = 2.5
         mac.entry.lastPositionUpdatedAt = later
 
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
 
         #expect(phone.entry.textOffset == 8)
         #expect(phone.entry.textOffsetUpdatedAt == later)
@@ -269,7 +269,7 @@ import Testing
         mac.entry.lastPosition = 2.5
         mac.entry.lastPositionUpdatedAt = later
 
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
         #expect(phone.entry.startTime() == 1.5)
         #expect(phone.entry.lastPositionUpdatedAt == earlier)
         #expect(phone.entry.lastPositionAudioHash == sha("A"))
@@ -278,7 +278,7 @@ import Testing
         mac.entry.textOffsetUpdatedAt = later
         mac.entry.textOffsetProjectionVersion = mac.entry.textIdentity.version
         mac.entry.textOffsetTextHash = mac.entry.textIdentity.hash
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
         #expect(phone.entry.textOffset == 8)
         #expect(phone.entry.textOffsetUpdatedAt == later)
         #expect(phone.entry.lastPosition == 1.5)
@@ -320,7 +320,7 @@ import Testing
         mac.entry.lastPosition = 4.5
         mac.entry.lastPositionUpdatedAt = later
 
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
 
         #expect(phone.entry.startTime() == 1.5)
         #expect(phone.entry.lastPositionUpdatedAt == earlier)
@@ -356,7 +356,7 @@ import Testing
         mac.listen(to: 4.5, at: later)
 
         // The file has not arrived: the old audio plays from the same word.
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
         #expect(phone.entry.lastPosition == 1.5)
         #expect(phone.entry.startTime() == 2)
 
@@ -393,7 +393,7 @@ import Testing
         mac.listen(to: 2.5, at: later)
         phone.edit("zero one two three")
 
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
 
         #expect(phone.entry.textOffset == nil)
     }
@@ -424,7 +424,7 @@ import Testing
         mac.entry.lastPosition = 1.5
         mac.entry.lastPositionUpdatedAt = later
 
-        phone.merge(try mac.manifest())
+        try phone.merge(mac.manifest())
 
         #expect(phone.entry.startTime() == start)
     }
@@ -521,6 +521,7 @@ private struct Device {
         audio = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data("A".utf8).write(to: audio)
         entry.audioFileURL = audio
+        entry.localAudioState = .available
         entry.audioHash = sha("A")
         entry.fileSize = 1
         entry.audioOrigin = SpeechInput.origin(
@@ -559,8 +560,8 @@ private struct Device {
         return try JSONDecoder().decode(SyncManifest.self, from: JSONEncoder().encode(built))
     }
 
-    func merge(_ manifest: SyncManifest, from peer: UUID = UUID()) {
-        SyncEngine.merge(remote: manifest, remotePeerUUID: peer, context: context, manager: P2PManager.shared)
+    func merge(_ manifest: SyncManifest, from peer: UUID = UUID()) throws {
+        try SyncEngine.merge(published: manifest, by: peer, context: context)
     }
 
     /// Takes the other device's entry, with everything it asks for.
@@ -569,15 +570,16 @@ private struct Device {
         // The newer version wins.
         other.entry.version = max(other.entry.version, entry.version + 1)
         try other.context.save()
-        merge(try other.manifest(), from: peer)
+        let manifest = try other.manifest()
+        try merge(manifest, from: peer)
         var resources = [("body", Data(other.entry.body.utf8)), ("tokens", other.entry.tokens ?? Data())]
         if let url = other.entry.audioFileURL { resources.append(("audio", try Data(contentsOf: url))) }
         for (kind, data) in resources {
+            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
             SyncEngine.handleReceivedResource(
-                name: "\(kind):\(entry.id.uuidString)", at: url, fromPeerUUID: peer, context: context,
-                manager: P2PManager.shared)
+                name: "\(kind):\(entry.id.uuidString)", at: url, from: peer, context: context)
         }
     }
 

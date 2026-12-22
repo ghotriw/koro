@@ -725,7 +725,7 @@ struct EraseLibraryConfirmation: View {
                     )
                     Text(
                         "Downloaded voice models and the app's settings stay. Other devices are not affected: "
-                            + "syncing with one afterwards brings its library back to this device."
+                            + "choosing the sync folder again afterwards brings the library back to this device."
                     )
                     Text("If this data matters, export a full backup first.")
                         .fontWeight(.semibold)

@@ -202,39 +202,10 @@ iPhone 14 Pro), with progress shown.
     A device never offers audio it does not have. An evicted chapter is fetched only when the user asks on the audio
     screen, which sets it `missing` for the next sync.
 
-    **How the fetch is signalled.** Sync only pushes: a device sends audio when its own record is newer, and the
-    receiver takes only audio it expects. The device that has the file cannot tell from the records that the other
-    lacks it, so the one that lacks it says so.
-
-    - Each entry record carries `wantsAudio`, worked out when the manifest is built: the chapter has an `audioHash`
-      and its state is `missing`. It is never stored, never merged and never part of the record's version, so
-      setting it moves no version. `localAudioState` itself is still never sent. Freed audio (`evicted`) never sets
-      it: the user's "fetch" command makes the state `missing`, and that is what sends the flag.
-    - The device that lacks the file expects it: when the peer's record names the same `audioHash`, the peer's own
-      record does not want the file (so the peer is not missing it too) and no update of the entry is pending, it
-      registers the entry as waiting for audio. That is what lets the incoming file be accepted instead of
-      discarded as unrequested.
-    - The peer sends the file only when the record it merges has `wantsAudio`, names the same `audioHash`, and its
-      own file is here. Otherwise it answers that the file is unavailable, so the other side stops waiting. No
-      timings go with it: the records agree on `tokensHash` already.
-    - On arrival the file is checked against `audioHash`, installed through `AudioLibrary.install` with the
-      entry's own timings, and the state becomes `available`. Nothing else of the entry changes and no version
-      moves. A file that is not that audio is discarded.
-    - With three devices, two peers that have the file may both send it. This is harmless: the second one finds
-      the audio installed and is not taken.
-    - When the peer's newer record also changes the chapter (its timings, text or document) and names the same
-      audio, the update is applied as usual and the file comes one sync later: the update does not wait for it,
-      because a peer whose own audio is freed has no file to send, and an update that waited would be dropped with
-      it, again at every sync.
-    - A freed chapter does not fetch in an update either, also when the peer's `audioHash` changed: the record is
-      applied, the state stays `evicted`, and the peer's file, which it may send as part of its own push, is not
-      taken.
-    - No format version is raised: before the release the manifest changes in place.
-
-    Today `processEntryDiff` calls `stageOrApplyUpdate`, the only place that fetches audio, only when the peer's
-    record is newer (`SyncEngine.swift:903`); with equal versions, or a newer local record, a missing file is never
-    asked for. The second decision moves out of that branch and runs for every entry both sides have, after the
-    first.
+    **How the file is fetched.** From the sync folder, by its hash, whichever device put it there, after the texts of
+    every device ([sync through iCloud Drive](icloud-sync.md#merging-from-the-folder)). It is checked against `audioHash`
+    and installed with the entry's own timings; nothing else of the entry changes and no version moves. An update that
+    names other audio waits for it only where the old file is here. A freed chapter takes the update and stays freed.
 20. **Freeing audio** applies only to chapters whose origin is *generated*: audio from a user file may exist in one
     copy only. `AudioLibrary.free` announces `WillChange`, keeps the place as text (`keepPlaceAsText`, as the plan's
     "Keeping the place when audio changes" requires before audio is removed), deletes the file and sets `evicted`. It

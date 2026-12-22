@@ -348,17 +348,15 @@ func runManifest() async throws {
     let context = container.mainContext
     guard let manifest = SyncManifest.build(from: context) else { throw BenchError("manifest failed") }
     meter.mark("build")
-    let hello = HelloPayload(
-        peerUUID: UUID(), displayName: "bench", manifest: manifest, supportsUnavailable: true,
-        protocolVersion: FormatVersions.syncProtocol, documentSchemaVersion: FormatVersions.documentSchema,
-        projectionVersion: FormatVersions.projection)
-    let data = try JSONEncoder().encode(hello)
+    let published = DeviceManifest(
+        header: .init(libraryID: UUID(), deviceID: UUID(), deviceName: "bench", generation: 1, publishedAt: .now),
+        manifest: manifest)
+    let data = try published.encoded()
     meter.mark("encode")
-    let decoded = try JSONDecoder().decode(HelloPayload.self, from: data)
+    let decoded = try JSONDecoder().decode(DeviceManifest.self, from: data)
     meter.mark("decode")
-    // The peer's side of a sync with nothing to change: the real merge against a library equal to the manifest.
-    SyncEngine.merge(
-        remote: decoded.manifest, remotePeerUUID: UUID(), context: context, manager: P2PManager.shared)
+    // Another device's side of a sync with nothing to change: the real merge against a library equal to the manifest.
+    try SyncEngine.merge(published: decoded.manifest, by: decoded.header.deviceID, context: context)
     meter.mark("merge")
     // `syncLog` hops to the main actor for every line; let those finish and count them.
     // Every line is a task that formats a time stamp, prints and appends to the log the Sync screen shows.

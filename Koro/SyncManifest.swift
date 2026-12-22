@@ -1,13 +1,11 @@
 import Foundation
 import SwiftData
 
-// MARK: - SyncManifest (on-wire, not SAF/backup format)
-
+/// What a device says about its library in the sync folder (`DeviceManifest`). Not the backup format.
 nonisolated struct SyncManifest: Codable {
     var folders: [FolderRecord]
     var entries: [EntryRecord]
     var tombstones: [TombstoneRecord]
-    /// Optional for wire compatibility: peers built before notes existed omit the key.
     var notes: [NoteRecord]?
 
     struct FolderRecord: Codable {
@@ -32,8 +30,8 @@ nonisolated struct SyncManifest: Codable {
         var lastEntryUpdatedAt: Date? = nil
         /// A book's one reading place, whole; it carries its own date.
         var readingPlace: BookReadingPlace? = nil
-        /// The hash of the book's shared data; nil for a folder that is not an imported book. A peer without the
-        /// book asks for the data, the documents and the resources; with the same hash it asks for nothing.
+        /// The hash of the book's shared data; nil for a folder that is not an imported book. A device without the
+        /// book fetches the data, the documents and the resources; one with the same hash fetches nothing.
         var bookDataHash: String? = nil
         /// The book's voice and speed with their date; nil for a folder that has none.
         var speechSettings: BookSpeechSettings? = nil
@@ -50,18 +48,13 @@ nonisolated struct SyncManifest: Codable {
         let sortOrder: Int
         let fileSize: Int64?
         let audioHash: String?
-        // A missing key identifies older peers. Empty data represents absent timings.
+        // Empty data represents absent timings.
         let tokensHash: String?
         /// What the audio was made with; present with `audioHash`, never without it.
         let audioOrigin: AudioOrigin?
         /// Where the chapter's audio is meant to come from, dated by its own date.
         var audioSource: AudioSource = .book
         var audioSourceUpdatedAt: Date? = nil
-        /// This device wants the file of `audioHash`: its audio is missing here, or the user asked for freed audio.
-        /// Worked out from the local state each time the manifest is built; never stored, never merged and never
-        /// part of the record's version. Freed audio does not set it until the user asks (docs/books-speech.md,
-        /// decision 19).
-        var wantsAudio: Bool = false
         /// The file of `audioHash` was in the sync folder when this was published. When it was not, the record is taken
         /// without waiting for it.
         var audioIsShared: Bool = false
@@ -89,7 +82,7 @@ nonisolated struct SyncManifest: Codable {
         var deletedRecordings: [String] = []
     }
 
-    /// Notes are small, so they travel inline in the manifest (no separate resource transfer).
+    /// Notes are small, so they travel inline in the manifest (no separate object).
     struct NoteRecord: Codable {
         let id: UUID
         let entryId: UUID
@@ -111,9 +104,6 @@ nonisolated struct SyncManifest: Codable {
         let version: Int64
         let deletedAt: Date
     }
-
-    /// A manifest without a library: what a refused peer is sent.
-    static let empty = SyncManifest(folders: [], entries: [], tombstones: [], notes: [])
 
     // MARK: - Build from local SwiftData context
 
@@ -160,7 +150,7 @@ nonisolated struct SyncManifest: Codable {
         }
 
         let entryRecords = entries.map { e in
-            // Seconds of other audio are not passed on: a peer that doesn't check the hash would use them.
+            // Seconds of other audio are not passed on: they mean nothing in it.
             let sendsSeconds = e.lastPosition == nil || e.position.secondsBelong(to: e.audioHash)
             return EntryRecord(
                 id: e.id,
@@ -177,7 +167,6 @@ nonisolated struct SyncManifest: Codable {
                 audioOrigin: e.audioOrigin,
                 audioSource: e.audioSource,
                 audioSourceUpdatedAt: e.audioSourceUpdatedAt,
-                wantsAudio: e.audioHash != nil && e.localAudioState == .missing,
                 audioIsShared: e.audioHash.map(sharedAudio.contains) ?? false,
                 bodyHash: e.bodyHash,
                 lastPosition: sendsSeconds ? e.lastPosition : nil,

@@ -211,9 +211,9 @@ import Testing
         try AudioLibrary.free(entry)
         let newer = record(of: entry, hash: "hash-2", version: 9)
 
-        SyncEngine.merge(
-            remote: SyncManifest(folders: [], entries: [newer], tombstones: [], notes: []),
-            remotePeerUUID: UUID(), context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(
+            published: SyncManifest(folders: [], entries: [newer], tombstones: [], notes: []), by: UUID(),
+            context: context)
 
         // Applied at once: nothing is waited for, and nothing is fetched.
         #expect(entry.audioHash == "hash-2")
@@ -230,9 +230,9 @@ import Testing
         entry.bodyHash = FileHashing.sha256(string: entry.body)
         let newer = record(of: entry, hash: "hash-2", version: 9)
 
-        SyncEngine.merge(
-            remote: SyncManifest(folders: [], entries: [newer], tombstones: [], notes: []),
-            remotePeerUUID: UUID(), context: context, manager: P2PManager.shared)
+        try SyncEngine.merge(
+            published: SyncManifest(folders: [], entries: [newer], tombstones: [], notes: []), by: UUID(),
+            context: context)
 
         #expect(entry.audioHash == "hash-1")
         #expect(entry.localAudioState == .available)

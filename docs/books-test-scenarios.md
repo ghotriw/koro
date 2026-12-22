@@ -15,8 +15,7 @@ Older libraries, backups and peers are not supported until the first public rele
 Required:
 
 - A new build with the same format versions opens the library unchanged: entries, notes, positions and audio.
-- A peer with another sync protocol version is refused with a message; nothing is exchanged.
-- A peer with the same protocol but another document schema or projection version is refused with a message; nothing is exchanged.
+- A device that published with another sync protocol, document schema or projection version stops the sync with a message; nothing changes and nothing is published.
 - A backup with another backup format, document schema or projection version is refused before anything changes.
 - A backup with a missing or damaged chapter document is refused before anything changes.
 - A store or file that fails to open is reported; no data is deleted automatically.
@@ -143,6 +142,6 @@ Required:
 - Generate on Mac, listen on iPhone.
 - Free audio on iPhone, then sync: Mac keeps its audio and iPhone does not fetch it again.
 - Free audio on iPhone, then rename the entry on Mac so its version changes: iPhone does not fetch the audio, Mac does not lose it.
-- Free audio on iPhone, then a third device that has no audio syncs only with iPhone: it shows the audio as unavailable and does not wait for it.
+- Turn Sync Audio off on the only device that has a chapter's audio: the others get the text, show the audio as missing and do not wait for it.
 - Restore a backup over a newer and an older library.
 - Restore a backup made on a device that had freed a chapter's audio: the chapter opens as text, its audio shows as missing and can be fetched or generated.

@@ -545,15 +545,6 @@ Phase 1 changes part of this: restoring other audio keeps the place through `tex
 
 Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges the position by its own date, whether or not the entry itself is restored. Seconds apply only to the audio they were measured in: backups save the entry's `audioHash`, restoring other audio drops the local position, and a backup position for other or not yet hashed audio is ignored. A backup without a position keeps the local one; a cleared position (a date without seconds) for the same audio keeps its date in an entry without a position, so an older one cannot return by sync. Backups made earlier count their position as of the entry's date, and only when the entry itself is restored.
 
-## Known limits of peer sync
-
-Found in the review of 2026-12-22 and left as they are, because iCloud sync is planned to replace peer sync:
-
-- Switching sync off, or a stale connection being replaced, while a book arrives leaves the half-received book staged in
-  memory and in temporary files, and other peers do not reach "Synced". Restarting the app clears it.
-- A chapter whose audio was freed on the sending device before the book's first sync to another device stays without
-  audio there, and later changes to its record do not arrive. The text does. Sync the book before freeing its audio.
-
 ## Open questions
 
 - What kinds of books matter most? Technical books make code, tables and formulas more urgent.

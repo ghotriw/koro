@@ -101,8 +101,6 @@ struct FolderPublisher {
         manifest.entries.removeAll { omitted.contains($0.id) || $0.folderId.map(omitted.contains) == true }
         for index in manifest.entries.indices {
             manifest.entries[index].audioIsShared = manifest.entries[index].audioHash.map(isInFolder) ?? false
-            // A question to a connected peer. Here it would only make the manifest change.
-            manifest.entries[index].wantsAudio = false
         }
         let generation = try await folder.publish(
             manifest, damagedObjects: damaged, libraryID: device.libraryID, deviceID: device.deviceID,

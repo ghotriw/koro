@@ -227,14 +227,14 @@ private struct BookAudioContent: View, Equatable {
         }
     }
 
-    /// Asks for freed audio back: the next sync with a device that has it fetches it.
+    /// Asks for freed audio back: the next sync fetches it.
     private func fetch(_ chapters: [Entry]) {
         let asked = BookAudioCommands.requestFetch(chapters)
         try? modelContext.save()
         notice =
             asked == 0
             ? "Nothing to fetch: only audio freed on this device can be fetched."
-            : "\(asked) chapters will be fetched at the next sync with a device that has them."
+            : "\(asked) chapters will be fetched at the next sync."
     }
 
     /// Queues every chapter that has a file chosen on this device.

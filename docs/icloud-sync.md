@@ -1,11 +1,11 @@
 # Sync through an iCloud Drive folder
 
-Replaces peer sync. The devices share a folder of iCloud Drive that the user picks once on each of them; the system
+The only sync of the app. The devices share a folder of iCloud Drive that the user picks once on each of them; the system
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 4 of the plan below are done, and the screen of step 5. It is not checked in iCloud Drive with the app
-yet. Peer sync works beside it, with the merge rules below; only one of them runs at a time.
+Status: steps 1 to 4 and 6 of the plan below are done, and the screen of step 5. It is not checked in iCloud Drive with
+the app yet.
 
 ## The folder
 
@@ -41,6 +41,9 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
 | `Koro/Sync/FolderSync.swift` | One whole sync |
 | `Koro/Sync/FolderSyncController.swift`, `FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
+| `Koro/Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
+| `Koro/Sync/SyncLog.swift` | The diagnostics log of the sync screen |
+| `Koro/SyncEngine.swift`, `SyncManifest.swift` | The merge itself and the records it compares |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
@@ -57,7 +60,8 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
   made in the very text a device has is taken as it is.
 - **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.
 - **A failed read stops the merge** before anything changes. It must not look like an empty library.
-- **Restoring a backup** of what was deleted here removes the tombstone and outranks it.
+- **Restoring a backup** of what was deleted here removes the tombstone and outranks it. Folders, entries and notes keep
+  their versions in a backup, so an edit that exists only there wins over what was published before it.
 - **Recordings** are the exception: two devices with different recordings of one entry each keep their own, since either
   may be the only copy.
 
@@ -68,11 +72,14 @@ each is fetched and checked against its hash.
 
 - **Nothing is remembered between runs.** A record's version moves only when the record is applied, so a run that ends at
   any point is worked out again by the next one. Each run has pending state of its own.
+- **Objects are asked for together** and taken as they arrive. The wait ends when nothing has arrived for a minute, or two
+  with audio, and then this device's library is published. iCloud goes on, and the next run takes the rest.
 - **One missing or unreadable object holds back its own record only.** A book is taken whole or not at all.
 - **Texts come before audio.** A new entry, or a chapter of a new book, is taken with its audio missing, and missing audio
   is fetched after the texts of every device. Audio the user freed is not.
 - **Audio that replaces other audio** is awaited with the rest of its record, so what plays stays until then. The record
-  says whether the audio was shared when it was published (`audioIsShared`); if not, it is taken without it.
+  says whether the audio was shared when it was published (`audioIsShared`); if not, and it is still not in the folder,
+  the record is taken without it.
 - **Covers.** A folder remembers the cover it lacks (`awaitedCoverHash`) and shows the old one until it arrives.
 - **An edit made while a download runs** is newer than the record that waited, which is then dropped.
 
@@ -111,7 +118,6 @@ each is fetched and checked against its hash.
   manifest before it publishes its own. Versions are not raised before the release; this must be settled before that.
 
 - **Audio.** Freeing audio in Koro, evicting an object's local copy and deleting the object are three different actions.
-  `wantsAudio` goes with peer sync.
 - **Objects are not deleted automatically.** An object without a visible reference may belong to a manifest that has not
   arrived. A book's resources are named in its `BookDataPayload` too, not only in the manifest.
 
@@ -122,7 +128,7 @@ each is fetched and checked against its hash.
 3. The merge without the network: what it needs is asked from the folder. Done.
 4. Publishing objects and manifests; resuming after an interruption. Done.
 5. A manual sync with its screen; Mac and iPhone checked.
-6. Removing peer sync, Bonjour and the local network permission.
+6. Removing peer sync, Bonjour and the local network permission. Done.
 7. Automatic sync: at launch, on return, after changes, on the folder's change notifications and at an interval, through
    one coordinator. Checked during reading and playback.
 8. Evicting local copies, showing the space used, documentation and the benches.
