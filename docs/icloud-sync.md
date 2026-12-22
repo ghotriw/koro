@@ -4,7 +4,7 @@ Replaces peer sync. The devices share a folder of iCloud Drive that the user pic
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 and 2 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
+Status: steps 1 to 3 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
 rules below.
 
 ## The folder
@@ -36,6 +36,7 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 |---|---|
 | `Koro/Sync/SyncFolder.swift` | Files of the folder: coordinated access with bounded waits, download, eviction |
 | `Koro/Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
+| `Koro/Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
@@ -56,22 +57,34 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
 - **Recordings** are the exception: two devices with different recordings of one entry each keep their own, since either
   may be the only copy.
 
+## Merging from the folder
+
+`FolderMerge` merges the other devices' manifests one after another. `SyncEngine` says which objects it waits for, and
+each is fetched and checked against its hash.
+
+- **Nothing is remembered between runs.** A record's version moves only when the record is applied, so a run that ends at
+  any point is worked out again by the next one. Each run has pending state of its own.
+- **One missing object holds back its own record only.** A book is taken whole or not at all.
+- **Texts come before audio.** A new entry, or a chapter of a new book, is taken with its audio missing, and missing audio
+  is fetched after the texts of every device. Audio the user freed is not.
+- **Audio that replaces other audio** is awaited with the rest of its record, so what plays stays until then. The record
+  says whether the audio was shared when it was published (`audioIsShared`); if not, it is taken without it.
+- **Covers.** A folder remembers the cover it lacks (`awaitedCoverHash`) and shows the old one until it arrives.
+- **An edit made while a download runs** is newer than the record that waited, which is then dropped.
+
 ## Decisions for the next steps
 
 - **Erasing the library** disconnects the folder first and publishes nothing.
-- **Audio.** A device publishes audio it has, and fetches what is missing unless the user freed it. `wantsAudio` goes. A
-  chapter whose audio is nowhere is taken with its text. Freeing audio in Koro, evicting an object's local copy and
-  deleting the object are three different actions.
+- **Audio.** Freeing audio in Koro, evicting an object's local copy and deleting the object are three different actions.
+  `wantsAudio` goes with peer sync.
 - **Objects are not deleted automatically.** An object without a visible reference may belong to a manifest that has not
   arrived. A book's resources are named in its `BookDataPayload` too, not only in the manifest.
-- **Covers.** A folder takes the peer's version before its cover arrives and does not ask again. This must be fixed for a
-  sync that can be interrupted.
 
 ## Plan
 
 1. The folder, its library and the devices' manifests. Done.
 2. Merge rules that converge, permanent tombstones, tests with three devices in every order. Done.
-3. The merge without the network: what it needs is asked from the folder.
+3. The merge without the network: what it needs is asked from the folder. Done.
 4. Publishing objects and manifests; resuming after an interruption.
 5. A manual sync with its screen; Mac and iPhone checked.
 6. Removing peer sync, Bonjour and the local network permission.

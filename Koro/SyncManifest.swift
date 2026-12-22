@@ -62,6 +62,9 @@ nonisolated struct SyncManifest: Codable {
         /// part of the record's version. Freed audio does not set it until the user asks (docs/books-speech.md,
         /// decision 19).
         var wantsAudio: Bool = false
+        /// The file of `audioHash` was in the sync folder when this was published. When it was not, the record is taken
+        /// without waiting for it.
+        var audioIsShared: Bool = false
         let bodyHash: String?
         let lastPosition: TimeInterval?
         let lastPositionUpdatedAt: Date?
@@ -114,8 +117,9 @@ nonisolated struct SyncManifest: Codable {
 
     // MARK: - Build from local SwiftData context
 
+    /// - Parameter sharedAudio: the hashes of the audio in the sync folder.
     @MainActor
-    static func build(from context: ModelContext) -> SyncManifest? {
+    static func build(from context: ModelContext, sharedAudio: Set<String> = []) -> SyncManifest? {
         let interval = BooksPerf.begin("sync.manifest.build")
         defer { interval.end() }
         let folderDesc = FetchDescriptor<Folder>()
@@ -138,7 +142,8 @@ nonisolated struct SyncManifest: Codable {
                 updatedAt: f.updatedAt,
                 iconName: f.iconName,
                 coverImageName: f.coverImageName,
-                coverHash: f.coverHash,
+                // The folder's cover, though its file may not be here yet.
+                coverHash: f.awaitedCoverHash ?? f.coverHash,
                 sortOrder: f.sortOrder,
                 continuousPlayback: f.continuousPlayback,
                 continuousPlaybackUpdatedAt: f.continuousPlaybackUpdatedAt,
@@ -173,6 +178,7 @@ nonisolated struct SyncManifest: Codable {
                 audioSource: e.audioSource,
                 audioSourceUpdatedAt: e.audioSourceUpdatedAt,
                 wantsAudio: e.audioHash != nil && e.localAudioState == .missing,
+                audioIsShared: e.audioHash.map(sharedAudio.contains) ?? false,
                 bodyHash: e.bodyHash,
                 lastPosition: sendsSeconds ? e.lastPosition : nil,
                 lastPositionUpdatedAt: sendsSeconds ? e.lastPositionUpdatedAt : nil,

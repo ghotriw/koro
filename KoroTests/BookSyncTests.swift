@@ -1392,3 +1392,283 @@ private func isBookData(_ name: String) -> Bool {
         }
     }
 }
+
+// MARK: - From a sync folder
+
+/// Merging what other devices published in a folder: objects come late, one by one or not at all.
+@MainActor
+@Suite(.serialized) struct FolderMergeTests {
+    /// A device's manifest and its objects, by hash, as it would publish them.
+    private struct Published {
+        var device: DeviceManifest
+        var objects: [String: URL] = [:]
+    }
+
+    private final class Shared {
+        let root = URL.temporaryDirectory.appending(path: "Merge-\(UUID().uuidString)", directoryHint: .isDirectory)
+        var folder: SyncFolder { SyncFolder(root: root) }
+        init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        func put(_ published: Published, where included: (String) -> Bool = { _ in true }) async throws {
+            for (hash, file) in published.objects where included(hash) {
+                try await folder.putObject(hash, from: file)
+            }
+        }
+    }
+
+    private func publish(_ device: Device, sharesAudio: Bool = true) throws -> Published {
+        let entries = try device.entries()
+        let audio = sharesAudio ? Set(entries.compactMap { $0.localAudioState == .available ? $0.audioHash : nil }) : []
+        let manifest = try #require(SyncManifest.build(from: device.context, sharedAudio: audio))
+        var published = Published(
+            device: DeviceManifest(
+                header: .init(
+                    libraryID: UUID(), deviceID: UUID(), deviceName: "Peer", generation: 1, publishedAt: .now),
+                manifest: try JSONDecoder().decode(SyncManifest.self, from: JSONEncoder().encode(manifest))))
+        func add(_ hash: String?, _ name: String) throws {
+            if let hash { published.objects[hash] = try device.resource(named: name) }
+        }
+        for folder in try device.folders() {
+            if let name = folder.coverImageName {
+                published.objects[try #require(folder.coverHash)] = try #require(
+                    CoverImageManager.shared.getURL(for: name))
+            }
+            guard let payload = try folder.bookDataPayload() else { continue }
+            try add(folder.bookDataHash, "bookdata:\(folder.id.uuidString)")
+            for resource in payload.resources {
+                try add(resource.hash, "bookres:\(folder.id.uuidString):\(resource.hash)")
+            }
+        }
+        for entry in entries {
+            let id = entry.id.uuidString
+            if entry.contentKind == .document {
+                try add(entry.documentHash, "doc:\(id)")
+            } else {
+                try add(entry.bodyHash, "body:\(id)")
+            }
+            if entry.tokens != nil { try add(entry.tokensHash, "tokens:\(id)") }
+            if entry.localAudioState == .available { try add(entry.audioHash, "audio:\(id)") }
+        }
+        return published
+    }
+
+    private func run(
+        _ device: Device, _ shared: Shared, _ published: Published, fetchesAudio: Bool = true
+    ) async throws -> FolderMerge.Missing {
+        var merge = FolderMerge(folder: shared.folder, context: device.context, books: device.storage)
+        merge.fetchesMissingAudio = fetchesAudio
+        return try await merge.run([published.device])
+    }
+
+    /// An entry of "alpha beta gamma", with audio of these bytes if any.
+    @discardableResult
+    private func addEntry(to device: Device, id: UUID = UUID(), audio: String? = nil) throws -> Koro.Entry {
+        let entry = Entry(id: id, title: "Entry", body: "alpha beta gamma")
+        entry.recordBodyIdentity()
+        entry.bodyHash = FileHashing.sha256(string: entry.body)
+        entry.version = 1
+        if let audio { try setAudio(audio, of: entry, on: device) }
+        device.context.insert(entry)
+        try device.context.save()
+        return entry
+    }
+
+    private func setAudio(_ bytes: String, of entry: Koro.Entry, on device: Device) throws {
+        let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+        try Data(bytes.utf8).write(to: file)
+        entry.audioFileURL = file
+        entry.localAudioState = .available
+        try entry.timeAudio(hash: FileHashing.sha256(string: bytes))
+        entry.audioOrigin = SpeechInput.origin(
+            textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: bytes)
+    }
+
+    private func bytes(of entry: Koro.Entry) -> String? {
+        AudioLibrary.existingFile(for: entry).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    @Test func aBookArrivesFromTheFolderAndIsNotAskedForAgain() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let book = try await a.importBook()
+        let published = try publish(a)
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.folders().map(\.id) == [book.id])
+        #expect(try b.entries().map(\.documentHash) == a.entries().map(\.documentHash))
+        #expect(try b.folders().first?.bookDataPayload() == book.bookDataPayload())
+
+        // With every object gone, a run that needs nothing misses nothing.
+        try FileManager.default.removeItem(at: shared.root.appending(path: "objects"))
+        #expect(try await run(b, shared, published).isEmpty)
+    }
+
+    @Test func aBookWaitsForItsLastObjectOverRuns() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        try await a.importBook()
+        // Another entry does not wait for the book.
+        let single = try addEntry(to: a)
+        let published = try publish(a)
+        let late = try #require(try a.entries().compactMap(\.documentHash).last)
+        try await shared.put(published) { $0 != late }
+        #expect(try await run(b, shared, published) == [late: .missing(late)])
+        #expect(try b.folders().isEmpty && b.entries().map(\.id) == [single.id])
+        #expect(!FileManager.default.fileExists(atPath: b.storage.staging.path))
+
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.folders().count == 1 && b.entries().count == 3)
+    }
+
+    @Test func aNewEntryComesWithItsTextFirstAndItsAudioWhenThatArrives() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let hash = try #require(try addEntry(to: a, audio: "speech").audioHash)
+        let published = try publish(a)
+        try await shared.put(published) { $0 != hash }
+        #expect(Set(try await run(b, shared, published).keys) == [hash])
+        let entry = try #require(try b.entries().first)
+        #expect(entry.body == "alpha beta gamma" && entry.audioHash == hash && entry.timingsAreCurrent)
+        #expect(entry.localAudioState == .missing)
+
+        try await shared.put(published)
+        #expect(try await run(b, shared, published, fetchesAudio: false).isEmpty)
+        #expect(entry.localAudioState == .missing)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(entry.localAudioState == .available && bytes(of: entry) == "speech")
+        if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+
+        // Freed audio is not fetched back.
+        try AudioLibrary.free(entry)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(entry.localAudioState == .evicted)
+    }
+
+    /// Peer sync left such a chapter without audio for good, and took no later change of it.
+    @Test func aBooksChapterFreedBeforeItWasSharedComesWithItsText() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        try await a.importBook()
+        let chapter = try #require(try a.entries().first)
+        try setAudio("speech", of: chapter, on: a)
+        chapter.markAsUpdated()
+        try AudioLibrary.free(chapter)
+        var published = try publish(a)
+        try await shared.put(published)
+        _ = try await run(b, shared, published)
+        let received = try #require(try b.entries().first { $0.id == chapter.id })
+        #expect(received.version == chapter.version && received.audioHash == chapter.audioHash)
+        #expect(received.localAudioState == .missing && received.timingsAreCurrent)
+
+        chapter.title = "Renamed"
+        chapter.markAsUpdated()
+        published = try publish(a)
+        try await shared.put(published)
+        _ = try await run(b, shared, published)
+        #expect(received.title == "Renamed")
+    }
+
+    @Test(arguments: [true, false]) func newAudioReplacesTheOldOnlyWhenItIsHereOrWasNeverShared(shares: Bool)
+        async throws
+    {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let theirs = try addEntry(to: a, audio: "new")
+        theirs.title = "Edited"
+        theirs.markAsUpdated()
+        let ours = try addEntry(to: b, id: theirs.id, audio: "old")
+        let hash = try #require(theirs.audioHash)
+        let published = try publish(a, sharesAudio: shares)
+        try await shared.put(published) { $0 != hash }
+        _ = try await run(b, shared, published)
+        if shares {
+            // It is on its way: what plays here stays until then.
+            #expect(ours.title == "Entry" && bytes(of: ours) == "old")
+        } else {
+            #expect(ours.title == "Edited" && ours.audioHash == hash && ours.version == theirs.version)
+            #expect(ours.localAudioState == .missing && ours.timingsAreCurrent && bytes(of: ours) == nil)
+        }
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(ours.title == "Edited" && bytes(of: ours) == "new" && ours.localAudioState == .available)
+        if let url = ours.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+    }
+
+    @Test func aCoverThatComesLateIsAskedForAgainAndTheOldOneStaysMeanwhile() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        let covers = URL.documentsDirectory.appending(path: "Covers")
+        try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+        defer { for device in [a, b] { device.cleanUp() } }
+        func cover(_ bytes: String, of folder: Folder, on device: Device) throws {
+            let name = "\(UUID().uuidString).jpg"
+            try Data(bytes.utf8).write(to: device.track(covers.appending(path: name)))
+            folder.coverImageName = name
+            folder.coverHash = FileHashing.sha256(string: bytes)
+        }
+        let id = UUID()
+        let (theirs, ours) = (Folder(id: id, name: "New name"), Folder(id: id, name: "Folder"))
+        try cover("new", of: theirs, on: a)
+        try cover("old", of: ours, on: b)
+        theirs.markAsUpdated()
+        a.context.insert(theirs)
+        b.context.insert(ours)
+        try a.context.save()
+        try b.context.save()
+        let old = ours.coverImageName
+        let hash = try #require(theirs.coverHash)
+
+        let published = try publish(a)
+        #expect(Set(try await run(b, shared, published).keys) == [hash])
+        #expect(ours.name == "New name" && ours.coverImageName == old)
+        // What this device publishes meanwhile names the new cover, not the old.
+        #expect(try b.manifest().folders.first?.coverHash == hash)
+
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(ours.coverHash == hash && ours.awaitedCoverHash == nil && ours.coverImageName != old)
+        let name = try #require(ours.coverImageName)
+        #expect(try Data(contentsOf: b.track(covers.appending(path: name))) == Data("new".utf8))
+    }
+
+    @Test func anEditMadeWhileATextIsOnItsWayIsNotOverwritten() async throws {
+        let (a, b) = (try Device(), try Device())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let theirs = try addEntry(to: a)
+        let ours = try addEntry(to: b, id: theirs.id)
+        theirs.replaceBody("theirs")
+        theirs.bodyHash = FileHashing.sha256(string: "theirs")
+        theirs.markAsUpdated()
+        let peer = UUID()
+        try await SyncEngine.separately(books: b.storage) {
+            try SyncEngine.merge(published: try a.manifest(), by: peer, context: b.context)
+            let need = try #require(SyncEngine.needs(from: peer).first)
+            #expect(need.name.hasPrefix("body:"))
+            for _ in 0..<2 {
+                ours.title = "Mine"
+                ours.markAsUpdated()
+            }
+            SyncEngine.handleReceivedResource(
+                name: need.name, at: try a.resource(named: need.name), fromPeerUUID: peer, context: b.context,
+                manager: nil)
+        }
+        #expect(ours.title == "Mine" && ours.body == "alpha beta gamma" && ours.version == 3)
+    }
+
+    @Test func aRunThatIsCancelledLeavesNothingBehind() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        try await a.importBook()
+        let published = try publish(a)
+        try await shared.put(published)
+        let running = Task { try await run(b, shared, published) }
+        await Task.yield()
+        running.cancel()
+        await #expect(throws: CancellationError.self) { try await running.value }
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: b.storage.staging.path))
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.entries().count == 2)
+    }
+}

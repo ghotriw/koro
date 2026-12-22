@@ -83,6 +83,8 @@ nonisolated final class Folder: Versionable, Orderable {
     var version: Int64 = 0
     var observedVersion: Int64 = 0
     var coverHash: String?
+    /// The cover the folder's record names while its file has not arrived; the image here is an older one or none.
+    var awaitedCoverHash: String?
 
     // Dated fields: synced by their own date, whatever the record's version.
     /// On for every folder, new or imported, until the user turns it off. The date merges it between devices.

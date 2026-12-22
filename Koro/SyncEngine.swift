@@ -8,19 +8,79 @@ enum SyncEngine {
 
     // MARK: - Pending resource tracking
 
-    /// Staged incoming entries — DB is NOT mutated until `isComplete`.
-    private static var pendingEntryResources: [UUID: PendingEntry] = [:]
+    /// What one sync has staged and waits for. Peer sync has one for the process; every run over a sync folder has its
+    /// own, since it waits for downloads while anything else may run (`separately`).
+    fileprivate final class Session {
+        /// Staged incoming entries — DB is NOT mutated until `isComplete`.
+        var entries: [UUID: PendingEntry] = [:]
+        /// Covers awaited, by folder.
+        var covers: [UUID: PendingCover] = [:]
+        /// A book's reading place whose chapter is staged by this sync, by the folder's id: it is merged once the entry
+        /// is applied, with the text identity the entry then has.
+        var readingPlaces: [UUID: BookReadingPlace] = [:]
+        /// Books arriving whole, by the folder's id: nothing of one is in the library until all of it has been received
+        /// and verified.
+        var books: [UUID: PendingBook] = [:]
+        /// Where books' files live.
+        var bookStorage = BookStorage()
+        /// Outgoing file transfers per peer.
+        var inFlightSends: [UUID: Int] = [:]
+        /// Total work units (outgoing + incoming resources) and completed units per peer.
+        var totalWork: [UUID: Int] = [:]
+        var completedWork: [UUID: Int] = [:]
+    }
 
-    /// Staged folder covers awaiting arrival.
-    /// Folder → the peer sending its cover.
-    private static var pendingFolderCovers: [UUID: UUID] = [:]
-    /// A book's reading place whose chapter is staged by this sync, by the folder's id: it is merged once the entry is
-    /// applied, with the text identity the entry then has.
-    private static var pendingReadingPlaces: [UUID: BookReadingPlace] = [:]
+    @TaskLocal fileprivate static var session = Session()
 
-    /// Books arriving whole, by the folder's id: nothing of one is in the library until all of it has been received
-    /// and verified.
-    private static var pendingBooks: [UUID: PendingBook] = [:]
+    /// Runs `operation` with pending state of its own, and drops what is left of it at the end.
+    static func separately<T>(books: BookStorage, _ operation: () async throws -> T) async rethrows -> T {
+        let own = Session()
+        own.bookStorage = books
+        return try await $session.withValue(own) {
+            defer { discardAll() }
+            return try await operation()
+        }
+    }
+
+    private static var pendingEntryResources: [UUID: PendingEntry] {
+        get { session.entries }
+        set { session.entries = newValue }
+    }
+    private static var pendingFolderCovers: [UUID: PendingCover] {
+        get { session.covers }
+        set { session.covers = newValue }
+    }
+    private static var pendingReadingPlaces: [UUID: BookReadingPlace] {
+        get { session.readingPlaces }
+        set { session.readingPlaces = newValue }
+    }
+    private static var pendingBooks: [UUID: PendingBook] {
+        get { session.books }
+        set { session.books = newValue }
+    }
+    private static var inFlightSends: [UUID: Int] {
+        get { session.inFlightSends }
+        set { session.inFlightSends = newValue }
+    }
+    private static var totalWork: [UUID: Int] {
+        get { session.totalWork }
+        set { session.totalWork = newValue }
+    }
+    private static var completedWork: [UUID: Int] {
+        get { session.completedWork }
+        set { session.completedWork = newValue }
+    }
+    /// Tests point it at a temporary directory.
+    static var bookStorage: BookStorage {
+        get { session.bookStorage }
+        set { session.bookStorage = newValue }
+    }
+
+    fileprivate struct PendingCover {
+        /// The peer whose record names the cover, and who sends it.
+        let peerUUID: UUID
+        let hash: String
+    }
 
     /// Told the name of every resource this device sends, for tests.
     static var onSend: ((String) -> Void)?
@@ -28,21 +88,11 @@ enum SyncEngine {
     /// Called before a merge reads the library; tests make it throw.
     static var willRead: (() throws -> Void)?
 
-    /// Where books' files live. Tests point it at a temporary directory.
-    static var bookStorage = BookStorage()
-
-    /// Tracks outgoing file transfers per peer.
-    private static var inFlightSends: [UUID: Int] = [:]
-
-    /// Tracks total work units (outgoing + incoming resources) and completed units per peer.
-    private static var totalWork: [UUID: Int] = [:]
-    private static var completedWork: [UUID: Int] = [:]
-
-    private static func updateProgress(for peerUUID: UUID, manager: P2PManager) {
+    private static func updateProgress(for peerUUID: UUID, manager: P2PManager?) {
         let total = totalWork[peerUUID] ?? 0
         let completed = completedWork[peerUUID] ?? 0
         if total > 0 && completed < total {
-            manager.setPeerState(peerUUID, .transferring(completed: completed, total: total))
+            manager?.setPeerState(peerUUID, .transferring(completed: completed, total: total))
         }
     }
 
@@ -50,25 +100,25 @@ enum SyncEngine {
         inFlightSends[peerUUID, default: 0] += 1
     }
 
-    private static func decrementSend(for peerUUID: UUID, manager: P2PManager) {
+    private static func decrementSend(for peerUUID: UUID, manager: P2PManager?) {
         inFlightSends[peerUUID, default: 0] -= 1
         completedWork[peerUUID, default: 0] += 1
         updateProgress(for: peerUUID, manager: manager)
         checkCompletion(for: peerUUID, manager: manager)
     }
 
-    private static func checkCompletion(for peerUUID: UUID, manager: P2PManager) {
+    private static func checkCompletion(for peerUUID: UUID, manager: P2PManager?) {
         let receiving = pendingEntryResources.count > 0 || pendingFolderCovers.count > 0 || pendingBooks.count > 0
         let sending = (inFlightSends[peerUUID] ?? 0) > 0
         if !receiving && !sending {
             totalWork.removeValue(forKey: peerUUID)
             completedWork.removeValue(forKey: peerUUID)
             syncLog(.finished, "SyncEngine: All transfers complete for \(peerUUID). State -> .synced")
-            manager.setPeerState(peerUUID, .synced)
+            manager?.setPeerState(peerUUID, .synced)
         }
     }
 
-    private struct PendingEntry {
+    fileprivate struct PendingEntry {
         let record: SyncManifest.EntryRecord
         /// The peer whose manifest staged it, and who sends its resources.
         let peerUUID: UUID
@@ -111,7 +161,7 @@ enum SyncEngine {
     }
 
     /// A book that has not arrived yet. Staged files stay outside the library until the whole book is complete.
-    private struct PendingBook {
+    fileprivate struct PendingBook {
         let record: SyncManifest.FolderRecord
         let peerUUID: UUID
         /// The book's chapters as the peer's manifest lists them.
@@ -144,7 +194,7 @@ enum SyncEngine {
         remote: SyncManifest,
         remotePeerUUID: UUID,
         context: ModelContext,
-        manager: P2PManager
+        manager: P2PManager?
     ) {
         syncLog(.merge, "SyncEngine: Starting merge with peer \(remotePeerUUID)")
         do {
@@ -152,14 +202,86 @@ enum SyncEngine {
         } catch {
             syncLog(.error, "SyncEngine: The merge with \(remotePeerUUID) stopped: \(error)")
             discardAll()
-            manager.setPeerState(remotePeerUUID, .failed(error.localizedDescription))
+            manager?.setPeerState(remotePeerUUID, .failed(error.localizedDescription))
         }
+    }
+
+    // MARK: - From a folder
+
+    /// Merges the manifest another device published in the sync folder. Nothing is sent. What the merge waits for is
+    /// in `needs(from:)`; each is answered with `handleReceivedResource`, or `resourceUnavailable` to go on without it.
+    static func merge(published remote: SyncManifest, by deviceID: UUID, context: ModelContext) throws {
+        do {
+            try mergeManifest(remote, remotePeerUUID: deviceID, context: context, manager: nil)
+        } catch {
+            discardAll()
+            throw error
+        }
+    }
+
+    struct Need: Hashable {
+        /// As in `handleReceivedResource`.
+        let name: String
+        /// The object that is the resource.
+        let hash: String
+
+        var isAudio: Bool { name.hasPrefix("audio:") }
+    }
+
+    /// What the merge of the device's manifest still waits for: texts and books first, audio last.
+    static func needs(from deviceID: UUID) -> [Need] {
+        var needs: [Need] = []
+        var audio: [Need] = []
+        func add(_ name: String, _ hash: String?) {
+            if let hash { needs.append(Need(name: name, hash: hash)) }
+        }
+        for (id, book) in pendingBooks where book.peerUUID == deviceID {
+            if book.payload == nil { add("bookdata:\(id.uuidString)", book.record.bookDataHash) }
+            for chapter in book.chapters where book.documents[chapter.id] == nil {
+                add("doc:\(chapter.id.uuidString)", chapter.documentHash)
+            }
+            for hash in book.requiredResources where book.resources[hash] == nil {
+                add("bookres:\(id.uuidString):\(hash)", hash)
+            }
+        }
+        for (id, entry) in pendingEntryResources where entry.peerUUID == deviceID {
+            if entry.needsBody, !entry.bodyReceived { add("body:\(id.uuidString)", entry.record.bodyHash) }
+            if entry.needsDocument, !entry.documentReceived { add("doc:\(id.uuidString)", entry.record.documentHash) }
+            if entry.needsTokens, !entry.tokensReceived { add("tokens:\(id.uuidString)", entry.record.tokensHash) }
+            if entry.needsAudio, !entry.audioReceived, let hash = entry.record.audioHash {
+                audio.append(Need(name: "audio:\(id.uuidString)", hash: hash))
+            }
+        }
+        for (id, cover) in pendingFolderCovers where cover.peerUUID == deviceID && pendingBooks[id]?.coverFile == nil {
+            add("cover:\(id.uuidString)", cover.hash)
+        }
+        return needs.sorted { $0.name < $1.name } + audio.sorted { $0.name < $1.name }
+    }
+
+    /// Waits for the files of audio that is missing here and that the manifest names too.
+    static func awaitMissingAudio(in remote: SyncManifest, from deviceID: UUID, context: ModelContext) throws {
+        let entries = Dictionary(
+            try context.fetch(FetchDescriptor<Entry>()).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for record in remote.entries {
+            if let entry = entries[record.id] { requestMissingAudio(record, for: entry, peerUUID: deviceID) }
+        }
+    }
+
+    /// Drops what the merge of the device's manifest still waits for. The next merge asks for it again.
+    static func discard(from deviceID: UUID) {
+        peerDisconnected(deviceID)
+        for (id, entry) in pendingEntryResources where entry.peerUUID == deviceID { discardPending(entryId: id) }
+        for (id, cover) in pendingFolderCovers where cover.peerUUID == deviceID {
+            pendingFolderCovers.removeValue(forKey: id)
+        }
+        totalWork.removeValue(forKey: deviceID)
+        completedWork.removeValue(forKey: deviceID)
     }
 
     /// - Throws: when the library cannot be read, before anything changes, or cannot be saved. A library that cannot be
     ///   read must never be taken for an empty one.
     private static func mergeManifest(
-        _ remote: SyncManifest, remotePeerUUID: UUID, context: ModelContext, manager: P2PManager
+        _ remote: SyncManifest, remotePeerUUID: UUID, context: ModelContext, manager: P2PManager?
     ) throws {
         try willRead?()
         _ = try context.fetch(FetchDescriptor<Note>())
@@ -341,7 +463,7 @@ enum SyncEngine {
         totalWork[remotePeerUUID] = total
         completedWork[remotePeerUUID] = 0
         if total > 0 {
-            manager.setPeerState(remotePeerUUID, .transferring(completed: 0, total: total))
+            manager?.setPeerState(remotePeerUUID, .transferring(completed: 0, total: total))
         }
 
         syncLog(
@@ -381,7 +503,8 @@ enum SyncEngine {
     /// Registers a book that is not here. Its chapters and their documents are the peer's; nothing enters the
     /// library until `applyBook`.
     private static func stageBook(
-        _ r: SyncManifest.FolderRecord, in remote: SyncManifest, localCoverByHash: [String: String], peerUUID: UUID
+        _ r: SyncManifest.FolderRecord, in remote: SyncManifest, localCoverByHash: [String: String], peerUUID: UUID,
+        waitsForAudio: Bool
     ) {
         let chapters = remote.entries.filter { $0.folderId == r.id }.sorted { $0.sortOrder < $1.sortOrder }
         // A book is made of chapter documents. Anything else is not a book this device can hold whole.
@@ -392,9 +515,10 @@ enum SyncEngine {
         discardPendingBook(r.id)
         var withMedia: Set<UUID> = []
         for chapter in chapters {
-            let needsAudio = chapter.audioHash != nil
-            let needsTokens = chapter.tokensHash.map { $0 != FileHashing.emptyHash } ?? needsAudio
-            guard needsAudio || needsTokens else { continue }
+            let hasAudio = chapter.audioHash != nil
+            let needsTokens = chapter.tokensHash.map { $0 != FileHashing.emptyHash } ?? hasAudio
+            guard hasAudio || needsTokens else { continue }
+            let needsAudio = hasAudio && waitsForAudio
             withMedia.insert(chapter.id)
             setPending(
                 PendingEntry(
@@ -403,7 +527,9 @@ enum SyncEngine {
         }
         pendingBooks[r.id] = PendingBook(
             record: r, peerUUID: peerUUID, chapters: chapters, chaptersWithMedia: withMedia)
-        if let hash = r.coverHash, localCoverByHash[hash] == nil { pendingFolderCovers[r.id] = peerUUID }
+        if let hash = r.coverHash, localCoverByHash[hash] == nil {
+            pendingFolderCovers[r.id] = PendingCover(peerUUID: peerUUID, hash: hash)
+        }
         syncLog(.folder, "Book \(r.id) [\(r.name)]: staged with \(chapters.count) chapters")
     }
 
@@ -439,7 +565,7 @@ enum SyncEngine {
     /// Takes a staged file of a book: the payload, a document or a resource, each checked against its hash.
     /// A file that does not match drops the whole book.
     private static func receiveBookFile(
-        type: String, id: String, at tempURL: URL, from peerUUID: UUID, context: ModelContext, manager: P2PManager
+        type: String, id: String, at tempURL: URL, from peerUUID: UUID, context: ModelContext, manager: P2PManager?
     ) {
         let fm = FileManager.default
         func reject(_ bookID: UUID, _ why: String) {
@@ -518,7 +644,7 @@ enum SyncEngine {
 
     /// A chapter document: a chapter of a book arriving, or an entry that asked for one.
     private static func receiveDocument(
-        entryId: UUID, at tempURL: URL, from peerUUID: UUID, context: ModelContext, manager: P2PManager
+        entryId: UUID, at tempURL: URL, from peerUUID: UUID, context: ModelContext, manager: P2PManager?
     ) {
         let fm = FileManager.default
         if let bookID = pendingBooks.first(where: { $0.value.chapters.contains { $0.id == entryId } })?.key,
@@ -553,7 +679,7 @@ enum SyncEngine {
     }
 
     private static func applyBookIfComplete(
-        _ id: UUID, context: ModelContext, manager: P2PManager, fromPeerUUID: UUID
+        _ id: UUID, context: ModelContext, manager: P2PManager?, fromPeerUUID: UUID
     ) {
         guard let book = pendingBooks[id], book.isComplete, let payload = book.payload else {
             syncLog(.waiting, "SyncEngine: Book \(id) waiting for more resources...")
@@ -670,7 +796,8 @@ enum SyncEngine {
 
     /// Sends a book the peer does not have: its data and its resources. The chapters' documents go with the
     /// chapters (`pushEntry`); the source file never goes.
-    private static func pushBook(_ folder: Folder, peerUUID: UUID, manager: P2PManager) {
+    private static func pushBook(_ folder: Folder, peerUUID: UUID, manager: P2PManager?) {
+        guard let manager else { return }
         guard folder.hasImportedBook, let hash = folder.bookDataHash else { return }
         let id = folder.id.uuidString
         guard let payload = try? folder.bookDataPayload(), let data = try? payload.encoded(),
@@ -701,7 +828,8 @@ enum SyncEngine {
         }
     }
 
-    private static func send(_ data: Data, named name: String, to peerUUID: UUID, manager: P2PManager) {
+    private static func send(_ data: Data, named name: String, to peerUUID: UUID, manager: P2PManager?) {
+        guard let manager else { return }
         incrementSend(for: peerUUID)
         syncLog(.sent, "SyncEngine: Sending resource \(name)")
         onSend?(name)
@@ -766,7 +894,7 @@ enum SyncEngine {
         localFolderMap: inout [UUID: Folder],
         peerCoverHashes: Set<String>,
         localCoverByHash: [String: String],
-        remotePeerUUID: UUID, manager: P2PManager
+        remotePeerUUID: UUID, manager: P2PManager?
     ) {
         switch (local, remote, localTomb, remoteTomb) {
 
@@ -774,9 +902,7 @@ enum SyncEngine {
             if winner(r, l) == .remote {
                 syncLog(
                     .folder, "Folder \(id) [\(l.name)]: remote newer (v\(r.version) vs local v\(l.version)) → update")
-                if applyFolderRecord(r, to: l, localCoverByHash: localCoverByHash) {
-                    pendingFolderCovers[id] = remotePeerUUID
-                }
+                applyFolderRecord(r, to: l, localCoverByHash: localCoverByHash)
             } else if winner(r, l) == .local {
                 syncLog(.folder, "Folder \(id) [\(l.name)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
                 pushFolder(
@@ -785,6 +911,8 @@ enum SyncEngine {
             } else {
                 syncLog(.folder, "Folder \(id) [\(l.name)]: in sync (v\(l.version))")
             }
+            // Asked for whenever a record names it: this sync brought it, or an earlier one ended without the file.
+            awaitCover(of: l, from: remotePeerUUID, recordHash: r.coverHash)
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
             l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
             l.mergeSpeechSettings(r.speechSettings)
@@ -818,15 +946,15 @@ enum SyncEngine {
                     "Folder \(id) [\(r.name)]: remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)"
                 )
                 if r.bookDataHash != nil {
-                    stageBook(r, in: remoteManifest, localCoverByHash: localCoverByHash, peerUUID: remotePeerUUID)
+                    stageBook(
+                        r, in: remoteManifest, localCoverByHash: localCoverByHash, peerUUID: remotePeerUUID,
+                        waitsForAudio: manager != nil)
                     return
                 }
                 context.delete(lt)
-                if insertFolder(
+                let folder = insertFolder(
                     r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash)
-                {
-                    pendingFolderCovers[id] = remotePeerUUID
-                }
+                awaitCover(of: folder, from: remotePeerUUID, recordHash: r.coverHash)
             } else {
                 syncLog(
                     .skipped,
@@ -836,12 +964,14 @@ enum SyncEngine {
         case (nil, let r?, nil, _):
             syncLog(.folder, "Folder \(id) [\(r.name)]: new remote → insert")
             if r.bookDataHash != nil {
-                stageBook(r, in: remoteManifest, localCoverByHash: localCoverByHash, peerUUID: remotePeerUUID)
+                stageBook(
+                    r, in: remoteManifest, localCoverByHash: localCoverByHash, peerUUID: remotePeerUUID,
+                    waitsForAudio: manager != nil)
                 return
             }
-            if insertFolder(r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash) {
-                pendingFolderCovers[id] = remotePeerUUID
-            }
+            let folder = insertFolder(
+                r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash)
+            awaitCover(of: folder, from: remotePeerUUID, recordHash: r.coverHash)
 
         case (let l?, nil, _, nil):
             syncLog(.folder, "Folder \(id) [\(l.name)]: missing on remote, no tombstone → push")
@@ -866,7 +996,7 @@ enum SyncEngine {
 
     private static func applyFolderRecord(
         _ r: SyncManifest.FolderRecord, to l: Folder, localCoverByHash: [String: String]
-    ) -> Bool {
+    ) {
         l.name = r.name
         l.iconName = r.iconName
         l.sortOrder = r.sortOrder
@@ -875,7 +1005,7 @@ enum SyncEngine {
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
 
-        var waitingForCover = false
+        l.awaitedCoverHash = nil
         if let peerHash = r.coverHash {
             if l.coverHash != peerHash {
                 if let existingName = localCoverByHash[peerHash] {
@@ -884,8 +1014,8 @@ enum SyncEngine {
                     l.coverImageName = r.coverImageName
                     l.coverHash = peerHash
                 } else {
-                    // peer will push the cover via sendResource → applyCover
-                    waitingForCover = true
+                    // The cover here stays until the new one arrives.
+                    l.awaitedCoverHash = peerHash
                 }
             }
         } else {
@@ -896,7 +1026,11 @@ enum SyncEngine {
             l.coverImageName = nil
             l.coverHash = nil
         }
-        return waitingForCover
+    }
+
+    private static func awaitCover(of folder: Folder, from peerUUID: UUID, recordHash: String?) {
+        guard let hash = folder.awaitedCoverHash, hash == recordHash else { return }
+        pendingFolderCovers[folder.id] = PendingCover(peerUUID: peerUUID, hash: hash)
     }
 
     /// The folder's descriptive fields, which follow the folder's version like its name.
@@ -911,7 +1045,7 @@ enum SyncEngine {
         _ r: SyncManifest.FolderRecord, context: ModelContext,
         localFolderMap: inout [UUID: Folder],
         localCoverByHash: [String: String]
-    ) -> Bool {
+    ) -> Folder {
         let f = Folder(
             id: r.id,
             name: r.name,
@@ -935,7 +1069,6 @@ enum SyncEngine {
         // applyCover (sendResource). Setting it pointing to a non-existent file confuses SwiftUI:
         // the view renders a placeholder, and when the file later arrives applyCover writes the
         // same filename back, which SwiftData treats as a no-op change → no re-render until next launch.
-        var waitingForCover = false
         if let peerHash = r.coverHash, let existingName = localCoverByHash[peerHash] {
             duplicateCoverFile(fromName: existingName, toName: r.coverImageName)
             f.coverImageName = r.coverImageName
@@ -943,7 +1076,7 @@ enum SyncEngine {
         } else if r.coverHash != nil {
             f.coverImageName = nil
             f.coverHash = nil
-            waitingForCover = true
+            f.awaitedCoverHash = r.coverHash
         } else {
             f.coverImageName = nil
             f.coverHash = nil
@@ -951,7 +1084,7 @@ enum SyncEngine {
 
         context.insert(f)
         localFolderMap[f.id] = f
-        return waitingForCover
+        return f
     }
 
     private static func duplicateCoverFile(fromName: String, toName: String?) {
@@ -973,7 +1106,7 @@ enum SyncEngine {
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         context: ModelContext,
         localFolderMap: [UUID: Folder],
-        remotePeerUUID: UUID, manager: P2PManager
+        remotePeerUUID: UUID, manager: P2PManager?
     ) {
         // A chapter is never deleted, or inserted, apart from its book.
         if let l = local, l.isInImportedBook, remote == nil, remoteTomb != nil {
@@ -1003,7 +1136,7 @@ enum SyncEngine {
             }
             // Whether the file of the audio both records name is fetched or served does not depend on which record
             // is newer (decision 19).
-            requestMissingAudio(r, for: l, peerUUID: remotePeerUUID)
+            if manager != nil, !r.wantsAudio { requestMissingAudio(r, for: l, peerUUID: remotePeerUUID) }
             offerAudio(wantedBy: r, from: l, peerUUID: remotePeerUUID, manager: manager)
             mergePosition(remote: r, local: l)
             // A staged update has not touched the entry yet, so its audio, timings and text still agree.
@@ -1031,7 +1164,7 @@ enum SyncEngine {
                     .entry,
                     "Entry \(id) [\(r.title)]: remote v\(r.version) > local tombstone v\(lt.version) → stage insert (resurrect)"
                 )
-                stageInsert(r, peerUUID: remotePeerUUID)
+                stageInsert(r, peerUUID: remotePeerUUID, waitsForAudio: manager != nil)
             } else {
                 syncLog(
                     .skipped,
@@ -1040,7 +1173,7 @@ enum SyncEngine {
 
         case (nil, let r?, nil, _):
             syncLog(.entry, "Entry \(id) [\(r.title)]: new remote → stage insert")
-            stageInsert(r, peerUUID: remotePeerUUID)
+            stageInsert(r, peerUUID: remotePeerUUID, waitsForAudio: manager != nil)
 
         case (let l?, nil, _, nil):
             syncLog(.entry, "Entry \(id) [\(l.title)]: missing on remote, no tombstone → push")
@@ -1064,7 +1197,7 @@ enum SyncEngine {
     /// expecting it, which is what lets it be accepted. Freed audio is not asked for until the user asks (its state
     /// is then missing). A peer that wants the file itself cannot have it to give.
     private static func requestMissingAudio(_ r: SyncManifest.EntryRecord, for l: Entry, peerUUID: UUID) {
-        guard l.localAudioState == .missing, let hash = l.audioHash, r.audioHash == hash, !r.wantsAudio,
+        guard l.localAudioState == .missing, let hash = l.audioHash, r.audioHash == hash,
             pendingEntryResources[l.id] == nil
         else { return }
         syncLog(.entry, "Entry \(l.id) [\(l.title)]: audio file missing here, peer names the same audio → expect it")
@@ -1078,8 +1211,9 @@ enum SyncEngine {
     /// so the peer stops waiting. No timings go with it: they are equal on both sides. With three devices two
     /// peers may both send the file; the second is not taken.
     private static func offerAudio(
-        wantedBy r: SyncManifest.EntryRecord, from l: Entry, peerUUID: UUID, manager: P2PManager
+        wantedBy r: SyncManifest.EntryRecord, from l: Entry, peerUUID: UUID, manager: P2PManager?
     ) {
+        guard let manager else { return }
         guard r.wantsAudio, let hash = l.audioHash, r.audioHash == hash else { return }
         let resName = "audio:\(l.id.uuidString)"
         let file = l.localAudioState == .available ? l.audioFileURL.map(AudioLibrary.file(of:)) : nil
@@ -1187,14 +1321,16 @@ enum SyncEngine {
         l.tokensAudioHash = audio
     }
 
-    private static func stageInsert(_ r: SyncManifest.EntryRecord, peerUUID: UUID) {
+    /// - Parameter waitsForAudio: false to take the entry with its audio missing: a folder's audio can come much later
+    ///   than the text, and is then asked for by `awaitMissingAudio`.
+    private static func stageInsert(_ r: SyncManifest.EntryRecord, peerUUID: UUID, waitsForAudio: Bool) {
         setPending(
             PendingEntry(
                 record: r,
                 peerUUID: peerUUID,
                 isInsert: true,
                 needsBody: r.contentKind != .document,
-                needsAudio: r.audioHash != nil,
+                needsAudio: r.audioHash != nil && waitsForAudio,
                 needsTokens: r.tokensHash.map { $0 != FileHashing.emptyHash } ?? (r.audioHash != nil),
                 needsDocument: r.contentKind == .document
             ))
@@ -1399,10 +1535,16 @@ enum SyncEngine {
     private static func pushFolder(
         _ folder: Folder, remote: SyncManifest.FolderRecord?,
         peerCoverHashes: Set<String>,
-        peerUUID: UUID, manager: P2PManager
+        peerUUID: UUID, manager: P2PManager?
     ) {
+        guard let manager else { return }
         // A peer that has the folder has its own copy of the book; its data is never merged.
         if remote == nil { pushBook(folder, peerUUID: peerUUID, manager: manager) }
+        guard folder.awaitedCoverHash == nil else {
+            // The cover its record names is not here, only an older one.
+            sendUnavailable("cover:\(folder.id.uuidString)", peerUUID: peerUUID, manager: manager)
+            return
+        }
         guard hashesDisagree(localHash: folder.coverHash, remoteHash: remote?.coverHash) else {
             syncLog(.skipped, "pushFolder \(folder.id) [\(folder.name)]: cover hashes match — skip")
             return
@@ -1447,8 +1589,9 @@ enum SyncEngine {
 
     private static func pushEntry(
         _ entry: Entry, remote: SyncManifest.EntryRecord?,
-        peerUUID: UUID, manager: P2PManager
+        peerUUID: UUID, manager: P2PManager?
     ) {
+        guard let manager else { return }
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
@@ -1542,7 +1685,8 @@ enum SyncEngine {
     }
 
     /// Tells the peer a resource it may be waiting for will not come; see `PeerConnection.unavailableFrame`.
-    private static func sendUnavailable(_ resourceName: String, peerUUID: UUID, manager: P2PManager) {
+    private static func sendUnavailable(_ resourceName: String, peerUUID: UUID, manager: P2PManager?) {
+        guard let manager else { return }
         // An older peer would ignore it and keep waiting for this resource, as it always has.
         guard manager.peerSupportsUnavailable(peerUUID) else {
             syncLog(
@@ -1568,7 +1712,7 @@ enum SyncEngine {
         at tempURL: URL,
         fromPeerUUID: UUID,
         context: ModelContext,
-        manager: P2PManager
+        manager: P2PManager?
     ) {
         let fm = FileManager.default
         let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
@@ -1647,40 +1791,8 @@ enum SyncEngine {
                 folderId: folderId, tempURL: tempURL, context: context, fromPeerUUID: fromPeerUUID, manager: manager)
 
         case "unavailable":
-            // The peer has no file for something we may be waiting for. Stop waiting and keep what we have;
-            // the next sync asks again. Only a resource we are still waiting for counts.
             try? fm.removeItem(at: tempURL)
-            let target = idStr.split(separator: ":", maxSplits: 1).map(String.init)
-            // A book that cannot be had whole is not taken at all; the next sync asks again.
-            if target.count == 2, ["bookdata", "bookres", "doc"].contains(target[0]),
-                dropBookWaitingFor(target[0], target[1], peer: fromPeerUUID)
-            {
-                checkCompletion(for: fromPeerUUID, manager: manager)
-                return
-            }
-            guard target.count == 2, let id = UUID(uuidString: target[1]) else { return }
-            // Only from the peer supplying it: another peer may be sending the same resource.
-            if target[0] == "audio", let pending = pendingEntryResources[id], pending.peerUUID == fromPeerUUID,
-                pending.needsAudio, !pending.audioReceived
-            {
-                if pending.isInsert {
-                    // A new entry comes without its audio, which is then missing here, rather than not at all.
-                    syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — taken without it")
-                    pendingEntryResources[id]?.needsAudio = false
-                    flushIfComplete(entryId: id, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
-                } else {
-                    syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — entry left as it is")
-                    discardPending(entryId: id)
-                }
-            } else if target[0] == "cover", pendingFolderCovers[id] == fromPeerUUID {
-                // The folder already took the peer's version, so the cover is not asked for again until the
-                // folder changes. Lowering the version to force a retry would let stale tombstones win.
-                syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no cover for folder \(id) — cover left as it is")
-                pendingFolderCovers.removeValue(forKey: id)
-            } else {
-                return
-            }
-            checkCompletion(for: fromPeerUUID, manager: manager)
+            guard resourceUnavailable(idStr, from: fromPeerUUID, context: context, manager: manager) else { return }
 
         default:
             try? fm.removeItem(at: tempURL)
@@ -1689,6 +1801,56 @@ enum SyncEngine {
 
         completedWork[fromPeerUUID, default: 0] += 1
         updateProgress(for: fromPeerUUID, manager: manager)
+    }
+
+    /// There is no file for something this device may be waiting for. Stops waiting and keeps what is here; the next sync
+    /// asks again. Only a resource still waited for counts: returns whether one was.
+    @discardableResult
+    static func resourceUnavailable(
+        _ name: String, from fromPeerUUID: UUID, context: ModelContext, manager: P2PManager?
+    ) -> Bool {
+        let target = name.split(separator: ":", maxSplits: 1).map(String.init)
+        // A book that cannot be had whole is not taken at all; the next sync asks again.
+        if target.count == 2, ["bookdata", "bookres", "doc"].contains(target[0]),
+            dropBookWaitingFor(target[0], target[1], peer: fromPeerUUID)
+        {
+            checkCompletion(for: fromPeerUUID, manager: manager)
+            return false
+        }
+        guard target.count == 2, let id = UUID(uuidString: target[1]) else { return false }
+        // Only from the peer supplying it: another peer may be sending the same resource.
+        if target[0] == "audio", let pending = pendingEntryResources[id], pending.peerUUID == fromPeerUUID,
+            pending.needsAudio, !pending.audioReceived
+        {
+            if pending.isInsert {
+                // A new entry comes without its audio, which is then missing here, rather than not at all.
+                syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — taken without it")
+                pendingEntryResources[id]?.needsAudio = false
+                flushIfComplete(entryId: id, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
+            } else if manager == nil, !pending.audioOnly, pending.bookID != nil || !pending.record.audioIsShared {
+                // Nobody has published this audio, and it may never come: the entry's other changes do not wait.
+                syncLog(.warning, "SyncEngine: the audio of \(id) is not shared — taken without it")
+                pendingEntryResources[id]?.needsAudio = false
+                pendingEntryResources[id]?.removesAudio = true
+                flushIfComplete(entryId: id, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
+            } else {
+                syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no audio for \(id) — entry left as it is")
+                discardPending(entryId: id)
+            }
+        } else if ["body", "tokens"].contains(target[0]), let pending = pendingEntryResources[id],
+            pending.peerUUID == fromPeerUUID
+        {
+            syncLog(.warning, "SyncEngine: no \(target[0]) for \(id) — entry left as it is")
+            discardPending(entryId: id)
+        } else if target[0] == "cover", pendingFolderCovers[id]?.peerUUID == fromPeerUUID {
+            // The folder remembers which cover it lacks (`awaitedCoverHash`), so the next sync asks again.
+            syncLog(.warning, "SyncEngine: \(fromPeerUUID) has no cover for folder \(id) — cover left as it is")
+            pendingFolderCovers.removeValue(forKey: id)
+        } else {
+            return false
+        }
+        checkCompletion(for: fromPeerUUID, manager: manager)
+        return true
     }
 
     // Resource names carry the entry ID only. Identify the container from its header.
@@ -1736,7 +1898,8 @@ enum SyncEngine {
         return existing?.projection ?? .emptyProjection
     }
 
-    private static func flushIfComplete(entryId: UUID, context: ModelContext, manager: P2PManager, fromPeerUUID: UUID) {
+    private static func flushIfComplete(entryId: UUID, context: ModelContext, manager: P2PManager?, fromPeerUUID: UUID)
+    {
         guard let pending = pendingEntryResources[entryId] else { return }
         // A chapter of a book arriving whole is applied after the book.
         if let bookID = pending.bookID, pendingBooks[bookID] != nil {
@@ -1765,6 +1928,14 @@ enum SyncEngine {
 
         if pending.audioOnly {
             installFetchedAudio(pending, for: existingEntry, context: context)
+            discardPending(entryId: entryId)
+            checkCompletion(for: fromPeerUUID, manager: manager)
+            return
+        }
+
+        // The user can have edited the entry while its resources were on their way: that edit is newer now.
+        if let existingEntry, winner(r, existingEntry) != .remote {
+            syncLog(.skipped, "SyncEngine: Entry \(entryId) changed here meanwhile — left as it is")
             discardPending(entryId: entryId)
             checkCompletion(for: fromPeerUUID, manager: manager)
             return
@@ -1925,6 +2096,11 @@ enum SyncEngine {
                     entry.setTimings(
                         pending.tokensData, projectionVersion: r.tokensProjectionVersion,
                         textHash: r.tokensTextHash, audioHash: r.tokensAudioHash)
+                } else if pending.removesAudio, r.audioHash != nil {
+                    // The same timings under audio that is not here yet: they went with the old audio.
+                    entry.setTimings(
+                        tokens, projectionVersion: r.tokensProjectionVersion, textHash: r.tokensTextHash,
+                        audioHash: r.tokensAudioHash)
                 } else {
                     adoptTimingsIdentity(of: r, in: entry)
                 }
@@ -1973,7 +2149,7 @@ enum SyncEngine {
     }
 
     private static func applyCover(
-        folderId: UUID, tempURL: URL, context: ModelContext, fromPeerUUID: UUID, manager: P2PManager
+        folderId: UUID, tempURL: URL, context: ModelContext, fromPeerUUID: UUID, manager: P2PManager?
     ) {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -1996,16 +2172,34 @@ enum SyncEngine {
             return
         }
 
-        let fileName = folder.coverImageName ?? "\(UUID().uuidString).jpg"
-        let destURL = coversDir.appendingPathComponent(fileName)
-        try? fm.removeItem(at: destURL)
-        try? fm.moveItem(at: tempURL, to: destURL)
+        defer {
+            try? fm.removeItem(at: tempURL)
+            pendingFolderCovers.removeValue(forKey: folderId)
+            checkCompletion(for: fromPeerUUID, manager: manager)
+        }
+        // The folder can have taken another cover since: the user's, or a later record's.
+        guard let hash = folder.awaitedCoverHash, (try? FileHashing.sha256(url: tempURL)) == hash else {
+            syncLog(.rejected, "SyncEngine: the cover of folder \(folderId) is not the one awaited — discarded")
+            return
+        }
+        // A new name: views show the image by its name and would keep the old one.
+        let fileName = "\(UUID().uuidString).jpg"
+        do {
+            try fm.moveItem(at: tempURL, to: coversDir.appendingPathComponent(fileName))
+        } catch {
+            syncLog(.error, "SyncEngine: could not keep the cover of folder \(folderId): \(error)")
+            return
+        }
+        let replaced = folder.coverImageName
         folder.coverImageName = fileName
-        folder.coverHash = (try? FileHashing.sha256(url: destURL))
-        try? context.save()
-
-        pendingFolderCovers.removeValue(forKey: folderId)
-        checkCompletion(for: fromPeerUUID, manager: manager)
+        folder.coverHash = hash
+        folder.awaitedCoverHash = nil
+        do {
+            try context.save()
+            if let replaced { CoverImageManager.shared.deleteImage(named: replaced) }
+        } catch {
+            syncLog(.error, "SyncEngine: could not save the cover of folder \(folderId): \(error)")
+        }
     }
 
     // MARK: - Helpers

@@ -203,5 +203,7 @@ import Testing
             manager: manager)
         #expect(peerState() == .synced)
         #expect(folder.coverHash == nil)
+        // The next sync asks again.
+        #expect(folder.awaitedCoverHash == "remote-cover")
     }
 }

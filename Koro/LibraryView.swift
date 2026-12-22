@@ -95,6 +95,8 @@ struct LibraryView: View {
                     folder.name = name
                     folder.iconName = icon
                     folder.applyContinuousPlaybackChoice(continuous)
+                    // The user's own choice replaces a cover that is still on its way.
+                    if imageName != folder.coverImageName { folder.awaitedCoverHash = nil }
 
                     if let imageName {
                         // Delete old image if it exists and is different

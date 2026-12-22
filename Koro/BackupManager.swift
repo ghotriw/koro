@@ -877,6 +877,7 @@ class BackupManager {
             let coverImageName = item["coverImageName"] as? String
 
             let applyCover: (Folder, String?) -> Void = { folder, cName in
+                folder.awaitedCoverHash = nil
                 if let oldName = folder.coverImageName, oldName != cName {
                     replacedCovers.append(oldName)
                 }
