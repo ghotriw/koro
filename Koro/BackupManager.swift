@@ -30,7 +30,7 @@ class BackupManager {
 
     /// A staged archive: audio and covers already snapshotted into `stagingDir`, the rest still in memory.
     nonisolated struct PreparedBackup: Sendable {
-        fileprivate let stagingDir: URL
+        let stagingDir: URL
         fileprivate let manifest: Data
         fileprivate let files: [ArchiveFile]
         fileprivate let name: String
@@ -315,9 +315,9 @@ class BackupManager {
         let tempDir = backup.stagingDir
         defer { try? fm.removeItem(at: tempDir) }
         try backup.manifest.write(to: tempDir.appendingPathComponent("manifest.json"))
-        // A text that fails to write leaves a hole in the archive, as before.
+        // Restore refuses an archive with a file missing, so one that cannot be written fails the backup.
         for file in backup.files {
-            try? file.data.write(to: tempDir.appendingPathComponent(file.path))
+            try file.data.write(to: tempDir.appendingPathComponent(file.path))
         }
 
         // Exports from two windows can run at once and share the minute-precision name.

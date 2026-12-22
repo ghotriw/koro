@@ -389,3 +389,15 @@ private func inMemoryContainer() throws -> ModelContainer {
         for: Folder.self, Entry.self, Tombstone.self, Note.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
 }
+
+/// Restore refuses an archive with a file missing, so such an archive must never be handed out.
+@MainActor
+@Test func aBackupThatCannotWriteAFileFails() async throws {
+    let source = try ModelContext(inMemoryContainer())
+    source.insert(Entry(title: "Entry", body: "text"))
+    try source.save()
+    let prepared = try BackupManager.shared.prepareBackup(modelContext: source)
+    try FileManager.default.removeItem(at: prepared.stagingDir.appending(path: "texts"))
+    await #expect(throws: (any Error).self) { try await BackupManager.writeArchive(prepared) }
+    #expect(!FileManager.default.fileExists(atPath: prepared.stagingDir.path))
+}
