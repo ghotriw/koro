@@ -107,6 +107,22 @@ import Testing
         #expect(chapter.audioSource == .book)
     }
 
+    @Test func aChapterDeletedWhileItsFileIsCopiedLeavesNoCopyAndNoRecord() async throws {
+        let s = try setup()
+        defer { finish(s) }
+        let source = try file(bytes: 1_000)
+        let chapter = s.chapters[0]
+        let choosing = Task { _ = try await s.queue.chooseFile(for: chapter, from: source) }
+        // The task runs until it waits for the copy.
+        await Task.yield()
+        DeletionService.delete(chapter, in: s.library.context)
+        try s.library.context.save()
+
+        await #expect(throws: AudioQueue.ResultDiscarded.self) { try await choosing.value }
+        #expect(copies(in: s).isEmpty)
+        #expect(try s.library.context.fetch(FetchDescriptor<ChosenAudioFile>()).isEmpty)
+    }
+
     @Test func theChapterSurvivesThePickerClearingItsFlagBeforeTheResult() throws {
         let chapter = Entry(title: "Chapter", body: "text")
         var choice = ChapterFileChoice()

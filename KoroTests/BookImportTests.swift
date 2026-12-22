@@ -543,6 +543,13 @@ private let imageChapter = """
     let directory = library.storage.directory(of: outcome.folderID)
     let entryCount = try library.entries().count
     let noteCount = try library.context.fetch(FetchDescriptor<Note>()).count
+    let chapter = try #require(try library.entries().first)
+    let chosen = ChosenAudioFile(entryID: chapter.id, originalName: "a.mp3", fileExtension: "mp3")
+    try FileManager.default.createDirectory(at: ChosenAudioFile.directory, withIntermediateDirectories: true)
+    let copy = chosen.copyURL()
+    try Data("x".utf8).write(to: copy)
+    defer { try? FileManager.default.removeItem(at: copy) }
+    library.context.insert(chosen)
 
     #expect(throws: Failure.self) {
         // The first save is the flush before the deletion; the one that carries the deletion fails.
@@ -557,6 +564,9 @@ private let imageChapter = """
     }
     #expect(FileManager.default.fileExists(atPath: directory.appending(path: "source.epub").path))
 
+    #expect(FileManager.default.fileExists(atPath: copy.path))
+    #expect(try library.context.fetch(FetchDescriptor<ChosenAudioFile>()).count == 1)
+
     // An ordinary save afterwards finishes nothing: the book, its chapters and notes stay.
     try library.context.save()
     #expect(try library.folders().count == 1)
@@ -568,6 +578,7 @@ private let imageChapter = """
     let again = try #require(try library.folders().first)
     try DeletionService.delete(again, in: library.context, books: library.storage)
     #expect(!FileManager.default.fileExists(atPath: directory.path))
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
     #expect(try library.folders().isEmpty)
     #expect(try library.entries().isEmpty)
     try library.context.save()

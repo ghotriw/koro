@@ -224,20 +224,30 @@ final class AudioQueue {
 
     /// Removes a deleted chapter's job and chosen file, with the copy on disk. Called by `DeletionService`.
     static func forget(entryID: UUID, in context: ModelContext) {
-        shared.drivers[entryID]?.task.cancel()
-        shared.drivers[entryID] = nil
-        shared.work.cancel(entryID)
+        forgetRecords(entryID: entryID, in: context)()
+    }
+
+    /// Deletes the entry's job and chosen file in the context only. The returned closure stops the work and removes
+    /// the copies: call it once the deletion is saved, so a save that fails leaves both.
+    static func forgetRecords(entryID: UUID, in context: ModelContext) -> () -> Void {
         for job in (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })))
             ?? []
         {
             context.delete(job)
         }
+        var copies: [URL] = []
         for file
             in (try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })))
             ?? []
         {
-            try? FileManager.default.removeItem(at: file.copyURL(in: shared.copiesDirectory))
+            copies.append(file.copyURL(in: shared.copiesDirectory))
             context.delete(file)
+        }
+        return {
+            shared.drivers[entryID]?.task.cancel()
+            shared.drivers[entryID] = nil
+            shared.work.cancel(entryID)
+            for copy in copies { try? FileManager.default.removeItem(at: copy) }
         }
     }
 
@@ -445,7 +455,8 @@ final class AudioQueue {
     /// Chooses `url` as the audio of `chapter` (decisions 12 and 13): checks the space, copies the file into
     /// the queue's folder under a new file id, replaces the chapter's earlier choice and makes the chapter's
     /// source a user file. No job is queued: that is "Align". The caller holds access to `url`.
-    /// - Throws: `SpeechWork.Failure.notEnoughSpace` when the copy would not fit, and the copy's own errors.
+    /// - Throws: `SpeechWork.Failure.notEnoughSpace` when the copy would not fit, the copy's own errors, and
+    ///   `ResultDiscarded` when the chapter was deleted meanwhile.
     @discardableResult
     func chooseFile(for chapter: Entry, from url: URL, name: String? = nil) async throws -> ChosenAudioFile {
         guard let context else { throw ResultDiscarded() }
@@ -454,8 +465,9 @@ final class AudioQueue {
         let available = work.availableSpace()
         guard available >= needed else { throw SpeechWork.Failure.notEnoughSpace(needed: needed, available: available) }
 
+        let chapterID = chapter.id
         let record = ChosenAudioFile(
-            entryID: chapter.id, originalName: name ?? url.lastPathComponent,
+            entryID: chapterID, originalName: name ?? url.lastPathComponent,
             fileExtension: url.pathExtension.isEmpty ? "audio" : url.pathExtension.lowercased())
         let directory = copiesDirectory
         let destination = record.copyURL(in: directory)
@@ -469,6 +481,11 @@ final class AudioQueue {
             }
         }.value
 
+        // The chapter may have been deleted during the copy, and a deleted model must not be touched.
+        guard let chapter = entry(chapterID), !chapter.isDeleted else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ResultDiscarded()
+        }
         if let earlier = chosenFile(for: chapter.id) {
             context.delete(earlier)
             retireCopy(earlier.copyURL(in: directory), of: chapter.id)

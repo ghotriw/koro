@@ -42,14 +42,14 @@ enum DeletionService {
         // What the book owns on disk is collected now and removed after the save.
         let id = folder.id
         let coverName = folder.coverImageName
-        let afterSave = folder.entries.map { entryFileRemoval($0) }
+        var afterSave = folder.entries.map { entryFileRemoval($0) }
         // Everything the deletion cascades to is loaded first: a rollback of unloaded objects traps in SwiftData.
         _ = folder.bookManifest?.contents
         for entry in folder.entries {
             _ = entry.content?.tokens
             if tombstones { writeEntryTombstone(entry, in: context) }
             deleteNotes(ofEntry: entry.id, in: context)
-            AudioQueue.forget(entryID: entry.id, in: context)
+            afterSave.append(AudioQueue.forgetRecords(entryID: entry.id, in: context))
         }
         if tombstones { writeFolderTombstone(folder, in: context) }
         context.delete(folder)

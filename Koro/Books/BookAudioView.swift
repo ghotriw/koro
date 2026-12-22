@@ -206,6 +206,8 @@ private struct BookAudioContent: View, Equatable {
                         notice =
                             "The alignment queued with the earlier file was removed. Press Align to queue it with this one."
                     }
+                } catch is AudioQueue.ResultDiscarded {
+                    // The chapter was deleted while its file was copied: nothing to tell about it.
                 } catch {
                     notice = error.localizedDescription
                 }
