@@ -20,7 +20,6 @@
         private var owners = Set<UUID>()
         private var pending: Task<Bool, Never>?
         private var scheduledDeactivation: Task<Void, Never>?
-        private let legacyQueue = DispatchQueue(label: "koro.audio-session", qos: .userInitiated)
 
         private init() {}
 
@@ -57,44 +56,29 @@
         @discardableResult
         private func enqueue(active: Bool) -> Task<Bool, Never> {
             let previous = pending
-            let queue = legacyQueue
             let task = Task {
                 _ = await previous?.value
                 // An owner may have acquired while this deactivation waited in line.
                 if !active && !owners.isEmpty { return true }
-                return await Self.apply(active: active, legacyQueue: queue)
+                return await Self.apply(active: active)
             }
             pending = task
             return task
         }
 
-        private nonisolated static func apply(active: Bool, legacyQueue: DispatchQueue) async -> Bool {
+        private nonisolated static func apply(active: Bool) async -> Bool {
             let action = active ? "activation" : "deactivation"
             let session = AVAudioSession.sharedInstance()
-            if #available(iOS 27.0, *) {
-                do {
-                    let ok =
-                        active
-                        ? try await session.activate()
-                        : try await session.deactivate(options: .notifyOthersOnDeactivation)
-                    if !ok { print("❌ Audio session \(action) did not succeed") }
-                    return ok
-                } catch {
-                    print("❌ Audio session \(action) failed: \(error)")
-                    return false
-                }
-            } else {
-                return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                    legacyQueue.async {
-                        do {
-                            try session.setActive(active, options: active ? [] : .notifyOthersOnDeactivation)
-                            continuation.resume(returning: true)
-                        } catch {
-                            print("❌ Audio session \(action) failed: \(error)")
-                            continuation.resume(returning: false)
-                        }
-                    }
-                }
+            do {
+                let ok =
+                    active
+                    ? try await session.activate()
+                    : try await session.deactivate(options: .notifyOthersOnDeactivation)
+                if !ok { print("❌ Audio session \(action) did not succeed") }
+                return ok
+            } catch {
+                print("❌ Audio session \(action) failed: \(error)")
+                return false
             }
         }
     }

@@ -10,7 +10,6 @@
 import CoreML
 import Foundation
 
-@available(macOS 15.0, iOS 18.0, *)
 extension HybridGenerator {
     /// Environment switch, same polarity as the other fast paths
     /// (KOKORO_SPLIT_DURATION, KOKORO_SPLIT_F0N, KOKORO_FOLDED_GENERATOR):

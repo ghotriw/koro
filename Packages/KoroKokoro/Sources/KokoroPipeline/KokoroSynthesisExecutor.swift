@@ -128,7 +128,6 @@ func resolveHybridGenerator(
     // .enabled itself, and must be called after a failure so it can release
     // the dead hybrid (its ANE functions and IOSurfaces) instead of holding it
     // next to the folded generator.
-    guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
     do {
         return try provider.hybridGenerator(bucketSec: bucketSec, xPreFrames: xPreFrames)
     } catch {
@@ -138,8 +137,7 @@ func resolveHybridGenerator(
 }
 
 private func hybridRequested() -> Bool {
-    guard #available(macOS 15.0, iOS 18.0, *) else { return false }
-    return HybridGenerator.requested
+    HybridGenerator.requested
 }
 
 /// A hybrid error. When a benchmark requested the hybrid it is rethrown, so a
@@ -148,7 +146,7 @@ private func hybridRequested() -> Bool {
 /// process; the folded generator serves instead.
 func hybridFailed(_ error: Error, requested: Bool = hybridRequested()) throws {
     if requested { throw error }
-    if #available(macOS 15.0, iOS 18.0, *) { HybridGenerator.recordFailure(error) }
+    HybridGenerator.recordFailure(error)
 }
 
 /// x_pre length the flexible generator runs at: the real length rounded up to
@@ -496,7 +494,7 @@ private func executeKokoroSynthesisBody(
     )
     var hybridAudio: [Float]?
     var hybridStart = CFAbsoluteTimeGetCurrent()
-    if #available(macOS 15.0, iOS 18.0, *), let hybrid = hybridGen as? HybridGenerator {
+    if let hybrid = hybridGen as? HybridGenerator {
         hybridStart = CFAbsoluteTimeGetCurrent()
         do {
             hybridSynthesisLock.lock()
@@ -514,7 +512,7 @@ private func executeKokoroSynthesisBody(
             foldedGen = folded
         }
     }
-    if #available(macOS 15.0, iOS 18.0, *), var audio = hybridAudio, let hybrid = hybridGen as? HybridGenerator {
+    if var audio = hybridAudio, let hybrid = hybridGen as? HybridGenerator {
         let t14 = hybridStart
         timings.generatorCoreML = CFAbsoluteTimeGetCurrent() - t14
         logFootprint("generator_hybrid")

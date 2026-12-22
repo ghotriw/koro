@@ -42,9 +42,6 @@ public struct MultifunctionPackage {
     /// the compiled bundle across launches (see `CompiledModelCache`).
     public static func open(at url: URL, cache: URL? = nil) throws -> MultifunctionPackage? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        // Function selection needs the macOS 15 / iOS 18 runtime; an older OS
-        // reports no functions and the loaders fall back to separate packages.
-        guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
         let compiled = try CompiledModelCache.compiledURL(for: url, cache: cache) {
             (try? MLModelAsset(url: $0)) != nil
         }
@@ -65,9 +62,6 @@ public struct MultifunctionPackage {
     public func load(function name: String, computeUnits: MLComputeUnits) throws -> MLModel {
         guard functionNames.contains(name) else {
             throw PipelineError.modelNotLoaded("\(packageURL.lastPathComponent):\(name)")
-        }
-        guard #available(macOS 15.0, iOS 18.0, *) else {
-            throw PipelineError.modelNotLoaded("\(packageURL.lastPathComponent):\(name) needs macOS 15 / iOS 18")
         }
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits

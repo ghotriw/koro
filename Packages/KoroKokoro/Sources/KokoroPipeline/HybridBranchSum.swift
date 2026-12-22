@@ -1,6 +1,5 @@
 import Foundation
 
-@available(macOS 15.0, iOS 18.0, *)
 extension HybridGenerator {
     /// Runs three branches on up to `chains.count` concurrent chains and sums
     /// their outputs. Each finished branch is added into the accumulator right

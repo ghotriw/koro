@@ -75,8 +75,8 @@ public enum PipelineConstants {
     public static let maxCallerChunkTokens = 450
 
     /// Flexible (RangeDim) generator program: one file for every length up to
-    /// its trace bucket, masked at each internal resolution, GPU only, macOS 15 /
-    /// iOS 18. When present it replaces the per-bucket generator packages; the
+    /// its trace bucket, masked at each internal resolution, GPU only.
+    /// When present it replaces the per-bucket generator packages; the
     /// bucket then only selects the f0ntrain and decoder-pre packages.
     public static let flexibleGeneratorPackage = "kokoro_decoder_har_post_range.mlpackage"
 
@@ -340,7 +340,7 @@ public class KokoroPipeline: KokoroModelProvider {
     /// - ``kokoro_f0ntrain_t{T}.mlpackage`` for each bucket's T_frames
     /// - ``kokoro_decoder_pre_{N}s.mlpackage`` for each bucket
     /// - ``kokoro_decoder_har_post_{N}s.mlpackage`` for each bucket, or the
-    ///   flexible ``kokoro_decoder_har_post_range.mlpackage`` (macOS 15 / iOS 18)
+    ///   flexible ``kokoro_decoder_har_post_range.mlpackage``
     /// - optionally the multifunction duration, f0ntrain and decoder-pre
     ///   packages, which are compiled here to list their functions
     ///
@@ -389,18 +389,12 @@ public class KokoroPipeline: KokoroModelProvider {
                 try MultifunctionPackage.open(at: directory.appendingPathComponent($0), cache: compiledModelCache)
             } : [:]
 
-        // Flexible generator (optional, macOS 15 / iOS 18). On an older OS it
-        // is skipped and the bucketed generator packages serve every length.
-        // On an OS the gate blocks it is skipped too, unless no bucketed
-        // generator ships (PipelineConstants.usesFlexibleGenerator).
-        var flexibleSupported = false
-        if #available(macOS 15.0, iOS 18.0, *) { flexibleSupported = true }
-        let usesFlexibleGenerator =
-            flexibleSupported
-            && PipelineConstants.usesFlexibleGenerator(
-                hasFlexibleGenerator: exists(PipelineConstants.flexibleGeneratorPackage),
-                hasAnyBucketGenerator: buckets.contains { exists("kokoro_decoder_har_post_\($0)s.mlpackage") }
-            )
+        // Flexible generator (optional). On an OS the gate blocks it is skipped,
+        // unless no bucketed generator ships (PipelineConstants.usesFlexibleGenerator).
+        let usesFlexibleGenerator = PipelineConstants.usesFlexibleGenerator(
+            hasFlexibleGenerator: exists(PipelineConstants.flexibleGeneratorPackage),
+            hasAnyBucketGenerator: buckets.contains { exists("kokoro_decoder_har_post_\($0)s.mlpackage") }
+        )
 
         // A bucket is available when every stage it needs has a package.
         let availableBuckets = buckets.filter { sec in
@@ -419,7 +413,7 @@ public class KokoroPipeline: KokoroModelProvider {
         }.sorted()
         if availableBuckets.isEmpty && !usesFlexibleGenerator && exists(PipelineConstants.flexibleGeneratorPackage) {
             throw PipelineError.modelNotLoaded(
-                "\(PipelineConstants.flexibleGeneratorPackage) needs macOS 15 / iOS 18 and no kokoro_decoder_har_post_{N}s packages are present"
+                "\(PipelineConstants.flexibleGeneratorPackage) is not used on this OS and no bucket has all its packages"
             )
         }
 
@@ -475,12 +469,10 @@ public class KokoroPipeline: KokoroModelProvider {
     // MARK: - Private Helpers
 
     /// Loads a flexible (RangeDim) program on the GPU, or returns nil when the
-    /// package is absent or the OS predates flexible-shape GPU programs.
+    /// package is absent.
     /// Callers apply ``PipelineConstants/flexibleGeneratorAllowed(osVersion:environment:)``.
     public static func loadFlexibleProgram(at url: URL, compiledModelCache: URL? = nil) throws -> MLModel? {
-        guard #available(macOS 15.0, iOS 18.0, *),
-            FileManager.default.fileExists(atPath: url.path)
-        else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuAndGPU
         return try CompiledModelCache.load(package: url, configuration: config, cache: compiledModelCache)
@@ -670,7 +662,6 @@ public class KokoroPipeline: KokoroModelProvider {
     /// The hybrid generator when `hybrid/` sits next to the other packages
     /// (on unless KOKORO_HYBRID_GENERATOR=0 or it failed earlier this process).
     public func hybridGenerator(bucketSec: Int, xPreFrames: Int) throws -> AnyObject? {
-        guard #available(macOS 15.0, iOS 18.0, *) else { return nil }
         lock.lock()
         defer { lock.unlock() }
         // After a failure the folded generator serves; free the hybrid instead of holding both.

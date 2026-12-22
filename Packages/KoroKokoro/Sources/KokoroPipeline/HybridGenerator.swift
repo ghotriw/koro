@@ -188,9 +188,7 @@ final class SharedTensor {
     }
 }
 
-/// The hybrid generator for one bucket's row count. Needs multifunction
-/// packages, so macOS 15 / iOS 18 (the minimum the SDK already ships for).
-@available(macOS 15.0, iOS 18.0, *)
+/// The hybrid generator for one bucket's row count.
 public final class HybridGenerator {
     let plan: HybridPlan
     let rows: Int
