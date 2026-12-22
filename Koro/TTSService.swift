@@ -541,21 +541,39 @@ final class TTSService: ObservableObject {
             modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
     }
 
-    /// Makes `staged` the audio of `entry`. Throws, leaving the entry as it was, when the file cannot be put in
-    /// place; the caller then discards `staged`.
-    func install(_ staged: StagedSpeech, in entry: Entry) throws {
+    /// Makes `staged` the audio of `entry` and saves an entry that is in a library; the replaced file is deleted only
+    /// after that. Throws, leaving the entry and its audio as they were, when the file cannot be put in place or the
+    /// change cannot be saved; the caller then discards `staged`.
+    func install(
+        _ staged: StagedSpeech, in entry: Entry, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
         let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        // Named by the entry and the audio, so the name is stable but new audio never lands on the current file:
+        // Named by the entry and the audio, so the name is stable but other audio never lands on the current file:
         // if the save fails, the old audio is still there.
         let finalAudioURL = documentsURL.appendingPathComponent(
             Self.audioFileName(entryID: entry.id, audioHash: staged.audioHash))
-        try AudioLibrary.install(
-            staged.audioURL, as: finalAudioURL, in: entry, tokens: staged.tokens,
-            timingsIdentity: staged.textIdentity, hash: staged.audioHash
-        ) { entry in
-            entry.audioOrigin = staged.origin
-            entry.recordBodyIdentity()
-            entry.markAsUpdated()
+        // A new entry is in no library yet: its caller inserts and saves it.
+        let context = entry.modelContext
+        // Keep unrelated pending changes safe if saving the audio fails.
+        try context?.save()
+        let previousName = entry.audioFileURL?.lastPathComponent
+        do {
+            try AudioLibrary.install(
+                staged.audioURL, as: finalAudioURL, in: entry, tokens: staged.tokens,
+                timingsIdentity: staged.textIdentity, hash: staged.audioHash,
+                update: { entry in
+                    entry.audioOrigin = staged.origin
+                    entry.recordBodyIdentity()
+                    entry.markAsUpdated()
+                },
+                commit: { if let context { try save(context) } })
+        } catch {
+            context?.rollback()
+            // The same audio made again has the name of the current file, which the entry still uses.
+            if previousName != finalAudioURL.lastPathComponent {
+                try? FileManager.default.removeItem(at: finalAudioURL)
+            }
+            throw error
         }
         staged.discard()
         progress = 1.0

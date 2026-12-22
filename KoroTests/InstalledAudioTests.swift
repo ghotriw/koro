@@ -155,6 +155,51 @@ private final class Device {
         }
     }
 
+    @Test(arguments: [false, true]) func speechThatCannotBeSavedLeavesTheOldAudio(sameAudio: Bool) throws {
+        struct DiskFull: Error {}
+        let context = ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        let entry = Entry(title: "E", body: "alpha beta")
+        entry.recordBodyIdentity()
+        context.insert(entry)
+        func staged(_ audio: String) throws -> TTSService.StagedSpeech {
+            let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appending(path: "speech.m4a")
+            try Data(audio.utf8).write(to: file)
+            return TTSService.StagedSpeech(
+                entryID: entry.id, directory: directory, audioURL: file, tokens: try entry.evenTimings(),
+                audioHash: FileHashing.sha256(data: Data(audio.utf8)), textIdentity: entry.textIdentity,
+                voice: "af_heart", speed: 1, modelVersion: "r")
+        }
+        let service = TTSService.shared
+        try service.install(try staged("old"), in: entry)
+        let old = try #require(AudioLibrary.existingFile(for: entry))
+        defer { try? FileManager.default.removeItem(at: old) }
+        let hash = entry.audioHash
+        let version = entry.version
+
+        let next = try staged(sameAudio ? "old" : "new")
+        defer { next.discard() }
+        #expect(throws: DiskFull.self) { try service.install(next, in: entry) { _ in throw DiskFull() } }
+
+        #expect(entry.audioHash == hash && entry.version == version && entry.timingsAreCurrent)
+        #expect(AudioLibrary.existingFile(for: entry) == old)
+        #expect(try Data(contentsOf: old) == Data("old".utf8))
+        let name = TTSService.audioFileName(entryID: entry.id, audioHash: next.audioHash)
+        #expect(FileManager.default.fileExists(atPath: URL.documentsDirectory.appending(path: name).path) == sameAudio)
+
+        // Saved, the new audio replaces the old file.
+        if !sameAudio {
+            try service.install(try staged("new"), in: entry)
+            let new = try #require(AudioLibrary.existingFile(for: entry))
+            defer { try? FileManager.default.removeItem(at: new) }
+            #expect(!context.hasChanges && entry.audioHash == next.audioHash)
+            #expect(!FileManager.default.fileExists(atPath: old.path))
+        }
+    }
+
     @Test func speechOfATextEditedMeanwhileIsNotInstalled() throws {
         let entry = Entry(title: "E", body: "alpha beta")
         entry.recordBodyIdentity()
