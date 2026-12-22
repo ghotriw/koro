@@ -829,6 +829,8 @@ class BackupManager {
         }
         try await Self.verifyTimings(timingsChecks)
 
+        // Nothing is changed yet, and from here on the merge does not suspend. Erasing the library cancels a restore.
+        try Task.checkCancellation()
         try save(modelContext)
         /// Files the merge brought in, removed when it fails.
         var installedAudio: [URL] = []

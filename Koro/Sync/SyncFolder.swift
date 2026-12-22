@@ -6,6 +6,8 @@ nonisolated enum SyncFolderError: LocalizedError, Equatable {
     /// The picker gave a copy of the folder inside an app's container.
     case isCopy
     case alreadyHasLibrary
+    /// Other files are in the folder a library should be created in.
+    case notEmpty
     /// Files of a library without its `library.json`, which has not arrived yet.
     case libraryNotHereYet
     case severalLibraries
@@ -25,6 +27,7 @@ nonisolated enum SyncFolderError: LocalizedError, Equatable {
             "Koro was given a copy of the folder instead of the folder. In LiveContainer, turn on “Fix File Picker” "
                 + "and turn off “(Legacy) Fix File Picker” in the settings of Koro, then choose the folder again."
         case .alreadyHasLibrary: "This folder already holds a Koro library. Connect to it instead."
+        case .notEmpty: "This folder holds other files. Create an empty folder for Koro and choose that."
         case .libraryNotHereYet: "The library in this folder has not finished arriving from iCloud. Try again later."
         case .severalLibraries:
             "Two devices created a library in this folder at the same time. Keep one “library.json” in it."
@@ -63,7 +66,7 @@ nonisolated struct SyncFolder: Sendable {
     // MARK: - Library
 
     /// The library in the folder, or nil when the folder has none. Files of a library without `library.json` are an
-    /// error, not an empty folder: it is still on its way.
+    /// error, not an empty folder: it is still on its way. So is a folder with anything else in it, which is the user's own.
     @concurrent
     func library() async throws -> SyncLibrary? {
         let names = try contents(of: root).map(\.lastPathComponent)
@@ -75,6 +78,8 @@ nonisolated struct SyncFolder: Sendable {
             guard !names.contains("devices"), !names.contains("objects") else {
                 throw SyncFolderError.libraryNotHereYet
             }
+            // Finder's own files, such as .DS_Store, are hidden.
+            guard names.allSatisfy({ $0.hasPrefix(".") }) else { throw SyncFolderError.notEmpty }
             return nil
         }
         let data = try await read(libraryFile)
@@ -141,6 +146,19 @@ nonisolated struct SyncFolder: Sendable {
             }
         }
         return result
+    }
+
+    /// What this device published last, or nil when it has published nothing it can read.
+    /// - Throws: also when the file is there and cannot be read now: it must not be taken for none.
+    @concurrent
+    func manifest(of deviceID: UUID, libraryID: UUID) async throws -> DeviceManifest? {
+        guard try deviceIDs().contains(deviceID) else { return nil }
+        let data = try await newestManifest(of: deviceID)
+        // Damaged, or of a version before an update of the app, it is this device's to replace.
+        guard let header = try? DeviceManifest.header(of: data), header.libraryID == libraryID,
+            header.versionMismatch == nil
+        else { return nil }
+        return try? JSONDecoder().decode(DeviceManifest.self, from: data)
     }
 
     /// Publishes this device's manifest unless the folder already has one that says the same, and returns the

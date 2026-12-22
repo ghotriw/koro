@@ -51,6 +51,22 @@ nonisolated struct DeviceManifest: Codable {
 }
 
 nonisolated extension SyncManifest {
+    /// Whether this one has a record that `other` lacks or has in an older version, and did not delete.
+    func isAhead(of other: SyncManifest) -> Bool {
+        var known: [UUID: Int64] = [:]
+        func add(_ id: UUID, _ version: Int64) { known[id] = max(version, known[id] ?? version) }
+        for record in other.folders { add(record.id, record.version) }
+        for record in other.entries { add(record.id, record.version) }
+        for record in other.notes ?? [] { add(record.id, record.version) }
+        for record in other.tombstones { add(record.id, record.version) }
+        func isNews(_ id: UUID, _ version: Int64) -> Bool { known[id].map { version > $0 } ?? true }
+        // The notes of a deleted entry go without tombstones of their own.
+        let entries = Set(other.entries.map(\.id))
+        return folders.contains { isNews($0.id, $0.version) } || self.entries.contains { isNews($0.id, $0.version) }
+            || tombstones.contains { isNews($0.id, $0.version) }
+            || (notes ?? []).contains { entries.contains($0.entryId) && isNews($0.id, $0.version) }
+    }
+
     /// The same records in the order of their ids: the store returns them in any order, and an unchanged library must
     /// give an unchanged manifest.
     var canonical: SyncManifest {

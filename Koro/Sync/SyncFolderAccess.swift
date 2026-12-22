@@ -54,8 +54,9 @@ final class SyncFolderAccess {
 
     /// Remembers the chosen folder as the one this device syncs through. One of another library is let go, and the
     /// folder connected before stays.
-    func connect(to library: SyncLibrary) throws {
-        guard let candidate else { throw SyncFolderError.accessLost }
+    /// - Parameter folder: what `choose` returned; another choice since then ends this one.
+    func connect(_ folder: SyncFolder, to library: SyncLibrary) throws {
+        guard let candidate, candidate.folder.root == folder.root else { throw SyncFolderError.accessLost }
         let previous = connection
         guard previous == nil || previous?.libraryID == library.libraryID else {
             candidate.close()
@@ -68,6 +69,12 @@ final class SyncFolderAccess {
         connected?.close()
         connected = candidate
         self.candidate = nil
+    }
+
+    /// Lets the picked folder go. The connected one stays.
+    func dropChoice() {
+        candidate?.close()
+        candidate = nil
     }
 
     /// Opens the connected folder at launch. Nil when none is connected.

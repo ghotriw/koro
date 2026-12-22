@@ -259,6 +259,8 @@ enum SyncEngine {
         let name: String
         /// The object that is the resource.
         let hash: String
+        /// False for audio that was not in the folder when its record was published: nobody may ever put it there.
+        var isShared = true
 
         var isAudio: Bool { name.hasPrefix("audio:") }
     }
@@ -284,7 +286,8 @@ enum SyncEngine {
             if entry.needsDocument, !entry.documentReceived { add("doc:\(id.uuidString)", entry.record.documentHash) }
             if entry.needsTokens, !entry.tokensReceived { add("tokens:\(id.uuidString)", entry.record.tokensHash) }
             if entry.needsAudio, !entry.audioReceived, let hash = entry.record.audioHash {
-                audio.append(Need(name: "audio:\(id.uuidString)", hash: hash))
+                audio.append(
+                    Need(name: "audio:\(id.uuidString)", hash: hash, isShared: entry.record.audioIsShared))
             }
         }
         for (id, cover) in pendingFolderCovers where cover.peerUUID == deviceID && pendingBooks[id]?.coverFile == nil {
@@ -1159,7 +1162,11 @@ enum SyncEngine {
                 syncLog(
                     .entry,
                     "Entry \(id) [\(l.title)]: remote newer (v\(r.version) vs local v\(l.version)) → stage update")
-                stageOrApplyUpdate(r, existing: l, localFolderMap: localFolderMap, peerUUID: remotePeerUUID)
+                stageOrApplyUpdate(
+                    r, existing: l, localFolderMap: localFolderMap, peerUUID: remotePeerUUID,
+                    // From a folder, only audio that replaces a file here holds back the rest of the record. Other audio
+                    // is missing here first, and `awaitMissingAudio` asks for it.
+                    waitsForAudio: manager != nil || l.localAudioState == .available)
             } else if winner(r, l) == .local {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
                 l.mergeDeletedRecordings(r.deletedRecordings)
@@ -1282,7 +1289,8 @@ enum SyncEngine {
     }
 
     private static func stageOrApplyUpdate(
-        _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], peerUUID: UUID
+        _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], peerUUID: UUID,
+        waitsForAudio: Bool
     ) {
         // A document entry has no body to send. A chapter whose document differs gets the peer's.
         // Imported content is immutable and travels by hash: a chapter with a document of another hash keeps its own.
@@ -1299,7 +1307,7 @@ enum SyncEngine {
         // Freed audio is never fetched by an update, also when the peer's hash changed: the state stays freed and the
         // file comes only when the user asks (decision 19).
         let needsAudio =
-            !removesAudio && l.localAudioState != .evicted
+            !removesAudio && l.localAudioState != .evicted && waitsForAudio
             && hashesDisagree(localHash: l.audioHash, remoteHash: r.audioHash)
 
         let needsTokens =

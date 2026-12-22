@@ -52,102 +52,141 @@ private struct Failure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-@MainActor
-@Test func erasingTheLibraryEmptiesEveryLibraryDirectoryAndOpensAFreshStore() async throws {
-    let sandbox = try Sandbox()
-    defer { sandbox.remove() }
-    let defaultsKey = "erase-test-\(UUID().uuidString)"
-    UserDefaults.standard.set("grid", forKey: defaultsKey)
-    defer { UserDefaults.standard.removeObject(forKey: defaultsKey) }
-    let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
-    guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
-    old.mainContext.insert(Folder(name: "Old"))
-    try old.mainContext.save()
+/// One at a time: erasing cancels all the library work of the app, also that of another test.
+@Suite(.serialized) struct EraseLibraryTests {
+    @MainActor
+    @Test func erasingTheLibraryEmptiesEveryLibraryDirectoryAndOpensAFreshStore() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let defaultsKey = "erase-test-\(UUID().uuidString)"
+        UserDefaults.standard.set("grid", forKey: defaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: defaultsKey) }
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
+        old.mainContext.insert(Folder(name: "Old"))
+        try old.mainContext.save()
 
-    await launcher.erase()?.value
+        await launcher.erase()?.value
 
-    guard case .ready(let fresh, _) = launcher.state else {
-        throw Failure("the new library did not open: \(launcher.state)")
-    }
-    #expect(try fresh.mainContext.fetch(FetchDescriptor<Folder>()).isEmpty)
-    #expect(sandbox.contents(of: sandbox.documents).isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: sandbox.books.path))
-    #expect(sandbox.store.recordedFormat == 1)
-    #expect(sandbox.store.plan == .open)
-    // Models and settings stay.
-    #expect(FileManager.default.fileExists(atPath: sandbox.models.appending(path: "kokoro/model.bin").path))
-    #expect(UserDefaults.standard.string(forKey: defaultsKey) == "grid")
-}
-
-@MainActor
-@Test func erasingTheLibraryLeavesFilesTheLibraryDoesNotOwn() async throws {
-    let sandbox = try Sandbox()
-    defer { sandbox.remove() }
-    try Data("keep".utf8).write(to: sandbox.documents.appending(path: "notes.txt"))
-    let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
-
-    await launcher.erase()?.value
-
-    #expect(sandbox.contents(of: sandbox.documents) == ["notes.txt"])
-}
-
-@MainActor
-@Test func erasingTheLibraryCancelsAndWaitsForRunningWork() async throws {
-    let sandbox = try Sandbox()
-    defer { sandbox.remove() }
-    let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
-    var cancelled = false
-    var finished = false
-    LibraryActivity.shared.run {
-        while !Task.isCancelled { await Task.yield() }
-        cancelled = true
-        // Slow to stop: the erase must still wait for the end.
-        try? await Task.sleep(for: .milliseconds(50))
-        finished = true
+        guard case .ready(let fresh, _) = launcher.state else {
+            throw Failure("the new library did not open: \(launcher.state)")
+        }
+        #expect(try fresh.mainContext.fetch(FetchDescriptor<Folder>()).isEmpty)
+        #expect(sandbox.contents(of: sandbox.documents).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: sandbox.books.path))
+        #expect(sandbox.store.recordedFormat == 1)
+        #expect(sandbox.store.plan == .open)
+        // Models and settings stay.
+        #expect(FileManager.default.fileExists(atPath: sandbox.models.appending(path: "kokoro/model.bin").path))
+        #expect(UserDefaults.standard.string(forKey: defaultsKey) == "grid")
     }
 
-    await launcher.erase()?.value
+    @MainActor
+    @Test func erasingTheLibraryLeavesFilesTheLibraryDoesNotOwn() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        try Data("keep".utf8).write(to: sandbox.documents.appending(path: "notes.txt"))
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
 
-    #expect(cancelled)
-    #expect(finished)
-    #expect(LibraryActivity.shared.isIdle)
-    guard case .ready = launcher.state else { throw Failure("the new library did not open: \(launcher.state)") }
-}
+        await launcher.erase()?.value
 
-@MainActor
-@Test func failureToEraseIsReportedAndTheLibraryIsNotOpened() async throws {
-    let sandbox = try Sandbox()
-    defer { sandbox.remove() }
-    let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
-    // Nothing can be removed from a read-only directory.
-    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: sandbox.support.path)
-
-    await launcher.erase()?.value
-
-    guard case .eraseFailed(let message) = launcher.state else {
-        throw Failure("the failure was not reported: \(launcher.state)")
+        #expect(sandbox.contents(of: sandbox.documents) == ["notes.txt"])
     }
-    #expect(!message.isEmpty)
-}
 
-@MainActor
-@Test func erasingIsIgnoredWhileTheLibraryIsNotOpen() throws {
-    let sandbox = try Sandbox()
-    defer { sandbox.remove() }
-    try Data("not a database".utf8).write(to: sandbox.storeURL)
-    try Data("1\n".utf8).write(to: sandbox.support.appending(path: "koro-store-format"))
-    let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+    @MainActor
+    @Test func erasingTheLibraryCancelsAndWaitsForRunningWork() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        var cancelled = false
+        var finished = false
+        LibraryActivity.shared.run {
+            while !Task.isCancelled { await Task.yield() }
+            cancelled = true
+            // Slow to stop: the erase must still wait for the end.
+            try? await Task.sleep(for: .milliseconds(50))
+            finished = true
+        }
 
-    #expect(launcher.erase() == nil)
-    #expect(FileManager.default.fileExists(atPath: sandbox.storeURL.path))
-    #expect(!sandbox.contents(of: sandbox.documents).isEmpty)
-}
+        await launcher.erase()?.value
 
-@Test func confirmationAcceptsOnlyTheExactWord() {
-    #expect(EraseLibraryConfirmation.accepts("DELETE"))
-    #expect(!EraseLibraryConfirmation.accepts("delete"))
-    #expect(!EraseLibraryConfirmation.accepts("Delete"))
-    #expect(!EraseLibraryConfirmation.accepts("DELETE "))
-    #expect(!EraseLibraryConfirmation.accepts(" DELETE"))
-    #expect(!EraseLibraryConfirmation.accepts(""))
+        #expect(cancelled)
+        #expect(finished)
+        #expect(LibraryActivity.shared.isIdle)
+        guard case .ready = launcher.state else { throw Failure("the new library did not open: \(launcher.state)") }
+    }
+
+    @MainActor
+    @Test func failureToEraseIsReportedAndTheLibraryIsNotOpened() async throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        // Nothing can be removed from a read-only directory.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: sandbox.support.path)
+
+        await launcher.erase()?.value
+
+        guard case .eraseFailed(let message) = launcher.state else {
+            throw Failure("the failure was not reported: \(launcher.state)")
+        }
+        #expect(!message.isEmpty)
+    }
+
+    @MainActor
+    @Test func erasingIsIgnoredWhileTheLibraryIsNotOpen() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        try Data("not a database".utf8).write(to: sandbox.storeURL)
+        try Data("1\n".utf8).write(to: sandbox.support.appending(path: "koro-store-format"))
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+
+        #expect(launcher.erase() == nil)
+        #expect(FileManager.default.fileExists(atPath: sandbox.storeURL.path))
+        #expect(!sandbox.contents(of: sandbox.documents).isEmpty)
+    }
+
+    @Test func confirmationAcceptsOnlyTheExactWord() {
+        #expect(EraseLibraryConfirmation.accepts("DELETE"))
+        #expect(!EraseLibraryConfirmation.accepts("delete"))
+        #expect(!EraseLibraryConfirmation.accepts("Delete"))
+        #expect(!EraseLibraryConfirmation.accepts("DELETE "))
+        #expect(!EraseLibraryConfirmation.accepts(" DELETE"))
+        #expect(!EraseLibraryConfirmation.accepts(""))
+    }
+
+    @MainActor
+    @Test func erasingTheLibraryDisconnectsTheSyncFolderAndLeavesItsFiles() async throws {
+        let sandbox = try Sandbox()
+        let suite = "erase-sync-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let folder = URL.temporaryDirectory.appending(
+            path: "erase-shared-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            sandbox.remove()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let access = SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
+        let sync = FolderSyncController(access: access, deviceID: UUID(), defaults: defaults)
+        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false, folderSync: sync)
+        guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
+        old.mainContext.insert(Folder(name: "Shared"))
+        await sync.choose(folder)
+        await sync.createLibrary()
+        await sync.sync(old.mainContext)?.value
+        let published = try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted()
+
+        // One is under way when the user erases.
+        sync.sync(old.mainContext)
+        await launcher.erase()?.value
+
+        guard case .ready(let fresh, _) = launcher.state else { throw Failure("the new library did not open") }
+        #expect(!sync.isConnected && access.connection == nil && !sync.isSyncing)
+        #expect(try fresh.mainContext.fetch(FetchDescriptor<Folder>()).isEmpty)
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() == published)
+        let manifests = try await SyncFolder(root: folder).manifests(
+            of: try #require(try await SyncFolder(root: folder).library()).libraryID, except: UUID())
+        #expect(manifests.devices.first?.manifest.folders.map(\.name) == ["Shared"])
+    }
 }

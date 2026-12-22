@@ -401,3 +401,25 @@ private func inMemoryContainer() throws -> ModelContainer {
     await #expect(throws: (any Error).self) { try await BackupManager.writeArchive(prepared) }
     #expect(!FileManager.default.fileExists(atPath: prepared.stagingDir.path))
 }
+
+/// Erasing the library cancels a restore: nothing of it may reach the library or its files.
+@MainActor
+@Test func aCancelledRestoreChangesNothing() async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    let source = try library()
+    let entry = Entry(title: "Entry", body: "text")
+    entry.recordBodyIdentity()
+    source.insert(entry)
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+    let target = try library()
+    let restoring = Task { try await BackupManager.shared.restoreBackup(from: archive, modelContext: target) }
+    await Task.yield()
+    restoring.cancel()
+    await #expect(throws: CancellationError.self) { try await restoring.value }
+    #expect(try target.fetch(FetchDescriptor<Entry>()).isEmpty)
+}

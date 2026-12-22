@@ -55,6 +55,16 @@ struct SyncFolderTests {
         await #expect(throws: SyncFolderError.libraryNotHereYet) { try await test.folder.createLibrary() }
     }
 
+    @Test func aFolderWithOtherFilesNeverBecomesALibrary() async throws {
+        let test = try TestFolder()
+        try test.write("", to: ".DS_Store")
+        #expect(try await test.folder.library() == nil)
+        try test.write("mine", to: "Books/novel.epub")
+        await #expect(throws: SyncFolderError.notEmpty) { try await test.folder.library() }
+        await #expect(throws: SyncFolderError.notEmpty) { try await test.folder.createLibrary() }
+        #expect(!FileManager.default.fileExists(atPath: test.path("library.json").path))
+    }
+
     @Test func twoLibraryFilesAreReportedInsteadOfChosenFrom() async throws {
         let test = try TestFolder()
         _ = try await test.folder.createLibrary()
@@ -312,14 +322,15 @@ struct SyncFolderAccessTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = access(defaults)
         #expect(try first.restore() == nil)
-        let library = try await first.choose(test.root).createLibrary()
+        let folder = try first.choose(test.root)
+        let library = try await folder.createLibrary()
         #expect(first.connection == nil)
-        try first.connect(to: library)
+        try first.connect(folder, to: library)
         first.published(generation: 3)
 
         let second = access(defaults)
-        let folder = try #require(try second.restore())
-        #expect(try await folder.library() == library)
+        let restored = try #require(try second.restore())
+        #expect(try await restored.library() == library)
         #expect(second.connection?.generation == 3)
         second.disconnect()
         #expect(try access(defaults).restore() == nil)
@@ -331,19 +342,20 @@ struct SyncFolderAccessTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = access(defaults)
-        let library = try await first.choose(test.root).createLibrary()
-        try first.connect(to: library)
+        let folder = try first.choose(test.root)
+        let library = try await folder.createLibrary()
+        try first.connect(folder, to: library)
         try FileManager.default.removeItem(at: test.root)
 
         let second = access(defaults)
         #expect(throws: SyncFolderError.accessLost) { try second.restore() }
         #expect(second.connection?.libraryID == library.libraryID)
-        let another = try await second.choose(other.root).createLibrary()
-        #expect(throws: SyncFolderError.otherLibrary) { try second.connect(to: another) }
+        let picked = try second.choose(other.root)
+        let another = try await picked.createLibrary()
+        #expect(throws: SyncFolderError.otherLibrary) { try second.connect(picked, to: another) }
         #expect(second.folder == nil)
         second.disconnect()
-        try second.choose(other.root)
-        try second.connect(to: another)
+        try second.connect(try second.choose(other.root), to: another)
         #expect(second.connection?.libraryID == another.libraryID)
     }
 
@@ -352,12 +364,18 @@ struct SyncFolderAccessTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let access = access(defaults)
-        let library = try await access.choose(test.root).createLibrary()
-        try access.connect(to: library)
+        let first = try access.choose(test.root)
+        let library = try await first.createLibrary()
+        try access.connect(first, to: library)
 
-        let another = try await access.choose(other.root).createLibrary()
+        let picked = try access.choose(other.root)
+        let another = try await picked.createLibrary()
         #expect(access.folder?.root == test.root)
-        #expect(throws: SyncFolderError.otherLibrary) { try access.connect(to: another) }
+        #expect(throws: SyncFolderError.otherLibrary) { try access.connect(picked, to: another) }
+        // Nor does an answer about the first choice connect a later one.
+        try access.choose(other.root)
+        #expect(throws: SyncFolderError.accessLost) { try access.connect(first, to: library) }
+        access.dropChoice()
         let folder = try #require(access.folder)
         #expect(try await folder.library() == library)
     }
@@ -369,7 +387,8 @@ struct SyncFolderAccessTests {
         let first = access(defaults)
         let shared = test.path("Koro")
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-        try first.connect(to: try await first.choose(shared).createLibrary())
+        let picked = try first.choose(shared)
+        try first.connect(picked, to: try await picked.createLibrary())
 
         // The bookmark follows the folder, as it does when Finder moves it.
         let trash = test.path(".Trash")

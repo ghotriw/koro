@@ -15,8 +15,11 @@ struct SyncView: View {
     var body: some View {
         NavigationStack {
             List {
+                FolderSyncSection(controller: .shared, isBlocked: isActive)
+
                 Section {
                     Toggle("Local Sync", isOn: $isActive)
+                        .disabled(FolderSyncController.shared.isSyncing)
                         .onChange(of: isActive) { _, active in
                             if active {
                                 manager.start(modelContext: modelContext)
@@ -147,7 +150,7 @@ struct SyncView: View {
                 }
             }
             #if os(macOS)
-                .frame(width: 480, height: 330)
+                .frame(width: 480, height: 560)
             #endif
             .navigationTitle("Sync")
             .inlineTitle()

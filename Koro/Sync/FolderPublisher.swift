@@ -8,6 +8,7 @@ struct FolderPublisher {
     let folder: SyncFolder
     let context: ModelContext
     var books = BookStorage()
+    var putsAudio = true
     /// Objects this device needs and found damaged, for the others to put again.
     var damaged: Set<String> = []
     /// Objects the others found damaged: those named here are checked, and put again if they are.
@@ -67,7 +68,9 @@ struct FolderPublisher {
         }
         let all = named.flatMap { $0.content == .book ? (resources[$0.owner] ?? []) + [$0] : [$0] }
         let absent = try await folder.missingObjects(among: Set(all.map(\.hash)))
-        let needed = all.filter { absent.contains($0.hash) || suspects.contains($0.hash) }
+        let needed = all.filter {
+            (putsAudio || $0.content != .audio) && (absent.contains($0.hash) || suspects.contains($0.hash))
+        }
 
         var put: Set<String> = []
         func isInFolder(_ hash: String) -> Bool { !absent.contains(hash) || put.contains(hash) }

@@ -62,7 +62,8 @@ struct FolderMerge {
                     name: need.name, at: file, fromPeerUUID: device, context: context, manager: nil)
             } catch let error as SyncFolderError {
                 if error == .accessLost { throw error }
-                missing[need.hash] = error
+                // Not counted when nothing is on its way.
+                if need.isShared || error != .missing(need.hash) { missing[need.hash] = error }
                 SyncEngine.resourceUnavailable(need.name, from: device, context: context, manager: nil)
             }
             try SyncEngine.throwFailure()

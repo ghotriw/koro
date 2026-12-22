@@ -4,8 +4,8 @@ Replaces peer sync. The devices share a folder of iCloud Drive that the user pic
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 4 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
-rules below.
+Status: steps 1 to 4 of the plan below are done, and the screen of step 5. It is not checked in iCloud Drive with the app
+yet. Peer sync works beside it, with the merge rules below; only one of them runs at a time.
 
 ## The folder
 
@@ -25,7 +25,8 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 - **A folder in the Trash is lost access**: a bookmark follows it there. How iOS places a deleted iCloud Drive folder is
   not checked on a device yet.
 - **A library is created only by the user's choice**, on the first device; the others join it. `library.json` missing
-  beside other files means the library is still arriving. Two library files are reported, never chosen from.
+  beside Koro's other files means the library is still arriving. Two library files are reported, never chosen from. A
+  folder with files of the user's own is refused.
 - **Versions are checked first.** Every manifest that can be read declares the versions in
   [the data model](books-data-model.md#versions). One mismatch refuses the whole sync before the store changes. A
   manifest that is not downloaded yet is checked at the sync that reads it.
@@ -39,6 +40,7 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
 | `Koro/Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
 | `Koro/Sync/FolderSync.swift` | One whole sync |
+| `Koro/Sync/FolderSyncController.swift`, `FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
@@ -88,9 +90,26 @@ each is fetched and checked against its hash.
   whole. Audio that is not here or is damaged only makes its record say so (`audioIsShared`).
 - **Nothing changed, nothing written.** Devices do not answer each other's manifests with new ones.
 
+## In the app
+
+`FolderSyncController` holds the folder and runs one sync at a time; `FolderSyncSection` shows it on the sync screen.
+
+- **A picked folder changes nothing** until the user creates a library in it or joins the one there. Access that was lost
+  is restored by picking the same folder again.
+- **A library that was erased or lost** takes back what this device published itself, when its manifest names records the
+  library lacks. It can be the only one that names them, and publishing would replace it. So a library started over after
+  a failure stays connected and is filled again by the next sync.
+- **Sync Audio** off, this device puts no audio in the folder and fetches none that is missing. Audio that replaces a
+  file here still comes with its record. Audio nobody has shared is not reported as on its way.
+- **Erasing the library** disconnects the folder first and publishes nothing, so nothing is deleted elsewhere.
+- **LiveContainer** needs the app's setting "Fix File Picker" for the folder picker. The legacy one gives a copy, which is
+  refused.
+
 ## Decisions for the next steps
 
-- **Erasing the library** disconnects the folder first and publishes nothing.
+- **After a change of a format version** two devices can refuse each other for ever: each is stopped by the other's old
+  manifest before it publishes its own. Versions are not raised before the release; this must be settled before that.
+
 - **Audio.** Freeing audio in Koro, evicting an object's local copy and deleting the object are three different actions.
   `wantsAudio` goes with peer sync.
 - **Objects are not deleted automatically.** An object without a visible reference may belong to a manifest that has not

@@ -686,7 +686,8 @@ struct LibrarySettingsView: View {
         isImporting = true
         actionError = nil
 
-        Task {
+        // Library work, so that erasing the library stops it and waits for its end, also after this screen is closed.
+        LibraryActivity.shared.run {
             do {
                 try await BackupManager.shared.restoreBackup(from: url, modelContext: modelContext)
                 await MainActor.run {

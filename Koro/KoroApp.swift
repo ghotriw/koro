@@ -15,7 +15,7 @@ struct KoroApp: App {
         @UIApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
     #endif
 
-    @State private var library = LibraryLauncher()
+    @State private var library = LibraryLauncher(folderSync: .shared)
 
     init() {
         // Picks up model downloads the system kept running.
@@ -72,9 +72,14 @@ final class LibraryLauncher {
     private(set) var state: State
     private let store: LibraryStore
     private let publishesNowPlaying: Bool
+    private let folderSync: FolderSyncController?
 
-    init(store: LibraryStore = LibraryStore(), publishesNowPlaying: Bool = true) {
+    /// - Parameter folderSync: the sync to disconnect when the library is erased.
+    init(
+        store: LibraryStore = LibraryStore(), publishesNowPlaying: Bool = true, folderSync: FolderSyncController? = nil
+    ) {
         self.store = store
+        self.folderSync = folderSync
         self.publishesNowPlaying = publishesNowPlaying
         state = .failed("")
         BooksPerf.open("library.open")
@@ -105,6 +110,8 @@ final class LibraryLauncher {
         playback.shutDown()
         AudioQueue.shared.shutDown()
         P2PManager.shared.shutDown()
+        // An empty library must not be filled again from the folder, and erasing here deletes nothing elsewhere.
+        folderSync?.disconnect()
         state = .erasing
         return Task { @MainActor in
             await LibraryActivity.shared.cancelAllAndWait()

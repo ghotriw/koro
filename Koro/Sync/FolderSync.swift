@@ -17,7 +17,8 @@ struct FolderSync {
     let context: ModelContext
     let device: SyncDevice
     var books = BookStorage()
-    var fetchesMissingAudio = true
+    /// Off, the device puts no audio in the folder and fetches none that is missing here.
+    var syncsAudio = true
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -41,10 +42,19 @@ struct FolderSync {
         guard library.libraryID == device.libraryID else { throw SyncFolderError.otherLibrary }
         let manifests = try await folder.manifests(of: device.libraryID, except: device.deviceID)
         var merge = FolderMerge(folder: folder, context: context, books: books)
-        merge.fetchesMissingAudio = fetchesMissingAudio
-        let missing = try await merge.run(manifests.devices)
+        merge.fetchesMissingAudio = syncsAudio
+        var sources = manifests.devices
+        if let own = try await folder.manifest(of: device.deviceID, libraryID: device.libraryID),
+            let library = SyncManifest.build(from: context), own.manifest.isAhead(of: library)
+        {
+            // The library here was erased, or replaced by an older one, since this device published. Its manifest can be
+            // the only one that names those records, and publishing now would replace it.
+            syncLog(.merge, "FolderSync: this device published records the library here lacks — taking them back")
+            sources.append(own)
+        }
+        let missing = try await merge.run(sources)
         let published = try await FolderPublisher(
-            folder: folder, context: context, books: books,
+            folder: folder, context: context, books: books, putsAudio: syncsAudio,
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)
