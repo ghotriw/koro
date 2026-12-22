@@ -686,8 +686,10 @@ class BackupManager {
 
     /// Unzipping, reading and copying run off the main actor, for the entries the backup will update; the
     /// merge into SwiftData runs on it without suspending, on objects fetched after the last suspension.
+    /// Pending changes are saved before the merge, so one that fails is rolled back whole and nothing else is.
     func restoreBackup(
-        from archiveURL: URL, modelContext: ModelContext, books: BookStorage = BookStorage()
+        from archiveURL: URL, modelContext: ModelContext, books: BookStorage = BookStorage(),
+        save: (ModelContext) throws -> Void = { try $0.save() }
     ) async throws {
         let scoped = archiveURL.startAccessingSecurityScopedResource()
         defer { if scoped { archiveURL.stopAccessingSecurityScopedResource() } }
@@ -827,6 +829,20 @@ class BackupManager {
         }
         try await Self.verifyTimings(timingsChecks)
 
+        try save(modelContext)
+        /// Files the merge brought in, removed when it fails.
+        var installedAudio: [URL] = []
+        var newCovers: [String] = []
+        /// Covers the backup replaced or removed; deleted only once the save succeeds.
+        var replacedCovers: [String] = []
+        defer {
+            if !committed {
+                modelContext.rollback()
+                unusedAudio += installedAudio
+                for name in newCovers { CoverImageManager.shared.deleteImage(named: name) }
+            }
+        }
+
         let folderDescriptor = FetchDescriptor<Folder>()
         let existingFolders = try modelContext.fetch(folderDescriptor)
         var folderMap = Dictionary(uniqueKeysWithValues: existingFolders.map { ($0.id, $0) })
@@ -853,7 +869,7 @@ class BackupManager {
 
             let applyCover: (Folder, String?) -> Void = { folder, cName in
                 if let oldName = folder.coverImageName, oldName != cName {
-                    CoverImageManager.shared.deleteImage(named: oldName)
+                    replacedCovers.append(oldName)
                 }
                 if let cName {
                     let coverURL = contentDir.appendingPathComponent("covers").appendingPathComponent(cName)
@@ -863,6 +879,7 @@ class BackupManager {
                         if let newName = folder.coverImageName,
                             let savedURL = CoverImageManager.shared.getURL(for: newName)
                         {
+                            newCovers.append(newName)
                             folder.coverHash = try? FileHashing.sha256(url: savedURL)
                         } else {
                             folder.coverHash = nil
@@ -987,6 +1004,7 @@ class BackupManager {
                     if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
                 }
+                installedAudio.append(audio.url)
                 try AudioLibrary.install(
                     audio.url, as: audio.url, in: entry, tokens: tokens, timingsIdentity: identity,
                     text: AudioLibrary.TimedText(identity: identity, length: .max), hash: audio.hash,
@@ -1155,9 +1173,10 @@ class BackupManager {
         // (local body newer); local notes may point into a body the backup just replaced.
         NoteAnchoring.reanchorNotes(ofEntries: entriesToReanchor, in: modelContext)
 
-        try modelContext.save()
+        try save(modelContext)
         committed = true
         for id in staged.keys { books.finish(id) }
+        for name in replacedCovers { CoverImageManager.shared.deleteImage(named: name) }
         unusedAudio += replacedAudio
     }
 }

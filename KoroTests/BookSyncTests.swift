@@ -421,6 +421,45 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try a.tombstones().isEmpty)
     }
 
+    /// The failed save is the merge's own: nothing of it may stay pending for a later save to finish.
+    @Test func aRestoreThatCannotBeSavedLeavesTheLibraryAsItWas() async throws {
+        let a = try Device()
+        let b = try Device()
+        defer {
+            a.cleanUp()
+            b.cleanUp()
+        }
+        let book = try await a.importBook()
+        let shared = Entry(title: "Newer in the backup", body: "backup text", updatedAt: .now)
+        a.context.insert(shared)
+        try a.context.save()
+        let archive = a.track(try await BackupManager.shared.createBackup(modelContext: a.context, books: a.storage))
+        let local = Entry(id: shared.id, title: "Mine", body: "my text", updatedAt: .now.addingTimeInterval(-3600))
+        b.context.insert(local)
+
+        var saves = 0
+        await #expect(throws: Failure.self) {
+            try await BackupManager.shared.restoreBackup(
+                from: archive, modelContext: b.context, books: b.storage,
+                save: { context in
+                    saves += 1
+                    if saves > 1 { throw Failure() }
+                    try context.save()
+                })
+        }
+        #expect(saves == 2)
+        #expect(!b.context.hasChanges)
+        try b.context.save()
+        #expect(try b.folders().isEmpty)
+        #expect(try b.entries().map(\.title) == ["Mine"] && b.entries().map(\.body) == ["my text"])
+        #expect(!FileManager.default.fileExists(atPath: b.storage.stagingDirectory(of: book.id).path))
+
+        // The same backup restores whole afterwards.
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: b.context, books: b.storage)
+        #expect(try b.folders().map(\.id) == [book.id])
+        #expect(try b.entries().count == 3)
+    }
+
     @Test func aChapterOfABookTakesItsAudioAndTimingsAsOnEveryEntryWhicheverArrivesFirst() async throws {
         let fm = FileManager.default
         let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
