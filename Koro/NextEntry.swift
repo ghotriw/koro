@@ -11,22 +11,29 @@ nonisolated struct PlaybackCandidate: Orderable {
     let hasAudio: () -> Bool
     /// False for an auxiliary chapter of a book (EPUB `linear="no"`); every other entry is primary.
     var isPrimary: Bool
+    /// False for a chapter known to have no text, such as a page with only a picture: there is nothing to speak.
+    var hasText: Bool
 
     init(
-        id: UUID, createdAt: Date, sortOrder: Int, hasAudio: @escaping @autoclosure () -> Bool, isPrimary: Bool = true
+        id: UUID, createdAt: Date, sortOrder: Int, hasAudio: @escaping @autoclosure () -> Bool, isPrimary: Bool = true,
+        hasText: Bool = true
     ) {
         self.id = id
         self.createdAt = createdAt
         self.sortOrder = sortOrder
         self.hasAudio = hasAudio
         self.isPrimary = isPrimary
+        self.hasText = hasText
     }
+
+    /// Whether continuous playback of a book stops at this chapter.
+    var isPlayedInBook: Bool { isPrimary && hasText }
 }
 
 nonisolated enum PlaybackPolicy {
     /// Skips entries without audio.
     case collection
-    /// Waits for entries without audio and skips auxiliary chapters.
+    /// Waits for entries without audio and skips auxiliary chapters and chapters without text.
     case book
 }
 
@@ -55,7 +62,7 @@ nonisolated enum NextEntry: Equatable {
         case .collection:
             return following.first { $0.hasAudio() }.map { .play($0.id) } ?? .none
         case .book:
-            guard let next = following.first(where: \.isPrimary) else { return .none }
+            guard let next = following.first(where: \.isPlayedInBook) else { return .none }
             return next.hasAudio() ? .play(next.id) : .wait(for: next.id)
         }
     }
@@ -71,7 +78,7 @@ nonisolated enum NextEntry: Equatable {
         for candidate in candidates where candidate.id != current {
             let isAfter = origin.precedes(candidate)
             if isAfter ? forward : backward { continue }
-            guard policy == .book ? candidate.isPrimary : candidate.hasAudio() else { continue }
+            guard policy == .book ? candidate.isPlayedInBook : candidate.hasAudio() else { continue }
             if isAfter { forward = true } else { backward = true }
             if backward && forward { break }
         }

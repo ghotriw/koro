@@ -83,6 +83,34 @@ import Testing
         #expect(session.liveSpeech?.offset == 0)
     }
 
+    @Test func continuousPlaybackPassesOverAChapterWithoutText() async throws {
+        let library = try BookLibrary(chapters: [.silent, .silent, .silent, .silent], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        for index in [1, 3] {
+            library.entries[index].body = ""
+            library.entries[index].recordBodyIdentity()
+        }
+        session.rate = 1
+        session.synthesize = { text, _, _, stream in
+            stream.audio(Array(repeating: 0, count: 4800))
+            stream.completed(.init(source: 0..<text.utf16.count, frames: 0..<4800, words: []))
+            return text.utf16.count
+        }
+        session.play(library.entries[0].id)
+        // The short chapters end by themselves, the last one with text at the end of the book.
+        try await library.wait { session.entryID == library.entries[2].id }
+        #expect(!session.hasNeighbour(.forward))
+        let last = library.entries[2]
+        try await library.wait { last.finishedAt != nil }
+        #expect(session.entryID == last.id)
+        #expect(library.folder.readingPlace?.entryID == last.id)
+        #expect(library.folder.readingPlace?.offset == last.projection.text.utf16.count)
+    }
+
     @Test func streamHighlightsAndSavesOnlyProjectedTextAcrossPauseAndRestart() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session

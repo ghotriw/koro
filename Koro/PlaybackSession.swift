@@ -817,7 +817,7 @@ final class PlaybackSession {
     }
 
     /// The entry Next or Previous reaches from `id`, by the folder's policy: a collection skips entries without
-    /// audio; a book skips auxiliary chapters and stops at a chapter without audio.
+    /// audio; a book skips auxiliary chapters and those without text, and stops at a chapter without audio.
     private func neighbour(of id: UUID, _ direction: PlaybackDirection, passedOver: Set<UUID> = []) -> UUID? {
         switch choice(after: id, direction, passedOver: passedOver) {
         case .play(let target), .wait(for: let target): target
@@ -836,7 +836,8 @@ final class PlaybackSession {
         folder.entries.filter { !$0.isDeleted }.map { entry in
             PlaybackCandidate(
                 id: entry.id, createdAt: entry.createdAt, sortOrder: entry.sortOrder,
-                hasAudio: !passedOver.contains(entry.id) && self.hasPlayableFile(entry), isPrimary: entry.isPrimary)
+                hasAudio: !passedOver.contains(entry.id) && self.hasPlayableFile(entry), isPrimary: entry.isPrimary,
+                hasText: entry.renderedTextLength != 0)
         }
     }
 
@@ -1476,11 +1477,11 @@ final class PlaybackSession {
         saveContext("the book's reading place")
     }
 
-    /// The last primary chapter of a book played to its end: the reading place is the end of the book, with or
+    /// The last primary chapter of a book with text played to its end: the reading place is the end of the book, with or
     /// without word timings.
     private func placeBookAtEnd(after entry: Entry) {
         guard entry.isPrimary, let folder = entry.folder, folder.kind == .book,
-            folder.primaryChapters.last?.id == entry.id
+            folder.primaryChapters.last(where: { $0.renderedTextLength != 0 })?.id == entry.id
         else { return }
         setBookPlace(chapter: entry, offset: .max)
         saveContext("the book's reading place")

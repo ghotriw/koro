@@ -5,11 +5,13 @@ import Testing
 
 @Suite struct NextEntryTests {
     private func candidate(
-        _ name: Int, order: Int, created: TimeInterval = 0, audio: Bool = true, primary: Bool = true
+        _ name: Int, order: Int, created: TimeInterval = 0, audio: Bool = true, primary: Bool = true,
+        text: Bool = true
     ) -> PlaybackCandidate {
         PlaybackCandidate(
             id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", name))!,
-            createdAt: Date(timeIntervalSince1970: created), sortOrder: order, hasAudio: audio, isPrimary: primary)
+            createdAt: Date(timeIntervalSince1970: created), sortOrder: order, hasAudio: audio, isPrimary: primary,
+            hasText: text)
     }
 
     /// `directions` answers what `choose` would find, for every entry, policy and direction.
@@ -17,7 +19,7 @@ import Testing
         let entries = [
             candidate(4, order: 0, created: 20, audio: false), candidate(1, order: 0, created: 10, primary: false),
             candidate(3, order: 0, created: 5), candidate(2, order: 0, created: 20),
-            candidate(5, order: 7, audio: false),
+            candidate(5, order: 7, audio: false), candidate(6, order: 8, audio: false, text: false),
         ]
         for policy in [PlaybackPolicy.book, .collection] {
             for current in entries.map(\.id) + [id(9)] {
@@ -141,6 +143,19 @@ import Testing
 
         #expect(NextEntry.choose(from: entries, after: id(1), policy: .book) == .play(id(4)))
         #expect(NextEntry.choose(from: entries, after: id(4), direction: .backward, policy: .book) == .play(id(1)))
+    }
+
+    @Test func bookPassesOverChaptersWithoutText() {
+        let entries = [
+            candidate(1, order: 0, audio: false, text: false), candidate(2, order: 1),
+            candidate(3, order: 2, audio: false, text: false), candidate(4, order: 3, audio: false),
+            candidate(5, order: 4, audio: false, text: false),
+        ]
+
+        #expect(NextEntry.choose(from: entries, after: id(2), policy: .book) == .wait(for: id(4)))
+        #expect(NextEntry.choose(from: entries, after: id(4), direction: .backward, policy: .book) == .play(id(2)))
+        #expect(NextEntry.choose(from: entries, after: id(4), policy: .book) == .none)
+        #expect(NextEntry.choose(from: entries, after: id(2), direction: .backward, policy: .book) == .none)
     }
 
     @Test func bookContinuesFromAnAuxiliaryChapterTheUserChose() {
