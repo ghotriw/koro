@@ -1357,6 +1357,25 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try device.entries().map(\.id) == [ids.two])
     }
 
+    @Test func aFailedMergeWithOnePeerLeavesTheTransferOfAnother() throws {
+        let ids = Library()
+        let (device, first, second) = (try Device(), try Device(), try Device())
+        defer {
+            SyncEngine.willRead = nil
+            SyncEngine.discardAll()
+            for device in [device, first, second] { device.cleanUp() }
+        }
+        try fill(first, ids)
+        try fill(second, Library())
+        let peer = UUID()
+        device.merge(try first.manifest(), from: peer)
+        SyncEngine.willRead = { throw Failure() }
+        device.merge(try second.manifest(), from: UUID())
+        SyncEngine.willRead = nil
+        try device.receive([ids.one, ids.two].map { "body:\($0.uuidString)" }, from: first, peerID: peer)
+        #expect(try device.entries().map(\.id) == [ids.one, ids.two])
+    }
+
     @Test func aBackupOfWhatWasDeletedBringsItBackOnEveryDevice() async throws {
         let ids = Library()
         let (device, peer) = (try Device(), try Device())
@@ -1630,6 +1649,55 @@ private func isBookData(_ name: String) -> Bool {
         #expect(ours.coverHash == hash && ours.awaitedCoverHash == nil && ours.coverImageName != old)
         let name = try #require(ours.coverImageName)
         #expect(try Data(contentsOf: b.track(covers.appending(path: name))) == Data("new".utf8))
+    }
+
+    /// The merge itself saves first, then each record once its last object is here.
+    @Test(arguments: [1, 2]) func aLibraryThatCannotBeSavedFailsTheRun(failing: Int) async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer {
+            SyncEngine.willSave = nil
+            for device in [a, b] { device.cleanUp() }
+        }
+        try addEntry(to: a)
+        let published = try publish(a)
+        try await shared.put(published)
+        // Sync suites share the hook and run at the same time as this one waits: only this test's saves count.
+        let ownTest = Test.current?.id
+        var saves = 0
+        SyncEngine.willSave = {
+            guard Test.current?.id == ownTest else { return }
+            saves += 1
+            if saves == failing { throw Failure() }
+        }
+        await #expect(throws: Failure.self) { try await run(b, shared, published) }
+        #expect(saves == failing)
+        SyncEngine.willSave = nil
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.entries().map(\.body) == ["alpha beta gamma"])
+        #expect(!b.context.hasChanges)
+    }
+
+    @Test func aBookThatCannotBeSavedFailsTheRunAndLeavesNothing() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer {
+            SyncEngine.willSave = nil
+            for device in [a, b] { device.cleanUp() }
+        }
+        try await a.importBook()
+        let published = try publish(a)
+        try await shared.put(published)
+        let ownTest = Test.current?.id
+        var saves = 0
+        SyncEngine.willSave = {
+            guard Test.current?.id == ownTest else { return }
+            saves += 1
+            if saves == 2 { throw Failure() }
+        }
+        await #expect(throws: Failure.self) { try await run(b, shared, published) }
+        SyncEngine.willSave = nil
+        #expect(try b.folders().isEmpty && b.entries().isEmpty)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.entries().count == 2)
     }
 
     @Test func anEditMadeWhileATextIsOnItsWayIsNotOverwritten() async throws {

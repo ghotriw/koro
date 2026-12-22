@@ -65,6 +65,7 @@ struct FolderMerge {
                 missing[need.hash] = error
                 SyncEngine.resourceUnavailable(need.name, from: device, context: context, manager: nil)
             }
+            try SyncEngine.throwFailure()
         }
     }
 }

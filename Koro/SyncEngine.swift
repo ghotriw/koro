@@ -28,6 +28,8 @@ enum SyncEngine {
         /// Total work units (outgoing + incoming resources) and completed units per peer.
         var totalWork: [UUID: Int] = [:]
         var completedWork: [UUID: Int] = [:]
+        /// The first failure to write into the library, until `throwFailure` takes it.
+        var failure: (any Error)?
     }
 
     @TaskLocal fileprivate static var session = Session()
@@ -87,6 +89,8 @@ enum SyncEngine {
 
     /// Called before a merge reads the library; tests make it throw.
     static var willRead: (() throws -> Void)?
+    /// Called before a merge saves the library; tests make it throw.
+    static var willSave: (() throws -> Void)?
 
     private static func updateProgress(for peerUUID: UUID, manager: P2PManager?) {
         let total = totalWork[peerUUID] ?? 0
@@ -201,7 +205,8 @@ enum SyncEngine {
             try mergeManifest(remote, remotePeerUUID: remotePeerUUID, context: context, manager: manager)
         } catch {
             syncLog(.error, "SyncEngine: The merge with \(remotePeerUUID) stopped: \(error)")
-            discardAll()
+            // Only this peer's: another can be in the middle of its transfer.
+            discard(from: remotePeerUUID)
             manager?.setPeerState(remotePeerUUID, .failed(error.localizedDescription))
         }
     }
@@ -212,10 +217,40 @@ enum SyncEngine {
     /// in `needs(from:)`; each is answered with `handleReceivedResource`, or `resourceUnavailable` to go on without it.
     static func merge(published remote: SyncManifest, by deviceID: UUID, context: ModelContext) throws {
         do {
+            session.failure = nil
             try mergeManifest(remote, remotePeerUUID: deviceID, context: context, manager: nil)
+            try throwFailure()
         } catch {
-            discardAll()
+            discard(from: deviceID)
             throw error
+        }
+    }
+
+    /// Throws the first failure to write into the library since the last call, if any. A resource is applied as soon as
+    /// the last one its record waits for arrives, so `handleReceivedResource` cannot say it was not saved.
+    static func throwFailure() throws {
+        defer { session.failure = nil }
+        if let failure = session.failure { throw failure }
+    }
+
+    /// Keeps `error` for `throwFailure`, unless it is about what arrived: that holds back its own record only.
+    private static func noteFailure(_ error: any Error) {
+        if error is BookSyncError || error is DecodingError || error is AudioLibrary.UnusableTimings { return }
+        if session.failure == nil { session.failure = error }
+    }
+
+    private static func save(_ context: ModelContext) throws {
+        try willSave?()
+        try context.save()
+    }
+
+    /// For changes already made in the context: a failure is logged and kept for `throwFailure`.
+    private static func saveOrNote(_ context: ModelContext) {
+        do {
+            try save(context)
+        } catch {
+            syncLog(.error, "SyncEngine: The library could not be saved: \(error)")
+            noteFailure(error)
         }
     }
 
@@ -444,7 +479,7 @@ enum SyncEngine {
             }
         }
 
-        try context.save()
+        try save(context)
         let pendingEntries = pendingEntryResources.count
         let pendingCovers = pendingFolderCovers.count
         let outgoing = inFlightSends[remotePeerUUID] ?? 0
@@ -493,6 +528,7 @@ enum SyncEngine {
                 try DeletionService.delete(folder, in: context, books: bookStorage, tombstones: false)
             } catch {
                 syncLog(.error, "SyncEngine: could not delete book \(folder.id): \(error) — kept")
+                noteFailure(error)
                 kept.insert(folder.id)
                 kept.formUnion(chapters)
             }
@@ -733,9 +769,10 @@ enum SyncEngine {
             }
             applyDeferredNotes(book.notes, context: work)
             NoteAnchoring.reanchorNotes(ofEntries: Set(inserted.map(\.id)), in: work)
-            try work.save()
+            try save(work)
         } catch {
             syncLog(.error, "SyncEngine: Book \(id) could not be saved: \(error) — nothing of it was kept")
+            noteFailure(error)
             try? FileManager.default.removeItem(at: storage.stagingDirectory(of: id))
             discardPendingBook(id)
             checkCompletion(for: fromPeerUUID, manager: manager)
@@ -746,7 +783,7 @@ enum SyncEngine {
         // The book is in. Its place needs the chapters, and the cover may have arrived first.
         if let folder = (try? context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id })))?.first {
             folder.mergeReadingPlace(r.readingPlace)
-            try? context.save()
+            saveOrNote(context)
         }
         let coverFile = book.coverFile
         let chapters = book.chapters.map(\.id)
@@ -1878,9 +1915,10 @@ enum SyncEngine {
         do {
             try AudioLibrary.install(
                 file, as: try audioDestination(for: file, id: entry.id, in: docs), in: entry, tokens: tokens,
-                timingsIdentity: entry.textIdentity, hash: hash, update: { _ in }, commit: { try context.save() })
+                timingsIdentity: entry.textIdentity, hash: hash, update: { _ in }, commit: { try save(context) })
         } catch {
             syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
+            noteFailure(error)
         }
     }
 
@@ -2123,6 +2161,7 @@ enum SyncEngine {
                     text: text, hash: staged.hash, update: apply)
             } catch {
                 syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")
+                noteFailure(error)
                 syncLog(.warning, "SyncEngine: Entry \(entryId) skipped — will retry on next sync")
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
@@ -2138,11 +2177,11 @@ enum SyncEngine {
             }
         }
 
-        try? context.save()
+        saveOrNote(context)
         // The chapter is applied, so the place that waited for it can be judged against its text identity.
         if let folder = entry.folder, let place = pendingReadingPlaces[folder.id], place.entryID == entryId {
             pendingReadingPlaces.removeValue(forKey: folder.id)
-            if folder.mergeReadingPlace(place) { try? context.save() }
+            if folder.mergeReadingPlace(place) { saveOrNote(context) }
         }
         discardPending(entryId: entryId)
         checkCompletion(for: fromPeerUUID, manager: manager)
@@ -2188,6 +2227,7 @@ enum SyncEngine {
             try fm.moveItem(at: tempURL, to: coversDir.appendingPathComponent(fileName))
         } catch {
             syncLog(.error, "SyncEngine: could not keep the cover of folder \(folderId): \(error)")
+            noteFailure(error)
             return
         }
         let replaced = folder.coverImageName
@@ -2195,10 +2235,11 @@ enum SyncEngine {
         folder.coverHash = hash
         folder.awaitedCoverHash = nil
         do {
-            try context.save()
+            try save(context)
             if let replaced { CoverImageManager.shared.deleteImage(named: replaced) }
         } catch {
             syncLog(.error, "SyncEngine: could not save the cover of folder \(folderId): \(error)")
+            noteFailure(error)
         }
     }
 
