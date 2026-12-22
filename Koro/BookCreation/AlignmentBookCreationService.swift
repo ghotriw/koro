@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioProcessing
 import BookImport
 import Combine
 import Foundation
@@ -123,7 +124,8 @@ final class AlignmentBookCreationService: ObservableObject {
             stage = .saving
             progress = 0.96
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let storedAudioURL = documents.appendingPathComponent("\(UUID().uuidString).m4a")
+            let storedAudioURL = documents.appendingPathComponent(UUID().uuidString).appendingPathExtension(
+                artifact.audioURL.pathExtension)
             if case .existing(let entry) = target {
                 try Self.requireUnchanged(
                     entry, markdown: markdown, chapter: chapter, audio: audioBefore, in: modelContext)
@@ -194,10 +196,11 @@ final class AlignmentBookCreationService: ObservableObject {
                 self.updateProgress(for: message)
             }
         }
+        let encoding = AlignmentPreferences.current()
         let worker = Task.detached(priority: .userInitiated) {
             try await Self.buildArtifact(
                 audioURL: audioURL, markdown: markdown, chapter: chapter, title: title,
-                tempo: tempo, preserveText: preserveText, cancellation: cancellation,
+                tempo: tempo, preserveText: preserveText, encoding: encoding, cancellation: cancellation,
                 progress: progressHandler)
         }
         self.worker = worker
@@ -303,7 +306,7 @@ final class AlignmentBookCreationService: ObservableObject {
 
     private nonisolated static func buildArtifact(
         audioURL: URL, markdown: String, chapter: TextProjection?, title: String,
-        tempo: Double, preserveText: Bool, cancellation: AlignmentCancellationToken,
+        tempo: Double, preserveText: Bool, encoding: AlignmentEncoding, cancellation: AlignmentCancellationToken,
         progress: @escaping @Sendable (BookProgress) -> Void
     ) async throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
@@ -320,7 +323,8 @@ final class AlignmentBookCreationService: ObservableObject {
         do {
             let run = try await BookAlignment.run(
                 source: audioURL, transcript: transcript,
-                directory: workingDirectory, tempo: tempo, cancellation: cancellation, progress: progress)
+                directory: workingDirectory, tempo: tempo, encoding: encoding, cancellation: cancellation,
+                progress: progress)
             let finalAudioURL = run.audioURL
             let aligned = run.result
             let wordTokens = aligned.tokens.map { token in

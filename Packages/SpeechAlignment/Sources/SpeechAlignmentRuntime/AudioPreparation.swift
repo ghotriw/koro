@@ -3,12 +3,12 @@ import AudioProcessing
 import Foundation
 import SpeechAlignmentCore
 
-/// Creates the final trimmed/tempo-adjusted M4A and, when requested, an
+/// Creates the final trimmed/tempo-adjusted audio and, when requested, an
 /// alignment-only copy with ignored source ranges muted.
 public enum AlignmentAudioPreparation {
     public static func prepare(
         sourceURL: URL, finalAudioURL: URL,
-        alignmentAudioURL: URL? = nil,
+        alignmentAudioURL: URL? = nil, encoding: AlignmentEncoding? = nil,
         skipSeconds: Double = 0, tempo: Double = 1,
         ignoreRanges: [AlignmentTimeRange] = [],
         progress: (@Sendable (Double) -> Void)? = nil,
@@ -60,7 +60,7 @@ public enum AlignmentAudioPreparation {
             toDuration: outputDuration)
 
         try await AudioConverter.encode(
-            asset: composition, outputURL: finalAudioURL, profile: .audiobook,
+            asset: composition, outputURL: finalAudioURL, profile: .audiobook, encoding: encoding,
             cancellationCheck: cancellationCheck, progress: progress)
         if let alignmentAudioURL, !ignoreRanges.isEmpty {
             let availableSeconds = CMTimeGetSeconds(availableDuration)

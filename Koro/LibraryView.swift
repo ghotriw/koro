@@ -578,16 +578,11 @@ struct LibrarySettingsView: View {
                     }
                 }
 
-                Section(header: Text("Speech")) {
+                Section {
                     NavigationLink {
-                        Form { AppVoiceSettings() }
-                            #if os(macOS)
-                                .formStyle(.grouped)
-                            #endif
-                            .navigationTitle("Voice")
-                            .inlineTitle()
+                        AudioSettingsForm(folder: nil)
                     } label: {
-                        LabeledContent("Voice") { Text(voiceName) }
+                        LabeledContent("Audio Settings") { Text(voiceName) }
                     }
                 }
 

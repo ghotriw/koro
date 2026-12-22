@@ -150,7 +150,7 @@ private struct ReaderScreen: View {
     @AppStorage("readerInvertHighlightedText") private var invertHighlightedText = false
     @AppStorage("readerHighlightColor") private var highlightColor: HighlightColor = .yellow
     private enum ReaderSheet: Identifiable {
-        case settings, generation, voice
+        case settings, generation, audioSettings
 
         var id: Self { self }
     }
@@ -207,11 +207,8 @@ private struct ReaderScreen: View {
                             }
                         }
 
-                        // Recorded or generated audio of an entry outside books does not follow the app's voice.
-                        if folderIsBook || !hasAudio {
-                            Button(action: { readerSheet = .voice }) {
-                                Label("Voice…", systemImage: "person.wave.2")
-                            }
+                        Button(action: { readerSheet = .audioSettings }) {
+                            Label("Audio Settings", systemImage: "waveform")
                         }
 
                         Divider()
@@ -286,8 +283,8 @@ private struct ReaderScreen: View {
                             invertHighlightedText: $invertHighlightedText)
                     case .generation:
                         generationSheet
-                    case .voice:
-                        VoiceSheet(folder: entry.folder)
+                    case .audioSettings:
+                        AudioSettingsSheet(folder: entry.folder)
                     }
                 }
                 .presentationDetents([.medium, .large])

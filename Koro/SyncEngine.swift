@@ -1475,7 +1475,7 @@ enum SyncEngine {
                 try? fm.removeItem(at: tempURL)
                 return
             }
-            // Stage the file where it was received; Documents/<id>.m4a is only touched in flushIfComplete.
+            // Stage the file where it was received; the destination file is only touched in flushIfComplete.
             if let previous = pendingEntryResources[entryId]?.audioLocalURL, previous != tempURL {
                 try? fm.removeItem(at: previous)
             }
@@ -1559,6 +1559,14 @@ enum SyncEngine {
         updateProgress(for: fromPeerUUID, manager: manager)
     }
 
+    // Resource names carry the entry ID only. Identify the container from its header.
+    static func audioDestination(for file: URL, id: UUID, in directory: URL) throws -> URL {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let isCAF = try handle.read(upToCount: 4) == Data("caff".utf8)
+        return directory.appendingPathComponent(id.uuidString).appendingPathExtension(isCAF ? "caf" : "m4a")
+    }
+
     // MARK: - Atomic apply for entries
 
     /// The file of audio missing here has arrived. It is taken only if it is the audio this entry names (its hash is
@@ -1574,7 +1582,7 @@ enum SyncEngine {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         do {
             try AudioLibrary.install(
-                file, as: docs.appendingPathComponent("\(entry.id.uuidString).m4a"), in: entry, tokens: entry.tokens,
+                file, as: try audioDestination(for: file, id: entry.id, in: docs), in: entry, tokens: entry.tokens,
                 hash: hash, update: { _ in }, commit: { try context.save() })
         } catch {
             syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
@@ -1597,7 +1605,7 @@ enum SyncEngine {
         let r = pending.record
 
         // Update path: resolve the local entry first. If it was deleted locally meanwhile, bail out
-        // before any file is installed (otherwise Documents/<id>.m4a would be left orphaned).
+        // before any file is installed (otherwise the destination file would be left orphaned).
         // An insert whose entry appeared meanwhile (a backup restore) would overwrite it; the next merge
         // compares the two as usual.
         let desc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
@@ -1642,7 +1650,14 @@ enum SyncEngine {
                 checkCompletion(for: fromPeerUUID, manager: manager)
                 return
             }
-            staged = (file, docs.appendingPathComponent("\(entryId.uuidString).m4a"), hash)
+            do {
+                staged = (file, try audioDestination(for: file, id: entryId, in: docs), hash)
+            } catch {
+                syncLog(.error, "SyncEngine: Cannot read received audio: \(error)")
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
         }
 
         let entry: Entry

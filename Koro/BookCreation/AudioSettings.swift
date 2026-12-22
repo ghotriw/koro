@@ -1,3 +1,4 @@
+import AudioProcessing
 import SwiftUI
 
 /// The speed of the saved audio, chosen from `speeds`. A saved speed between them shows and
@@ -182,31 +183,92 @@ struct AppVoiceSettings: View {
     }
 }
 
-/// The voice of what the reader shows: the book's own, or the app's for an entry outside books.
-struct VoiceSheet: View {
+enum AlignmentPreferences {
+    enum Key {
+        static let codec = "alignment.codec"
+        static let aac = "alignment.aacKbps"
+        static let opus = "alignment.opusKbps"
+        static let stereo = "alignment.stereo"
+    }
+
+    static func current(in defaults: UserDefaults = .standard) -> AlignmentEncoding {
+        let codec = AlignmentEncoding.Codec(rawValue: defaults.string(forKey: Key.codec) ?? "") ?? .aac
+        return AlignmentEncoding(
+            codec: codec, kbps: defaults.integer(forKey: codec == .aac ? Key.aac : Key.opus),
+            stereo: defaults.bool(forKey: Key.stereo))
+    }
+}
+
+private struct AlignmentEncodingSettings: View {
+    private typealias Key = AlignmentPreferences.Key
+    @AppStorage(Key.codec) private var codec = AlignmentEncoding.Codec.aac
+    @AppStorage(Key.aac) private var aac = AlignmentEncoding.Codec.aac.defaultBitrate
+    @AppStorage(Key.opus) private var opus = AlignmentEncoding.Codec.opus.defaultBitrate
+    @AppStorage(Key.stereo) private var stereo = false
+
+    var body: some View {
+        let bitrate = codec == .aac ? $aac : $opus
+        Section {
+            Picker("Codec", selection: $codec) {
+                ForEach(AlignmentEncoding.Codec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Bitrate", selection: bitrate) {
+                ForEach(codec.bitrates, id: \.self) { Text("\($0) kbps").tag($0) }
+            }
+            Toggle("Stereo", isOn: $stereo)
+            LabeledContent("Estimated size", value: "\(Int((Double(bitrate.wrappedValue) * 0.45).rounded())) MB/h")
+        } footer: {
+            Text(
+                "Applies to new alignments across all books and entries. Existing audio and generated speech stay unchanged."
+            )
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+struct AudioSettingsForm: View {
+    let folder: Folder?
+    @State private var encoding = false
+
+    var body: some View {
+        Form {
+            Picker("Audio Settings", selection: $encoding) {
+                Text("Voice").tag(false)
+                Text("Encoding").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if encoding {
+                AlignmentEncodingSettings()
+            } else if let folder, folder.kind == .book {
+                BookVoiceSection(folder: folder, loadsEngine: false)
+            } else {
+                AppVoiceSettings()
+            }
+        }
+        #if os(macOS)
+            .formStyle(.grouped)
+        #endif
+        .navigationTitle("Audio Settings")
+        .inlineTitle()
+    }
+}
+
+struct AudioSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let folder: Folder?
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let folder, folder.kind == .book {
-                    BookVoiceSection(folder: folder, loadsEngine: false)
-                } else {
-                    AppVoiceSettings()
+            AudioSettingsForm(folder: folder)
+                #if os(macOS)
+                    .frame(width: 480, height: 430)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: dialogConfirmationPlacement) {
+                        Button("Done") { dismiss() }
+                    }
                 }
-            }
-            #if os(macOS)
-                .formStyle(.grouped)
-                .frame(width: 480, height: 350)
-            #endif
-            .navigationTitle("Voice")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: dialogConfirmationPlacement) {
-                    Button("Done") { dismiss() }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
     }

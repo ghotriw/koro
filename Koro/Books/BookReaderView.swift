@@ -45,7 +45,7 @@ struct BookReaderView: View {
     @State private var errorMessage: String?
 
     private enum ReaderSheet: Identifiable {
-        case settings, voice
+        case settings, audioSettings
 
         var id: Self { self }
     }
@@ -129,8 +129,8 @@ struct BookReaderView: View {
                             appearance: $appearance, backgroundSoftness: $backgroundSoftness, textOpacity: $textOpacity,
                             highlightColor: $highlightColor, highlightedTextOpacity: $highlightedTextOpacity,
                             invertHighlightedText: $invertHighlightedText)
-                    case .voice:
-                        VoiceSheet(folder: folder)
+                    case .audioSettings:
+                        AudioSettingsSheet(folder: folder)
                     }
                 }
                 .presentationDetents([.medium, .large])
@@ -251,8 +251,8 @@ struct BookReaderView: View {
                     }
                 }
 
-                Button(action: { readerSheet = .voice }) {
-                    Label("Voice…", systemImage: "person.wave.2")
+                Button(action: { readerSheet = .audioSettings }) {
+                    Label("Audio Settings", systemImage: "waveform")
                 }
 
                 if hasAudio {

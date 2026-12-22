@@ -1,3 +1,4 @@
+import AudioProcessing
 import BookImport
 import Foundation
 import SpeechAlignmentCore
@@ -204,5 +205,36 @@ private struct Chapter {
         #expect((4..<6).contains(seconds))
         #expect(entry.timingsAreCurrent)
         #expect(!FileManager.default.fileExists(atPath: first.path))
+    }
+}
+
+@MainActor
+@Test func alignmentKeepsSeparateBitratesWhenSwitchingCodecs() throws {
+    let name = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    typealias Key = AlignmentPreferences.Key
+    #expect(AlignmentPreferences.current(in: defaults) == .init(codec: .aac, kbps: 64, stereo: false))
+    defaults.set(96, forKey: Key.aac)
+    defaults.set("Opus", forKey: Key.codec)
+    #expect(AlignmentPreferences.current(in: defaults).kbps == 32)
+    defaults.set(48, forKey: Key.opus)
+    defaults.set(true, forKey: Key.stereo)
+    defaults.set("AAC", forKey: Key.codec)
+    #expect(AlignmentPreferences.current(in: defaults) == .init(codec: .aac, kbps: 96, stereo: true))
+    defaults.set("Opus", forKey: Key.codec)
+    #expect(AlignmentPreferences.current(in: defaults) == .init(codec: .opus, kbps: 48, stereo: true))
+}
+
+@MainActor
+@Test func receivedAudioKeepsItsContainerWithoutAFileExtension() throws {
+    let id = UUID()
+    let directory = URL.temporaryDirectory
+    let file = directory.appending(path: id.uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    for (header, ext) in [("caff", "caf"), ("\0\0\0 ftyp", "m4a")] {
+        try Data(header.utf8).write(to: file)
+        let destination = try SyncEngine.audioDestination(for: file, id: id, in: directory)
+        #expect(destination.lastPathComponent == "\(id.uuidString).\(ext)")
     }
 }

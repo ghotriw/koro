@@ -1,6 +1,19 @@
 @preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
+import Synchronization
+
+/// Exclusive access to the reader moves to the Opus queue until the continuation resumes.
+private final class OpusSession: @unchecked Sendable {
+    let reader: AVAssetReader
+    let output: AVAssetReaderOutput
+    let cancelled = Mutex(false)
+
+    init(reader: AVAssetReader, output: AVAssetReaderOutput) {
+        self.reader = reader
+        self.output = output
+    }
+}
 
 private struct ConversionSession: @unchecked Sendable {
     let reader: AVAssetReader
@@ -51,7 +64,7 @@ private struct EncodingFailure: LocalizedError {
     init(_ message: String) { errorDescription = message }
 }
 
-/// Shared AAC encoder for Kokoro output and imported audiobooks.
+/// Shared encoder for Kokoro output and imported audiobooks.
 public enum AudioConverter {
     public enum Profile: Sendable, Equatable {
         /// Kept byte-for-byte equivalent in settings to Koro's existing Kokoro encoder.
@@ -60,7 +73,9 @@ public enum AudioConverter {
         case audiobook
     }
 
-    public static func copyIfCompatibleAACM4A(from sourceURL: URL, to destinationURL: URL) async throws -> Bool {
+    public static func copyIfCompatibleAACM4A(
+        from sourceURL: URL, to destinationURL: URL, encoding: AlignmentEncoding? = nil
+    ) async throws -> Bool {
         guard sourceURL.pathExtension.lowercased() == "m4a" else { return false }
         let asset = AVURLAsset(url: sourceURL)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first,
@@ -68,6 +83,11 @@ public enum AudioConverter {
             let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
             stream.mFormatID == kAudioFormatMPEG4AAC
         else { return false }
+        if let encoding {
+            guard encoding.codec == .aac, stream.mChannelsPerFrame <= (encoding.stereo ? 2 : 1),
+                abs(Double(try await track.load(.estimatedDataRate)) - Double(encoding.kbps * 1000)) < 1000
+            else { return false }
+        }
         try FileManager.default.createDirectory(
             at: destinationURL.deletingLastPathComponent(),
             withIntermediateDirectories: true)
@@ -79,19 +99,19 @@ public enum AudioConverter {
     /// - Parameter progress: the fraction of the source's duration the encoder has written, from 0 to 1, called
     ///   from the encoder's queue at most once per percent.
     public static func convert(
-        inputURL: URL, outputURL: URL, profile: Profile,
+        inputURL: URL, outputURL: URL, profile: Profile, encoding: AlignmentEncoding? = nil,
         cancellationCheck: @escaping @Sendable () -> Bool = { false },
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         try await encode(
-            asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile,
+            asset: AVURLAsset(url: inputURL), outputURL: outputURL, profile: profile, encoding: encoding,
             cancellationCheck: cancellationCheck, progress: progress)
     }
 
     /// Encodes an asset or edited composition. Supplying an audio mix preserves muted ignore ranges.
     public static func encode(
         asset: AVAsset, audioMix: AVAudioMix? = nil, outputURL: URL,
-        profile: Profile,
+        profile: Profile, encoding: AlignmentEncoding? = nil,
         cancellationCheck: @escaping @Sendable () -> Bool = { false },
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
@@ -114,9 +134,20 @@ public enum AudioConverter {
             channelCount = 1
             bitRate = 64_000
         case .audiobook:
-            sampleRate = stream.mSampleRate > 0 ? stream.mSampleRate : 44_100
-            channelCount = max(1, Int(stream.mChannelsPerFrame))
-            bitRate = 96_000
+            channelCount = encoding?.stereo == false ? 1 : max(1, Int(stream.mChannelsPerFrame))
+            bitRate = (encoding?.kbps ?? 96) * 1000
+            // AAC-LC needs a lower sample rate for stereo below 64 kbps, and a higher
+            // one for high-bitrate mono. AVAssetWriter.canApply alone accepts both.
+            if let encoding, encoding.codec == .aac {
+                channelCount = min(channelCount, 2)
+                if channelCount == 2 && encoding.kbps < 64 {
+                    sampleRate = 24_000
+                } else {
+                    sampleRate = stream.mSampleRate == 44_100 ? 44_100 : 48_000
+                }
+            } else {
+                sampleRate = stream.mSampleRate > 0 ? stream.mSampleRate : 44_100
+            }
         }
 
         func settings(channels: Int) -> [String: Any] {
@@ -128,7 +159,7 @@ public enum AudioConverter {
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
             ]
         }
-        let readerSettings: [String: Any] = [
+        var readerSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 16,
             AVLinearPCMIsFloatKey: false,
@@ -140,24 +171,15 @@ public enum AudioConverter {
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: outputURL)
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
-        var outputSettings = settings(channels: channelCount)
-        if !writer.canApply(outputSettings: outputSettings, forMediaType: .audio), profile == .audiobook,
-            channelCount > 2
-        {
-            channelCount = 2
-            outputSettings = settings(channels: channelCount)
+        let opus = profile == .audiobook && encoding?.codec == .opus
+        if opus {
+            channelCount = min(channelCount, 2)
+            readerSettings[AVSampleRateKey] = 48_000
+            readerSettings[AVNumberOfChannelsKey] = channelCount
+            readerSettings[AVLinearPCMBitDepthKey] = 32
+            readerSettings[AVLinearPCMIsFloatKey] = true
+            readerSettings[AVLinearPCMIsNonInterleaved] = true
         }
-        guard writer.canApply(outputSettings: outputSettings, forMediaType: .audio) else {
-            throw EncodingFailure("AAC encoder does not support this source audio format")
-        }
-        let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: outputSettings)
-        writerInput.expectsMediaDataInRealTime = false
-        guard writer.canAdd(writerInput) else {
-            throw EncodingFailure("Could not add audio to AAC writer")
-        }
-        writer.add(writerInput)
-
         let reader = try AVAssetReader(asset: asset)
         let readerOutput: AVAssetReaderOutput
         if let audioMix {
@@ -178,6 +200,50 @@ public enum AudioConverter {
             throw EncodingFailure("Could not add source audio to decoder")
         }
         reader.add(readerOutput)
+        let reporter = ProgressReporter(total: totalSeconds, report: progress)
+        if opus {
+            let session = OpusSession(reader: reader, output: readerOutput)
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    DispatchQueue(label: "com.koro.opus-encoder", qos: .userInitiated).async { [channelCount] in
+                        do {
+                            try writeOpus(
+                                reader: session.reader, output: session.output, url: outputURL, channels: channelCount,
+                                bitRate: bitRate, reporter: reporter,
+                                cancellationCheck: { session.cancelled.withLock { $0 } || cancellationCheck() })
+                            continuation.resume()
+                        } catch {
+                            session.reader.cancelReading()
+                            try? FileManager.default.removeItem(at: outputURL)
+                            continuation.resume(throwing: error)
+                        }
+                    }
+                }
+            } onCancel: {
+                // A GCD block has no current Swift task to query for cancellation.
+                session.cancelled.withLock { $0 = true }
+            }
+            progress?(1)
+            return
+        }
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+        var outputSettings = settings(channels: channelCount)
+        if !writer.canApply(outputSettings: outputSettings, forMediaType: .audio), profile == .audiobook,
+            channelCount > 2
+        {
+            channelCount = 2
+            outputSettings = settings(channels: channelCount)
+        }
+        guard writer.canApply(outputSettings: outputSettings, forMediaType: .audio) else {
+            throw EncodingFailure("AAC encoder does not support this source audio format")
+        }
+        let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: outputSettings)
+        writerInput.expectsMediaDataInRealTime = false
+        guard writer.canAdd(writerInput) else {
+            throw EncodingFailure("Could not add audio to AAC writer")
+        }
+        writer.add(writerInput)
+
         guard reader.startReading() else {
             throw reader.error ?? EncodingFailure("Could not start audio decoder")
         }
@@ -187,7 +253,6 @@ public enum AudioConverter {
         }
         writer.startSession(atSourceTime: .zero)
 
-        let reporter = ProgressReporter(total: totalSeconds, report: progress)
         let session = ConversionSession(
             reader: reader, readerOutput: readerOutput,
             writer: writer, writerInput: writerInput)
@@ -236,6 +301,41 @@ public enum AudioConverter {
         }
         guard FileManager.default.fileExists(atPath: outputURL.path) else {
             throw EncodingFailure("AAC encoder produced no output")
+        }
+    }
+
+    private static func writeOpus(
+        reader: AVAssetReader, output: AVAssetReaderOutput, url: URL, channels: Int,
+        bitRate: Int, reporter: ProgressReporter, cancellationCheck: () -> Bool
+    ) throws {
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: [
+                AVFormatIDKey: kAudioFormatOpus, AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: bitRate,
+                AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_Constant,
+            ])
+        defer { file.close() }
+        guard reader.startReading() else {
+            throw reader.error ?? EncodingFailure("Could not start audio decoder")
+        }
+        while let sample = output.copyNextSampleBuffer() {
+            if cancellationCheck() { throw CancellationError() }
+            let frames = CMSampleBufferGetNumSamples(sample)
+            guard frames > 0 else { continue }
+            guard
+                let buffer = AVAudioPCMBuffer(
+                    pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames))
+            else { throw EncodingFailure("Could not allocate Opus input buffer") }
+            buffer.frameLength = AVAudioFrameCount(frames)
+            let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+                sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList)
+            guard status == noErr else { throw EncodingFailure("Could not read Opus input (\(status))") }
+            try file.write(from: buffer)
+            reporter.written(until: sample.presentationTimeStamp.seconds)
+        }
+        guard reader.status == .completed else {
+            throw reader.error ?? EncodingFailure("Audio decoding stopped unexpectedly")
         }
     }
 }
