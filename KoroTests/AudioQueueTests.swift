@@ -282,6 +282,24 @@ import Testing
         #expect(s.fake.aligned.isEmpty)
     }
 
+    @Test func generatingReplacesAFailedAlignmentOnceTheSourceIsTheBook() async throws {
+        struct Broken: Error {}
+        let s = try setup(chapters: 1)
+        let chapter = s.chapters[0]
+        chapter.setAudioSource(.userFile)
+        s.context.insert(ChosenAudioFile(entryID: chapter.id, originalName: "a.mp3", fileExtension: "mp3"))
+        s.fake.onAlign = { _ in throw Broken() }
+        s.queue.enqueue(chapter, intent: .align, priority: .batch)
+        await settle { s.queue.job(for: chapter.id)?.state == .failed }
+
+        chapter.setAudioSource(.book)
+        let result = s.queue.queue(GenerationPlan(create: [chapter.id]), in: [chapter])
+        #expect(result == AudioQueue.QueueResult(queued: 1, alreadyQueued: 0))
+        #expect(s.queue.jobs().map(\.intent) == [.create])
+        await idle(s)
+        #expect(s.fake.installed == [chapter.id])
+    }
+
     @Test func anAlignJobRunsAndRemovesItsChosenFile() async throws {
         let s = try setup(chapters: 1)
         let chapter = s.chapters[0]

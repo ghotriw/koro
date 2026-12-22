@@ -135,9 +135,9 @@ extension AudioQueue {
         for (ids, intent) in [(plan.create, AudioJobIntent.create), (plan.replace, .replace)] {
             for id in ids {
                 guard let chapter = byID[id] else { continue }
-                let had = job(for: id) != nil
-                guard enqueue(chapter, intent: intent, priority: .batch) != nil else { continue }
-                if had { result.alreadyQueued += 1 } else { result.queued += 1 }
+                let earlier = job(for: id)?.token
+                guard let job = enqueue(chapter, intent: intent, priority: .batch) else { continue }
+                if job.token == earlier { result.alreadyQueued += 1 } else { result.queued += 1 }
             }
         }
         return result

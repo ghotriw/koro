@@ -151,18 +151,29 @@ final class AudioQueue {
 
     /// Queues a job for `entry`, or raises the one it has: a chapter never gets a second job. Returns nil when
     /// the chapter does not need one (the check of decision 8 applied now) or there is no library.
-    /// Existing jobs keep their intent. A failed job is queued again.
+    /// An existing job that is still needed keeps its intent, and a failed one is queued again. One that is not, such
+    /// as a failed alignment of a chapter whose source is the book again, gives way to a new job unless it runs.
     @discardableResult
     func enqueue(
         _ entry: Entry, intent: AudioJobIntent, priority: SpeechPriority
     ) -> AudioJob? {
         guard let context else { return nil }
+        let chosenFile = chosenFile(for: entry.id)
+        var priority = priority
         if let existing = job(for: entry.id) {
-            raise(existing, to: priority)
-            if existing.state == .failed { retry(entry.id) }
-            return existing
+            if existing.state == .running
+                || existing.isStillNeeded(
+                    entry: entry, settings: entry.folder?.speechSettings, chosen: chosenFile,
+                    modelVersion: hooks.modelVersion)
+            {
+                raise(existing, to: priority)
+                if existing.state == .failed { retry(entry.id) }
+                return existing
+            }
+            priority = max(priority, existing.priority)
+            cancel(entry.id)
         }
-        let chosen = intent == .align ? chosenFile(for: entry.id) : nil
+        let chosen = intent == .align ? chosenFile : nil
         let new = AudioJob(
             entry: entry, intent: intent, priority: priority, chosenFileID: chosen?.fileID)
         guard
