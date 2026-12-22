@@ -4,7 +4,8 @@ Replaces peer sync. The devices share a folder of iCloud Drive that the user pic
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: step 1 of the plan below is done. Nothing in the app uses it yet, and peer sync works as before.
+Status: steps 1 and 2 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
+rules below.
 
 ## The folder
 
@@ -37,28 +38,39 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
+## Merge rules
+
+The same on every device, whichever merges first; `SyncConvergenceTests` runs them on three devices in every order.
+
+- **Records.** The higher version wins, then the later `updatedAt`, then the greater contents: only what the user sets is
+  compared, not what a device may keep or still wait for.
+- **Deletions.** A tombstone wins over a live record of the same version or a lower one. A record of a higher version
+  comes back. A merge takes a tombstone in the version it has.
+- **Folders** are deleted with everything in them, also what another device changed or added meanwhile.
+- **Fields with a date of their own** (position, resume entry, voice, finished) merge by that date.
+- **A note's place** follows from the text and moves no version, so it never wins over a comment edited elsewhere. A place
+  made in the very text a device has is taken as it is.
+- **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.
+- **A failed read stops the merge** before anything changes. It must not look like an empty library.
+- **Restoring a backup** of what was deleted here removes the tombstone and outranks it.
+- **Recordings** are the exception: two devices with different recordings of one entry each keep their own, since either
+  may be the only copy.
+
 ## Decisions for the next steps
 
-- **Equal versions.** Today a live record and a tombstone of the same version each stay where they are, for ever. The
-  higher version wins; at the same version a tombstone wins over a live record, and of two live records the later
-  `updatedAt`, then the greater hash of their contents. Fields with a date of their own keep their rules.
-- **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.
-- **A failed fetch stops the merge.** It must not look like an empty library.
 - **Erasing the library** disconnects the folder first and publishes nothing.
 - **Audio.** A device publishes audio it has, and fetches what is missing unless the user freed it. `wantsAudio` goes. A
   chapter whose audio is nowhere is taken with its text. Freeing audio in Koro, evicting an object's local copy and
   deleting the object are three different actions.
 - **Objects are not deleted automatically.** An object without a visible reference may belong to a manifest that has not
   arrived. A book's resources are named in its `BookDataPayload` too, not only in the manifest.
-- **Restoring a backup** of a deleted folder or entry must remove its tombstone and outrank it, as notes already do. Today
-  the next sync deletes what was restored.
 - **Covers.** A folder takes the peer's version before its cover arrives and does not ask again. This must be fixed for a
   sync that can be interrupted.
 
 ## Plan
 
 1. The folder, its library and the devices' manifests. Done.
-2. Merge rules that converge, permanent tombstones, tests with three devices in every order.
+2. Merge rules that converge, permanent tombstones, tests with three devices in every order. Done.
 3. The merge without the network: what it needs is asked from the folder.
 4. Publishing objects and manifests; resuming after an interruption.
 5. A manual sync with its screen; Mac and iPhone checked.

@@ -13,7 +13,7 @@ import Synchronization
 /// What a sync log line reports. The log view shows each kind as an SF Symbol.
 nonisolated enum SyncLogKind: String, CaseIterable {
     case started, stopped, connected, listening, browsing, discovered, waiting, timeout, warning, error
-    case rejected, replaced, duplicate, paired, metric, manifest, merge, summary, finished, completed
+    case rejected, replaced, duplicate, metric, manifest, merge, summary, finished, completed
     case folder, entry, note, deleted, tombstone, skipped, position, sent, received, audioDropped
 
     var symbolName: String {
@@ -31,7 +31,6 @@ nonisolated enum SyncLogKind: String, CaseIterable {
         case .rejected: "nosign"
         case .replaced: "arrow.triangle.2.circlepath"
         case .duplicate: "arrow.triangle.branch"
-        case .paired: "person.2.fill"
         case .metric: "chart.bar.fill"
         case .manifest: "shippingbox.fill"
         case .merge: "arrow.triangle.merge"
@@ -243,11 +242,6 @@ final class P2PManager: NSObject, ObservableObject {
             return fresh
         }
     #endif
-
-    static var hasEverPaired: Bool {
-        get { UserDefaults.standard.bool(forKey: "koro.hasEverPaired") }
-        set { UserDefaults.standard.set(newValue, forKey: "koro.hasEverPaired") }
-    }
 
     private override init() { super.init() }
 
@@ -564,11 +558,6 @@ final class P2PManager: NSObject, ObservableObject {
             peers[idx].state = .exchangingManifest
         } else {
             peers.append(PeerInfo(id: remoteUUID, displayName: remoteName, state: .exchangingManifest))
-        }
-
-        if !P2PManager.hasEverPaired {
-            P2PManager.hasEverPaired = true
-            syncLog(.paired, "First pairing — tombstones enabled")
         }
 
         guard let context = modelContext else { return }

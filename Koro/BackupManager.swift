@@ -850,6 +850,15 @@ class BackupManager {
         let entryDescriptor = FetchDescriptor<Entry>()
         let existingEntries = try modelContext.fetch(entryDescriptor)
         var entryMap = Dictionary(uniqueKeysWithValues: existingEntries.map { ($0.id, $0) })
+        let tombstones = Dictionary(
+            uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Tombstone>()).map { ($0.id, $0) })
+        /// Restoring what was deleted here is deliberate: its tombstone goes, and the version outranks it, so that it
+        /// comes back on the other devices too.
+        func outrankTombstone(of id: UUID) -> Int64? {
+            guard let tombstone = tombstones[id] else { return nil }
+            modelContext.delete(tombstone)
+            return tombstone.version + 1
+        }
         /// Entries whose notes may not match their body (body replaced, or notes imported) — re-anchored at the end.
         var entriesToReanchor: Set<UUID> = []
 
@@ -909,6 +918,7 @@ class BackupManager {
                     iconName: iconName)
                 Self.readBookMetadata(from: item, into: newFolder)
                 applyCover(newFolder, coverImageName)
+                if let version = outrankTombstone(of: id) { newFolder.version = version }
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
             }
@@ -1071,6 +1081,7 @@ class BackupManager {
                 let newEntry = Entry(
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
                 try applyAssets(to: newEntry, audio: assets.audio) { newEntry in
+                    if let version = outrankTombstone(of: id) { newEntry.version = version }
                     newEntry.deletedRecordings = deletedRecordings
                     newEntry.folder = targetFolder
                     if let document = assets.document {

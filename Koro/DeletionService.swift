@@ -2,7 +2,8 @@ import Foundation
 import SwiftData
 
 /// Central deletion utility. Always use this instead of calling modelContext.delete directly.
-/// Ensures files are cleaned up and tombstones are written (when sync is active).
+/// Ensures files are cleaned up and tombstones are written. They are written whether or not the device syncs and are
+/// kept for good: a device that was away, or its old manifest, would otherwise bring back what was deleted.
 enum DeletionService {
 
     // MARK: - Public API
@@ -14,8 +15,8 @@ enum DeletionService {
     /// A book's save is the context's only one in progress: whatever was pending is saved first, so a failure
     /// rolls back this deletion and nothing else. Without that, `context.rollback()` below would discard other
     /// unsaved changes (a sync's merge holds tombstones and records pending).
-    /// - Parameter tombstones: false when the deletion comes from a peer that has its own tombstones for the book
-    ///   and its chapters, which the sync imports as they are.
+    /// - Parameter tombstones: false when the deletion comes from another device: the sync takes its tombstones as they
+    ///   are. One written here would be of a higher version and win over an edit the deletion must lose to.
     static func delete(
         _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: Bool = true,
         save: (ModelContext) throws -> Void = { try $0.save() }
@@ -23,12 +24,12 @@ enum DeletionService {
         guard folder.hasImportedBook else {
             // Write tombstones for all child entries first (cascade won't do it for us)
             for entry in folder.entries {
-                writeEntryTombstone(entry, in: context)
+                if tombstones { writeEntryTombstone(entry, in: context) }
                 removeEntryFiles(entry)
                 deleteNotes(ofEntry: entry.id, in: context)
                 AudioQueue.forget(entryID: entry.id, in: context)
             }
-            writeFolderTombstone(folder, in: context)
+            if tombstones { writeFolderTombstone(folder, in: context) }
             if let imageName = folder.coverImageName {
                 CoverImageManager.shared.deleteImage(named: imageName)
             }
@@ -66,16 +67,17 @@ enum DeletionService {
         if let coverName { CoverImageManager.shared.deleteImage(named: coverName) }
     }
 
-    static func delete(_ entry: Entry, in context: ModelContext) {
-        writeEntryTombstone(entry, in: context)
+    /// - Parameter tombstone: as `tombstones` for a folder.
+    static func delete(_ entry: Entry, in context: ModelContext, tombstone: Bool = true) {
+        if tombstone { writeEntryTombstone(entry, in: context) }
         removeEntryFiles(entry)
         deleteNotes(ofEntry: entry.id, in: context)
         AudioQueue.forget(entryID: entry.id, in: context)
         context.delete(entry)
     }
 
-    static func delete(_ note: Note, in context: ModelContext) {
-        writeNoteTombstone(note, in: context)
+    static func delete(_ note: Note, in context: ModelContext, tombstone: Bool = true) {
+        if tombstone { writeNoteTombstone(note, in: context) }
         context.delete(note)
     }
 
@@ -91,12 +93,7 @@ enum DeletionService {
 
     // MARK: - Private helpers
 
-    private static var hasEverPaired: Bool {
-        UserDefaults.standard.bool(forKey: "koro.hasEverPaired")
-    }
-
     private static func writeFolderTombstone(_ folder: Folder, in context: ModelContext) {
-        guard hasEverPaired else { return }
         let tombstone = Tombstone(
             id: folder.id,
             entityType: "folder",
@@ -107,7 +104,6 @@ enum DeletionService {
     }
 
     private static func writeEntryTombstone(_ entry: Entry, in context: ModelContext) {
-        guard hasEverPaired else { return }
         let tombstone = Tombstone(
             id: entry.id,
             entityType: "entry",
@@ -118,7 +114,6 @@ enum DeletionService {
     }
 
     private static func writeNoteTombstone(_ note: Note, in context: ModelContext) {
-        guard hasEverPaired else { return }
         let tombstone = Tombstone(
             id: note.id,
             entityType: "note",

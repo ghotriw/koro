@@ -35,15 +35,6 @@ struct ContentView: View {
     private func startupMaintenance() async {
         // Backfill missing audio/cover hashes for sync
         FileHashing.backfillHashes(entries: entries, folders: folders)
-
-        // Vacuum tombstones older than 30 days
-        let cutoff = Date.now.addingTimeInterval(-30 * 24 * 3600)
-        let descriptor = FetchDescriptor<Tombstone>(
-            predicate: #Predicate { $0.deletedAt < cutoff }
-        )
-        if let stale = try? modelContext.fetch(descriptor) {
-            stale.forEach { modelContext.delete($0) }
-        }
     }
 }
 

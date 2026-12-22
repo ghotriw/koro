@@ -352,8 +352,6 @@ private func isBookData(_ name: String) -> Bool {
     }
 
     @Test func deletingABookOnAnyDeviceRemovesItsFilesAndTheSourceFileOnTheImportingOne() async throws {
-        UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
-        defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
         let a = try Device()
         let b = try Device()
         defer {
@@ -393,8 +391,6 @@ private func isBookData(_ name: String) -> Bool {
     }
 
     @Test func aBookKeptBecauseItsDeletionCannotBeSavedKeepsItsFilesAndChapters() async throws {
-        UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
-        defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
         let a = try Device()
         defer { a.cleanUp() }
         let book = try await a.importBook()
@@ -1156,5 +1152,243 @@ private func isBookData(_ name: String) -> Bool {
         let url = device.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
         try Data().write(to: url)
         return url
+    }
+}
+
+// MARK: - Convergence
+
+/// Three devices that change the same library apart, then sync in every order. Each reads whole manifests of the
+/// others, as from a sync folder.
+@MainActor
+@Suite(.serialized) struct SyncConvergenceTests {
+    private static let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+
+    private struct Library {
+        let folder = UUID(), one = UUID(), two = UUID(), note = UUID()
+        let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    }
+
+    /// A folder with two entries, one with a note, the same on every device.
+    private func fill(_ device: Device, _ ids: Library) throws {
+        let folder = Folder(id: ids.folder, name: "Folder", createdAt: ids.date, updatedAt: ids.date)
+        device.context.insert(folder)
+        for (index, id) in [ids.one, ids.two].enumerated() {
+            let entry = Entry(
+                id: id, title: "Entry \(index)", body: "alpha beta gamma", createdAt: ids.date, updatedAt: ids.date,
+                sortOrder: index)
+            entry.recordBodyIdentity()
+            entry.bodyHash = FileHashing.sha256(string: entry.body)
+            entry.folder = folder
+            device.context.insert(entry)
+        }
+        let note = Note(
+            id: ids.note, entryId: ids.one, quote: "beta", comment: "", range: NSRange(location: 6, length: 4),
+            createdAt: ids.date, updatedAt: ids.date)
+        device.context.insert(note)
+        try device.context.save()
+    }
+
+    /// What must be the same everywhere.
+    private func state(of device: Device) throws -> [String] {
+        try device.folders().map { "folder \($0.id) \($0.name) v\($0.version)" }.sorted()
+            + device.entries().map {
+                "entry \($0.id) \($0.title) \($0.body) in \($0.folder?.name ?? "-") v\($0.version)"
+            }.sorted()
+            + device.notes().map { "note \($0.id) \($0.quote) \($0.comment) at \($0.rangeLocation) v\($0.version)" }
+            .sorted()
+            + device.tombstones().map { "tombstone \($0.id) v\($0.version)" }.sorted()
+    }
+
+    /// Runs `change` on three devices, syncs them in `order` until nothing should change, and returns the one state.
+    private func converge(
+        _ order: [Int], _ ids: Library, _ change: ([Device]) throws -> Void
+    ) throws -> [String] {
+        let devices = try (0..<3).map { _ in try Device() }
+        defer {
+            SyncEngine.discardAll()
+            for device in devices { device.cleanUp() }
+        }
+        for device in devices { try fill(device, ids) }
+        try change(devices)
+        for device in devices { try device.context.save() }
+        var states: [[String]] = []
+        for _ in 0..<3 {
+            for reader in order {
+                for writer in order where writer != reader {
+                    let peer = UUID()
+                    let manifest = try devices[writer].manifest()
+                    devices[reader].merge(manifest, from: peer)
+                    // Whatever the reader does not wait for is discarded.
+                    let names = manifest.entries.flatMap { ["body:\($0.id.uuidString)", "tokens:\($0.id.uuidString)"] }
+                    try devices[reader].receive(names, from: devices[writer], peerID: peer)
+                    try devices[reader].context.save()
+                }
+            }
+            states = try devices.map(state)
+        }
+        #expect(states[0] == states[1] && states[1] == states[2], "order \(order): \(states)")
+        return states[0]
+    }
+
+    /// The state after `change`, which must not depend on the order.
+    private func outcome(_ ids: Library, _ change: ([Device]) throws -> Void) throws -> [String] {
+        let states = try Self.orders.map { try converge($0, ids, change) }
+        #expect(Set(states).count == 1, "\(states)")
+        return states[0]
+    }
+
+    private func entry(_ id: UUID, on device: Device) throws -> Koro.Entry {
+        try #require(try device.entries().first { $0.id == id })
+    }
+
+    @Test func aDeletionWinsOverAnEditOfTheSameVersion() throws {
+        let ids = Library()
+        let state = try outcome(ids) { devices in
+            let edited = try entry(ids.one, on: devices[0])
+            edited.title = "Edited"
+            edited.markAsUpdated()
+            DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
+        }
+        #expect(!state.contains { $0.hasPrefix("entry \(ids.one)") || $0.hasPrefix("note") })
+        #expect(state.contains { $0.hasPrefix("tombstone \(ids.one)") })
+        #expect(state.contains { $0.hasPrefix("entry \(ids.two)") })
+    }
+
+    @Test func anEditOfAHigherVersionBringsADeletedEntryBack() throws {
+        let ids = Library()
+        let state = try outcome(ids) { devices in
+            let edited = try entry(ids.one, on: devices[0])
+            for title in ["Edited", "Edited twice"] {
+                edited.title = title
+                edited.markAsUpdated()
+            }
+            DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
+        }
+        #expect(state.contains { $0.contains("\(ids.one) Edited twice alpha beta gamma in Folder") })
+        #expect(!state.contains { $0.hasPrefix("tombstone \(ids.one)") })
+    }
+
+    @Test func threeEditsOfOneVersionEndInOne() throws {
+        let ids = Library()
+        let state = try outcome(ids) { devices in
+            for (index, device) in devices.enumerated() {
+                let entry = try entry(ids.one, on: device)
+                entry.title = "Title \(index)"
+                entry.replaceBody("body \(index)")
+                entry.bodyHash = FileHashing.sha256(string: entry.body)
+                NoteAnchoring.reanchorNotes(of: entry, in: device.context)
+                let folder = try #require(try device.folders().first)
+                folder.name = "Name \(index)"
+                let note = try #require(try device.notes().first)
+                note.comment = "Comment \(index)"
+                // The same moment on all three: only the contents tell them apart.
+                (entry.version, entry.updatedAt) = (5, ids.date)
+                (folder.version, folder.updatedAt) = (5, ids.date)
+                (note.version, note.updatedAt) = (5, ids.date)
+            }
+        }
+        #expect(state.contains { $0.contains("Title 2 body 2 in Name 2") })
+        #expect(state.contains { $0.contains("Comment 2") })
+    }
+
+    @Test func aCommentIsNotLostToTheNoteMovingWithNewText() throws {
+        let ids = Library()
+        let state = try outcome(ids) { devices in
+            let entry = try entry(ids.one, on: devices[0])
+            entry.replaceBody("new words, then alpha beta gamma")
+            entry.bodyHash = FileHashing.sha256(string: entry.body)
+            entry.markAsUpdated()
+            NoteAnchoring.reanchorNotes(of: entry, in: devices[0].context)
+            let note = try #require(try devices[1].notes().first)
+            note.comment = "Written elsewhere"
+            note.markAsUpdated()
+        }
+        #expect(state.contains { $0.contains("beta Written elsewhere at 22 v1") })
+    }
+
+    @Test func whatIsInADeletedFolderGoesWithItAlsoWhenOthersChangedIt() throws {
+        let ids = Library()
+        let added = UUID()
+        let state = try outcome(ids) { devices in
+            try DeletionService.delete(try #require(try devices[0].folders().first), in: devices[0].context)
+            let edited = try entry(ids.one, on: devices[1])
+            for _ in 0..<3 { edited.markAsUpdated() }
+            let new = Entry(id: added, title: "New", body: "new", createdAt: ids.date, updatedAt: ids.date)
+            new.recordBodyIdentity()
+            new.bodyHash = FileHashing.sha256(string: new.body)
+            new.folder = try devices[1].folders().first
+            devices[1].context.insert(new)
+        }
+        #expect(!state.contains { !$0.hasPrefix("tombstone") })
+        #expect(state.contains { $0.hasPrefix("tombstone \(added)") })
+    }
+
+    @Test func aDeletedNoteAndADeletedFolderStayDeleted() throws {
+        let ids = Library()
+        let state = try outcome(ids) { devices in
+            let note = try #require(try devices[0].notes().first)
+            note.comment = "Kept?"
+            note.markAsUpdated()
+            DeletionService.delete(try #require(try devices[1].notes().first), in: devices[1].context)
+            let folder = try #require(try devices[2].folders().first)
+            try DeletionService.delete(folder, in: devices[2].context)
+        }
+        #expect(!state.contains { !$0.hasPrefix("tombstone") })
+    }
+
+    @Test func aFailedReadOfTheLibraryChangesNothing() throws {
+        let ids = Library()
+        let (device, peer) = (try Device(), try Device())
+        defer {
+            SyncEngine.willRead = nil
+            device.cleanUp()
+            peer.cleanUp()
+        }
+        try fill(device, ids)
+        try fill(peer, ids)
+        DeletionService.delete(try entry(ids.one, on: peer), in: peer.context)
+        try peer.context.save()
+        let before = try state(of: device)
+        SyncEngine.willRead = { throw Failure() }
+        #expect(device.merge(try peer.manifest(), from: UUID()).isEmpty)
+        #expect(try state(of: device) == before)
+        SyncEngine.willRead = nil
+        device.merge(try peer.manifest(), from: UUID())
+        #expect(try device.entries().map(\.id) == [ids.two])
+    }
+
+    @Test func aBackupOfWhatWasDeletedBringsItBackOnEveryDevice() async throws {
+        let ids = Library()
+        let (device, peer) = (try Device(), try Device())
+        defer {
+            SyncEngine.discardAll()
+            device.cleanUp()
+            peer.cleanUp()
+        }
+        try fill(device, ids)
+        try fill(peer, ids)
+        let archive = try await BackupManager.shared.createBackup(modelContext: device.context)
+        defer { try? FileManager.default.removeItem(at: archive) }
+        try DeletionService.delete(try #require(try device.folders().first), in: device.context)
+        try device.context.save()
+        peer.merge(try device.manifest(), from: UUID())
+        #expect(try peer.folders().isEmpty)
+
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: device.context)
+        for _ in 0..<2 {
+            for (reader, writer) in [(device, peer), (peer, device)] {
+                let id = UUID()
+                let manifest = try writer.manifest()
+                reader.merge(manifest, from: id)
+                try reader.receive(manifest.entries.map { "body:\($0.id.uuidString)" }, from: writer, peerID: id)
+            }
+        }
+        for device in [device, peer] {
+            #expect(try device.folders().map(\.id) == [ids.folder])
+            #expect(try device.entries().map(\.id) == [ids.one, ids.two])
+            #expect(try device.entries().allSatisfy { $0.folder?.id == ids.folder })
+            #expect(try device.notes().map(\.id) == [ids.note])
+            #expect(try device.tombstones().isEmpty)
+        }
     }
 }

@@ -7,7 +7,10 @@ enum NoteAnchoring {
     /// Re-locates the notes of `entry` that were made in another text identity, in its projection. A note whose
     /// quote is still at its old place, or occurs once, gets that range and the entry's identity; otherwise it
     /// becomes unanchored (`rangeLocation = NSNotFound`) but keeps its quote and comment. Notes made in the
-    /// entry's current identity are left untouched (no version bump).
+    /// entry's current identity are left untouched.
+    ///
+    /// The note's version never moves: its place follows from the text, and a version raised for it would win over a
+    /// comment edited on another device. A sync carries an exact place without one (`SyncEngine.takePlace`).
     static func reanchorNotes(of entry: Entry, in context: ModelContext) {
         let entryId = entry.id
         let descriptor = FetchDescriptor<Note>(predicate: #Predicate { $0.entryId == entryId })
@@ -30,7 +33,6 @@ enum NoteAnchoring {
                 note.rangeLength = newLength
                 note.projectionVersion = newIdentity?.version
                 note.renderedTextHash = newIdentity?.hash
-                note.markAsUpdated()
             }
         }
     }

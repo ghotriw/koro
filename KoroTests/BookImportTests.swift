@@ -367,8 +367,6 @@ private struct Failure: Error {}
 @Test func deletingABookRemovesItsFilesManifestAndEntriesAndLeavesTombstonesForPeers() async throws {
     let library = try Library()
     defer { library.cleanUp() }
-    UserDefaults.standard.set(true, forKey: "koro.hasEverPaired")
-    defer { UserDefaults.standard.removeObject(forKey: "koro.hasEverPaired") }
     let outcome = try await library.importBook()
     let folder = try #require(try library.folders().first)
     let chapterIDs = Set(try library.entries().map(\.id))

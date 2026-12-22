@@ -25,6 +25,9 @@ enum SyncEngine {
     /// Told the name of every resource this device sends, for tests.
     static var onSend: ((String) -> Void)?
 
+    /// Called before a merge reads the library; tests make it throw.
+    static var willRead: (() throws -> Void)?
+
     /// Where books' files live. Tests point it at a temporary directory.
     static var bookStorage = BookStorage()
 
@@ -144,11 +147,29 @@ enum SyncEngine {
         manager: P2PManager
     ) {
         syncLog(.merge, "SyncEngine: Starting merge with peer \(remotePeerUUID)")
+        do {
+            try mergeManifest(remote, remotePeerUUID: remotePeerUUID, context: context, manager: manager)
+        } catch {
+            syncLog(.error, "SyncEngine: The merge with \(remotePeerUUID) stopped: \(error)")
+            discardAll()
+            manager.setPeerState(remotePeerUUID, .failed(error.localizedDescription))
+        }
+    }
+
+    /// - Throws: when the library cannot be read, before anything changes, or cannot be saved. A library that cannot be
+    ///   read must never be taken for an empty one.
+    private static func mergeManifest(
+        _ remote: SyncManifest, remotePeerUUID: UUID, context: ModelContext, manager: P2PManager
+    ) throws {
+        try willRead?()
+        _ = try context.fetch(FetchDescriptor<Note>())
+        _ = try context.fetch(FetchDescriptor<Entry>())
+        _ = try context.fetch(FetchDescriptor<Tombstone>())
         // A book the peer deleted goes first, with nothing else pending in the context (see `DeletionService`).
-        let keptBooks = deleteBooksDeleted(by: remote, context: context)
-        let localFolders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
-        let localEntries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
-        let localTombstones = (try? context.fetch(FetchDescriptor<Tombstone>())) ?? []
+        let keptBooks = try deleteBooksDeleted(by: remote, context: context)
+        let localFolders = try context.fetch(FetchDescriptor<Folder>())
+        let localEntries = try context.fetch(FetchDescriptor<Entry>())
+        let localTombstones = try context.fetch(FetchDescriptor<Tombstone>())
 
         let remoteFolderTombs = remote.tombstones.filter { $0.entityType == "folder" }.count
         let remoteEntryTombs = remote.tombstones.filter { $0.entityType == "entry" }.count
@@ -238,7 +259,7 @@ enum SyncEngine {
 
         // Notes — after entries, so entry deletions (and the notes they take along) have happened
         // and resurrected entries are already staged in pendingEntryResources.
-        let localNotes = ((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter { !$0.isDeleted }
+        let localNotes = try context.fetch(FetchDescriptor<Note>()).filter { !$0.isDeleted }
         let localNoteMap = Dictionary(uniqueKeysWithValues: localNotes.map { ($0.id, $0) })
         let remoteNoteMap = Dictionary(uniqueKeysWithValues: (remote.notes ?? []).map { ($0.id, $0) })
         let allNoteIDs = Set(localNoteMap.keys)
@@ -270,11 +291,17 @@ enum SyncEngine {
         }
         // Applied notes carry ranges into the peer's body; anchor them to ours (equal bodies → no-op).
         NoteAnchoring.reanchorNotes(ofEntries: entriesWithAppliedNotes, in: context)
-        let liveNoteIDs = Set(((try? context.fetch(FetchDescriptor<Note>())) ?? []).filter { !$0.isDeleted }.map(\.id))
+        let liveIDs = Set(
+            try context.fetch(FetchDescriptor<Note>()).filter { !$0.isDeleted }.map(\.id)
+                + context.fetch(FetchDescriptor<Entry>()).filter { !$0.isDeleted }.map(\.id)
+                + context.fetch(FetchDescriptor<Folder>()).filter { !$0.isDeleted }.map(\.id))
 
-        // Tombstone sync
+        // Tombstone sync. Read again: deleting a folder above can have written some, and what came back dropped its own.
+        let tombstones = Dictionary(
+            try context.fetch(FetchDescriptor<Tombstone>()).filter { !$0.isDeleted }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
         for rt in remote.tombstones {
-            if let lt = localTombstoneMap[rt.id] {
+            if let lt = tombstones[rt.id] {
                 if rt.version > lt.version {
                     syncLog(
                         .tombstone,
@@ -282,9 +309,9 @@ enum SyncEngine {
                     lt.version = rt.version
                     lt.deletedAt = rt.deletedAt
                 }
-            } else if rt.entityType == "note" && liveNoteIDs.contains(rt.id) {
-                // The note outranked this tombstone (kept or resurrected above) — don't hold both.
-                syncLog(.skipped, "SyncEngine: Not importing tombstone for live note \(rt.id)")
+            } else if liveIDs.contains(rt.id) {
+                // The record outranked this tombstone (kept or resurrected above) — don't hold both.
+                syncLog(.skipped, "SyncEngine: Not importing tombstone for live \(rt.entityType) \(rt.id)")
             } else if keptBooks.contains(rt.id) || pendingBooks[rt.id] != nil || bookOfChapter[rt.id] != nil {
                 syncLog(.skipped, "SyncEngine: Not importing tombstone \(rt.id) of a book kept or arriving")
             } else if pendingEntryResources[rt.id] == nil {
@@ -295,7 +322,7 @@ enum SyncEngine {
             }
         }
 
-        try? context.save()
+        try context.save()
         let pendingEntries = pendingEntryResources.count
         let pendingCovers = pendingFolderCovers.count
         let outgoing = inFlightSends[remotePeerUUID] ?? 0
@@ -329,14 +356,14 @@ enum SyncEngine {
     /// Deletes the books the peer deleted, before anything else in the merge changes the context: a failed save
     /// of a deletion rolls the context back, which must not take other changes with it. Returns the ids of the
     /// books that stay (a failed deletion) and of their chapters, so nothing else of the merge touches them.
-    private static func deleteBooksDeleted(by remote: SyncManifest, context: ModelContext) -> Set<UUID> {
+    private static func deleteBooksDeleted(by remote: SyncManifest, context: ModelContext) throws -> Set<UUID> {
         let tombstones = Dictionary(
             remote.tombstones.filter { $0.entityType == "folder" }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         let remoteFolders = Set(remote.folders.map(\.id))
         var kept: Set<UUID> = []
-        for folder in (try? context.fetch(FetchDescriptor<Folder>())) ?? [] where folder.hasImportedBook {
+        for folder in try context.fetch(FetchDescriptor<Folder>()) where folder.hasImportedBook {
             guard let tombstone = tombstones[folder.id], !remoteFolders.contains(folder.id),
-                tombstone.version > folder.version
+                tombstone.version >= folder.version
             else { continue }
             let chapters = folder.entries.map(\.id)
             syncLog(.deleted, "Book \(folder.id) [\(folder.name)]: deleted on the peer → delete with its files")
@@ -686,6 +713,50 @@ enum SyncEngine {
         }
     }
 
+    // MARK: - Which record wins
+
+    private enum Winner { case remote, local, neither }
+
+    /// The same answer on every device, whichever merges first: the higher version, then the later date, then the
+    /// greater contents. A tombstone of the same version or a higher one wins over any live record.
+    private static func winner(
+        remote: (version: Int64, updatedAt: Date), local: (version: Int64, updatedAt: Date),
+        contents: () -> (remote: [String], local: [String])
+    ) -> Winner {
+        if remote.version != local.version { return remote.version > local.version ? .remote : .local }
+        if remote.updatedAt != local.updatedAt { return remote.updatedAt > local.updatedAt ? .remote : .local }
+        let (theirs, ours) = contents()
+        if theirs == ours { return .neither }
+        return ours.lexicographicallyPrecedes(theirs) ? .remote : .local
+    }
+
+    // Only what the user sets and a merge takes whole is compared. What a device may keep or still wait for at the same
+    // version (a cover, audio, a chapter's document, a re-anchored range) would make one side win at every sync.
+
+    private static func winner(_ r: SyncManifest.FolderRecord, _ l: Folder) -> Winner {
+        winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
+            (
+                [r.name, r.iconName, "\(r.sortOrder)", r.kind.rawValue, r.language ?? "", r.folderDescription ?? ""],
+                [l.name, l.iconName, "\(l.sortOrder)", l.kind.rawValue, l.language ?? "", l.folderDescription ?? ""]
+            )
+        }
+    }
+
+    private static func winner(_ r: SyncManifest.EntryRecord, _ l: Entry) -> Winner {
+        winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
+            (
+                [r.title, "\(r.sortOrder)", r.folderId?.uuidString ?? "", r.bodyHash ?? ""],
+                [l.title, "\(l.sortOrder)", l.folder?.id.uuidString ?? "", l.bodyHash ?? ""]
+            )
+        }
+    }
+
+    private static func winner(_ r: SyncManifest.NoteRecord, _ l: Note) -> Winner {
+        winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
+            ([r.entryId.uuidString, r.quote, r.comment], [l.entryId.uuidString, l.quote, l.comment])
+        }
+    }
+
     // MARK: - Folder diff
 
     private static func processFolderDiff(
@@ -700,13 +771,13 @@ enum SyncEngine {
         switch (local, remote, localTomb, remoteTomb) {
 
         case (let l?, let r?, _, _):
-            if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+            if winner(r, l) == .remote {
                 syncLog(
                     .folder, "Folder \(id) [\(l.name)]: remote newer (v\(r.version) vs local v\(l.version)) → update")
                 if applyFolderRecord(r, to: l, localCoverByHash: localCoverByHash) {
                     pendingFolderCovers[id] = remotePeerUUID
                 }
-            } else if l.version > r.version || (l.version == r.version && l.updatedAt > r.updatedAt) {
+            } else if winner(r, l) == .local {
                 syncLog(.folder, "Folder \(id) [\(l.name)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
                 pushFolder(
                     l, remote: r, peerCoverHashes: peerCoverHashes,
@@ -723,17 +794,17 @@ enum SyncEngine {
             }
 
         case (let l?, nil, _, let rt?):
-            if rt.version > l.version {
+            if rt.version >= l.version {
                 syncLog(
-                    .deleted, "Folder \(id) [\(l.name)]: remote tombstone v\(rt.version) > local v\(l.version) → delete"
+                    .deleted, "Folder \(id) [\(l.name)]: remote tombstone v\(rt.version) ≥ local v\(l.version) → delete"
                 )
                 // A book was deleted before the merge (`deleteBooksDeleted`), or kept when that failed. This
                 // folder is an ordinary one: it is only marked in the context here.
-                if !l.hasImportedBook { try? DeletionService.delete(l, in: context) }
+                if !l.hasImportedBook { deleteFolder(l, deletedBy: remoteManifest, context: context) }
             } else {
                 syncLog(
                     .folder,
-                    "Folder \(id) [\(l.name)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)"
+                    "Folder \(id) [\(l.name)]: local v\(l.version) > remote tombstone v\(rt.version) → push (resurrect)"
                 )
                 pushFolder(
                     l, remote: nil, peerCoverHashes: peerCoverHashes,
@@ -781,6 +852,16 @@ enum SyncEngine {
         case (nil, nil, _, _):
             break
         }
+    }
+
+    /// Deletes an ordinary folder with everything in it. An entry the other device did not know, or knew in an older
+    /// version, goes with the folder too: it gets a tombstone of its own version, which the others then take.
+    private static func deleteFolder(_ folder: Folder, deletedBy remote: SyncManifest, context: ModelContext) {
+        let deleted = Dictionary(remote.tombstones.map { ($0.id, $0.version) }, uniquingKeysWith: max)
+        for entry in folder.entries where deleted[entry.id].map({ $0 < entry.version }) ?? true {
+            context.insert(Tombstone(id: entry.id, entityType: "entry", version: entry.version))
+        }
+        try? DeletionService.delete(folder, in: context, tombstones: false)
     }
 
     private static func applyFolderRecord(
@@ -908,12 +989,12 @@ enum SyncEngine {
         switch (local, remote, localTomb, remoteTomb) {
 
         case (let l?, let r?, _, _):
-            if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+            if winner(r, l) == .remote {
                 syncLog(
                     .entry,
                     "Entry \(id) [\(l.title)]: remote newer (v\(r.version) vs local v\(l.version)) → stage update")
                 stageOrApplyUpdate(r, existing: l, localFolderMap: localFolderMap, peerUUID: remotePeerUUID)
-            } else if l.version > r.version || (l.version == r.version && l.updatedAt > r.updatedAt) {
+            } else if winner(r, l) == .local {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
                 l.mergeDeletedRecordings(r.deletedRecordings)
                 pushEntry(l, remote: r, peerUUID: remotePeerUUID, manager: manager)
@@ -931,15 +1012,15 @@ enum SyncEngine {
             l.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
 
         case (let l?, nil, _, let rt?):
-            if rt.version > l.version {
+            if rt.version >= l.version {
                 syncLog(
-                    .deleted, "Entry \(id) [\(l.title)]: remote tombstone v\(rt.version) > local v\(l.version) → delete"
+                    .deleted, "Entry \(id) [\(l.title)]: remote tombstone v\(rt.version) ≥ local v\(l.version) → delete"
                 )
-                DeletionService.delete(l, in: context)
+                DeletionService.delete(l, in: context, tombstone: false)
             } else {
                 syncLog(
                     .entry,
-                    "Entry \(id) [\(l.title)]: local v\(l.version) ≥ remote tombstone v\(rt.version) → push (resurrect)"
+                    "Entry \(id) [\(l.title)]: local v\(l.version) > remote tombstone v\(rt.version) → push (resurrect)"
                 )
                 pushEntry(l, remote: nil, peerUUID: remotePeerUUID, manager: manager)
             }
@@ -1197,16 +1278,17 @@ enum SyncEngine {
         switch (local, remote, localTomb, remoteTomb) {
 
         case (let l?, let r?, _, _):
-            if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+            if winner(r, l) == .remote {
                 syncLog(.note, "Note \(id): remote newer (v\(r.version) vs local v\(l.version)) → update")
                 applyNoteRecord(r, to: l)
                 return r.entryId
             }
+            takePlace(of: r, for: l, context: context)
 
         case (let l?, nil, _, let rt?):
-            if rt.version > l.version {
-                syncLog(.deleted, "Note \(id): remote tombstone v\(rt.version) > local v\(l.version) → delete")
-                DeletionService.delete(l, in: context)
+            if rt.version >= l.version {
+                syncLog(.deleted, "Note \(id): remote tombstone v\(rt.version) ≥ local v\(l.version) → delete")
+                DeletionService.delete(l, in: context, tombstone: false)
             }
 
         case (nil, let r?, let lt?, _):
@@ -1230,6 +1312,22 @@ enum SyncEngine {
             break
         }
         return nil
+    }
+
+    /// The same note, placed by the peer in the very text this device has now, while the place here was made in another:
+    /// the peer's is exact. The place has no version of its own (`NoteAnchoring`).
+    private static func takePlace(of r: SyncManifest.NoteRecord, for l: Note, context: ModelContext) {
+        guard winner(r, l) == .neither,
+            let identity = TextIdentity(version: r.projectionVersion, hash: r.renderedTextHash),
+            identity != l.textIdentity
+        else { return }
+        let entryId = l.entryId
+        let entry = try? context.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })).first
+        guard entry?.textIdentity == identity else { return }
+        l.rangeLocation = r.rangeLocation
+        l.rangeLength = r.rangeLength
+        l.projectionVersion = r.projectionVersion
+        l.renderedTextHash = r.renderedTextHash
     }
 
     /// Inserts a remote note only if its entry exists locally. Notes of entries arriving in this sync
@@ -1264,9 +1362,10 @@ enum SyncEngine {
             let noteId = r.id
             let noteDesc = FetchDescriptor<Note>(predicate: #Predicate { $0.id == noteId })
             if let l = ((try? context.fetch(noteDesc)) ?? []).first(where: { !$0.isDeleted }) {
-                if r.version > l.version || (r.version == l.version && r.updatedAt > l.updatedAt) {
+                if winner(r, l) == .remote {
                     applyNoteRecord(r, to: l)
                 }
+                takePlace(of: r, for: l, context: context)
                 continue
             }
             let tombDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == noteId })

@@ -68,10 +68,6 @@ struct SyncView: View {
                             .foregroundStyle(.secondary)
                             .font(.caption.monospaced())
                     }
-                    LabeledContent("Ever Paired") {
-                        Text(P2PManager.hasEverPaired ? "Yes" : "No")
-                            .foregroundStyle(.secondary)
-                    }
                     LabeledContent("Local Network") {
                         HStack(spacing: 6) {
                             Circle()
