@@ -13,6 +13,8 @@ import SwiftUI
 struct KoroApp: App {
     #if os(iOS)
         @UIApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
+    #else
+        @NSApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
     #endif
 
     @State private var library = LibraryLauncher(folderSync: .shared)
@@ -43,6 +45,7 @@ struct KoroApp: App {
         #if os(macOS)
             Window("Koro", id: "library") {
                 LibraryRootView(library: library)
+                    .onAppear { appDelegate.library = library }
                     .frame(minWidth: 620, minHeight: 480)
                     .formStyle(.grouped)
             }
@@ -73,13 +76,15 @@ final class LibraryLauncher {
     private let store: LibraryStore
     private let publishesNowPlaying: Bool
     private let folderSync: FolderSyncController?
+    @ObservationIgnored private var automaticSync: AutomaticSync?
 
-    /// - Parameter folderSync: the sync to disconnect when the library is erased.
+    /// - Parameter folderSync: the sync to run while the library is open, and to disconnect when it is erased.
     init(
         store: LibraryStore = LibraryStore(), publishesNowPlaying: Bool = true, folderSync: FolderSyncController? = nil
     ) {
         self.store = store
         self.folderSync = folderSync
+        automaticSync = folderSync.map { AutomaticSync(controller: $0) }
         self.publishesNowPlaying = publishesNowPlaying
         state = .failed("")
         BooksPerf.open("library.open")
@@ -110,6 +115,7 @@ final class LibraryLauncher {
         playback.shutDown()
         AudioQueue.shared.shutDown()
         // An empty library must not be filled again from the folder, and erasing here deletes nothing elsewhere.
+        automaticSync?.stop()
         folderSync?.disconnect()
         state = .erasing
         return Task { @MainActor in
@@ -120,6 +126,15 @@ final class LibraryLauncher {
             ProjectionCache.shared.removeAll()
             run(failure: { .eraseFailed($0) }) { try store.recreate() }
         }
+    }
+
+    func sceneDidChange(to phase: ScenePhase) { automaticSync?.sceneDidChange(to: phase) }
+
+    /// The app is about to quit: saves the place and publishes what is not published yet. Nil when nothing runs.
+    func finish() -> Task<Void, Never>? {
+        guard case .ready(_, let playback) = state else { return nil }
+        playback.sceneDidChange(to: .background)
+        return automaticSync?.finish()
     }
 
     private func run(
@@ -136,6 +151,7 @@ final class LibraryLauncher {
             AudioQueue.shared.configure(context: container.mainContext)
             AudioQueue.shared.sweepOrphanedCopies()
             AudioQueue.shared.resume()
+            automaticSync?.start(container.mainContext)
             state = .ready(container, playback)
         } catch {
             state = failure(error.localizedDescription)

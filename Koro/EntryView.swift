@@ -7,6 +7,8 @@ struct EntryEditView: View {
     @Environment(\.dismiss) private var dismiss
 
     let entry: Entry
+    /// What the user started from: only what they changed is saved, over what a sync may have brought meanwhile.
+    @State private var started: (title: String, body: String)
 
     @State private var title: String
     @State private var bodyText: String
@@ -14,6 +16,7 @@ struct EntryEditView: View {
 
     init(entry: Entry) {
         self.entry = entry
+        _started = State(initialValue: (entry.title, entry.body))
         _title = State(initialValue: entry.title)
         _bodyText = State(initialValue: entry.body)
     }
@@ -39,6 +42,7 @@ struct EntryEditView: View {
         #if os(macOS)
             .frame(width: 540, height: 365)
         #endif
+        .keepsInLibrary([entry.id])
         .navigationTitle("Edit Entry")
         .inlineTitle()
         .toolbar {
@@ -67,8 +71,8 @@ struct EntryEditView: View {
 
     /// Returns false, with nothing changed, when the edit needs the user's consent to delete the recording.
     private func save(deletingRecording: Bool = false) -> Bool {
-        let titleChanged = entry.title != title
-        let bodyChanged = entry.body != bodyText
+        let titleChanged = title != started.title && title != entry.title
+        let bodyChanged = bodyText != started.body && bodyText != entry.body
 
         if bodyChanged {
             do {

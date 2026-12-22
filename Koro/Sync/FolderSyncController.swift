@@ -2,6 +2,10 @@ import Foundation
 import Observation
 import SwiftData
 
+#if os(iOS)
+    import UIKit
+#endif
+
 /// The app's sync through a folder: which folder, and one sync at a time. Everything the user is asked or told about it
 /// comes from here.
 @Observable
@@ -45,18 +49,42 @@ final class FolderSyncController {
     private(set) var error: String?
     /// Off to keep audio out of iCloud and fetch none that is missing here.
     var syncsAudio: Bool {
-        didSet { defaults.set(!syncsAudio, forKey: Self.audioOffKey) }
+        didSet {
+            defaults.set(!syncsAudio, forKey: Self.audioOffKey)
+            if syncsAudio != oldValue { onEvent?(.settingsChanged) }
+        }
+    }
+    /// Off to sync only when the user asks.
+    var syncsAutomatically: Bool {
+        didSet {
+            defaults.set(!syncsAutomatically, forKey: Self.automaticOffKey)
+            if syncsAutomatically != oldValue { onEvent?(.settingsChanged) }
+        }
     }
 
     private static let audioOffKey = "koro.syncFolder.audioOff"
+    private static let automaticOffKey = "koro.syncFolder.automaticOff"
+
+    enum Event {
+        case connected, disconnected, settingsChanged, began
+        /// With the other devices' manifests as the sync found them, unless it failed.
+        case ended(SyncSchedule.End, SyncFolder.Stamp?)
+    }
+
+    /// For `AutomaticSync`, which decides when the next one runs.
+    @ObservationIgnored var onEvent: ((Event) -> Void)?
+
+    /// The connected folder, open.
+    var folder: SyncFolder? { access.folder }
 
     private let access: SyncFolderAccess
-    private let deviceID: UUID
+    let deviceID: UUID
     private let defaults: UserDefaults
     private let books: BookStorage
     private let activity: LibraryActivity
     private var candidate: SyncFolder?
-    private var task: Task<Void, Never>?
+    /// The sync that runs.
+    private(set) var task: Task<Void, Never>?
 
     init(
         access: SyncFolderAccess, deviceID: UUID, defaults: UserDefaults = .standard,
@@ -70,6 +98,7 @@ final class FolderSyncController {
         self.activity = activity
         isConnected = access.connection != nil
         syncsAudio = !defaults.bool(forKey: Self.audioOffKey)
+        syncsAutomatically = !defaults.bool(forKey: Self.automaticOffKey)
     }
 
     // MARK: - The folder
@@ -144,6 +173,7 @@ final class FolderSyncController {
         folderName = nil
         summary = nil
         error = nil
+        onEvent?(.disconnected)
     }
 
     private func connect(_ folder: SyncFolder, to library: SyncLibrary) {
@@ -152,6 +182,7 @@ final class FolderSyncController {
         found = nil
         candidate = nil
         folderName = access.folder?.root.lastPathComponent
+        if isConnected { onEvent?(.connected) }
     }
 
     private func attempt(_ work: () throws -> Void) {
@@ -168,20 +199,24 @@ final class FolderSyncController {
     var canSync: Bool { isConnected && access.folder != nil && !isSyncing && !isPreparing && found == nil }
 
     /// Runs one sync, unless one runs already. Tracked as library work, so erasing the library waits for its end.
+    /// - Parameter patience: as in `FolderSync`.
     @discardableResult
-    func sync(_ context: ModelContext) -> Task<Void, Never>? {
+    func sync(_ context: ModelContext, patience: Duration? = nil) -> Task<Void, Never>? {
         guard canSync, let folder = access.folder, let connection = access.connection else { return nil }
         isSyncing = true
         progress = nil
-        error = nil
+        onEvent?(.began)
         let sync = FolderSync(
             folder: folder, context: context,
             device: SyncDevice(
                 libraryID: connection.libraryID, deviceID: deviceID, name: DeviceIdentity.name,
                 generation: connection.generation),
-            books: books, syncsAudio: syncsAudio, didPut: { [weak self] in self?.progress = ($0, $1) })
+            books: books, syncsAudio: syncsAudio, patience: patience,
+            didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")
+        let time = BackgroundTime { [weak self] in self?.cancel() }
         let task = activity.run { [weak self] in
+            defer { time.end() }
             let result: Result<FolderSync.Outcome, any Error>
             do { result = .success(try await sync.run()) } catch { result = .failure(error) }
             self?.finish(result, libraryID: connection.libraryID)
@@ -197,9 +232,13 @@ final class FolderSyncController {
         progress = nil
         task = nil
         // Disconnected meanwhile: this outcome is of a folder no longer in use.
-        guard access.connection?.libraryID == libraryID else { return }
+        guard access.connection?.libraryID == libraryID else {
+            onEvent?(.ended(.stopped, nil))
+            return
+        }
         switch result {
         case .success(let outcome):
+            error = nil
             access.published(generation: outcome.published.generation)
             summary = Summary(
                 date: .now,
@@ -215,11 +254,38 @@ final class FolderSyncController {
                 .finished,
                 "Folder sync done: \(outcome.devices.count) other devices, \(outcome.missing.count) files missing, generation \(outcome.published.generation)"
             )
+            onEvent?(.ended(outcome.isIncomplete ? .incomplete : .complete, outcome.stamp))
         case .failure(is CancellationError):
             syncLog(.stopped, "Folder sync cancelled")
+            onEvent?(.ended(.stopped, nil))
         case .failure(let error):
             syncLog(.error, "Folder sync failed: \(error)")
             self.error = error.localizedDescription
+            onEvent?(.ended(.failed, nil))
         }
     }
+}
+
+/// Time to finish what runs when the user leaves the app. The Mac needs none.
+private final class BackgroundTime {
+    #if os(iOS)
+        private var id = UIBackgroundTaskIdentifier.invalid
+
+        /// - Parameter expired: the time is over; what runs must end at once.
+        init(expired: @escaping () -> Void) {
+            id = UIApplication.shared.beginBackgroundTask(withName: "KoroSync") { [weak self] in
+                expired()
+                self?.end()
+            }
+        }
+
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+    #else
+        init(expired: @escaping () -> Void) {}
+        func end() {}
+    #endif
 }

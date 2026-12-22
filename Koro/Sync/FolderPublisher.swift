@@ -55,7 +55,7 @@ struct FolderPublisher {
     /// Nil when a record changed before its contents could be put in the folder: the manifest made for it is out of date.
     private func attempt(as device: SyncDevice, isLast: Bool) async throws -> Outcome? {
         // Only what is saved is published: other devices must not have changes this one could lose.
-        try context.save()
+        try OwnSave.perform { try context.save() }
         guard var manifest = SyncManifest.build(from: context) else { throw LibraryUnreadable() }
         var omitted: Set<UUID> = []
         let named = objects(of: manifest, omitted: &omitted)

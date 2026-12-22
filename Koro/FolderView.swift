@@ -20,7 +20,7 @@ struct FolderView: View {
     @State private var chapterToOpen: ChapterOpening?
     /// An auxiliary chapter of a book, shown in a read-only sheet.
     @State private var auxiliaryToShow: Entry?
-    @State private var entryToDelete: Entry?
+    @State private var entryToDelete: DeletionQuestion<Entry>?
     @State private var showingDeleteConfirmation = false
 
     @State private var showingImporter = false
@@ -63,6 +63,7 @@ struct FolderView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             MiniPlayer(shownEntryID: nil) { entryToOpen = $0 }
         }
+        .keepsInLibrary([folder.id])
         .navigationTitle(folder.name)
         .navigationDestination(item: $entryToOpen) { entry in
             ReaderView(entry: entry)
@@ -72,15 +73,15 @@ struct FolderView: View {
             ReaderView(entry: opening.entry, startRange: opening.range, bookEntry: opening.bookEntry)
         }
         .sheet(item: $auxiliaryToShow) { AuxiliaryChapterSheet(entry: $0) }
-        .alert("Delete Entry", isPresented: $showingDeleteConfirmation, presenting: entryToDelete) { entry in
+        .alert("Delete Entry", isPresented: $showingDeleteConfirmation, presenting: entryToDelete) { question in
             Button("Delete", role: .destructive) {
-                deleteEntry(entry)
+                deleteEntry(question.item)
             }
             Button("Cancel", role: .cancel) {
                 entryToDelete = nil
             }
-        } message: { entry in
-            Text("Are you sure you want to delete '\(entry.title)'? This action cannot be undone.")
+        } message: { question in
+            Text(question.text)
         }
         .toolbar {
             if folder.kind == .book {
@@ -203,7 +204,7 @@ struct FolderView: View {
 
                         if !folder.protectsStructure {
                             Button(role: .destructive) {
-                                entryToDelete = entry
+                                entryToDelete = question(about: entry)
                                 showingDeleteConfirmation = true
                             } label: {
                                 Label("Delete", systemImage: "trash")
@@ -362,7 +363,7 @@ struct FolderView: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if !folder.protectsStructure {
                     Button(role: .destructive) {
-                        entryToDelete = entry
+                        entryToDelete = question(about: entry)
                         showingDeleteConfirmation = true
                     } label: {
                         Label("Delete", systemImage: "trash")
@@ -444,8 +445,14 @@ struct FolderView: View {
         }
     }
 
+    private func question(about entry: Entry) -> DeletionQuestion<Entry> {
+        DeletionQuestion(
+            item: entry, text: "Are you sure you want to delete '\(entry.title)'? This action cannot be undone.")
+    }
+
     private func deleteEntry(_ entry: Entry) {
-        guard !folder.protectsStructure else { return }
+        // A sync deleted it while the question was open.
+        guard entry.modelContext != nil, !folder.protectsStructure else { return }
         withAnimation {
             DeletionService.delete(entry, in: modelContext)
         }

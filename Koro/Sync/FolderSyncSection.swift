@@ -84,7 +84,7 @@ struct FolderSyncSection: View {
         if controller.isConnected || controller.found != nil {
             return
                 "Choose the same folder on every device. Keep Koro open until the sync ends; iCloud then uploads the "
-                + "files on its own."
+                + "files on its own. Automatic syncs run while Koro is open."
         }
         return "Syncs your library through a folder in iCloud Drive. Create an empty folder there, such as “Koro”, and "
             + "choose it on each of your devices. Make a backup first."
@@ -133,6 +133,7 @@ struct FolderSyncSection: View {
                 .disabled(!controller.canSync)
         }
         if let summary = controller.summary { result(summary) }
+        Toggle("Sync Automatically", isOn: $controller.syncsAutomatically)
         Toggle("Sync Audio", isOn: $controller.syncsAudio)
             .disabled(controller.isSyncing)
         Button("Choose Folder Again…") { isChoosing = true }
@@ -149,7 +150,9 @@ struct FolderSyncSection: View {
         }
         if summary.waiting > 0 || summary.missing > 0 {
             Label(
-                "Some changes are still on their way from iCloud. Sync again later.",
+                controller.syncsAutomatically
+                    ? "Some changes are still on their way from iCloud. Koro will take them when they arrive."
+                    : "Some changes are still on their way from iCloud. Sync again later.",
                 systemImage: "icloud.and.arrow.down"
             )
             .foregroundStyle(.secondary)

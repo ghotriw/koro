@@ -64,6 +64,11 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        screen
+            .keepsInLibrary([shown.id, shown.folder?.id].compactMap { $0 })
+    }
+
+    @ViewBuilder private var screen: some View {
         if shown.readerKind == .book, let folder = shown.folder {
             // The whole book in one text view: the current chapter changes without rebuilding the screen.
             BookReaderView(

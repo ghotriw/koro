@@ -207,17 +207,38 @@ private final class Device {
             entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
             audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
             audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
-        try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
 
         // Audio that arrived meanwhile is not replaced either.
         entry.audioHash = "arrived"
         #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
         }
         entry.audioHash = nil
         entry.replaceBody("alpha beta gamma")
         #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
+        }
+    }
+
+    /// Another device can have deleted it.
+    @Test func speechOfAnEntryDeletedMeanwhileIsNotInstalled() throws {
+        let context = ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        let entry = Entry(title: "E", body: "alpha beta")
+        entry.recordBodyIdentity()
+        context.insert(entry)
+        try context.save()
+        let staged = TTSService.StagedSpeech(
+            entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
+            audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
+            audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
+        try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: true)
+        context.delete(entry)
+        try context.save()
+        #expect(throws: TTSService.EntryChanged.self) {
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: true)
         }
     }
 }

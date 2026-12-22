@@ -49,12 +49,17 @@ final class SyncLogger: ObservableObject {
 
     var text: String { logs.map(\.line).joined(separator: "\n") }
 
+    /// Syncs run on their own all day: only the last lines are kept.
+    private static let limit = 2_000
+    private let formatter = DateFormatter()
+
+    private init() { formatter.dateFormat = "HH:mm:ss.SSS" }
+
     func log(_ kind: SyncLogKind, _ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss.SSS"
         let entry = SyncLogEntry(timestamp: formatter.string(from: Date()), kind: kind, message: message)
         print(entry.line)
         logs.append(entry)
+        if logs.count > Self.limit { logs.removeFirst(Self.limit / 4) }
     }
 
     func clear() {

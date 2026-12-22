@@ -273,9 +273,12 @@ struct NoteCommentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let note: Note
     @State private var text: String
+    /// What the user started from: a sync may bring another comment meanwhile.
+    @State private var started: String
 
     init(note: Note) {
         self.note = note
+        _started = State(initialValue: note.comment)
         _text = State(initialValue: note.comment)
     }
 
@@ -295,6 +298,7 @@ struct NoteCommentEditor: View {
             .formStyle(.grouped)
             .frame(width: 460, height: 300)
         #endif
+        .keepsInLibrary([note.id, note.entryId])
         .navigationTitle("Comment")
         .inlineTitle()
         .toolbar {
@@ -304,7 +308,7 @@ struct NoteCommentEditor: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed != note.comment {
+                    if trimmed != started, trimmed != note.comment {
                         note.comment = trimmed
                         note.markAsUpdated()
                     }

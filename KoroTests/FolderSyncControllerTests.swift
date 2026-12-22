@@ -301,3 +301,247 @@ import Testing
         }
     }
 }
+
+// MARK: - Automatic sync
+
+struct SyncScheduleTests {
+    private let start = ContinuousClock.now
+
+    @Test func changesGoTogetherOnceTheyStopAndAreNotPutOffForEver() {
+        var schedule = SyncSchedule()
+        #expect(schedule.due == nil)
+        schedule.libraryChanged(at: start)
+        schedule.libraryChanged(at: start + .seconds(10))
+        #expect(schedule.due == start + .seconds(25))
+        // Playback saves its place every few seconds.
+        for second in stride(from: 20, to: 400, by: 10) { schedule.libraryChanged(at: start + .seconds(second)) }
+        #expect(schedule.due == start + .seconds(300))
+        schedule.began()
+        #expect(schedule.due == nil && !schedule.hasChanges)
+        // A change made while the sync runs is not lost with it.
+        schedule.libraryChanged(at: start + .seconds(400))
+        schedule.ended(.complete, at: start + .seconds(401))
+        #expect(schedule.due == start + .seconds(415))
+    }
+
+    @Test func aRunThatBroughtNotEverythingIsRepeatedLessAndLessOften() {
+        var schedule = SyncSchedule()
+        var waits: [Duration] = []
+        for _ in 0..<6 {
+            schedule.began()
+            schedule.ended(.incomplete, at: start)
+            waits.append(schedule.due.map { $0 - start } ?? .zero)
+        }
+        #expect(waits == [60, 120, 240, 480, 900, 900].map { .seconds($0) })
+        schedule.began()
+        schedule.ended(.complete, at: start)
+        #expect(schedule.due == nil)
+        schedule.began()
+        schedule.ended(.failed, at: start)
+        #expect(schedule.due == start + .seconds(60))
+    }
+
+    @Test func aStoppedRunIsNotRepeatedByItself() {
+        var schedule = SyncSchedule()
+        schedule.began()
+        schedule.ended(.stopped, at: start)
+        #expect(schedule.due == nil && schedule.isUnfinished)
+        schedule.folderChanged(at: start)
+        #expect(schedule.due == start + .seconds(5))
+    }
+
+    @Test func returningToTheAppTakesWhatTheLastRunLeftAtOnce() {
+        var schedule = SyncSchedule()
+        schedule.resume(at: start)
+        #expect(schedule.due == nil)
+        for end in [SyncSchedule.End.stopped, .incomplete, .incomplete, .failed] {
+            schedule.began()
+            schedule.ended(end, at: start)
+        }
+        #expect(schedule.due == start + .seconds(240))
+        schedule.resume(at: start)
+        #expect(schedule.due == start)
+        // And the waits start over.
+        schedule.began()
+        schedule.ended(.incomplete, at: start)
+        #expect(schedule.due == start + .seconds(60))
+    }
+}
+
+@MainActor
+@Suite(.serialized) struct AutomaticSyncTests {
+    private final class Device {
+        let context: ModelContext
+        let controller: FolderSyncController
+        let automatic: AutomaticSync
+        let defaults: UserDefaults
+        private let suite = "AutomaticSync-\(UUID().uuidString)"
+
+        init(quiet: Duration = .milliseconds(200)) throws {
+            context = ModelContext(
+                try ModelContainer(
+                    for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+            defaults = try #require(UserDefaults(suiteName: suite))
+            controller = FolderSyncController(
+                access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: UUID(),
+                defaults: defaults, activity: LibraryActivity())
+            var timing = SyncSchedule.Timing()
+            timing.quiet = quiet
+            timing.settling = .milliseconds(100)
+            timing.interval = .milliseconds(500)
+            automatic = AutomaticSync(controller: controller, timing: timing)
+            automatic.start(context)
+        }
+
+        @discardableResult
+        func addEntry(_ title: String) throws -> Entry {
+            let entry = Entry(title: title, body: title)
+            entry.recordBodyIdentity()
+            context.insert(entry)
+            try context.save()
+            return entry
+        }
+
+        func titles() -> Set<String> { Set(((try? context.fetch(FetchDescriptor<Entry>())) ?? []).map(\.title)) }
+
+        deinit { UserDefaults().removePersistentDomain(forName: suite) }
+    }
+
+    private func pair() async throws -> (mac: Device, phone: Device, folder: URL) {
+        let folder = URL.temporaryDirectory.appending(path: "Auto-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (mac, phone) = (try Device(), try Device())
+        await mac.controller.choose(folder)
+        await mac.controller.createLibrary()
+        await phone.controller.choose(folder)
+        phone.controller.join()
+        return (mac, phone, folder)
+    }
+
+    private func wait(until condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<300 {
+            if condition() { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return condition()
+    }
+
+    private func generations(in folder: URL) throws -> [UInt64] {
+        let devices = folder.appending(path: "devices")
+        return try FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil)
+            .sorted { $0.path < $1.path }.map { try DeviceManifest.header(of: Data(contentsOf: $0)).generation }
+    }
+
+    @Test func changesReachTheOtherDeviceByThemselvesAndThenNothingRuns() async throws {
+        let (mac, phone, folder) = try await pair()
+        defer {
+            for device in [mac, phone] { device.automatic.stop() }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try mac.addEntry("From the Mac")
+        #expect(try await wait { phone.titles() == ["From the Mac"] })
+        try phone.addEntry("From the phone")
+        #expect(try await wait { mac.titles().count == 2 })
+
+        // The devices do not answer each other for ever, and a sync's own saves start no other.
+        try await Task.sleep(for: .seconds(2))
+        let (settled, dates) = (try generations(in: folder), [mac, phone].map { $0.controller.summary?.date })
+        try await Task.sleep(for: .seconds(2))
+        #expect(try generations(in: folder) == settled)
+        #expect([mac, phone].map { $0.controller.summary?.date } == dates)
+    }
+
+    @Test func turnedOffItWaitsForTheUser() async throws {
+        let (mac, phone, folder) = try await pair()
+        defer {
+            for device in [mac, phone] { device.automatic.stop() }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        #expect(try await wait { mac.controller.summary != nil && phone.controller.summary != nil })
+        #expect(try await wait { !phone.controller.isSyncing })
+        phone.controller.syncsAutomatically = false
+        try mac.addEntry("Later")
+        try await Task.sleep(for: .seconds(2))
+        #expect(phone.titles().isEmpty)
+        await phone.controller.sync(phone.context)?.value
+        #expect(phone.titles() == ["Later"])
+    }
+
+    @Test func whatAScreenShowsIsDeletedOnlyAfterItIsClosed() async throws {
+        let (mac, phone, folder) = try await pair()
+        defer {
+            for device in [mac, phone] { device.automatic.stop() }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let entry = try mac.addEntry("Open")
+        try mac.addEntry("Closed")
+        #expect(try await wait { phone.titles().count == 2 })
+        let id = entry.id
+        for device in [mac, phone] { device.controller.syncsAutomatically = false }
+        #expect(try await wait { !mac.controller.isSyncing && !phone.controller.isSyncing })
+
+        for entry in try mac.context.fetch(FetchDescriptor<Entry>()) { DeletionService.delete(entry, in: mac.context) }
+        try mac.context.save()
+        await mac.controller.sync(mac.context)?.value
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        await phone.controller.sync(phone.context)?.value
+        #expect(phone.titles() == ["Open"] && hold != nil)
+        // It does not come back to the device that deleted it.
+        await mac.controller.sync(mac.context)?.value
+        #expect(mac.titles().isEmpty)
+
+        hold = nil
+        await phone.controller.sync(phone.context)?.value
+        #expect(phone.titles().isEmpty)
+        #expect(try phone.context.fetch(FetchDescriptor<Tombstone>()).contains { $0.id == id })
+    }
+
+    @Test func anEditMadeWhileADeletionWaitsIsKept() async throws {
+        let (mac, phone, folder) = try await pair()
+        defer {
+            for device in [mac, phone] { device.automatic.stop() }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let id = try mac.addEntry("Open").id
+        #expect(try await wait { phone.titles().count == 1 })
+        for device in [mac, phone] { device.controller.syncsAutomatically = false }
+        #expect(try await wait { !mac.controller.isSyncing && !phone.controller.isSyncing })
+        DeletionService.delete(try #require(try mac.context.fetch(FetchDescriptor<Entry>()).first), in: mac.context)
+        try mac.context.save()
+        await mac.controller.sync(mac.context)?.value
+
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        await phone.controller.sync(phone.context)?.value
+        let entry = try #require(try phone.context.fetch(FetchDescriptor<Entry>()).first)
+        entry.title = "Edited"
+        entry.markAsUpdated()
+        try phone.context.save()
+        #expect(hold != nil)
+        hold = nil
+        await phone.controller.sync(phone.context)?.value
+        #expect(phone.titles() == ["Edited"])
+        await mac.controller.sync(mac.context)?.value
+        #expect(mac.titles() == ["Edited"])
+    }
+
+    @Test func quittingPublishesWhatWasJustSaved() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "Auto-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Its turn would come in an hour.
+        let device = try Device(quiet: .seconds(3600))
+        defer {
+            device.automatic.stop()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        #expect(device.automatic.finish() == nil)
+        await device.controller.choose(folder)
+        await device.controller.createLibrary()
+        #expect(try await wait { device.controller.summary != nil && !device.controller.isSyncing })
+        #expect(device.automatic.finish() == nil)
+        let before = try generations(in: folder)
+        try device.addEntry("Just now")
+        await device.automatic.finish()?.value
+        #expect(try generations(in: folder) == before.map { $0 + 1 })
+        #expect(device.automatic.finish() == nil)
+    }
+}

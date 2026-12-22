@@ -388,12 +388,14 @@ final class TTSService: ObservableObject {
                         characters: characters, speed: speed, charactersPerSecond: charactersPerSecond))
             })
         let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
+        // A new entry is stored only once it has its audio.
+        let wasStored = entry.modelContext != nil
         let staged = try await SpeechWork.shared.run(request) { report in
             try await self.makeAudio(for: entry, voiceName: voiceName, speed: speed, report: report)
         }
         do {
             try validate(staged)
-            try Self.requireUnchanged(entry, since: staged, audio: audioBefore)
+            try Self.requireUnchanged(entry, since: staged, audio: audioBefore, wasStored: wasStored)
             try install(staged, in: entry)
         } catch {
             staged.discard()
@@ -409,11 +411,14 @@ final class TTSService: ObservableObject {
         var errorDescription: String? { "The entry changed while its audio was being made. Generate it again." }
     }
 
-    /// The text or the audio can change while speech is made: an edit, a sync.
+    /// The text or the audio can change while speech is made: an edit, a sync. So can the entry be deleted, and its
+    /// properties must not be read then.
+    /// - Parameter wasStored: the entry was in the library when the making began.
     static func requireUnchanged(
-        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?
+        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?,
+        wasStored: Bool
     ) throws {
-        guard !entry.isDeleted, entry.textIdentity == staged.textIdentity,
+        guard !wasStored || entry.modelContext != nil, !entry.isDeleted, entry.textIdentity == staged.textIdentity,
             AlignmentBookCreationService.CurrentAudio(of: entry) == audio
         else { throw EntryChanged() }
     }

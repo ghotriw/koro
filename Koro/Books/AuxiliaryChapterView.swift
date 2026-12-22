@@ -34,6 +34,7 @@ struct AuxiliaryChapterSheet: View {
     var body: some View {
         NavigationStack {
             AuxiliaryChapterText(entry: entry)
+                .keepsInLibrary([entry.id])
                 .navigationTitle(entry.title)
                 .inlineTitle()
                 .toolbar {

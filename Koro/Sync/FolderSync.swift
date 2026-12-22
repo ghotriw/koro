@@ -19,6 +19,8 @@ struct FolderSync {
     var books = BookStorage()
     /// Off, the device puts no audio in the folder and fetches none that is missing here.
     var syncsAudio = true
+    /// How long to wait for downloads that do not come; nil for as long as usual.
+    var patience: Duration?
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -29,6 +31,8 @@ struct FolderSync {
         /// Objects that were not there or could not be downloaded.
         var missing: FolderMerge.Missing
         var published: FolderPublisher.Outcome
+        /// The other devices' manifests before they were read.
+        var stamp: SyncFolder.Stamp?
 
         /// Whether another run may bring more without anything new being published.
         var isIncomplete: Bool { !waiting.isEmpty || !missing.isEmpty }
@@ -38,11 +42,15 @@ struct FolderSync {
     ///   accessible; later when the library cannot be read or saved, or the task is cancelled. A run that throws
     ///   publishes nothing.
     func run() async throws -> Outcome {
+        var folder = folder
+        if let patience { folder.downloadTimeout = patience }
+        let stamp = await folder.stamp(except: device.deviceID)
         guard let library = try await folder.library() else { throw SyncFolderError.missing("library.json") }
         guard library.libraryID == device.libraryID else { throw SyncFolderError.otherLibrary }
         let manifests = try await folder.manifests(of: device.libraryID, except: device.deviceID)
         var merge = FolderMerge(folder: folder, context: context, books: books)
         merge.fetchesMissingAudio = syncsAudio
+        if let patience { (merge.timeout, merge.audioTimeout) = (patience, patience) }
         var sources = manifests.devices
         if let own = try await folder.manifest(of: device.deviceID, libraryID: device.libraryID),
             let library = SyncManifest.build(from: context), own.manifest.isAhead(of: library)
@@ -60,6 +68,6 @@ struct FolderSync {
         ).publish(as: device)
         return Outcome(
             devices: manifests.devices.map(\.header), waiting: manifests.waiting, missing: missing,
-            published: published)
+            published: published, stamp: stamp)
     }
 }

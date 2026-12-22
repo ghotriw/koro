@@ -155,6 +155,24 @@ nonisolated struct SyncFolder: Sendable {
         return result
     }
 
+    /// The state of the other devices' manifests: another one means that some device published. Nothing is downloaded.
+    struct Stamp: Equatable, Sendable {
+        fileprivate var files: [String: String] = [:]
+    }
+
+    /// Nil when the folder cannot be read now.
+    @concurrent
+    func stamp(except ownID: UUID) async -> Stamp? {
+        guard let ids = try? deviceIDs() else { return nil }
+        var stamp = Stamp()
+        for id in ids where id != ownID {
+            let values = Self.values(of: deviceFile(id), [.contentModificationDateKey, .fileSizeKey])
+            let date = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            stamp.files[id.uuidString] = "\(date) \(values?.fileSize ?? 0)"
+        }
+        return stamp
+    }
+
     /// What this device published last, or nil when it has published nothing it can read.
     /// - Throws: also when the file is there and cannot be read now: it must not be taken for none.
     @concurrent

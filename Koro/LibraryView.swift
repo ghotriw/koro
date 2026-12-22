@@ -16,6 +16,13 @@ enum DisplayMode: String, CaseIterable {
     }
 }
 
+/// The question before something is deleted. Its text is made when it is asked: a sync can delete the item meanwhile, and
+/// a deleted model must not be read.
+struct DeletionQuestion<Item> {
+    let item: Item
+    let text: String
+}
+
 struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var unorderedFolders: [Folder]
@@ -23,7 +30,7 @@ struct LibraryView: View {
     @AppStorage("libraryDisplayMode") private var displayMode: DisplayMode = .grid
 
     @State private var showingAddFolder = false
-    @State private var folderToDelete: Folder?
+    @State private var folderToDelete: DeletionQuestion<Folder>?
     @State private var showingDeleteConfirmation = false
     @State private var folderToEdit: Folder?
     @State private var showingSettings = false
@@ -119,18 +126,17 @@ struct LibraryView: View {
 
                     folder.markAsUpdated()
                 }
+                .keepsInLibrary([folder.id])
             }
-            .alert("Delete Folder", isPresented: $showingDeleteConfirmation, presenting: folderToDelete) { folder in
+            .alert("Delete Folder", isPresented: $showingDeleteConfirmation, presenting: folderToDelete) { question in
                 Button("Delete", role: .destructive) {
-                    deleteFolder(folder)
+                    deleteFolder(question.item)
                 }
                 Button("Cancel", role: .cancel) {
                     folderToDelete = nil
                 }
-            } message: { folder in
-                Text(
-                    "Are you sure you want to delete '\(folder.name)' and all its \(folder.entries.count) entries? This action cannot be undone."
-                )
+            } message: { question in
+                Text(question.text)
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -141,7 +147,10 @@ struct LibraryView: View {
                     }
 
                     Button(action: { showingSync = true }) {
-                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                        Label(
+                            "Sync",
+                            systemImage: FolderSyncController.shared.error == nil
+                                ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.triangle.2.circlepath")
                     }
 
                     Button(action: { showingSettings = true }) {
@@ -240,7 +249,7 @@ struct LibraryView: View {
                         }
 
                         Button(role: .destructive) {
-                            folderToDelete = folder
+                            folderToDelete = question(about: folder)
                             showingDeleteConfirmation = true
                         } label: {
                             Label("Delete", systemImage: "trash")
@@ -284,7 +293,7 @@ struct LibraryView: View {
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
-                        folderToDelete = folder
+                        folderToDelete = question(about: folder)
                         showingDeleteConfirmation = true
                     } label: {
                         Label("Delete", systemImage: "trash")
@@ -323,7 +332,17 @@ struct LibraryView: View {
         }
     }
 
+    private func question(about folder: Folder) -> DeletionQuestion<Folder> {
+        DeletionQuestion(
+            item: folder,
+            text:
+                "Are you sure you want to delete '\(folder.name)' and all its \(folder.entries.count) entries? This action cannot be undone."
+        )
+    }
+
     private func deleteFolder(_ folder: Folder) {
+        // A sync deleted it while the question was open.
+        guard folder.modelContext != nil else { return }
         do {
             try withAnimation {
                 try DeletionService.delete(folder, in: modelContext)
@@ -374,14 +393,33 @@ struct FolderEditView: View {
         ]
     #endif
 
-    private let isEditing: Bool
+    private let folder: Folder?
+    private var isEditing: Bool { folder != nil }
+    /// What the user started from: what they left alone is saved as it is now, since a sync may have changed it.
+    @State private var started: Values
+
+    private struct Values {
+        var name: String
+        var icon: String
+        var cover: String?
+        var continuous: Bool
+
+        init(_ folder: Folder?) {
+            name = folder?.name ?? ""
+            icon = folder?.iconName ?? "folder.fill"
+            cover = folder?.coverImageName
+            continuous = folder?.continuousPlayback ?? true
+        }
+    }
 
     init(folder: Folder? = nil, onSave: @escaping (String, String, String?, Bool) -> Void) {
-        _continuousPlayback = State(initialValue: folder?.continuousPlayback ?? true)
-        _name = State(initialValue: folder?.name ?? "")
-        _selectedIcon = State(initialValue: folder?.iconName ?? "folder.fill")
-        _coverImageName = State(initialValue: folder?.coverImageName)
-        isEditing = folder != nil
+        let values = Values(folder)
+        _started = State(initialValue: values)
+        _continuousPlayback = State(initialValue: values.continuous)
+        _name = State(initialValue: values.name)
+        _selectedIcon = State(initialValue: values.icon)
+        _coverImageName = State(initialValue: values.cover)
+        self.folder = folder
         self.onSave = onSave
     }
 
@@ -484,7 +522,12 @@ struct FolderEditView: View {
                 }
                 ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Save") {
-                        onSave(name, selectedIcon, coverImageName, continuousPlayback)
+                        let now = Values(folder)
+                        onSave(
+                            name == started.name && isEditing ? now.name : name,
+                            selectedIcon == started.icon ? now.icon : selectedIcon,
+                            coverImageName == started.cover ? now.cover : coverImageName,
+                            continuousPlayback == started.continuous ? now.continuous : continuousPlayback)
                         pendingCover = nil
                         dismiss()
                     }

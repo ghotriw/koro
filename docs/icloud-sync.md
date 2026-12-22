@@ -4,8 +4,8 @@ The only sync of the app. The devices share a folder of iCloud Drive that the us
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 4 and 6 of the plan below are done, and the screen of step 5. It is not checked in iCloud Drive with
-the app yet.
+Status: steps 1 to 7 of the plan below are written. The app has not been checked in iCloud Drive on devices yet: that is
+done at the end, for all steps together.
 
 ## The folder
 
@@ -44,6 +44,8 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
 | `Koro/Sync/SyncLog.swift` | The diagnostics log of the sync screen |
 | `Koro/SyncEngine.swift`, `SyncManifest.swift` | The merge itself and the records it compares |
+| `Koro/Sync/AutomaticSync.swift`, `SyncSchedule.swift` | Automatic syncs, and when the next one is due |
+| `Koro/Sync/ItemsInUse.swift` | What screens show, which a sync does not delete |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
@@ -112,6 +114,24 @@ each is fetched and checked against its hash.
 - **LiveContainer** needs the app's setting "Fix File Picker" for the folder picker. The legacy one gives a copy, which is
   refused.
 
+## Automatic sync
+
+`AutomaticSync` runs the syncs nobody asked for and `SyncSchedule` says when. The user can turn it off.
+
+- **When.** At launch and when a folder is connected. 15 seconds after the last change here, or 5 minutes after the first
+  one when they do not stop: playback saves its place all the time. 5 seconds after another device published. After a run
+  that did not bring everything, in 1, 2, 4 and up to 15 minutes.
+- **Another device published** when the dates or sizes of the other manifests differ from those the last run found
+  (`SyncFolder.Stamp`). `NSFilePresenter` also tells of this device's own files and of every step of a transfer, so it is
+  only a reason to look. So are returning to the app and an interval of 5 minutes.
+- **A sync starts no other.** Its own saves are marked (`OwnSave`), and a run that changes nothing publishes nothing.
+- **What a screen shows is not deleted under it** (`ItemsInUse`): a view that reads a deleted model traps. The deletion waits
+  for the screen to close, and an edit made meanwhile wins over it. Editors save only what the user changed, over what a sync brought meanwhile.
+- **Leaving the app on iOS** ends the watching, since other processes would wait for a suspended app. Changes not published
+  yet go at once, without waiting for downloads, in the time the system gives. What that sync left is taken at the
+  return. Launched in the background, the app syncs nothing until it is opened.
+- **Quitting on the Mac** waits up to 5 seconds for changes that are not published yet.
+
 ## Decisions for the next steps
 
 - **After a change of a format version** two devices can refuse each other for ever: each is stopped by the other's old
@@ -127,9 +147,10 @@ each is fetched and checked against its hash.
 2. Merge rules that converge, permanent tombstones, tests with three devices in every order. Done.
 3. The merge without the network: what it needs is asked from the folder. Done.
 4. Publishing objects and manifests; resuming after an interruption. Done.
-5. A manual sync with its screen; Mac and iPhone checked.
+5. A manual sync with its screen. Done.
 6. Removing peer sync, Bonjour and the local network permission. Done.
 7. Automatic sync: at launch, on return, after changes, on the folder's change notifications and at an interval, through
-   one coordinator. Checked during reading and playback.
+   one coordinator. Done.
 8. Evicting local copies, showing the space used, documentation and the benches.
 9. Cleaning up objects and forgetting a device, designed together.
+10. The checks on a Mac and an iPhone in iCloud Drive: both ways, offline, after a relaunch, during reading and playback.

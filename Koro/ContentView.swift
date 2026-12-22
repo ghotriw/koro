@@ -12,6 +12,7 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PlaybackSession.self) private var session
+    @Environment(LibraryLauncher.self) private var library: LibraryLauncher?
     @Query private var entries: [Entry]
     @Query private var folders: [Folder]
 
@@ -19,6 +20,8 @@ struct ContentView: View {
         LibraryView()
             .onChange(of: scenePhase) { _, phase in
                 session.sceneDidChange(to: phase)
+                // After the place was saved, so that it goes too.
+                library?.sceneDidChange(to: phase)
                 #if os(iOS)
                     // The running job is cancelled and queued again before the background task expires; the queue
                     // resumes when the app is active again.
@@ -26,6 +29,8 @@ struct ContentView: View {
                     if phase == .active { AudioQueue.shared.resume() }
                 #endif
             }
+            // The change to active can come before this view.
+            .onAppear { if scenePhase == .active { library?.sceneDidChange(to: .active) } }
             .task {
                 await startupMaintenance()
             }

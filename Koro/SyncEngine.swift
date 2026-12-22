@@ -174,7 +174,7 @@ enum SyncEngine {
 
     private static func save(_ context: ModelContext) throws {
         try willSave?()
-        try context.save()
+        try OwnSave.perform { try context.save() }
     }
 
     /// For changes already made in the context: a failure is logged and kept for `throwFailure`.
@@ -308,7 +308,7 @@ enum SyncEngine {
             .union(remoteTombstoneMap.filter { $0.value.entityType == "entry" }.keys)
 
         for id in allFolderIDs {
-            processFolderDiff(
+            try processFolderDiff(
                 id: id,
                 local: localFolderMap[id], remote: remoteFolderMap[id], remoteManifest: remote,
                 localTomb: localTombstoneMap[id], remoteTomb: remoteTombstoneMap[id],
@@ -435,6 +435,15 @@ enum SyncEngine {
                 tombstone.version >= folder.version
             else { continue }
             let chapters = folder.entries.map(\.id)
+            if try isInUse(folder, context) {
+                let versions = Dictionary(
+                    remote.tombstones.map { ($0.id, $0.version) }, uniquingKeysWith: { max($0, $1) })
+                folder.outranksWhenEdited(tombstone.version)
+                for chapter in folder.entries { chapter.outranksWhenEdited(versions[chapter.id] ?? 0) }
+                kept.insert(folder.id)
+                kept.formUnion(chapters)
+                continue
+            }
             syncLog(.deleted, "Book \(folder.id) [\(folder.name)]: deleted on the peer → delete with its files")
             do {
                 try DeletionService.delete(folder, in: context, books: bookStorage, tombstones: false)
@@ -446,6 +455,23 @@ enum SyncEngine {
             }
         }
         return kept
+    }
+
+    /// Whether a screen shows the folder or something in it: its deletion then waits (`ItemsInUse`).
+    private static func isInUse(_ folder: Folder, _ context: ModelContext) throws -> Bool {
+        let entries = folder.entries.map(\.id)
+        let notes = try context.fetch(FetchDescriptor<Note>(predicate: #Predicate { entries.contains($0.entryId) }))
+        guard ItemsInUse.shared.holdBack([folder.id] + entries + notes.map(\.id)) else { return false }
+        syncLog(.waiting, "Folder \(folder.id) [\(folder.name)]: deleted elsewhere, open here — left for later")
+        return true
+    }
+
+    private static func isInUse(_ entry: Entry, _ context: ModelContext) -> Bool {
+        let id = entry.id
+        let notes = (try? context.fetch(FetchDescriptor<Note>(predicate: #Predicate { $0.entryId == id }))) ?? []
+        guard ItemsInUse.shared.holdBack([id] + notes.map(\.id)) else { return false }
+        syncLog(.waiting, "Entry \(id) [\(entry.title)]: deleted elsewhere, open here — left for later")
+        return true
     }
 
     /// Registers a book that is not here. Its chapters and their documents are the peer's; nothing enters the
@@ -776,7 +802,7 @@ enum SyncEngine {
         localFolderMap: inout [UUID: Folder],
         localCoverByHash: [String: String],
         from deviceID: UUID
-    ) {
+    ) throws {
         switch (local, remote, localTomb, remoteTomb) {
 
         case (let l?, let r?, _, _):
@@ -787,8 +813,6 @@ enum SyncEngine {
             } else if winner(r, l) == .local {
                 syncLog(
                     .folder, "Folder \(id) [\(l.name)]: local newer (v\(l.version) vs remote v\(r.version)) → stays")
-            } else {
-                syncLog(.folder, "Folder \(id) [\(l.name)]: in sync (v\(l.version))")
             }
             // Asked for whenever a record names it: this sync brought it, or an earlier one ended without the file.
             awaitCover(of: l, from: deviceID, recordHash: r.coverHash)
@@ -807,7 +831,13 @@ enum SyncEngine {
                 )
                 // A book was deleted before the merge (`deleteBooksDeleted`), or kept when that failed. This
                 // folder is an ordinary one: it is only marked in the context here.
-                if !l.hasImportedBook { deleteFolder(l, deletedBy: remoteManifest, context: context) }
+                if !l.hasImportedBook {
+                    if try isInUse(l, context) {
+                        l.outranksWhenEdited(rt.version)
+                    } else {
+                        deleteFolder(l, deletedBy: remoteManifest, context: context)
+                    }
+                }
             } else {
                 syncLog(
                     .folder,
@@ -847,10 +877,7 @@ enum SyncEngine {
                 r, context: context, localFolderMap: &localFolderMap, localCoverByHash: localCoverByHash)
             awaitCover(of: folder, from: deviceID, recordHash: r.coverHash)
 
-        case (let l?, nil, _, nil):
-            syncLog(.folder, "Folder \(id) [\(l.name)]: missing on remote, no tombstone → stays")
-
-        case (nil, nil, _, _):
+        case (_?, nil, _, nil), (nil, nil, _, _):
             break
         }
     }
@@ -998,8 +1025,6 @@ enum SyncEngine {
             } else if winner(r, l) == .local {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: local newer (v\(l.version) vs remote v\(r.version)) → stays")
                 l.mergeDeletedRecordings(r.deletedRecordings)
-            } else {
-                syncLog(.entry, "Entry \(id) [\(l.title)]: in sync (v\(l.version))")
             }
             mergePosition(remote: r, local: l)
             // A staged update has not touched the entry yet, so its audio, timings and text still agree.
@@ -1012,7 +1037,11 @@ enum SyncEngine {
                 syncLog(
                     .deleted, "Entry \(id) [\(l.title)]: remote tombstone v\(rt.version) ≥ local v\(l.version) → delete"
                 )
-                DeletionService.delete(l, in: context, tombstone: false)
+                if isInUse(l, context) {
+                    l.outranksWhenEdited(rt.version)
+                } else {
+                    DeletionService.delete(l, in: context, tombstone: false)
+                }
             } else {
                 syncLog(
                     .entry,
@@ -1037,10 +1066,7 @@ enum SyncEngine {
             syncLog(.entry, "Entry \(id) [\(r.title)]: new remote → stage insert")
             stageInsert(r, deviceID: deviceID)
 
-        case (let l?, nil, _, nil):
-            syncLog(.entry, "Entry \(id) [\(l.title)]: missing on remote, no tombstone → stays")
-
-        case (nil, nil, _, _):
+        case (_?, nil, _, nil), (nil, nil, _, _):
             // Both sides absent or tombstone-only — handled in tombstone sync loop
             break
         }
@@ -1257,6 +1283,10 @@ enum SyncEngine {
 
         case (let l?, nil, _, let rt?):
             if rt.version >= l.version {
+                if ItemsInUse.shared.holdBack([id]) {
+                    l.outranksWhenEdited(rt.version)
+                    return nil
+                }
                 syncLog(.deleted, "Note \(id): remote tombstone v\(rt.version) ≥ local v\(l.version) → delete")
                 DeletionService.delete(l, in: context, tombstone: false)
             }
@@ -1833,4 +1863,9 @@ enum SyncEngine {
             noteFailure(error)
         }
     }
+}
+
+extension Versionable {
+    /// The item was deleted elsewhere and stays while it is open here: an edit made now is newer than that deletion.
+    fileprivate func outranksWhenEdited(_ tombstone: Int64) { observedVersion = max(observedVersion, tombstone) }
 }
