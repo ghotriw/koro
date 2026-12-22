@@ -730,6 +730,39 @@ private final class Device {
         #expect(folder.entries.isEmpty)
     }
 
+    /// A chapter's text is plain: what looks like Markdown in it is text, and stays so in the entry it becomes.
+    @Test(arguments: [
+        "5*3*2 and __init__ or snake_case_name", #"C:\new\*dir, a \ b"#, "AT&amp;T &copy; & Co",
+        "<b>tag</b> <http://a.example>",
+        "[label](http://a.example) ![alt](b.png) ^[one](inflect: true)", "`code` ``more``", "~~gone~~ ~x~",
+        "*Привіт*, **світе** 👩🏽‍💻", "Two  \nlines\\\nand\n\n    more",
+        "5*3*2 at http://a.example/b_c_d?x=1&y=2, www.b.example/c_d and e_f@g.example", "Nothing special.",
+    ])
+    func aBookChaptersTextSurvivesAnArchive(text: String) throws {
+        let device = try Device()
+        defer { device.cleanUp() }
+        let document = ChapterDocument(blocks: [Block(content: .paragraph(inlines: [.text(TextRun(text))]))])
+        let entry = Entry(title: "Chapter", body: "")
+        entry.contentKind = .document
+        let data = try DocumentCodec.encode(document)
+        entry.setDocument(data)
+        entry.documentHash = FileHashing.sha256(data: data)
+        let identity = try document.projection().identity
+        (entry.projectionVersion, entry.renderedTextHash) = (identity.version, identity.hash)
+        device.context.insert(entry)
+        #expect(entry.projection.text == text)
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try ChapterArchive.write(entry, named: "Entry", to: directory)
+        // The text file is for reading elsewhere too.
+        #expect(try String(contentsOf: directory.appending(path: "Entry.txt"), encoding: .utf8) == text)
+        let folder = Folder(name: "F")
+        device.context.insert(folder)
+        let added = try ChapterArchive.read(from: directory, into: folder, context: device.context)
+        #expect(added.projection.text == text)
+    }
+
     @Test func anArchiveOfTextAloneIsAdded() throws {
         let device = try Device()
         defer { device.cleanUp() }

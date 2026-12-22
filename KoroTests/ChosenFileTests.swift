@@ -225,6 +225,28 @@ import Testing
         #expect(chapter.audioHash == nil)
     }
 
+    @Test func aFileChosenJustAfterAnAlignmentSucceedsIsKept() async throws {
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chapter = s.chapters[0]
+        let first = try await s.queue.chooseFile(for: chapter, from: try file("a.mp3"))
+        let next = try file("b.mp3")
+        var second: ChosenAudioFile?
+        s.fake.onAlign = { run in
+            try run.validate()
+            // The audio is installed; the queue has not looked at the result yet.
+            second = try await s.queue.chooseFile(for: chapter, from: next)
+        }
+        s.queue.queueAlignment(of: [chapter])
+        await settle { s.queue.jobs().isEmpty && s.queue.work.isIdle }
+        #expect(s.fake.aligned == [chapter.id])
+        let kept = try #require(second)
+        #expect(kept.fileID != first.fileID)
+        #expect(s.queue.chosenFile(for: chapter.id)?.fileID == kept.fileID)
+        await settle { copies(in: s).count == 1 }
+        #expect(copies(in: s) == ["\(kept.fileID.uuidString).mp3"])
+    }
+
     @Test func aFailedAlignmentKeepsTheChosenFile() async throws {
         struct Unreadable: LocalizedError { var errorDescription: String? { "The file cannot be read." } }
         let s = try setup(chapters: 1)

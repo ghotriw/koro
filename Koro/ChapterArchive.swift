@@ -14,6 +14,8 @@ enum ChapterArchive {
         var version = 1
         var title: String
         var textFilename: String
+        /// The text is a book chapter's, not Markdown: what looks like Markdown in it is text.
+        var textIsPlain: Bool
         var audio: Audio?
 
         struct Audio: Codable {
@@ -30,11 +32,12 @@ enum ChapterArchive {
 
     /// Writes the chapter's files and manifest into `directory`.
     static func write(_ entry: Entry, named name: String, to directory: URL) throws {
-        // An archive holds Markdown; the text of a book's chapter becomes such a body.
-        let body = entry.contentKind == .document ? entry.projection.text : entry.body
-        let text = MarkdownProjection.make(body: body)
-        var manifest = Manifest(title: entry.title, textFilename: "\(name).txt")
-        try Data(body.utf8).write(to: directory.appending(path: manifest.textFilename))
+        let isPlain = entry.contentKind == .document
+        let content = isPlain ? entry.projection.text : entry.body
+        // The timings are those of the text of the entry the archive becomes.
+        let text = MarkdownProjection.make(body: isPlain ? markdown(showing: content) : content)
+        var manifest = Manifest(title: entry.title, textFilename: "\(name).txt", textIsPlain: isPlain)
+        try Data(content.utf8).write(to: directory.appending(path: manifest.textFilename))
 
         if let hash = entry.audioHash, let file = AudioLibrary.existingFile(for: entry) {
             guard let tokens = entry.textIdentity == text.identity ? entry.tokens : entry.timings(carriedTo: text)
@@ -50,6 +53,17 @@ enum ChapterArchive {
         try JSONEncoder().encode(manifest).write(to: directory.appending(path: "manifest.json"))
     }
 
+    /// A Markdown body shown as exactly `text`: `text` itself when nothing in it is read as Markdown.
+    static func markdown(showing text: String) -> String {
+        if MarkdownProjection.make(body: text).text == text { return text }
+        // An address is made a link without any marks, and a link keeps backslashes as they are: ":", "@" and "www." are
+        // escaped so that none is recognized.
+        return text.reduce(into: "") { result, character in
+            if "\\`*_[]<>&~!^:@".contains(character) { result.append("\\") }
+            result.append(character)
+        }.replacing("www.", with: "www\\.")
+    }
+
     // MARK: - Reading
 
     /// Adds the chapter of an unpacked archive to `folder`. Everything is checked first: an archive whose audio lacks
@@ -63,8 +77,9 @@ enum ChapterArchive {
         guard let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL)) else {
             throw Failure(message: "This archive was not made by this version of Koro.")
         }
-        let body = try String(
+        let content = try String(
             contentsOf: ImportArchive.file(manifest.textFilename, in: directory), encoding: .utf8)
+        let body = manifest.textIsPlain ? markdown(showing: content) : content
         let audio = try manifest.audio.map { try checked($0, body: body, in: directory) }
 
         let entry = Entry(

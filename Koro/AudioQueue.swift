@@ -64,7 +64,8 @@ final class AudioQueue {
     private enum Attempt {
         case notNeeded
         case generated(TTSService.StagedSpeech, AudioJobBasis)
-        case aligned
+        /// Made from the chosen file of this id.
+        case aligned(UUID)
     }
 
     @ObservationIgnored var hooks: Hooks
@@ -310,8 +311,8 @@ final class AudioQueue {
                     if let current, current.token == token { context?.delete(current) }
                     save()
                     return
-                case .aligned:
-                    if current?.token == token { finish(entryID, deletingChosenFile: true) }
+                case .aligned(let fileID):
+                    if current?.token == token { finish(entryID, deletingChosenFile: fileID) }
                     return
                 case .generated(let staged, let basis):
                     guard let entry = self.entry(entryID), let job = current, job.token == token else {
@@ -321,7 +322,7 @@ final class AudioQueue {
                     if resultFits(staged, basis: basis, entry: entry, job: job) {
                         do {
                             try hooks.installSpeech(staged, entry)
-                            finish(entryID, deletingChosenFile: false)
+                            finish(entryID)
                         } catch {
                             staged.discard()
                             fail(job, error)
@@ -396,11 +397,13 @@ final class AudioQueue {
                     entry.audioSource == .userFile
                 else { throw ResultDiscarded() }
             }
+            // Read now: another choice deletes this record.
+            let fileID = chosen.fileID
             try await hooks.align(
                 Hooks.AlignmentRun(
                     entry: entry, chosen: chosen, copy: chosen.copyURL(in: copiesDirectory), report: report,
                     validate: validate))
-            return .aligned
+            return .aligned(fileID)
         }
         guard let settings = entry.folder?.speechSettings else { throw MissingSettings() }
         let staged = try await hooks.makeSpeech(entry, settings, report)
@@ -421,9 +424,10 @@ final class AudioQueue {
         return staged.origin.generated?.speechInputHash == expected
     }
 
-    private func finish(_ entryID: UUID, deletingChosenFile: Bool) {
+    /// Removes the finished job and the file it aligned. A file chosen since then stays, for the next "Align".
+    private func finish(_ entryID: UUID, deletingChosenFile fileID: UUID? = nil) {
         if let job = job(for: entryID) { context?.delete(job) }
-        if deletingChosenFile, let chosen = chosenFile(for: entryID) {
+        if let chosen = chosenFile(for: entryID), chosen.fileID == fileID {
             try? FileManager.default.removeItem(at: chosen.copyURL(in: copiesDirectory))
             context?.delete(chosen)
         }
