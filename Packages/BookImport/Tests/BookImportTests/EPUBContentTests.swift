@@ -207,6 +207,33 @@ import Testing
         #expect(list.ordered && list.start == 3 && list.style == .lowerAlpha)
     }
 
+    @Test func aListStartOutOfRangeIsIgnored() throws {
+        var epub = EPUBBuilder()
+        epub.chapter("a.xhtml", "<ol start=\"9223372036854775807\"><li>first</li><li>second</li></ol>")
+        #expect(try text(try importChecked(epub).book.chapters[0]) == "1. first\n2. second")
+    }
+
+    @Test func aDocumentWhoseListStartsAtTheLargestNumberIsProjected() throws {
+        let items = ["first", "second"].map {
+            ListItem(blocks: [Block(content: .paragraph(inlines: [.text(TextRun($0))]))])
+        }
+        let document = ChapterDocument(blocks: [
+            Block(content: .list(List(ordered: true, start: .max, style: .decimal, items: items)))
+        ])
+        #expect(try document.projection().text.hasPrefix("9223372036854775807. first\n"))
+    }
+
+    @Test func aBookWithoutATitleTakesTheNameOfTheUsersFile() throws {
+        var epub = EPUBBuilder()
+        epub.title = nil
+        epub.chapter("a.xhtml", "<p>Text.</p>")
+        let url = try epub.build(named: "source-\(UUID().uuidString)")
+        #expect(
+            try EPUBImporter.importBook(at: url, fileName: "My Novel 1.5.epub").book.metadata.title == "My Novel 1.5")
+        #expect(
+            try EPUBImporter.importBook(at: url).book.metadata.title == url.deletingPathExtension().lastPathComponent)
+    }
+
     @Test func marksEmphasisAndStrongAndSplitsRunsWhereTheyChange() throws {
         var epub = EPUBBuilder()
         epub.chapter("a.xhtml", "<p>a <em>b <strong>c</strong></em> <b>d</b> e</p>")

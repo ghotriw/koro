@@ -489,7 +489,8 @@ final class XHTMLConverter {
             case "I": style = .upperRoman
             default: break
             }
-            start = element.attribute("start").flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            // As in browsers, a number that does not fit 32 bits is no start.
+            start = element.attribute("start").flatMap { Int32($0.trimmingCharacters(in: .whitespaces)) }.map(Int.init)
             if element.attribute("reversed") != nil {
                 report.add(.loss, .numbering, path: path, "reversed list")
             }

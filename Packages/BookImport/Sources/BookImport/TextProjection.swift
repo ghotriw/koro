@@ -238,7 +238,8 @@ private struct Builder {
                         builder.container(.listItem, item.anchor, itemPath) { builder in
                             let mark = builder.pendingLabels.count
                             if list.ordered {
-                                let number = ListNumbering.format(first + itemIndex, list.style)
+                                // Wraps: a document from elsewhere may start near `Int.max`.
+                                let number = ListNumbering.format(first &+ itemIndex, list.style)
                                 builder.pendingLabels.append(("\(number). ", itemPath))
                             }
                             builder.visit(item.blocks, parent: itemPath)

@@ -172,7 +172,7 @@ nonisolated enum BookImportService {
         try Task.checkCancellation()
 
         // The book is read from the copy it keeps, so the source descriptor describes exactly what was imported.
-        let result = try EPUBImporter.importBook(at: source) { share in
+        let result = try EPUBImporter.importBook(at: source, fileName: url.lastPathComponent) { share in
             progress(BookImportProgress(message: "Reading the book", fraction: 0.05 + share * 0.45))
         }
         let book = result.book

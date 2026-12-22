@@ -573,3 +573,16 @@ private let imageChapter = """
     try library.context.save()
     #expect(try library.folders().isEmpty)
 }
+
+@MainActor
+@Test func aBookWithoutATitleIsNamedAfterItsFile() async throws {
+    let library = try Library()
+    defer { library.cleanUp() }
+    var epub = TestEPUB.standard()
+    epub.title = ""
+    let url = try epub.write()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let outcome = try await BookImportService.importBook(from: url, into: library.context, storage: library.storage)
+    #expect(outcome.title == url.deletingPathExtension().lastPathComponent)
+    #expect(try library.folders().first?.name == outcome.title)
+}

@@ -7,8 +7,11 @@ public enum EPUBImporter {
 
     /// Converts the book. Honors cancellation of the calling task between chapters (`CancellationError`) and
     /// reports the share of the chapters converted, 0 to 1.
+    /// - Parameter fileName: the name the user knows the file by, when `url` is a copy named otherwise. Without its
+    ///   extension it is the title of a book that has none.
     public static func importBook(
-        at url: URL, limits: ImportLimits = .default, progress: (@Sendable (Double) -> Void)? = nil
+        at url: URL, fileName: String? = nil, limits: ImportLimits = .default,
+        progress: (@Sendable (Double) -> Void)? = nil
     ) throws -> ImportResult {
         var report = ImportReport()
         let archive = try EPUBArchive(url: url, limits: limits)
@@ -116,13 +119,12 @@ public enum EPUBImporter {
             if resources.resources.contains(where: { $0.id == id }) { cover = id }
         }
 
-        var metadata = BookMetadata(
-            title: package.title ?? url.deletingPathExtension().lastPathComponent, credits: package.credits,
-            language: package.language)
+        let fileTitle = ((fileName ?? url.lastPathComponent) as NSString).deletingPathExtension
+        let metadata = BookMetadata(
+            title: package.title ?? fileTitle, credits: package.credits, language: package.language)
         if package.title == nil {
             report.add(.warning, .metadata, path: package.opfPath, "no title; the file name is used")
         }
-        metadata.title = metadata.title.isEmpty ? url.deletingPathExtension().lastPathComponent : metadata.title
 
         var references: [SourceReference] = []
         for chapter in converted {
