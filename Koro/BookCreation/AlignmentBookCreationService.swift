@@ -148,7 +148,7 @@ final class AlignmentBookCreationService: ObservableObject {
             do {
                 try AudioLibrary.install(
                     artifact.audioURL, as: storedAudioURL, in: entry, tokens: artifact.tokens,
-                    timingsIdentity: artifact.textIdentity, hash: artifact.audioHash,
+                    timingsIdentity: artifact.text.identity, text: artifact.text, hash: artifact.audioHash,
                     update: { entry in
                         // Here, so that the place in the old text is settled against the old audio first.
                         if let body = artifact.body, !entry.body.utf8.elementsEqual(body.utf8) {
@@ -349,7 +349,7 @@ final class AlignmentBookCreationService: ObservableObject {
                 body: text.body,
                 title: bookTitle,
                 tokens: tokenData,
-                textIdentity: projection.identity,
+                text: AudioLibrary.TimedText(projection),
                 audioHash: hash,
                 fileSize: attributes[.size] as? Int64
             )
@@ -369,8 +369,8 @@ private struct AlignmentBookArtifact: Sendable {
     let body: String?
     let title: String
     let tokens: Data
-    /// The identity of the text the timings were aligned to.
-    let textIdentity: TextIdentity
+    /// The text the timings were aligned to.
+    let text: AudioLibrary.TimedText
     let audioHash: String
     let fileSize: Int64?
 }

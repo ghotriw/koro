@@ -693,7 +693,7 @@ extension BookSpeechPlaybackTests {
         chapter.recordReadingPlace(offset: 6)
         if prepared { session.prepare(chapter.id) }
         chapter.audioFileURL = library.newFile()
-        model.play(fromTextOffset: 11)
+        model.togglePlayback(startingAt: 11)
         #expect(session.liveSpeech?.offset == 11)
         #expect(library.folder.readingPlace?.offset == 11)
     }

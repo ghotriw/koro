@@ -85,27 +85,32 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         #expect(entry.finishedUpdatedAt == later)
     }
 
-    /// Hashing a long recording would block the main actor; a new entry takes the sender's hash.
-    @Test func insertedAudioKeepsTheHashFromTheManifest() throws {
+    /// The peer's audio can change after it sent its manifest; its timings would then belong to other audio.
+    @Test(arguments: [true, false])
+    func aNewEntryTakesOnlyTheAudioItsRecordNames(isNamed: Bool) throws {
         let remote = try Library(continuous: true, finishedAt: nil, updatedAt: nil)
-        remote.entry.audioHash = "manifest-hash"
+        try remote.entry.timeAudio(hash: FileHashing.sha256(data: Data((isNamed ? "audio" : "other").utf8)))
         try remote.context.save()
         let context = try emptyContext()
         let peer = UUID()
         SyncEngine.merge(
             remote: try remote.manifest(), remotePeerUUID: peer, context: context, manager: P2PManager.shared)
 
-        for (kind, text) in [("body", remote.entry.body), ("audio", "audio")] {
+        let tokens = try #require(remote.entry.tokens)
+        for (kind, data) in [
+            ("body", Data(remote.entry.body.utf8)), ("tokens", tokens), ("audio", Data("audio".utf8)),
+        ] {
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
-            try Data(text.utf8).write(to: url)
+            try data.write(to: url)
             SyncEngine.handleReceivedResource(
                 name: "\(kind):\(remote.entry.id.uuidString)", at: url, fromPeerUUID: peer, context: context,
                 manager: P2PManager.shared)
         }
 
-        let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
-        defer { AudioLibrary.removeAudio(from: entry) }
-        #expect(entry.audioHash == "manifest-hash")
+        let entry = try context.fetch(FetchDescriptor<Entry>()).first
+        defer { if let entry { AudioLibrary.removeAudio(from: entry) } }
+        #expect((entry != nil) == isNamed)
+        #expect(entry?.timingsAreCurrent ?? true)
     }
 
     /// A restore may bring the entry while its resources are still arriving from a peer.

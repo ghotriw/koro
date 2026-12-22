@@ -13,7 +13,7 @@ import Observation
 @MainActor @Observable
 final class BookPlayback {
     @ObservationIgnored private let session: PlaybackSession
-    /// Whether the reader keeps the spoken word in sight (decision 8).
+    /// Whether the audio leads: the reader keeps the spoken word in sight (decision 8, `PlaybackFollowing`).
     private(set) var isFollowing: Bool
 
     /// The model of the current chapter, registered with the session as an open reader.
@@ -56,6 +56,8 @@ final class BookPlayback {
         if !registered.contains(entry.id) {
             registered.append(entry.id)
             session.readerOpened(entry.id)
+        } else {
+            session.readerShows(entry.id)
         }
         // The chapter just left may be the session's: it keeps supplying the highlight.
         if let previous, previous.entryID == session.entryID { other = previous }
@@ -157,6 +159,15 @@ final class BookPlayback {
         return session.entryID.flatMap { BookOpening.startRange(of: $0, in: map) }
     }
 
+    /// Where the text goes when the paused audio moved: the word there, else its place in the text.
+    func target(of move: PlaybackSession.PausedMove, in map: BookTextMap) -> NSRange? {
+        if let word = spokenRange(in: map) { return word }
+        guard let place = move.place, map.length > 0,
+            let offset = map.bookOffset(chapter: place.chapter, offset: place.offset)
+        else { return nil }
+        return NSRange(location: min(offset, map.length - 1), length: 1)
+    }
+
     /// The place of listening in the current chapter, in the chapter's own offsets: the word at its position.
     var listeningPlace: NSRange? { player?.activeRange }
 
@@ -165,10 +176,10 @@ final class BookPlayback {
     func apply(_ event: PlaybackFollowing.Event) {
         switch event {
         case .scrollStopped, .chosePlace: player?.clearPendingStart()
-        case .wentBack, .movedPlayer: spoken?.clearPendingStart()
-        case .pressedPlay, .tappedWord: break
+        case .startedPlaying, .movedPlayer: spoken?.clearPendingStart()
+        case .tappedWord: break
         }
-        isFollowing = PlaybackFollowing.after(event, following: isFollowing)
+        isFollowing = PlaybackFollowing.after(event)
     }
 
     /// A tap on a word of `entry`: playback starts there and the reader follows. A book without a local
@@ -182,13 +193,17 @@ final class BookPlayback {
         return true
     }
 
-    /// Play or Pause of the current chapter's player. Starting to play makes the reader follow.
+    /// The model the player bar controls: the session's chapter while the audio leads, wherever the user has scrolled,
+    /// and the current chapter while the text leads.
+    var controlled: PlaybackViewModel? { isFollowing ? spoken ?? player : player }
+
+    /// Play or Pause in the player bar. Starting to play makes the reader follow.
     /// - Parameter shownOffset: the place the reader shows in the current chapter. A free reader starts playing
     ///   there; a following one continues the session at its exact seconds.
     func togglePlayback(startingAt shownOffset: Int? = nil) {
-        guard let player else { return }
-        let starts = !player.isPlaying
-        player.togglePlayback(startingAt: isFollowing ? nil : shownOffset)
-        if starts { apply(.pressedPlay) }
+        guard let controlled else { return }
+        let starts = !controlled.isPlaying
+        controlled.togglePlayback(startingAt: isFollowing ? nil : shownOffset)
+        if starts { apply(.startedPlaying) }
     }
 }

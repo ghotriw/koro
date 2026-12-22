@@ -73,8 +73,7 @@ import Testing
         #expect(abs(session.currentTime - 0.1) < 0.02)
     }
 
-    @Test(arguments: [false, true])
-    func backToPlaybackResumesThePausedChapterAfterOpeningItsContents(externalPlay: Bool) async throws {
+    @Test func openingThePausedChapterAtItsStartIsWhereEveryControlPlays() async throws {
         let library = try BookLibrary(chapters: [.audio])
         defer { library.cleanUp() }
         let session = library.session
@@ -86,15 +85,16 @@ import Testing
         let playback = openFromContents(chapter, in: library)
         let player = try #require(playback.player)
         #expect(player.currentTime == 0)
+        #expect(session.currentTime == 0)
 
-        if externalPlay {
-            session.play()
-            session.pause()
-        }
+        session.play()
+        #expect(session.currentTime < 0.01)
+        playback.apply(.startedPlaying)
+        session.seek(to: 0.4)
+        session.pause()
         let paused = session.currentTime
-        #expect(paused >= 0.29)
-        playback.apply(.wentBack)
         #expect(player.currentTime == paused)
+
         playback.togglePlayback(startingAt: 0)
         #expect(session.playWhenReady)
         #expect(session.currentTime == paused)
@@ -213,29 +213,28 @@ import Testing
         }
         let (player, _) = try await previewPausedStream(.contents, from: 11, in: library)
 
+        #expect(session.liveSpeech?.offset == 0)
         player.skip(by: 1)
 
-        #expect(session.liveSpeech?.offset == 0)
+        // Nothing is made there yet, so the second is estimated from the start of the text, not from "delta".
+        #expect(session.liveSpeech?.offset == 11)
     }
 
-    @Test func backToPlaybackKeepsThePlaceOfAPausedStream() async throws {
+    @Test func aPausedStreamPlaysFromThePlaceReadOnTo() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session
         defer {
             session.shutDown()
             library.cleanUp()
         }
-        let (player, opened) = try await previewPausedStream(.contents, in: library)
-        let playback = try #require(opened)
-        let paused = session.currentTime
-        #expect(paused > 0)
+        _ = try await previewPausedStream(.contents, in: library)
+        #expect(session.liveSpeech?.offset == 0)
 
-        playback.apply(.wentBack)
-        #expect(player.speechProgress != 0)
-        playback.togglePlayback(startingAt: 0)
+        session.readOn(to: BookPlace(chapter: library.entries[0].id, offset: 12))
+        session.play()
 
-        #expect(session.currentTime == paused)
-        #expect(session.liveSpeech?.offset == 17)
+        #expect(session.playWhenReady)
+        #expect(session.liveSpeech?.offset == 11)
     }
 
     @Test func markdownPlayUsesTheScrolledPlaceBeforeItIsSaved() async throws {
@@ -281,8 +280,7 @@ import Testing
         try await library.settle()
         session.seek(to: 0.6)
         session.pause()
-        let playback = playback(library)
-        playback.show(chapter)
+        let playback = openFromContents(chapter, in: library)
 
         playback.togglePlayback(startingAt: 0)
 

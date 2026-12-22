@@ -218,9 +218,18 @@ extension Entry {
         localAudioState = here ? .available : .missing
     }
 
-    /// Audio that came from the user's file and exists in one copy: a text edit does not drop it, and freeing it
-    /// is refused.
-    var preservesAudioOnEdit: Bool { audioFileURL != nil && audioOrigin?.isUserFile == true }
+    /// The entry's audio came from the user's file and may exist in one copy, here or on another device: a text edit
+    /// does not drop it, and freeing it is refused.
+    var hasRecording: Bool { audioHash != nil && audioOrigin?.generated == nil }
+
+    /// Takes the deletions another copy knows of; a recording deleted several times counts as often as either copy says.
+    func mergeDeletedRecordings(_ other: [String]) {
+        var missing = other
+        for hash in deletedRecordings {
+            if let index = missing.firstIndex(of: hash) { missing.remove(at: index) }
+        }
+        if !missing.isEmpty { deletedRecordings += missing }
+    }
 
     /// The user's choice of source. Dated after the stored date even when this clock is behind the device that
     /// set it. The same source again changes nothing.

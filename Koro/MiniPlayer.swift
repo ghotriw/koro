@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The session's controls on screens that do not show the session's entry: the library, a folder and the reader
-/// of another entry. Tapping it opens the entry that plays.
+/// of another entry. Tapping it opens the entry that plays. Closing it saves the position and ends the session.
 struct MiniPlayer: View {
     @Environment(PlaybackSession.self) private var session
     /// The entry the screen shows, if it shows one.
@@ -81,10 +81,7 @@ struct MiniPlayer: View {
             closeButton
         case .idle:
             EmptyView()
-        case .preparing, .ready:
-            playPauseButton
-        case .waiting:
-            // Nothing will play until audio arrives, and the user may not want to wait: it can be closed.
+        case .preparing, .ready, .waiting:
             HStack(spacing: 0) {
                 playPauseButton
                 closeButton

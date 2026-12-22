@@ -24,18 +24,27 @@ import Testing
 
     /// The peer's newer version of `entry`, as a text edit leaves it: new body, and either no audio at all
     /// (the edit dropped it) or the given audio.
-    private static func editedRecord(of entry: Entry, audioHash: String?, fileSize: Int64?) -> SyncManifest {
-        SyncManifest(
+    private static func editedRecord(
+        of entry: Entry, audioHash: String?, fileSize: Int64?
+    ) throws -> SyncManifest {
+        let text = MarkdownProjection.make(body: "edited").identity
+        let tokens = audioHash == nil ? Data() : try editedTokens()
+        return SyncManifest(
             folders: [],
             entries: [
                 SyncManifest.EntryRecord(
                     id: entry.id, folderId: nil, title: "Edited", createdAt: entry.createdAt, version: 2,
                     observedVersion: 2, updatedAt: Date(timeIntervalSince1970: 200), sortOrder: 0,
-                    fileSize: fileSize, audioHash: audioHash, tokensHash: FileHashing.sha256(data: Data()),
+                    fileSize: fileSize, audioHash: audioHash, tokensHash: FileHashing.sha256(data: tokens),
                     audioOrigin: nil, bodyHash: FileHashing.sha256(string: "edited"), lastPosition: nil,
-                    lastPositionUpdatedAt: nil)
+                    lastPositionUpdatedAt: nil, tokensProjectionVersion: text.version, tokensTextHash: text.hash,
+                    tokensAudioHash: audioHash)
             ],
             tombstones: [], notes: [])
+    }
+
+    private static func editedTokens() throws -> Data {
+        try Entry.evenTimings(of: "edited")
     }
 
     private static func localEntry(in context: ModelContext, audioFile: URL?) throws -> Entry {
@@ -44,7 +53,9 @@ import Testing
         entry.audioFileURL = audioFile
         entry.audioHash = "local-audio"
         entry.fileSize = 5
-        entry.tokens = Data("[]".utf8)
+        entry.setTimings(try entry.evenTimings(), for: entry.projection)
+        entry.audioOrigin = SpeechInput.origin(
+            textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
         entry.bodyHash = FileHashing.sha256(string: "local body")
         context.insert(entry)
         try context.save()
@@ -60,6 +71,8 @@ import Testing
             .appending(path: "\(UUID().uuidString).m4a")
         try Data("audio".utf8).write(to: audio)
         defer { try? fm.removeItem(at: audio) }
+        // Another suite may have left a transfer unfinished.
+        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let entry = try Self.localEntry(in: context, audioFile: audio)
 
@@ -70,7 +83,7 @@ import Testing
         func peerState() -> PeerSyncState? { manager.peers.first { $0.id == peer }?.state }
 
         SyncEngine.merge(
-            remote: Self.editedRecord(of: entry, audioHash: nil, fileSize: nil), remotePeerUUID: peer,
+            remote: try Self.editedRecord(of: entry, audioHash: nil, fileSize: nil), remotePeerUUID: peer,
             context: context, manager: manager)
         try Self.receive("body:\(entry.id.uuidString)", Data("edited".utf8), from: peer, context: context)
         try Self.receive("tokens:\(entry.id.uuidString)", from: peer, context: context)
@@ -89,6 +102,8 @@ import Testing
     /// finishes and the entry stays as it was, rather than waiting forever.
     @MainActor
     @Test func unavailableAudioEndsTheWaitAndLeavesTheEntryAlone() throws {
+        // Another suite may have left a transfer unfinished.
+        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let entry = try Self.localEntry(in: context, audioFile: nil)
 
@@ -99,10 +114,10 @@ import Testing
         func peerState() -> PeerSyncState? { manager.peers.first { $0.id == peer }?.state }
 
         SyncEngine.merge(
-            remote: Self.editedRecord(of: entry, audioHash: "remote-audio", fileSize: 123), remotePeerUUID: peer,
+            remote: try Self.editedRecord(of: entry, audioHash: "remote-audio", fileSize: 123), remotePeerUUID: peer,
             context: context, manager: manager)
         try Self.receive("body:\(entry.id.uuidString)", Data("edited".utf8), from: peer, context: context)
-        try Self.receive("tokens:\(entry.id.uuidString)", from: peer, context: context)
+        try Self.receive("tokens:\(entry.id.uuidString)", try Self.editedTokens(), from: peer, context: context)
         #expect(peerState() != .synced)
 
         // Not waiting for a cover, so this one is ignored.
@@ -125,6 +140,8 @@ import Testing
     /// whether the peer says so before or after sending the text.
     @MainActor
     @Test(arguments: [true, false]) func aNewEntryWithoutItsAudioFileArrivesWithItsText(audioFirst: Bool) throws {
+        // Another suite may have left a transfer unfinished.
+        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let remote = Entry(title: "Remote", body: "edited")
         let manager = P2PManager.shared
@@ -133,12 +150,13 @@ import Testing
         defer { manager.peers.removeAll { $0.id == peer } }
 
         SyncEngine.merge(
-            remote: Self.editedRecord(of: remote, audioHash: "remote-audio", fileSize: 123), remotePeerUUID: peer,
+            remote: try Self.editedRecord(of: remote, audioHash: "remote-audio", fileSize: 123), remotePeerUUID: peer,
             context: context, manager: manager)
         let unavailable = "unavailable:audio:\(remote.id.uuidString)"
         if audioFirst { try Self.receive(unavailable, from: peer, context: context) }
         #expect(try context.fetch(FetchDescriptor<Entry>()).isEmpty)
         try Self.receive("body:\(remote.id.uuidString)", Data("edited".utf8), from: peer, context: context)
+        try Self.receive("tokens:\(remote.id.uuidString)", try Self.editedTokens(), from: peer, context: context)
         if !audioFirst { try Self.receive(unavailable, from: peer, context: context) }
 
         let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)

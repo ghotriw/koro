@@ -38,6 +38,8 @@ final class LiveSpeech {
         start = (0..<length).contains(offset) ? offset : 0
         // A synced end remains the displayed and saved place until Play restarts the chapter.
         self.offset = offset == length ? length : start
+        // The word the speech starts at, until it is heard.
+        activeRange = start > 0 ? Self.wordRange(near: start, in: text) : nil
         self.settings = settings
         self.synthesize = synthesize
         player = try SpeechPlayer(buffer: SpeechBuffer(waitForWord: start == 0 ? nil : start))
@@ -201,11 +203,6 @@ final class LiveSpeech {
             return 15 * Double(settings.speed)
         }
         return Double(NSMaxRange(last.nsRange) - first.nsRange.location) / (last.endTime - first.startTime)
-    }
-
-    /// The text spoken about `seconds` after the start of the chapter.
-    func estimatedOffset(fromStart seconds: Double) -> Int {
-        Int(seconds * unitsPerSecond(in: buffer.timedWords))
     }
 
     func estimatedOffset(after seconds: Double) -> Int {

@@ -70,26 +70,18 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
     }
 
     @Test(arguments: [
-        // (event, state before, state after)
-        (PlaybackFollowing.Event.pressedPlay, false, true),
-        (.tappedWord, false, true),
-        (.wentBack, false, true),
-        (.movedPlayer, false, true),
-        (.chosePlace, true, false),
-        // A scroll that hides the word frees the reader; one that leaves it keeps the state either way.
-        (.scrollStopped(wordOnScreen: false, playing: true), true, false),
-        (.scrollStopped(wordOnScreen: true, playing: true), true, true),
-        (.scrollStopped(wordOnScreen: true, playing: true), false, false),
-        // Without a word there is nothing to lose.
-        (.scrollStopped(wordOnScreen: nil, playing: true), true, true),
-        (.scrollStopped(wordOnScreen: nil, playing: true), false, false),
-        // Paused or stopped, a manual scroll makes the reader free even with the word on screen.
-        (.scrollStopped(wordOnScreen: true, playing: false), true, false),
-        (.scrollStopped(wordOnScreen: nil, playing: false), true, false),
-        (.scrollStopped(wordOnScreen: true, playing: false), false, false),
+        (PlaybackFollowing.Event.startedPlaying, true),
+        (.tappedWord, true),
+        (.movedPlayer, true),
+        // While the book plays the audio leads, wherever the user scrolls or goes.
+        (.chosePlace(playing: true), true),
+        (.scrollStopped(playing: true), true),
+        // Paused, the text leads.
+        (.chosePlace(playing: false), false),
+        (.scrollStopped(playing: false), false),
     ])
-    func followingChangesOnlyByDecisionEight(event: PlaybackFollowing.Event, before: Bool, after: Bool) {
-        #expect(PlaybackFollowing.after(event, following: before) == after)
+    func theAudioLeadsWhilePlayingAndTheTextWhilePaused(event: PlaybackFollowing.Event, follows: Bool) {
+        #expect(PlaybackFollowing.after(event) == follows)
     }
 
     @Test(arguments: [
@@ -112,44 +104,6 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
                 opensAt: opening, audioPlace: audio, sessionIsPlayed: played, atNamedPlace: named) == follows)
         #expect(
             !PlaybackFollowing.opens(opensAt: opening, audioPlace: nil, sessionIsPlayed: true, atNamedPlace: false))
-    }
-
-    @Test(arguments: [
-        // (current is the session's, the session is played, following, control)
-        (false, true, false, PlaybackReturn.miniPlayer),
-        (false, true, true, .miniPlayer),
-        (true, true, false, .backButton),
-        (true, true, true, .nothing),
-        (true, false, false, .nothing),
-        (false, false, false, .nothing),
-    ])
-    func theWayBackToPlaybackFollowsTheTable(
-        isSession: Bool, played: Bool, following: Bool, control: PlaybackReturn
-    ) {
-        #expect(
-            PlaybackReturn.control(currentIsSessionChapter: isSession, sessionIsPlayed: played, following: following)
-                == control)
-    }
-
-    @Test func theMiniPlayerOfAChapterOfTheSameBookScrollsTheReaderAndOpensNoNewScreen() throws {
-        let (ids, _) = try makeBook(count: 4)
-        #expect(PlaybackReturn.tap(sessionChapter: ids[2], inChaptersOfThisBook: ids) == .scrollThisReader)
-        #expect(PlaybackReturn.tap(sessionChapter: UUID(), inChaptersOfThisBook: ids) == .openReader)
-    }
-
-    @Test(arguments: [
-        // (first visible character, end of the last visible line, word, visible)
-        (0, 99, NSRange(location: 90, length: 5), true),
-        // The middle of the bottom line is on screen, though the line starts before the word.
-        (0, 99, NSRange(location: 95, length: 4), true),
-        // The next line is not.
-        (0, 99, NSRange(location: 100, length: 4), false),
-        (50, 99, NSRange(location: 40, length: 5), false),
-        // A word that starts above and reaches into the view is partly visible.
-        (50, 99, NSRange(location: 45, length: 8), true),
-    ])
-    func aWordIsVisibleWhenItTouchesTheLinesOnScreen(first: Int, last: Int, word: NSRange, visible: Bool) {
-        #expect(TranscriptTextView.isVisible(word: word, first: first, last: last) == visible)
     }
 
     @Test func aKeyThatScrollsNothingReportsNoStoppedScroll() {
@@ -272,56 +226,48 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
         #expect(playback.spoken === playback.player)
     }
 
-    @Test func aFreeReaderStaysOnItsChapterWhenPlaybackMovesOn() async throws {
+    @Test func scrollingAwayWhilePlayingKeepsFollowingAndThePlayerBarStaysWithTheAudio() async throws {
         let library = try BookLibrary(chapters: [.audio, .audio, .audio])
         defer { library.cleanUp() }
         let session = library.session
         let playback = playback(library)
         playback.show(library.entries[0])
-        session.play(library.entries[0].id)
-        playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
-        #expect(!playback.isFollowing)
+        playback.togglePlayback()
 
-        try await library.endCurrentItem()
-        playback.refreshSpoken()
-
-        #expect(session.entryID == library.entries[1].id)
-        #expect(
-            CurrentChapter.afterSessionMoved(
-                to: session.entryID, following: playback.isFollowing, current: library.entries[0].id,
-                chapters: library.entries.map(\.id)) == library.entries[0].id)
-        // The word of the session's chapter is still read, from a model of its own.
-        #expect(playback.spoken?.entryID == library.entries[1].id)
-        #expect(playback.spoken !== playback.player)
-    }
-
-    @Test func goingBackToPlaybackWhilePausedFollowsAndLeavesThePlayerAlone() async throws {
-        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
-        defer { library.cleanUp() }
-        let session = library.session
-        let playback = playback(library)
-        playback.show(library.entries[0])
-        session.play(library.entries[0].id)
-        try await library.settle()
-        session.pause()
-        session.skip(by: 0.2)
-        let time = session.currentTime
-
-        // The user scrolls so that the word leaves the screen, then goes back.
-        playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
-        #expect(!playback.isFollowing)
-        #expect(
-            PlaybackReturn.control(
-                currentIsSessionChapter: session.entryID == library.entries[0].id,
-                sessionIsPlayed: session.hasMiniPlayer,
-                following: playback.isFollowing) == .backButton)
-        playback.apply(.wentBack)
+        playback.show(library.entries[2])
+        playback.apply(.scrollStopped(playing: session.intendsToPlay(in: library.folder)))
 
         #expect(playback.isFollowing)
-        #expect(session.entryID == library.entries[0].id)
+        #expect(playback.player?.entryID == library.entries[2].id)
+        #expect(playback.controlled?.entryID == library.entries[0].id)
+        #expect(playback.spoken !== playback.player)
+
+        // Pause in the bar pauses what is heard, and Play without scrolling since continues it.
+        playback.togglePlayback(startingAt: 0)
         #expect(!session.playWhenReady)
-        #expect(session.currentTime == time)
-        #expect(session.state == .ready)
+        playback.togglePlayback(startingAt: 0)
+        #expect(session.playWhenReady)
+        #expect(session.entryID == library.entries[0].id)
+    }
+
+    @Test func scrollingWhilePausedGivesThePlayerBarToTheChapterRead() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        let playback = playback(library)
+        playback.show(library.entries[0])
+        playback.togglePlayback()
+        session.pause()
+
+        playback.show(library.entries[2])
+        playback.apply(.scrollStopped(playing: session.intendsToPlay(in: library.folder)))
+        #expect(!playback.isFollowing)
+        #expect(playback.controlled?.entryID == library.entries[2].id)
+
+        playback.togglePlayback(startingAt: 0)
+        #expect(playback.isFollowing)
+        #expect(session.entryID == library.entries[2].id)
+        #expect(session.playWhenReady)
     }
 }
 
@@ -431,8 +377,6 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let to = direction == .forward ? chapters[1] : chapters[0]
             playback.show(from)
             session.play(from.id)
-            playback.apply(.scrollStopped(wordOnScreen: false, playing: session.playWhenReady))
-            #expect(!playback.isFollowing)
             let book = try await BookTextBuilder.bookText(for: folder)
 
             playback.move(direction)
@@ -471,8 +415,8 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
             let later = try #require(entry.words.last)
 
             // Choosing a note leaves the listening position alone.
-            playback.apply(.chosePlace)
-            #expect(!playback.isFollowing)
+            playback.apply(.chosePlace(playing: session.playWhenReady))
+            #expect(playback.isFollowing == (state == "playing"))
             #expect(playback.listeningPlace != later.nsRange)
 
             #expect(entry.startTime() == saved)

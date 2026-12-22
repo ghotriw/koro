@@ -423,71 +423,13 @@ struct FolderView: View {
                 // 2. Unzip
                 try fm.unzipItem(at: url, to: tempDir)
 
-                // 3. Find manifest and content
-                // The ZIP might have a top-level folder (from our export) or files directly
+                // 3. The ZIP might have a top-level folder (from our export) or files directly
                 var contentDir = tempDir
                 let items = try fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
                 if items.count == 1, items[0].hasDirectoryPath {
                     contentDir = items[0]
                 }
-
-                let manifestURL = contentDir.appendingPathComponent("manifest.json")
-                guard fm.fileExists(atPath: manifestURL.path) else {
-                    throw NSError(
-                        domain: "Import", code: 2,
-                        userInfo: [NSLocalizedDescriptionKey: "Manifest not found in archive"])
-                }
-
-                let manifestData = try Data(contentsOf: manifestURL)
-                let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any]
-
-                guard let title = manifest?["title"] as? String,
-                    let textFile = manifest?["text_filename"] as? String
-                else {
-                    throw NSError(
-                        domain: "Import", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
-                }
-
-                // 4. Read text
-                let textURL = try ImportArchive.file(textFile, in: contentDir)
-                let body = try String(contentsOf: textURL, encoding: .utf8)
-
-                for name in ["tokens_filename", "audio_filename"].compactMap({ manifest?[$0] as? String })
-                where !name.isEmpty {
-                    _ = try ImportArchive.file(name, in: contentDir)
-                }
-
-                // 5. Create Entry
-                let maxOrder = folder.entries.map { $0.sortOrder }.max() ?? -1
-                let newEntry = Entry(title: title, body: body, sortOrder: maxOrder + 1, folder: folder)
-                newEntry.recordBodyIdentity()
-                modelContext.insert(newEntry)
-
-                // 6. Handle Tokens
-                if let tokensFile = manifest?["tokens_filename"] as? String, !tokensFile.isEmpty {
-                    let tokensURL = try ImportArchive.file(tokensFile, in: contentDir)
-                    if fm.fileExists(atPath: tokensURL.path) {
-                        // An archive keeps the timings of the text it holds.
-                        newEntry.setTimings(try Data(contentsOf: tokensURL), for: newEntry.projection)
-                    }
-                }
-
-                // 7. Handle Audio
-                if let audioFile = manifest?["audio_filename"] as? String, !audioFile.isEmpty {
-                    let audioURL = try ImportArchive.file(audioFile, in: contentDir)
-                    if fm.fileExists(atPath: audioURL.path) {
-                        let docsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                        // Use UUID for filename to avoid collisions and be consistent with TTSService
-                        let ext = audioURL.pathExtension
-                        let uniqueName = "\(UUID().uuidString).\(ext)"
-                        let destinationURL = docsURL.appendingPathComponent(uniqueName)
-
-                        try AudioLibrary.install(
-                            audioURL, as: destinationURL, in: newEntry, tokens: newEntry.tokens,
-                            timingsIdentity: newEntry.projection.identity, hash: try FileHashing.sha256(url: audioURL)
-                        ) { $0.audioOrigin = .userFile(name: audioFile) }
-                    }
-                }
+                try ChapterArchive.read(from: contentDir, into: folder, context: modelContext)
 
                 await MainActor.run {
                     isImporting = false

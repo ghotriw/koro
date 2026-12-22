@@ -2,14 +2,25 @@ import Foundation
 
 /// What choosing the next entry to play needs to know about an entry. A small value, so the choice is a pure
 /// function that does not depend on SwiftData.
-nonisolated struct PlaybackCandidate: Orderable, Equatable {
+nonisolated struct PlaybackCandidate: Orderable {
     var id: UUID
     var createdAt: Date
     var sortOrder: Int
-    /// The entry's audio can be played: it has a file that exists.
-    var hasAudio: Bool
+    /// The entry's audio can be played: it has a file that exists. Asked only of the entries the choice comes to: it
+    /// looks at the disk, and a book can have thousands of chapters.
+    let hasAudio: () -> Bool
     /// False for an auxiliary chapter of a book (EPUB `linear="no"`); every other entry is primary.
-    var isPrimary = true
+    var isPrimary: Bool
+
+    init(
+        id: UUID, createdAt: Date, sortOrder: Int, hasAudio: @escaping @autoclosure () -> Bool, isPrimary: Bool = true
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.sortOrder = sortOrder
+        self.hasAudio = hasAudio
+        self.isPrimary = isPrimary
+    }
 }
 
 nonisolated enum PlaybackPolicy {
@@ -42,11 +53,29 @@ nonisolated enum NextEntry: Equatable {
         let following: [PlaybackCandidate] = direction == .forward ? Array(after) : before.reversed()
         switch policy {
         case .collection:
-            return following.first { $0.hasAudio }.map { .play($0.id) } ?? .none
+            return following.first { $0.hasAudio() }.map { .play($0.id) } ?? .none
         case .book:
             guard let next = following.first(where: \.isPrimary) else { return .none }
-            return next.hasAudio ? .play(next.id) : .wait(for: next.id)
+            return next.hasAudio() ? .play(next.id) : .wait(for: next.id)
         }
+    }
+
+    /// Whether `choose` finds an entry in each direction, in one pass without sorting. A book waits for a chapter
+    /// without audio, so its files are not looked at.
+    static func directions(
+        from candidates: [PlaybackCandidate], around current: UUID, policy: PlaybackPolicy
+    ) -> (backward: Bool, forward: Bool) {
+        guard let origin = candidates.first(where: { $0.id == current }) else { return (false, false) }
+        var backward = false
+        var forward = false
+        for candidate in candidates where candidate.id != current {
+            let isAfter = origin.precedes(candidate)
+            if isAfter ? forward : backward { continue }
+            guard policy == .book ? candidate.isPrimary : candidate.hasAudio() else { continue }
+            if isAfter { forward = true } else { backward = true }
+            if backward && forward { break }
+        }
+        return (backward, forward)
     }
 
     /// The candidates before and after `current` in the shared order, sorted once. Nil when `current` is not among

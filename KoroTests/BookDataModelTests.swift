@@ -537,22 +537,27 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func peerNamingTheSameTimingsAnotherIdentityIsAdoptedWithoutTransfer() throws {
+@Test func timingsAreNamedAnewOnlyForTheTextAndAudioThatAreHere() throws {
     let copies = try twoCopies(of: UUID())
     let data = Data("[]".utf8)
-    copies.local.setTimings(data, projectionVersion: 1, textHash: "old text", audioHash: "old audio")
-    copies.remote.setTimings(data, projectionVersion: 1, textHash: "new text", audioHash: "new audio")
+    let text = copies.local.textIdentity
+    for copy in [copies.local, copies.remote] { copy.audioHash = "audio" }
+    copies.local.setTimings(data, projectionVersion: 1, textHash: "old text", audioHash: "audio")
+    // The peer's timings name a text that has not arrived here.
+    copies.remote.setTimings(data, projectionVersion: 1, textHash: "new text", audioHash: "audio")
     copies.remote.version += 1
-
     try mergeManifest(of: copies.remoteContext, into: copies.localContext)
+    #expect(copies.local.tokensTextHash == "old text")
 
-    #expect(copies.local.tokens == data)
-    #expect(copies.local.tokensTextHash == "new text")
-    #expect(copies.local.tokensAudioHash == "new audio")
+    copies.remote.setTimings(data, projectionVersion: text.version, textHash: text.hash, audioHash: "audio")
+    copies.remote.version += 1
+    try mergeManifest(of: copies.remoteContext, into: copies.localContext)
+    #expect(copies.local.tokensTextHash == text.hash)
+    #expect(copies.local.tokensAudioHash == "audio")
 }
 
 @MainActor
-@Test func peerWithAPendingOrUnknownIdentityDoesNotReplaceAKnownOne() throws {
+@Test func peerWithAnUnknownIdentityDoesNotReplaceAKnownOne() throws {
     let copies = try twoCopies(of: UUID())
     let data = Data("[]".utf8)
     copies.local.setTimings(data, projectionVersion: 1, textHash: "text", audioHash: "audio")

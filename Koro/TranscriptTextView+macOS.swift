@@ -108,8 +108,7 @@
             render(
                 in: storage,
                 coordinator: renderer,
-                layoutManager: view.textLayoutManager, scheme: environment.colorScheme,
-                allowsPlaybackFollowing: view.selectedRange().length == 0
+                layoutManager: view.textLayoutManager, scheme: environment.colorScheme
             ) { range, reason in
                 if initialLayout || scroll.window == nil || scroll.contentView.bounds.isEmpty {
                     scroll.pendingReveal = range
@@ -118,6 +117,11 @@
                     scroll.pendingReveal = nil
                     scroll.reveal(range, reason: reason, in: view, animated: renderer.hasRevealedWord && !navigating)
                 }
+            }
+            renderer.reveal = { [weak scroll, weak view] range in
+                guard let scroll, let view, view.window != nil else { return false }
+                scroll.reveal(range, reason: .follow, in: view, animated: true)
+                return true
             }
             view.refreshHighlight()
         }
@@ -178,6 +182,8 @@
                     let originY = view.textContainerOrigin.y
                     if line.minY + originY >= visibleTop && line.maxY + originY <= visibleBottom { return }
                 }
+                // Flying over many screens would show text that is not laid out: a far word is a jump.
+                let animated = animated && abs(end - start) <= 2 * bounds.height
                 guard animated, abs(end - start) > 0.5,
                     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 else {
@@ -277,6 +283,15 @@
             /// Where the view was when the interaction that may scroll it began. A key that scrolls nothing (Cmd+C,
             /// Shift+arrow) must not report that scrolling stopped.
             private var scrollBaseline: NSPoint?
+            /// The interaction moved the view, and `onScrollStarted` was called for it.
+            private var scrollStarted = false
+
+            override func setSelectedRanges(
+                _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
+            ) {
+                super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+                renderer?.hasSelection = selectedRange().length > 0
+            }
 
             func markScrollBaseline() {
                 if scrollBaseline == nil { scrollBaseline = enclosingScrollView?.contentView.bounds.origin }
@@ -322,6 +337,11 @@
 
             /// Any move of the visible area, the user's or ours: reports the shown place once it is still.
             @objc func boundsChanged(_ notification: Notification) {
+                if let scrollBaseline, !scrollStarted, enclosingScrollView?.contentView.bounds.origin != scrollBaseline
+                {
+                    scrollStarted = true
+                    renderer?.parent.onScrollStarted()
+                }
                 pendingShownReport?.cancel()
                 pendingShownReport = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(150))
@@ -342,26 +362,13 @@
 
             /// The place the user scrolled to.
             private func reportVisibleOffset() {
-                if let offset = readingLineOffset() { renderer?.parent.visibleOffset(offset) }
                 let origin = enclosingScrollView?.contentView.bounds.origin
                 let moved = TranscriptTextView.scrolled(from: scrollBaseline, to: origin)
+                // Back where it began it stopped there too.
+                let reports = moved || scrollStarted
                 scrollBaseline = nil
-                if moved { renderer?.parent.onScrollStopped(isHighlightedWordVisible()) }
-            }
-
-            /// Whether the highlighted word lies between the first and the last character that are on screen.
-            /// Nil without a highlighted word.
-            private func isHighlightedWordVisible() -> Bool? {
-                guard let word = renderer?.highlightedRange, let scroll = enclosingScrollView else { return nil }
-                let bounds = scroll.contentView.bounds
-                let top = bounds.minY + scroll.contentInsets.top
-                let bottom = bounds.maxY - scroll.contentInsets.bottom
-                let x = textContainerOrigin.x + 1
-                // The end of the bottom line, not its start: a word in the middle of it is on screen.
-                guard bottom > top, let first = nearestOffset(to: NSPoint(x: x, y: top + 1)),
-                    let last = nearestOffset(to: NSPoint(x: bounds.maxX, y: bottom - 1))
-                else { return nil }
-                return TranscriptTextView.isVisible(word: word, first: first, last: last)
+                scrollStarted = false
+                if reports, let offset = readingLineOffset() { renderer?.parent.visibleOffset(offset) }
             }
 
             override func scrollWheel(with event: NSEvent) {

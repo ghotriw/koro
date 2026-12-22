@@ -83,6 +83,7 @@ nonisolated struct SyncManifest: Codable {
         var tokensProjectionVersion: Int? = nil
         var tokensTextHash: String? = nil
         var tokensAudioHash: String? = nil
+        var deletedRecordings: [String] = []
     }
 
     /// Notes are small, so they travel inline in the manifest (no separate resource transfer).
@@ -190,7 +191,8 @@ nonisolated struct SyncManifest: Codable {
                 textOffsetTextHash: e.textOffsetTextHash,
                 tokensProjectionVersion: e.tokensProjectionVersion,
                 tokensTextHash: e.tokensTextHash,
-                tokensAudioHash: e.tokensAudioHash == Entry.pendingTimingsAudio ? nil : e.tokensAudioHash
+                tokensAudioHash: e.tokensAudioHash,
+                deletedRecordings: e.deletedRecordings
             )
         }
 

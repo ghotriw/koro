@@ -95,12 +95,12 @@ import Testing
         let origin = SpeechInput.origin(
             textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "rev1")
 
-        try AudioLibrary.install(staged("a"), as: destination, in: entry, tokens: nil, hash: "h") {
+        try AudioLibrary.installTimed(staged("a"), as: destination, in: entry, hash: "h") {
             $0.audioOrigin = origin
         }
         #expect(entry.audioOrigin == origin)
         #expect(entry.localAudioState == .available)
-        #expect(!entry.preservesAudioOnEdit)
+        #expect(!entry.hasRecording)
 
         AudioLibrary.removeAudio(from: entry)
         #expect(entry.audioOrigin == nil)
@@ -111,10 +111,10 @@ import Testing
         let entry = Entry(title: "Chapter", body: "text")
         let destination = documents.appending(path: "\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: destination) }
-        try AudioLibrary.install(staged("a"), as: destination, in: entry, tokens: nil, hash: "h") {
+        try AudioLibrary.installTimed(staged("a"), as: destination, in: entry, hash: "h") {
             $0.audioOrigin = .userFile(name: "chapter one.mp3")
         }
-        #expect(entry.preservesAudioOnEdit)
+        #expect(entry.hasRecording)
     }
 
     @Test func aGeneratedMarkdownEntryGetsAnOriginFromItsProjection() {
@@ -242,6 +242,7 @@ import Testing
         folder.setSpeechSettings(voice: "bf_emma", speed: 1.2, now: late)
         let entry = Entry(title: "Chapter", body: "text", folder: folder)
         entry.audioFileURL = audio
+        try entry.timeAudio(hash: FileHashing.sha256(url: audio))
         entry.audioOrigin = SpeechInput.origin(
             textIdentity: entry.textIdentity, voice: "bf_emma", speed: 1.2, modelVersion: "r")
         entry.setAudioSource(.userFile, now: late)

@@ -231,31 +231,20 @@ nonisolated extension Entry {
         if renderedTextLength != length { renderedTextLength = length }
     }
 
-    /// Before a text edit that keeps the entry's audio: remaps the timings to the edited text and names them for it,
-    /// but only when they are current. Stale timings are left as they are, stale: renaming them would claim a text
-    /// and audio they were never made for.
-    func carryTimings(toEditedBody newBody: String) {
-        let old = projection
-        let new = MarkdownProjection.make(body: newBody)
-        guard old.textHash != new.textHash, timingsAreCurrent else { return }
-        setTimings(WordToken.remapped(tokens, from: old.text, to: new.text), for: new)
+    /// The current timings moved to an edited text, or nil when none of their words are left in it.
+    func timings(carriedTo text: TextProjection) -> Data? {
+        guard timingsAreCurrent else { return nil }
+        let carried = WordToken.remapped(tokens, from: projection.text, to: text.text)
+        let words = try? JSONDecoder().decode([WordToken].self, from: carried)
+        return words?.isEmpty == false ? carried : nil
     }
 
-    /// Whether the word timings were made for the entry's current text and its current audio. Either identity
-    /// missing or different makes them stale.
+    /// Whether the entry has word timings made for its text and its audio. Always so with audio (`AudioLibrary`).
     var timingsAreCurrent: Bool {
         guard tokens != nil, let identity = TextIdentity(version: tokensProjectionVersion, hash: tokensTextHash),
             let audio = audioHash, tokensAudioHash == audio
         else { return false }
         return identity == textIdentity
-    }
-
-    /// Names the text of timings this device computed for `projection`, and the audio the entry has now. Audio
-    /// not hashed yet is marked pending, to be named when its hash is computed.
-    func setTimings(_ data: Data?, for projection: TextProjection) {
-        let audio = audioHash ?? (audioFileURL != nil ? Entry.pendingTimingsAudio : nil)
-        setTimings(
-            data, projectionVersion: TextProjection.version, textHash: projection.textHash, audioHash: audio)
     }
 }
 

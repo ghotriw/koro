@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import SwiftData
 
@@ -914,6 +915,7 @@ enum SyncEngine {
                 stageOrApplyUpdate(r, existing: l, localFolderMap: localFolderMap, peerUUID: remotePeerUUID)
             } else if l.version > r.version || (l.version == r.version && l.updatedAt > r.updatedAt) {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: local newer (v\(l.version) vs remote v\(r.version)) → push")
+                l.mergeDeletedRecordings(r.deletedRecordings)
                 pushEntry(l, remote: r, peerUUID: remotePeerUUID, manager: manager)
             } else {
                 syncLog(.entry, "Entry \(id) [\(l.title)]: in sync (v\(l.version))")
@@ -1034,7 +1036,6 @@ enum SyncEngine {
     private static func stageOrApplyUpdate(
         _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], peerUUID: UUID
     ) {
-        adoptTimingsIdentity(of: r, in: l)
         // A document entry has no body to send. A chapter whose document differs gets the peer's.
         // Imported content is immutable and travels by hash: a chapter with a document of another hash keeps its own.
         let keepsDocument = r.contentKind == .document && l.documentHash != nil && r.documentHash != l.documentHash
@@ -1043,10 +1044,10 @@ enum SyncEngine {
         }
         let needsDocument = r.contentKind == .document && r.documentHash != nil && l.documentHash == nil
         let needsBody = r.contentKind != .document && l.bodyHash != r.bodyHash
-        // A text edit drops generated audio (`EntryView.invalidateAudio`): no hash and no size. Take that as
+        // A text edit drops generated audio (`AudioLibrary.changeText`): no hash and no size. Take that as
         // removal rather than waiting for audio that will never come. Fresh audio whose hash is still being
         // computed already has its size, and is fetched as usual.
-        let removesAudio = needsBody && r.audioHash == nil && r.fileSize == nil && l.audioFileURL != nil
+        let removesAudio = needsBody && r.audioHash == nil && r.fileSize == nil && l.audioHash != nil
         // Freed audio is never fetched by an update, also when the peer's hash changed: the state stays freed and the
         // file comes only when the user asks (decision 19).
         let needsAudio =
@@ -1058,7 +1059,22 @@ enum SyncEngine {
             ?? (needsAudio || (needsBody && r.audioOrigin?.isUserFile == true))
 
         if !needsBody && !needsDocument && !needsAudio && !needsTokens {
-            applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
+            // Freed audio changes without a transfer.
+            switch AudioLibrary.fateOfRecording(
+                of: l, text: l.projection, audioHash: r.audioHash,
+                audioIsRecording: r.audioHash != nil && r.audioOrigin?.generated == nil, deleted: r.deletedRecordings)
+            {
+            case .givesWay:
+                adoptTimingsIdentity(of: r, in: l)
+                applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
+            case .stays:
+                applyEntryMetadata(r, to: l, localFolderMap: localFolderMap, keepsAudio: true)
+                l.markAsUpdated()
+            case .blocks:
+                syncLog(
+                    .rejected,
+                    "Entry \(l.id) [\(l.title)]: the peer's copy would cost the recording here — left as it is")
+            }
             return
         }
         setPending(
@@ -1074,15 +1090,16 @@ enum SyncEngine {
             ))
     }
 
-    /// The same timings bytes under another identity: the peer re-named them (a text edit that kept their words, or
-    /// the audio hash that was pending) and nothing else about them changed, so no transfer is needed. The
-    /// identity describes the bytes, so it is taken whole, and only when the peer knows all of it: an unknown or
-    /// pending identity never replaces a known one.
+    /// The same timings bytes under another identity: the peer re-named them (a text edit that kept their words) and
+    /// nothing else about them changed, so no transfer is needed. The identity describes the bytes, so it is taken
+    /// whole, together with the text it names: until that has arrived the timings stay those of the text here.
     private static func adoptTimingsIdentity(of r: SyncManifest.EntryRecord, in l: Entry) {
         guard let hash = r.tokensHash, hash == l.tokensHash, hash != FileHashing.emptyHash,
             let version = r.tokensProjectionVersion, let text = r.tokensTextHash,
-            let audio = r.tokensAudioHash, audio != Entry.pendingTimingsAudio,
-            l.tokensProjectionVersion != version || l.tokensTextHash != text || l.tokensAudioHash != audio
+            let audio = r.tokensAudioHash, audio == r.audioHash,
+            l.tokensProjectionVersion != version || l.tokensTextHash != text || l.tokensAudioHash != audio,
+            // Last: it projects a Markdown text.
+            TextIdentity(version: version, hash: text) == l.textIdentity
         else { return }
         l.tokensProjectionVersion = version
         l.tokensTextHash = text
@@ -1102,18 +1119,24 @@ enum SyncEngine {
             ))
     }
 
-    private static func applyEntryMetadata(_ r: SyncManifest.EntryRecord, to l: Entry, localFolderMap: [UUID: Folder]) {
+    /// - Parameter keepsAudio: a recording here stays: the record's audio is not taken.
+    private static func applyEntryMetadata(
+        _ r: SyncManifest.EntryRecord, to l: Entry, localFolderMap: [UUID: Folder], keepsAudio: Bool = false
+    ) {
         l.title = r.title
         l.sortOrder = r.sortOrder
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
-        // The seconds were measured in the audio this entry had; name it before another is taken.
-        if l.audioHash != r.audioHash { l.position.nameAudio(l.audioHash) }
-        l.audioHash = r.audioHash
-        l.audioOrigin = r.audioOrigin
-        l.fileSize = r.fileSize
-        l.reconcileLocalAudioState()
+        l.mergeDeletedRecordings(r.deletedRecordings)
+        if !keepsAudio {
+            // The seconds were measured in the audio this entry had; name it before another is taken.
+            if l.audioHash != r.audioHash { l.position.nameAudio(l.audioHash) }
+            l.audioHash = r.audioHash
+            l.audioOrigin = r.audioOrigin
+            l.fileSize = r.fileSize
+            l.reconcileLocalAudioState()
+        }
         l.bodyHash = r.bodyHash
         // A chapter keeps the document it has, and the fields that describe it.
         if !(l.contentKind == .document && l.documentHash != nil && r.documentHash != l.documentHash) {
@@ -1403,7 +1426,7 @@ enum SyncEngine {
         let hasTokens = entry.tokensHash != FileHashing.emptyHash
         let tokensNeeded =
             remote?.tokensHash.map { $0 != entry.tokensHash }
-            ?? (remote == nil ? hasTokens : audioNeeded || (bodyNeeded && entry.preservesAudioOnEdit))
+            ?? (remote == nil ? hasTokens : audioNeeded || (bodyNeeded && entry.hasRecording))
         if tokensNeeded {
             let tokensData = entry.tokens ?? Data()
             let resName = "tokens:\(entry.id.uuidString)"
@@ -1458,8 +1481,18 @@ enum SyncEngine {
         switch type {
         case "body":
             guard let entryId = UUID(uuidString: idStr) else { return }
-            let text = (try? String(contentsOf: tempURL, encoding: .utf8)) ?? ""
+            let data = (try? Data(contentsOf: tempURL)) ?? Data()
             try? fm.removeItem(at: tempURL)
+            guard let pending = pendingEntryResources[entryId], pending.needsBody else { return }
+            // The peer's text can change after it sent its manifest: this is then not the text the record describes.
+            guard let text = String(data: data, encoding: .utf8),
+                pending.record.bodyHash.map({ $0 == FileHashing.sha256(data: data) }) ?? true
+            else {
+                syncLog(.rejected, "SyncEngine: text of \(entryId) is not the one its record names — discarded")
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
             pendingEntryResources[entryId]?.bodyReceived = true
             pendingEntryResources[entryId]?.bodyText = text
             flushIfComplete(entryId: entryId, context: context, manager: manager, fromPeerUUID: fromPeerUUID)
@@ -1574,6 +1607,7 @@ enum SyncEngine {
     private static func installFetchedAudio(_ pending: PendingEntry, for entry: Entry?, context: ModelContext) {
         guard let entry, entry.localAudioState == .missing, let hash = entry.audioHash,
             hash == pending.record.audioHash, let file = pending.audioLocalURL,
+            let tokens = entry.tokens, entry.timingsAreCurrent,
             (try? FileHashing.sha256(url: file)) == hash
         else {
             syncLog(.rejected, "SyncEngine: fetched audio for \(pending.record.id) is not the audio wanted — discarded")
@@ -1582,11 +1616,25 @@ enum SyncEngine {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         do {
             try AudioLibrary.install(
-                file, as: try audioDestination(for: file, id: entry.id, in: docs), in: entry, tokens: entry.tokens,
-                hash: hash, update: { _ in }, commit: { try context.save() })
+                file, as: try audioDestination(for: file, id: entry.id, in: docs), in: entry, tokens: tokens,
+                timingsIdentity: entry.textIdentity, hash: hash, update: { _ in }, commit: { try context.save() })
         } catch {
             syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
         }
+    }
+
+    /// The text the entry has once `pending` is applied.
+    private static func textAfterApplying(_ pending: PendingEntry, to existing: Entry?, document: Data?)
+        -> TextProjection
+    {
+        let r = pending.record
+        if r.contentKind == .document {
+            // A chapter keeps the document it has.
+            if let existing, existing.documentHash != nil { return existing.projection }
+            return document.flatMap { try? DocumentCodec.decode($0).projection() } ?? .emptyProjection
+        }
+        if pending.needsBody { return MarkdownProjection.make(body: pending.bodyText) }
+        return existing?.projection ?? .emptyProjection
     }
 
     private static func flushIfComplete(entryId: UUID, context: ModelContext, manager: P2PManager, fromPeerUUID: UUID) {
@@ -1633,19 +1681,38 @@ enum SyncEngine {
             documentData = data
         }
 
+        let projection = textAfterApplying(pending, to: existingEntry, document: documentData)
+        let text = AudioLibrary.TimedText(projection)
+        var keptTimings: Data?
+        if let existingEntry {
+            switch AudioLibrary.fateOfRecording(
+                of: existingEntry, text: projection, audioHash: r.audioHash,
+                audioIsRecording: r.audioHash != nil && r.audioOrigin?.generated == nil, deleted: r.deletedRecordings)
+            {
+            case .givesWay: break
+            case .stays(let timings): keptTimings = timings
+            case .blocks:
+                syncLog(
+                    .rejected,
+                    "SyncEngine: Entry \(entryId): the peer's copy would cost the recording here — left as it is")
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
+        }
+
         // All-or-nothing: audio is installed before the DB is touched. If that fails, leave the entry
         // (and its version) untouched so the next merge sees "remote newer"/"new remote" and retries.
         var staged: (file: URL, destination: URL, hash: String)?
-        if pending.needsAudio {
+        if pending.needsAudio, keptTimings == nil {
             guard let file = pending.audioLocalURL else {
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
                 return
             }
-            // Hashing blocks the main actor, so a new entry takes the sender's hash; replaced audio is
-            // hashed, since a peer may still be sending the hash of its previous audio.
-            guard let hash = pending.isInsert ? r.audioHash : (try? FileHashing.sha256(url: file)) ?? r.audioHash
-            else {
+            // The peer's audio can change after it sent its manifest: its timings would then belong to other audio.
+            guard let hash = r.audioHash, (try? FileHashing.sha256(url: file)) == hash else {
+                syncLog(.rejected, "SyncEngine: audio of \(entryId) is not the one its record names — discarded")
                 discardPending(entryId: entryId)
                 checkCompletion(for: fromPeerUUID, manager: manager)
                 return
@@ -1660,6 +1727,23 @@ enum SyncEngine {
             }
         }
 
+        // The entry's audio, here or on another device, never comes without the timings of its text: checked before
+        // anything changes.
+        let tokens = pending.isInsert || pending.needsTokens ? pending.tokensData : existingEntry?.tokens
+        let timingsIdentity = TextIdentity(version: r.tokensProjectionVersion, hash: r.tokensTextHash)
+        if r.audioHash != nil, keptTimings == nil {
+            do {
+                guard r.tokensAudioHash == r.audioHash else { throw AudioLibrary.UnusableTimings.noWords }
+                try AudioLibrary.requireUsable(tokens, identity: timingsIdentity, for: text)
+            } catch {
+                syncLog(
+                    .rejected, "SyncEngine: Entry \(entryId): its timings do not fit its text and audio — left as it is"
+                )
+                discardPending(entryId: entryId)
+                checkCompletion(for: fromPeerUUID, manager: manager)
+                return
+            }
+        }
         let entry: Entry
         let apply: (Entry) -> Void
         if pending.isInsert {
@@ -1686,6 +1770,7 @@ enum SyncEngine {
                 entry.observedVersion = max(r.observedVersion, r.version)
                 entry.audioHash = r.audioHash
                 entry.audioOrigin = r.audioOrigin
+                entry.deletedRecordings = r.deletedRecordings
                 entry.reconcileLocalAudioState()
                 entry.mergeAudioSource(r.audioSource, updatedAt: r.audioSourceUpdatedAt)
                 entry.bodyHash =
@@ -1715,23 +1800,34 @@ enum SyncEngine {
                 let folders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
                 let folderMap = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
                 // First, while the entry still describes the audio being removed.
-                if pending.removesAudio {
+                if keptTimings != nil {
+                    syncLog(.entry, "SyncEngine: Entry \(entryId): the recording here stays, with the peer's text")
+                    entry.keepPlaceAsText()
+                } else if pending.removesAudio {
                     syncLog(
                         .audioDropped,
                         "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
                     AudioLibrary.removeAudio(from: entry)
                 }
-                applyEntryMetadata(r, to: entry, localFolderMap: folderMap)
+                applyEntryMetadata(r, to: entry, localFolderMap: folderMap, keepsAudio: keptTimings != nil)
                 if let documentData { entry.setDocument(documentData) }
 
                 if pending.needsBody {
                     entry.replaceBody(pending.bodyText)
                     entry.bodyHash = r.bodyHash ?? FileHashing.sha256(string: pending.bodyText)
                 }
-                if pending.needsTokens {
+                if let keptTimings {
+                    entry.setTimings(
+                        keptTimings, projectionVersion: text.identity.version, textHash: text.identity.hash,
+                        audioHash: entry.audioHash)
+                    // Newer than the peer's record, so that the recording reaches the other devices.
+                    entry.markAsUpdated()
+                } else if pending.needsTokens {
                     entry.setTimings(
                         pending.tokensData, projectionVersion: r.tokensProjectionVersion,
                         textHash: r.tokensTextHash, audioHash: r.tokensAudioHash)
+                } else {
+                    adoptTimingsIdentity(of: r, in: entry)
                 }
                 // Peer notes point into the new body; notes created only here still point into the old one.
                 applyDeferredNotes(pending.notes, context: context)
@@ -1745,12 +1841,11 @@ enum SyncEngine {
         }
 
         let previousTokens = entry.tokens
-        if let staged {
+        if let staged, let tokens, let timingsIdentity {
             do {
                 try AudioLibrary.install(
-                    staged.file, as: staged.destination, in: entry,
-                    tokens: pending.isInsert || pending.needsTokens ? pending.tokensData : entry.tokens,
-                    hash: staged.hash, update: apply)
+                    staged.file, as: staged.destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity,
+                    text: text, hash: staged.hash, update: apply)
             } catch {
                 syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")
                 syncLog(.warning, "SyncEngine: Entry \(entryId) skipped — will retry on next sync")

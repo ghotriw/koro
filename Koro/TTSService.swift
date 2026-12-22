@@ -387,16 +387,35 @@ final class TTSService: ObservableObject {
                     duration: SpeechSpace.estimatedDuration(
                         characters: characters, speed: speed, charactersPerSecond: charactersPerSecond))
             })
+        let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
         let staged = try await SpeechWork.shared.run(request) { report in
             try await self.makeAudio(for: entry, voiceName: voiceName, speed: speed, report: report)
         }
         do {
             try validate(staged)
+            try Self.requireUnchanged(entry, since: staged, audio: audioBefore)
             try install(staged, in: entry)
         } catch {
             staged.discard()
             throw error
         }
+    }
+
+    struct NothingToSpeak: LocalizedError {
+        var errorDescription: String? { "The text has no words to read aloud." }
+    }
+
+    struct EntryChanged: LocalizedError {
+        var errorDescription: String? { "The entry changed while its audio was being made. Generate it again." }
+    }
+
+    /// The text or the audio can change while speech is made: an edit, a sync.
+    static func requireUnchanged(
+        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?
+    ) throws {
+        guard !entry.isDeleted, entry.textIdentity == staged.textIdentity,
+            AlignmentBookCreationService.CurrentAudio(of: entry) == audio
+        else { throw EntryChanged() }
     }
 
     /// Renders and encodes the speech of `entry`'s text. Changes nothing in the entry or the library.
@@ -468,6 +487,8 @@ final class TTSService: ObservableObject {
         let output = try SpeechOutput(url: tempAudioURL)
         try await synthesize(cleanText: cleanText, voiceName: voiceName, speed: speed, output: output)
         let allWordTokens = output.finishFile()
+        // Symbols alone can give sound without a word.
+        guard !allWordTokens.isEmpty else { throw NothingToSpeak() }
 
         // Check if temp file exists and has content
         if let attrs = try? fileManager.attributesOfItem(atPath: tempAudioURL.path),

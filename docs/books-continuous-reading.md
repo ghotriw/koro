@@ -110,51 +110,58 @@ Open (answered by the device check, step 5):
    | Following playback | the spoken word | only by the playback rule of the plan |
 
    While playback intends to play a chapter of this book (`playWhenReady`, waiting included), a manual scroll saves
-   nothing: playback has priority. While it is paused or stopped, every row above applies. A save writes only the
-   book's reading place, never a chapter's `textOffset`, which stays the text coordinate of the audio position, so
-   decision 8 holds as written. The reader opens following only when the reading place equals the session's audio
-   position in text; a reading place that differs, even in the session's chapter, opens in free reading. Play in a
-   freely read reader starts at the shown place (the plan's definition, by the events of decision 6, not simply the
-   reading line), which differs from the stored reading place
-   after reading while playback had priority; in a following one, and in the mini-player, it continues the session
-   (the plan's table "Which control does what").
+   nothing: playback has priority. While it is paused or stopped, every row above applies, and the place is the
+   chapter's own position too: the paused audio goes there (decision 8), and a text the session does not hold keeps it
+   for its next Play. A book that does not play opens following only when the reading place equals the session's audio
+   position in text; one that differs opens in free reading. Play after reading on starts at the shown place, from the reader,
+   the mini-player and the system controls alike (the plan's table "Which control does what").
 8. **Highlighting, scrolling and following are separate.**
    - *Highlight:* the session's word, mapped into the book, whenever the session holds a chapter of this book. It
      never moves the view by itself.
    - *Where to scroll*, in this order: an explicit navigation by the user (a note or contents);
      the place the reader opens at; the spoken word, only while the reader follows playback.
-   - *Following* is a state of the reader, not a timeout:
+   - *Following* (revised 2026-12-22): while the book plays the audio leads the text, and while it is paused the text
+     leads the audio.
 
-     | State | Behaviour |
+     | The book | Behaviour |
      |---|---|
-     | Following playback | The view keeps the spoken word in sight, across chapter boundaries. |
-     | Free reading | Playback goes on and the word stays highlighted; the view moves only by the user. |
+     | Plays, or waits to play | The view keeps the spoken word in sight, across chapter boundaries. The user can scroll anywhere, also to other chapters; three seconds after the last touch the view goes back to the word, and its chapter is current again. A note or a contents item opened meanwhile shows for the same three seconds. |
+     | Paused, nothing read since | Play continues at the exact seconds of the pause. |
+     | Paused, the user scrolled or chose a place | The session goes there, to another chapter too: the highlight, the progress bar, the mini-player, the Lock Screen, Previous, Next and Play all have that one position. The text itself does not move. |
 
-     The reader opens following when the session holds a chapter of this book, no place is named (a note, a contents
-     anchor) and the place it opens at equals the text coordinate of the session's audio position: the chapter and
-     the offset, the chapter's start when that chapter has no current timings (decision 7). The mini-player opens
-     at the session's place, so it always opens following. Free otherwise, even in the session's chapter. It becomes following when the user presses Play (which also scrolls to the word), taps a word,
-     presses Previous or Next in the player bar, or goes back to playback (below). It becomes free when the user
-     chooses a place (a contents item or a note), when a manual scroll stops while playback
-     is paused or stopped (it moves the reading place, decision 7), or when a manual scroll stops during playback
-     with the spoken word off screen. During playback, a manual scroll that leaves the word on screen keeps
-     following, with today's three seconds of pause after the touch. Following across a chapter boundary takes the session's change of chapter
-     directly, not the shown place; following into a chapter that waits for audio scrolls to its start.
+     A manual scroll moves the session once the text has been still for 400 ms (`PlaybackSession.readOn`), so chapters
+     that are scrolled past load nothing; a named place moves it at once (`choosePlace`). Play, a skip, Previous, Next,
+     leaving the reader and leaving the app take a waiting place immediately. Another scroll, the progress bar and a tap
+     on a word drop it: a time on the progress bar or the Lock Screen belongs to the audio that is loaded, not to the
+     chapter just scrolled to. On the word the audio is at, the exact seconds stay; no history of pauses is kept. The move loads
+     the audio paused and never starts speech.
 
-   - *Choosing a place never moves the audio* (decided 2026-12-19): a note or a contents item
-     leaves the session's position and the chapter's saved position as they are, whether the chapter
-     plays, is paused or is not loaded. Listening from there is a tap on a word. Today's one-entry reader keeps its
-     own behaviour.
+     Every audio file has timings of its text ([why](books-playback.md#audio-always-has-timings)), so every place has its
+     second, whether the audio was generated, spoken on the fly or chosen as a file.
 
-   - *Going back to playback* works while the session holds a chapter of this book, playing or paused, and never
-     changes the player's state: it scrolls to the session's word (or its paused place) and makes the reader
-     follow.
+     Reading another book or article never touches the session, playing or paused: it saves the place there, where its
+     own Play starts. Reading without having played anything makes no mini-player. A newer place from another device
+     moves a paused session and the text, which goes to the place itself where no word marks it; the end of a chapter does not.
 
-     | Situation | Control |
-     |---|---|
-     | The current chapter is not the session's | The existing mini-player. In a book, tapping it scrolls this reader instead of opening another one (today `ReaderView` pushes a new reader). |
-     | The current chapter is the session's, the reader is free | A compact "Back to playback" button. |
-     | The reader follows playback | Nothing extra, unless a manual scroll made a neighbouring chapter current while the word stayed on screen: then the mini-player, as in the first row. |
+     The return needs no further word, so it also comes after a pause pressed meanwhile, unless the user scrolls again
+     once paused.
+     It is one task, started again by every touch. A finger on the text or a selection holds the view with nothing
+     waiting, and the three seconds start when it ends. A word more than two screens away is a jump, not an animation.
+     Moving the paused audio with a skip, the progress bar, Previous or Next takes the text and the reading place
+     there. Following across a chapter boundary takes the session's change of chapter directly, not the shown place;
+     following into a chapter that waits for audio scrolls to its start.
+
+   - *Choosing a place never moves playing audio*: a note or a contents item leaves the session's position as it is.
+     Listening from there is a tap on a word, or a pause first: a place chosen
+     while paused is where Play starts.
+
+   - *Articles* follow the same rule in the one-entry reader. The only difference is that a book links its chapters on
+     one screen, so reading on can lead to another chapter; in an article the place is always in that article.
+
+   - *Controls.* Inside the book there is no mini-player and no "Back to playback" button. The player bar controls
+     the session's chapter while the audio leads, wherever the user has scrolled, and the current chapter while the
+     text leads. Elsewhere, the book screen included, the mini-player shows the session's chapter, which is the
+     one Play starts. Its close button is always there: it saves the position and ends the session.
 9. **A note stays inside one chapter.** "Add Note" is not offered for a selection that crosses a chapter boundary.
 10. **The reveal chooses its layout by reason.** Following a word inside the laid-out viewport lays out only that
     word, and a word after it, up to one viewport length past its end, the text from the viewport's end through the
@@ -242,7 +249,7 @@ audio shows no player bar there; that intermediate state is accepted, as Koro ha
 - The highlight, the scroll target and the following state by decision 8, with the reason of step 1: the "Back to
   playback" button, and the mini-player scrolling this reader when the session holds a chapter of the same book.
 - A word tap seeks in its chapter (`session.play(chapter, at:)`) and makes the reader follow; a tap in a chapter
-  without current timings does nothing, as today.
+  without audio does nothing, as today.
 - The waiting label, the mini-player and the generation and alignment sheets work on the current chapter.
 - Tests: the session's word in chapter 10 is highlighted but does not move a reader opened at chapter 3 from the
   contents; a following reader follows after the automatic advance and a free one does not; a manual scroll that
@@ -289,10 +296,9 @@ Decided 2026-12-19 (decision 7, revised); rules in ["A book's reading place"](bo
   `textOffset`. `BookOpening` opens at the book's place, and a contents item without an anchor or a chapter-list row
   at the chapter's start, with the plan's fallbacks when the place does not apply. `PlaybackFollowing.opens`
   compares the reading place with the session's audio position, not only the chapter.
-- Play: in a freely read reader it starts at the shown place (seconds from current timings, else as in the plan);
+- Play: in a freely read reader it starts at the shown place (the seconds of the word there);
   following, in the mini-player and the system controls it continues the session.
-- Session: while it intends to play a chapter of a book, its saves also move the book's place (current timings; a
-  chapter without them sets its start on entering; the end of the last primary chapter sets its end).
+- Session: while it intends to play a chapter of a book, its saves also move the book's place (the end of the last primary chapter sets its end).
 - Book screen: Resume and progress from the reading place, by the formula of the plan; `lastEntryID` stays for
   collections.
 - Remove "Convert to Book" and "Convert to Folder" with `Folder.convert(to:)` and their tests.
@@ -353,8 +359,8 @@ build). Not checked on a device.
   else the session's own seconds when it holds the chapter, else the chapter's start
   (`PlaybackViewModel.play(fromTextOffset:)`). A following reader, the mini-player and the system controls
   continue the session.
-- Session: while it intends to play a chapter of a book, saves move the book's place at the audio position in text
-  (with current timings); entering a chapter sets the audio's place or the chapter's start; the end of the last
+- Session: while it intends to play a chapter of a book, saves move the book's place at the audio position in text;
+  entering a chapter sets the audio's place; the end of the last
   primary chapter sets the end. The pause is the last save that moves it. A book no longer records `lastEntryID`.
 - Book screen: Resume and progress come from the place (`Folder.placeResolution`: the place, the chapter's start
   when its text changed, the book's start when it is gone); a collection keeps `lastEntryID` and the weighted

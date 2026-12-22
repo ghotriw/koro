@@ -57,47 +57,12 @@ enum ChapterExport {
 
         let safeTitle = entry.title.components(separatedBy: CharacterSet.alphanumerics.inverted).joined(separator: "_")
         let folderURL = tempDir.appendingPathComponent(safeTitle)
-        try? fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
-
-        var exportedAudioFileName: String? = nil
-        if let savedURL = entry.audioFileURL {
-            let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let currentAudioURL = documentsURL.appendingPathComponent(savedURL.lastPathComponent)
-
-            if fm.fileExists(atPath: currentAudioURL.path) {
-                let ext = currentAudioURL.pathExtension
-                let audioName = "\(safeTitle).\(ext)"
-                exportedAudioFileName = audioName
-                let destAudio = folderURL.appendingPathComponent(audioName)
-                try? fm.copyItem(at: currentAudioURL, to: destAudio)
-            } else {
-                print("❌ Export: Audio file NOT found at: \(currentAudioURL.path)")
-            }
-        }
-
-        let textFileName = "\(safeTitle).txt"
-        let textURL = folderURL.appendingPathComponent(textFileName)
-        try? entry.body.write(to: textURL, atomically: true, encoding: .utf8)
-
-        var tokensFileName: String? = nil
-        // Timings made for other text would be taken as the text's own on import.
-        if entry.timingsAreCurrent, let tokensData = entry.tokens {
-            let name = "\(safeTitle)_tokens.json"
-            tokensFileName = name
-            let tokensURL = folderURL.appendingPathComponent(name)
-            try? tokensData.write(to: tokensURL)
-        }
-
-        let manifest: [String: Any] = [
-            "version": 1,
-            "title": entry.title,
-            "audio_filename": exportedAudioFileName ?? "",
-            "text_filename": textFileName,
-            "tokens_filename": tokensFileName ?? "",
-        ]
-        if let manifestData = try? JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted) {
-            let manifestURL = folderURL.appendingPathComponent("manifest.json")
-            try? manifestData.write(to: manifestURL)
+        do {
+            try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            try ChapterArchive.write(entry, named: safeTitle, to: folderURL)
+        } catch {
+            completion(.failure(Failure(message: "Failed to create archive: \(error.localizedDescription)")))
+            return
         }
 
         DispatchQueue.global(qos: .userInitiated).async {

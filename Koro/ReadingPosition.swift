@@ -81,8 +81,8 @@ nonisolated struct ReadingPosition: Equatable {
         nameTextIdentity(projection.identity)
     }
 
-    /// The user read to `offset` in the text with `identity`, playing nothing. Only the text position changes: with
-    /// no audio there are no seconds to keep in step.
+    /// The user read to `offset` in the text with `identity`, playing nothing. Only the text position changes: it is
+    /// newer than the seconds, so audio starts there.
     mutating func readTo(_ offset: Int, at date: Date, identity: TextIdentity) {
         textOffset = offset
         textOffsetUpdatedAt = date
@@ -295,7 +295,7 @@ nonisolated extension Entry {
             seconds: seconds, at: date, audioHash: audioHash, duration: duration, words: words, text: text)
     }
 
-    /// The visible place of an entry read without audio: saves it with the identity of the text on screen.
+    /// The visible place of an entry that is read, not played: saves it with the identity of the text on screen.
     func recordReadingPlace(offset: Int, at date: Date = .now) {
         position.readTo(max(0, min(offset, projection.text.utf16.count)), at: date, identity: textIdentity)
     }
@@ -311,6 +311,15 @@ nonisolated extension Entry {
     var readingPlace: Int? {
         let saved = position
         return saved.fits(textIdentity) ? saved.textOffset : nil
+    }
+
+    /// Where a place made in the text with `identity` is now: itself in the same text, else the place that came with the
+    /// new text, else carried over the last edit, or to its start when the edit touched the place. Nil when unknown.
+    func currentOffset(of offset: Int, madeIn identity: TextIdentity) -> Int? {
+        if identity == textIdentity { return offset }
+        if let readingPlace { return readingPlace }
+        guard let edit = lastTextEdit, edit.from == identity else { return nil }
+        return edit.map(NSRange(location: offset, length: 0))?.location ?? edit.prefix
     }
 
     /// Brings the text position up to the seconds. Call only while the entry's audio, timings and text belong

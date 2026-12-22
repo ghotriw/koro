@@ -12,6 +12,41 @@ import Testing
             createdAt: Date(timeIntervalSince1970: created), sortOrder: order, hasAudio: audio, isPrimary: primary)
     }
 
+    /// `directions` answers what `choose` would find, for every entry, policy and direction.
+    @Test func theAvailableDirectionsAreTheOnesAChoiceFinds() {
+        let entries = [
+            candidate(4, order: 0, created: 20, audio: false), candidate(1, order: 0, created: 10, primary: false),
+            candidate(3, order: 0, created: 5), candidate(2, order: 0, created: 20),
+            candidate(5, order: 7, audio: false),
+        ]
+        for policy in [PlaybackPolicy.book, .collection] {
+            for current in entries.map(\.id) + [id(9)] {
+                let found = NextEntry.directions(from: entries, around: current, policy: policy)
+                func chosen(_ direction: PlaybackDirection) -> Bool {
+                    NextEntry.choose(from: entries, after: current, direction: direction, policy: policy) != .none
+                }
+                #expect(found.forward == chosen(.forward))
+                #expect(found.backward == chosen(.backward))
+            }
+        }
+    }
+
+    @Test func aBookAsksForNoFileToTellWhetherItCanMoveAndForOneToMove() {
+        var asked = 0
+        func chapter(_ name: Int) -> PlaybackCandidate {
+            func look() -> Bool {
+                asked += 1
+                return true
+            }
+            return PlaybackCandidate(id: id(name), createdAt: .distantPast, sortOrder: name, hasAudio: look())
+        }
+        let chapters = (1...50).map(chapter)
+        #expect(NextEntry.directions(from: chapters, around: id(25), policy: .book) == (true, true))
+        #expect(asked == 0)
+        #expect(NextEntry.choose(from: chapters, after: id(25), policy: .book) == .play(id(26)))
+        #expect(asked == 1)
+    }
+
     private func id(_ name: Int) -> UUID { candidate(name, order: 0).id }
 
     @Test func equalSortOrderFallsBackToCreationDateThenID() {

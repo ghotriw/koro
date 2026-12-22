@@ -406,6 +406,134 @@ private func oneEntry(
 }
 
 @MainActor
+@Test func aPlaceJustOpenedHoldsForThreeSecondsAndGoingBackToTheWordIsReportedOnce() async throws {
+    let storage = NSTextStorage()
+    var returns = 0
+    func view(_ location: Int) throws -> TranscriptTextView {
+        var view = try oneEntry(activeRange: NSRange(location: location, length: 4), noteID: 1, noteRange: note)
+        view.onReturnedToWord = { returns += 1 }
+        return view
+    }
+    let first = try view(60)
+    let coordinator = TranscriptTextView.Renderer(first)
+    #expect(render(first, into: storage, coordinator: coordinator).map(\.range) == [note])
+    #expect(render(try view(80), into: storage, coordinator: coordinator).isEmpty)
+
+    coordinator.lastUserInteraction = Date(timeIntervalSinceNow: -3.5)
+    #expect(render(try view(90), into: storage, coordinator: coordinator).count == 1)
+    #expect(render(try view(100), into: storage, coordinator: coordinator).count == 1)
+    for _ in 0..<20 where returns == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    try await Task.sleep(for: .milliseconds(20))
+    #expect(returns == 1)
+}
+
+/// A rendered view on the spoken word whose hold is short, and the ranges it went back to.
+@MainActor
+private func returningView(active: NSRange? = word) throws -> (
+    view: TranscriptTextView, coordinator: TranscriptTextView.Renderer, storage: NSTextStorage, returns: Returns
+) {
+    let storage = NSTextStorage()
+    let view = try oneEntry(activeRange: active)
+    let coordinator = TranscriptTextView.Renderer(view)
+    coordinator.holdSeconds = 0.1
+    let returns = Returns()
+    coordinator.reveal = {
+        returns.ranges.append($0)
+        return true
+    }
+    _ = render(view, into: storage, coordinator: coordinator)
+    return (view, coordinator, storage, returns)
+}
+
+@MainActor private final class Returns {
+    var ranges: [NSRange] = []
+
+    /// The main actor is busy while the suites run in parallel.
+    func wait() async throws {
+        for _ in 0..<500 where ranges.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+    }
+}
+
+@MainActor
+@Test func theViewReturnsOnceAfterTheHoldAndATouchStartsItAgain() async throws {
+    let (_, coordinator, _, returns) = try returningView()
+    #expect(coordinator.returning == nil)
+
+    coordinator.lastUserInteraction = Date()
+    let first = try #require(coordinator.returning?.due)
+    coordinator.lastUserInteraction = Date(timeIntervalSinceNow: 0.1)
+    #expect(try #require(coordinator.returning?.due) > first)
+    try await returns.wait()
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(returns.ranges == [word])
+    #expect(coordinator.returning == nil)
+}
+
+@MainActor
+@Test func aSelectionOrAFingerHoldsTheViewWithoutWaitingAndTheHoldStartsWhenItEnds() async throws {
+    let (_, coordinator, _, returns) = try returningView()
+    coordinator.lastUserInteraction = Date()
+    coordinator.hasSelection = true
+    #expect(coordinator.returning == nil)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(returns.ranges.isEmpty)
+
+    coordinator.isInteracting = true
+    coordinator.hasSelection = false
+    #expect(coordinator.returning == nil)
+    coordinator.isInteracting = false
+    #expect(coordinator.returning != nil)
+    try await returns.wait()
+    #expect(returns.ranges == [word])
+}
+
+@MainActor
+@Test func readingOnAfterThePauseTakesNothingBack() async throws {
+    let (start, coordinator, storage, returns) = try returningView()
+    coordinator.lastUserInteraction = Date()
+    #expect(coordinator.returning != nil)
+
+    var view = start
+    view.following = false
+    // The paused audio went to the word read to: it is highlighted, and the text stays.
+    view.activeRange = NSRange(location: 60, length: 4)
+    #expect(render(view, into: storage, coordinator: coordinator).isEmpty)
+    #expect(coordinator.highlightedRange == view.activeRange)
+    #expect(coordinator.returning == nil)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(returns.ranges.isEmpty)
+}
+
+@MainActor
+@Test func aChapterEnteredWithoutAWordIsFollowedOnlyWhenTheUserLeavesTheTextAlone() async throws {
+    let (start, coordinator, storage, returns) = try returningView(active: nil)
+    coordinator.isInteracting = true
+    var view = start
+    view.followRange = place
+    #expect(render(view, into: storage, coordinator: coordinator).isEmpty)
+    #expect(coordinator.returning == nil)
+
+    coordinator.isInteracting = false
+    try await returns.wait()
+    #expect(returns.ranges == [place])
+}
+
+@MainActor
+@Test func goingToTheSpokenWordDoesNotHoldTheNextOne() throws {
+    let storage = NSTextStorage()
+    let first = try oneEntry()
+    let coordinator = TranscriptTextView.Renderer(first)
+    _ = render(first, into: storage, coordinator: coordinator)
+    coordinator.lastUserInteraction = Date()
+
+    let sought = try oneEntry(activeRange: word, noteID: 1, noteRange: word)
+    #expect(render(sought, into: storage, coordinator: coordinator).map(\.range) == [word])
+    let next = NSRange(location: 60, length: 4)
+    let again = try oneEntry(activeRange: next, noteID: 1, noteRange: word)
+    #expect(render(again, into: storage, coordinator: coordinator).map(\.range) == [next])
+}
+
+@MainActor
 @Test func todaysReaderGoesToANoteEvenWhileTheUserIsTouchingTheText() throws {
     let storage = NSTextStorage()
     let first = try oneEntry()

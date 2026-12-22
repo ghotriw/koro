@@ -25,6 +25,15 @@ nonisolated protocol Orderable {
     var sortOrder: Int { get }
 }
 
+nonisolated extension Orderable {
+    /// Whether this element comes before `other` in the order of `inLibraryOrder`.
+    func precedes(_ other: some Orderable) -> Bool {
+        if sortOrder != other.sortOrder { return sortOrder < other.sortOrder }
+        if createdAt != other.createdAt { return createdAt < other.createdAt }
+        return id.uuidString < other.id.uuidString
+    }
+}
+
 nonisolated extension Sequence where Element: Orderable {
     /// The order of every list and of playback. Two devices can give equal `sortOrder` values.
     /// The keys are read once per element and the plain values are sorted: reading them inside the comparator costs
@@ -293,9 +302,13 @@ nonisolated final class Entry: Versionable, Orderable {
     var textOffsetTextHash: String?
     var tokensProjectionVersion: Int?
     var tokensTextHash: String?
-    /// The hash of the audio the timings were made for, or `Entry.pendingTimingsAudio` while this device has not
-    /// hashed that audio yet. Nil means unknown, and unknown timings are stale.
+    /// The hash of the audio the timings were made for. Nil means unknown.
     var tokensAudioHash: String?
+
+    /// The recordings the user deleted or replaced, by hash, once for each time. Another copy of the entry gives up its
+    /// recording, which may be the only one, only to a copy that deleted it once more than it knows of
+    /// (`AudioLibrary.fateOfRecording`).
+    var deletedRecordings: [String] = []
 
     /// The last change of the text on this device, kept for re-anchoring notes after it. Not stored.
     @Transient var lastTextEdit: TextEdit?
@@ -340,11 +353,6 @@ nonisolated final class Entry: Versionable, Orderable {
         tokensTextHash = textHash
         tokensAudioHash = audioHash
     }
-
-    /// Stands for the hash of audio this device has not hashed yet. It equals no real hash, so timings marked with
-    /// it are stale until `FileHashing.backfillHashes` replaces it with the hash of that same audio, and are never
-    /// taken for another audio's.
-    nonisolated static let pendingTimingsAudio = "pending"
 
     init(
         id: UUID = UUID(), title: String, body: String, createdAt: Date = .now, updatedAt: Date = .now,

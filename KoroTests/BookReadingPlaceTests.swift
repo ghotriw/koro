@@ -440,25 +440,7 @@ private let wordOffsets = [0, 4, 8, 14]
         #expect(session.playWhenReady)
     }
 
-    @Test func aChapterWithoutTimingsSetsItsStartWhenPlaybackEntersItAndSavesDoNotMoveIt() async throws {
-        let library = try BookLibrary(chapters: [.audio, .audio])
-        defer { library.cleanUp() }
-        let (session, folder, entries) = (library.session, library.folder, library.entries)
-        folder.setReadingPlace(chapter: entries[1], offset: 3)
-
-        session.play(entries[1].id)
-        #expect(folder.readingPlace?.entryID == entries[1].id)
-        #expect(folder.readingPlace?.offset == 0)
-
-        // Without current timings the audio has no word to give: the place stays where reading put it.
-        folder.setReadingPlace(chapter: entries[1], offset: 2)
-        session.seek(to: 0.5)
-        session.pause()
-        #expect(folder.readingPlace?.offset == 2)
-        #expect(session.audioTextPlace == BookPlace(chapter: entries[1].id, offset: 0))
-    }
-
-    @Test func aSaveWhilePausedLeavesThePlaceToTheReader() async throws {
+    @Test func movingThePausedAudioMovesTheReadingPlace() async throws {
         let library = try BookLibrary(chapters: [.audio, .audio])
         defer { library.cleanUp() }
         let (session, folder, entries) = (library.session, library.folder, library.entries)
@@ -466,12 +448,570 @@ private let wordOffsets = [0, 4, 8, 14]
         session.play(entries[0].id, at: 0.1)
         try await library.settle()
         session.pause()
-        folder.setReadingPlace(chapter: entries[1], offset: 2)
-        let place = folder.readingPlace
+        // Dragging the progress bar names a place itself: the scroll before it no longer counts.
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 2))
 
         session.seek(to: 0.3)
+        try await Task.sleep(for: .milliseconds(500))
 
-        #expect(folder.readingPlace == place)
+        #expect(session.entryID == entries[0].id)
+        #expect(folder.readingPlace?.entryID == entries[0].id)
+        #expect(folder.readingPlace?.offset == session.audioTextPlace?.offset)
+    }
+
+    /// A paused session on the second word of chapter 0; every chapter has timings.
+    private func paused(_ library: BookLibrary) async throws {
+        for entry in library.entries { try addTimings(to: entry) }
+        library.session.play(library.entries[0].id, at: 0.15)
+        try await library.settle()
+        library.session.pause()
+    }
+
+    @Test func aScrollOnAPauseMovesTheWholeSessionOnceTheTextIsStill() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        try await paused(library)
+        let generation = session.generation
+        let moves = session.pausedMove.count
+        let target = BookPlace(chapter: entries[2].id, offset: wordOffsets[2])
+
+        for entry in entries { session.readOn(to: BookPlace(chapter: entry.id, offset: wordOffsets[3])) }
+        session.readOn(to: target)
+        #expect(session.entryID == entries[0].id)
+        try await library.wait { session.entryID == target.chapter && session.duration != nil }
+
+        // Only the last chapter was loaded.
+        #expect(session.generation == generation + 1)
+        #expect(session.currentEntry?.id == target.chapter)
+        #expect(abs(session.currentTime - 0.2) < 0.01)
+        #expect(session.audioTextPlace == target)
+        #expect(session.hasMiniPlayer)
+        #expect(!session.playWhenReady)
+        #expect(session.nowPlayingCanSeek)
+        #expect(folder.readingPlace?.entryID == target.chapter)
+        #expect(folder.readingPlace?.offset == target.offset)
+        // The text is there already and must not be moved.
+        #expect(session.pausedMove.count == moves)
+    }
+
+    @Test func anotherScrollDropsThePlaceThatWasOnlyPassed() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        try await paused(library)
+        let time = session.currentTime
+
+        session.readOn(to: BookPlace(chapter: library.entries[1].id, offset: 0))
+        session.cancelReading()
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(session.entryID == library.entries[0].id)
+        #expect(abs(session.currentTime - time) < 0.01)
+    }
+
+    @Test func readingWhileTheBookPlaysChangesNothing() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        session.play(entries[0].id)
+        try await library.settle()
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 2))
+        session.settleReading()
+        session.choosePlace(BookPlace(chapter: entries[1].id, offset: 2))
+
+        #expect(session.entryID == entries[0].id)
+        #expect(session.playWhenReady)
+        #expect(library.folder.readingPlace?.entryID == entries[0].id)
+    }
+
+    /// The controls that start from the place just scrolled to, before the text has been still long enough.
+    enum Control: CaseIterable { case reader, system }
+
+    @Test(arguments: Control.allCases, [0, 1])
+    func playStartsAtTheSameSecondFromEveryControl(control: Control, chapter: Int) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+        let place = BookPlace(chapter: entries[chapter].id, offset: wordOffsets[3] + 1)
+        let playback = BookPlayback(session: session, following: false) { id in entries.first { $0.id == id } }
+        playback.show(entries[chapter])
+
+        session.readOn(to: place)
+        if control == .reader { playback.togglePlayback(startingAt: place.offset) } else { session.play() }
+
+        #expect(session.playWhenReady)
+        #expect(session.entryID == place.chapter)
+        #expect(abs(session.currentTime - 0.3) < 0.01)
+    }
+
+    @Test(arguments: Control.allCases)
+    func theWordOfThePauseKeepsItsExactSeconds(control: Control) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+        let spoken = try #require(session.audioTextPlace)
+        let seconds = session.currentTime
+        // Passed through another chapter without stopping there, back inside the word.
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 0))
+        session.readOn(to: BookPlace(chapter: spoken.chapter, offset: spoken.offset + 1))
+        session.settleReading()
+        #expect(session.currentTime == seconds)
+
+        let playback = BookPlayback(session: session, following: false) { id in entries.first { $0.id == id } }
+        playback.show(entries[0])
+        if control == .reader { playback.togglePlayback(startingAt: spoken.offset + 1) } else { session.play() }
+        #expect(abs(session.currentTime - seconds) < 0.01)
+    }
+
+    @Test func aPausedArticleFollowsItsTextAndAnotherArticleLeavesItAlone() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: wordOffsets[3]))
+        session.settleReading()
+        #expect(session.entryID == entries[0].id)
+        #expect(entries[1].readingPlace == wordOffsets[3])
+
+        let place = BookPlace(chapter: entries[0].id, offset: wordOffsets[2])
+        session.readOn(to: place)
+        session.settleReading()
+        #expect(session.audioTextPlace == place)
+
+        let relaunched = PlaybackSession(
+            context: library.context, publishesNowPlaying: false, defaults: library.defaults)
+        relaunched.restoreLastEntry()
+        #expect(relaunched.audioTextPlace == place)
+    }
+
+    @Test(arguments: [true, false])
+    func readingAnotherBookLeavesTheSessionAloneAndPlayThereStartsAtItsPlace(playing: Bool) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        try await paused(library)
+        if playing { session.play() }
+        let other = Folder(name: "Other")
+        other.kind = .book
+        library.context.insert(other)
+        let chapter = Entry(title: "Other", body: "", sortOrder: 0, folder: other)
+        let file = library.newFile()
+        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+        chapter.audioFileURL = file
+        try chapter.timeAudio()
+        library.context.insert(chapter)
+        try addTimings(to: chapter)
+        let playback = BookPlayback(session: session, following: false) { $0 == chapter.id ? chapter : nil }
+        playback.show(chapter)
+        let generation = session.generation
+
+        session.readOn(to: BookPlace(chapter: chapter.id, offset: wordOffsets[2]))
+        session.settleReading()
+
+        #expect(session.generation == generation)
+        #expect(session.entryID == library.entries[0].id)
+        #expect(session.playWhenReady == playing)
+        #expect(session.hasMiniPlayer)
+        #expect(other.readingPlace?.offset == wordOffsets[2])
+        // Its own controls show the place too.
+        #expect(playback.player?.currentTime == entryTime(of: wordOffsets[2], in: chapter))
+
+        playback.togglePlayback(startingAt: wordOffsets[2])
+        #expect(session.entryID == chapter.id)
+        #expect(session.playWhenReady)
+        #expect(abs(session.currentTime - 0.2) < 0.01)
+    }
+
+    private func entryTime(of offset: Int, in entry: Entry) -> TimeInterval? {
+        ReadingPosition.time(of: offset, in: entry.words)
+    }
+
+    @Test(arguments: [false, true])
+    func readingWithoutPlayingMakesNoMiniPlayer(previewed: Bool) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        for entry in entries { try addTimings(to: entry) }
+        let playback = BookPlayback(session: session, following: false) { id in entries.first { $0.id == id } }
+        if previewed {
+            playback.show(entries[0])
+            playback.prepareCurrent(restorePosition: true)
+            playback.show(entries[1])
+        }
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: wordOffsets[1]))
+        session.settleReading()
+
+        #expect(!session.hasMiniPlayer)
+        #expect(session.entryID == (previewed ? entries[1].id : nil))
+        #expect(library.folder.readingPlace?.entryID == entries[1].id)
+        #expect(library.defaults.string(forKey: PlaybackSession.lastEntryKey) == nil)
+        playback.close()
+        #expect(session.state == .idle)
+    }
+
+    /// The seconds always follow the text, so looking into another chapter never costs the place in this one.
+    @Test func lookingIntoAnotherChapterAndBackKeepsThePlaceInALongChapter() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        session.play(entries[0].id, at: 0.6)
+        try await library.settle()
+        session.pause()
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 6))
+        session.settleReading()
+        #expect(session.entryID == entries[1].id)
+        #expect(session.currentTime == 0.25)
+        #expect(entries[0].lastPosition.map { abs($0 - 0.6) < 0.05 } == true)
+
+        session.readOn(to: BookPlace(chapter: entries[0].id, offset: 11))
+        session.settleReading()
+        #expect(session.entryID == entries[0].id)
+        #expect(session.currentTime == 0.5)
+        #expect(entries[0].lastPosition == 0.5)
+        #expect(folder.readingPlace?.offset == 11)
+    }
+
+    @Test func aPauseReadOnIntoASpokenChapterMakesNothingUntilPlay() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent], speech: true)
+        let (session, entries) = (library.session, library.entries)
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        try addTimings(to: entries[0])
+        session.play(entries[0].id, at: 0.15)
+        try await library.settle()
+        session.pause()
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 11))
+        session.settleReading()
+        #expect(session.entryID == entries[1].id)
+        #expect(session.hasMiniPlayer)
+        #expect(session.liveSpeech == nil)
+        #expect(session.queue.work.isIdle)
+
+        // The place outlives a relaunch, without a file too.
+        let relaunched = PlaybackSession(
+            context: library.context, publishesNowPlaying: false, defaults: library.defaults)
+        relaunched.restoreLastEntry()
+        #expect(relaunched.audioTextPlace == BookPlace(chapter: entries[1].id, offset: 11))
+        #expect(relaunched.hasMiniPlayer)
+
+        session.play()
+        #expect(session.liveSpeech?.offset == 11)
+    }
+
+    @Test func newAudioOfThePausedChapterKeepsThePlaceReadTo() async throws {
+        let library = try BookLibrary(chapters: [.audio, .silent])
+        defer { library.cleanUp() }
+        let (session, entry) = (library.session, library.entries[1])
+        session.play(library.entries[0].id)
+        session.pause()
+        session.readOn(to: BookPlace(chapter: entry.id, offset: 11))
+        session.settleReading()
+
+        try library.installAudio(in: entry, words: BookLibrary.evenWords(of: entry.projection.text, duration: 1))
+
+        #expect(session.audioTextPlace == BookPlace(chapter: entry.id, offset: 11))
+        #expect(!session.playWhenReady)
+    }
+
+    @Test func aNewerPlaceFromAnotherDeviceMovesThePausedSessionButTheEndOfAChapterDoesNot() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        try await paused(library)
+        func arrive(_ entry: Entry, _ offset: Int, after seconds: TimeInterval) throws {
+            let identity = entry.textIdentity
+            #expect(
+                folder.mergeReadingPlace(
+                    BookReadingPlace(
+                        entryID: entry.id, offset: offset, projectionVersion: identity.version,
+                        textHash: identity.hash, updatedAt: Date(timeIntervalSinceNow: seconds))))
+            try library.context.save()
+        }
+        let moves = session.pausedMove.count
+
+        try arrive(entries[2], wordOffsets[1], after: 60)
+        #expect(session.audioTextPlace == BookPlace(chapter: entries[2].id, offset: wordOffsets[1]))
+        #expect(!session.playWhenReady)
+        // An open reader goes there.
+        #expect(session.pausedMove.count == moves + 1)
+
+        try arrive(entries[1], entries[1].projection.text.utf16.count, after: 120)
+        #expect(session.entryID == entries[2].id)
+    }
+
+    @Test func aPlaceFromAnotherDeviceTakesTheOpenTextThere() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .silent])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        session.play(entries[0].id, at: 0.4)
+        try await library.settle()
+        session.pause()
+        let playback = BookPlayback(session: session, following: false) { id in entries.first { $0.id == id } }
+        playback.show(entries[0])
+        let map = try BookText(
+            chapters: entries.map {
+                BookChapter(
+                    entryID: $0.id,
+                    content: .init(
+                        identity: $0.textIdentity, projection: $0.projection, imagePlacements: [], blockStyles: []))
+            }
+        ).map
+        // The chapter shown already, another one with a file and one without.
+        for (index, entry) in entries.enumerated() {
+            let count = session.pausedMove.count
+            let identity = entry.textIdentity
+            folder.mergeReadingPlace(
+                BookReadingPlace(
+                    entryID: entry.id, offset: 11, projectionVersion: identity.version, textHash: identity.hash,
+                    updatedAt: Date(timeIntervalSinceNow: Double(index + 1) * 60)))
+            try library.context.save()
+            playback.refreshSpoken()
+
+            #expect(session.entryID == entry.id)
+            #expect(session.pausedMove.count > count)
+            // The spoken word where there is a file, the place itself in a chapter without audio.
+            #expect(
+                playback.target(of: session.pausedMove, in: map)
+                    == map.bookRange(
+                        chapter: entry.id, range: NSRange(location: 11, length: entry.audioHash == nil ? 1 : 5)))
+        }
+    }
+
+    /// The player reports a time from before the seek, or one rounded to just before the word: neither may take the
+    /// paused session back.
+    @Test(arguments: [(0, 2), (0, 3), (1, 3)])
+    func thePausedAudioStaysOnTheWordReadToWhateverThePlayerReports(chapter: Int, word: Int) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+        let place = BookPlace(chapter: entries[chapter].id, offset: wordOffsets[word])
+
+        session.readOn(to: place)
+        session.settleReading()
+        try await library.settle()
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(session.audioTextPlace == place)
+    }
+
+    @Test func nextAndPreviousCountFromTheChapterJustScrolledToBeforeItLoads() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+        #expect(!session.nowPlayingCanGoPrevious)
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 0))
+        #expect(session.entryID == entries[0].id)
+        for direction in [PlaybackDirection.forward, .backward] {
+            #expect(session.canMove(direction, from: entries[1].id))
+        }
+        #expect(session.nowPlayingCanGoPrevious)
+        #expect(session.requestMove(.forward))
+        #expect(session.entryID == entries[2].id)
+
+        // The last chapter has no next one, and a dropped scroll gives the answer back to the held chapter.
+        session.choosePlace(BookPlace(chapter: entries[0].id, offset: 0))
+        session.readOn(to: BookPlace(chapter: entries[2].id, offset: 0))
+        #expect(!session.nowPlayingCanGoNext)
+        session.cancelReading()
+        #expect(session.nowPlayingCanGoNext)
+        #expect(!session.canMove(.forward, from: entries[2].id))
+    }
+
+    @Test func nextAsksBeforeLeavingTheMiddleOfAChapterThatIsStillLoading() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        try await paused(library)
+
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: wordOffsets[2]))
+        #expect(!session.requestMove(.forward))
+
+        #expect(session.duration == nil)
+        #expect(session.entryID == entries[1].id)
+        #expect(session.pendingMove == .init(direction: .forward, chapter: entries[1].id))
+    }
+
+    @Test(arguments: [1, 3])
+    func aPositionArrivingWhileTheUserReadsOnDoesNotWin(word: Int) async throws {
+        let offset = wordOffsets[word]
+        let library = try BookLibrary(chapters: [.audio], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, entry) = (library.session, library.entries[0])
+        try await paused(library)
+        let moves = session.pausedMove.count
+        let place = BookPlace(chapter: entry.id, offset: offset)
+
+        session.readOn(to: place)
+        entry.recordPosition(seconds: 0.25, duration: 1)
+        try library.context.save()
+        session.settleReading()
+        try library.context.save()
+
+        #expect(session.audioTextPlace == place)
+        #expect(entry.readingPlace == offset)
+        #expect(session.pausedMove.count == moves)
+    }
+
+    @Test func closingTheMiniPlayerLeavesAnOpenReaderWithoutAudioAlone() throws {
+        let library = try BookLibrary(chapters: [.audio, .silent], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        session.play(entries[0].id)
+        session.readerOpened(entries[1].id)
+
+        session.dismiss()
+
+        #expect(session.state == .idle)
+        #expect(session.waitingStatus == nil)
+    }
+
+    @Test func anEditCarriesThePlaceOfAChapterWithoutAudioWithItsText() throws {
+        let library = try BookLibrary(chapters: [.audio, .silent])
+        defer { library.cleanUp() }
+        let (session, entry) = (library.session, library.entries[1])
+        session.play(library.entries[0].id)
+        session.pause()
+        session.readOn(to: BookPlace(chapter: entry.id, offset: 6))
+        session.settleReading()
+
+        entry.replaceBody("New: " + entry.body)
+        try library.context.save()
+
+        #expect(session.audioTextPlace == BookPlace(chapter: entry.id, offset: 11))
+        #expect(entry.readingPlace == 11)
+        #expect(library.folder.placeResolution == .place(chapter: entry.id, offset: 11))
+    }
+
+    @Test func movingThePausedAudioIsAnnouncedToReadersAndPlayingItIsNot() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await library.settle()
+        session.skip(by: 0.1)
+        #expect(session.pausedMove.count == 0)
+        session.pause()
+
+        session.skip(by: 0.1)
+        #expect(session.pausedMove.count == 1)
+        session.next()
+        #expect(session.pausedMove.count == 2)
+    }
+
+    @Test func closingTheMiniPlayerGivesThePlayerToTheOpenReader() throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        session.play(entries[0].id)
+        session.readerOpened(entries[1].id)
+
+        session.dismiss()
+
+        #expect(session.entryID == entries[1].id)
+        #expect(!session.playWhenReady)
+        #expect(!session.hasMiniPlayer)
+    }
+
+    @Test func savingAPausedStreamKeepsThePlaceReadOnTo() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let (session, entry) = (library.session, library.entries[0])
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.play(entry.id, fromTextOffset: 0)
+        session.pause()
+        session.readOn(to: BookPlace(chapter: entry.id, offset: 7))
+        session.settleReading()
+
+        session.savePosition()
+
+        // "beta", the word at the place.
+        #expect(entry.readingPlace == 6)
+        #expect(session.liveSpeech?.offset == 6)
+        #expect(session.liveSpeech?.activeRange == NSRange(location: 6, length: 4))
+    }
+
+    @Test func aSkipInAPreviewCountsFromThePlaceReadTo() async throws {
+        let library = try BookLibrary(chapters: [.audio], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, entry) = (library.session, library.entries[0])
+        try addTimings(to: entry)
+        let reader = PlaybackViewModel(entry: entry)
+        reader.attach(to: session, restorePosition: true)
+        let time = try #require(ReadingPosition.time(of: wordOffsets[2], in: entry.words))
+
+        session.readOn(to: BookPlace(chapter: entry.id, offset: wordOffsets[2]))
+        reader.skip(by: 0.1)
+        #expect(abs(session.currentTime - time - 0.1) < 0.01)
+        // The next skip goes on from the audio.
+        reader.skip(by: 0.1)
+        #expect(abs(session.currentTime - time - 0.2) < 0.01)
+        #expect(!session.hasMiniPlayer)
+    }
+
+    @Test func theChapterShownAgainGetsThePlayerWhenTheMiniPlayerCloses() throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, entries) = (library.session, library.entries)
+        session.play(entries[2].id)
+        let playback = BookPlayback(session: session, following: false) { id in entries.first { $0.id == id } }
+        playback.show(entries[0])
+        playback.show(entries[1])
+        playback.show(entries[0])
+
+        session.dismiss()
+
+        #expect(session.entryID == entries[0].id)
+    }
+
+    @Test func movingToAChapterWhilePausedMovesTheReadingPlaceToItsStart() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio, .audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        session.play(entries[0].id)
+        session.pause()
+        session.readOn(to: BookPlace(chapter: entries[1].id, offset: 0))
+
+        // From the chapter read on to, not the one paused.
+        session.next()
+
+        #expect(session.entryID == entries[2].id)
+        #expect(!session.playWhenReady)
+        #expect(folder.readingPlace?.entryID == entries[2].id)
+        #expect(folder.readingPlace?.offset == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func closingTheMiniPlayerSavesThePositionAndEndsTheSession(playing: Bool) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        try addTimings(to: entries[0])
+        session.play(entries[0].id, at: 0.25)
+        try await library.settle()
+        if !playing { session.pause() }
+
+        session.dismiss()
+
+        #expect(session.state == .idle)
+        #expect(!session.playWhenReady)
+        #expect(!session.hasMiniPlayer)
+        #expect(try #require(entries[0].lastPosition) >= 0.25)
+        #expect(folder.readingPlace?.entryID == entries[0].id)
     }
 
     @Test func waitingForAChaptersAudioHoldsThePlaceLikePlaying() throws {
@@ -496,6 +1036,7 @@ private let wordOffsets = [0, 4, 8, 14]
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
         episode.audioFileURL = file
+        try episode.timeAudio()
         library.context.insert(episode)
         try library.context.save()
 

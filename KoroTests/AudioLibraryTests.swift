@@ -24,7 +24,7 @@ import Testing
         entry.audioFileURL = destination
 
         FileHashing.backfillHashes(entries: [entry], folders: [])
-        try AudioLibrary.install(staged("b"), as: destination, in: entry, tokens: nil, hash: "new") { _ in }
+        try AudioLibrary.installTimed(staged("b"), as: destination, in: entry, hash: "new") { _ in }
         try await Task.sleep(for: .seconds(1))
 
         #expect(entry.audioHash == "new")
@@ -45,7 +45,7 @@ import Testing
         }
         defer { NotificationCenter.default.removeObserver(token) }
 
-        try AudioLibrary.install(staged("audio"), as: destination, in: entry, tokens: nil, hash: "h") {
+        try AudioLibrary.installTimed(staged("audio"), as: destination, in: entry, hash: "h") {
             $0.lastPosition = nil
         }
         entry.lastPosition = 10
@@ -63,7 +63,7 @@ import Testing
         let old = documents.appending(path: "\(UUID().uuidString).m4a")
         let new = documents.appending(path: "\(UUID().uuidString).m4a")
         defer { [old, new].forEach { try? FileManager.default.removeItem(at: $0) } }
-        try AudioLibrary.install(staged("old"), as: old, in: entry, tokens: nil, hash: "old") { _ in }
+        try AudioLibrary.installTimed(staged("old"), as: old, in: entry, hash: "old") { _ in }
         var announced = 0
         let id = entry.id
         let token = NotificationCenter.default.addObserver(for: AudioLibrary.Change.self) { change in
@@ -72,8 +72,8 @@ import Testing
         defer { NotificationCenter.default.removeObserver(token) }
 
         #expect(throws: CocoaError.self) {
-            try AudioLibrary.install(
-                staged("new"), as: new, in: entry, tokens: nil, hash: "new", update: { _ in },
+            try AudioLibrary.installTimed(
+                staged("new"), as: new, in: entry, hash: "new", update: { _ in },
                 commit: { throw CocoaError(.fileWriteUnknown) })
         }
 
@@ -93,12 +93,12 @@ import Testing
         let old = documents.appending(path: oldName)
         let new = documents.appending(path: newName)
         defer { [old, new].forEach { try? FileManager.default.removeItem(at: $0) } }
-        try AudioLibrary.install(staged("old"), as: old, in: entry, tokens: Data("[1]".utf8), hash: "aaaaaaaa11") { _ in
+        try AudioLibrary.installTimed(staged("old"), as: old, in: entry, hash: "aaaaaaaa11") { _ in
         }
 
         #expect(throws: CocoaError.self) {
-            try AudioLibrary.install(
-                staged("new"), as: new, in: entry, tokens: nil, hash: "bbbbbbbb22", update: { _ in },
+            try AudioLibrary.installTimed(
+                staged("new"), as: new, in: entry, hash: "bbbbbbbb22", update: { _ in },
                 commit: { throw CocoaError(.fileWriteUnknown) })
         }
         #expect(try String(contentsOf: old, encoding: .utf8) == "old")
@@ -137,8 +137,8 @@ import Testing
         var updated = false
 
         #expect(throws: (any Error).self) {
-            try AudioLibrary.install(
-                missing, as: documents.appending(path: "\(UUID().uuidString).m4a"), in: entry, tokens: nil, hash: "new"
+            try AudioLibrary.installTimed(
+                missing, as: documents.appending(path: "\(UUID().uuidString).m4a"), in: entry, hash: "new"
             ) { _ in updated = true }
         }
 
@@ -156,8 +156,8 @@ import Testing
         let entry = Entry(title: "Entry", body: "body", updatedAt: .now.addingTimeInterval(-60))
         context.insert(entry)
         let destination = documents.appending(path: "\(UUID().uuidString).m4a")
-        try AudioLibrary.install(
-            staged("audio"), as: destination, in: entry, tokens: nil,
+        try AudioLibrary.installTimed(
+            staged("audio"), as: destination, in: entry,
             hash: FileHashing.sha256(data: Data("audio".utf8))
         ) { _ in }
         try context.save()

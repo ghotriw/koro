@@ -1,3 +1,4 @@
+import BookImport
 import Foundation
 import SwiftData
 import UniformTypeIdentifiers
@@ -234,6 +235,7 @@ class BackupManager {
                 item["text_filename"] = textName
             }
 
+            if !entry.deletedRecordings.isEmpty { item["deletedRecordings"] = entry.deletedRecordings }
             item["audioSource"] = entry.audioSource.rawValue
             if let sourceAt = entry.audioSourceUpdatedAt {
                 item["audioSourceUpdatedAt"] = sourceAt.timeIntervalSince1970
@@ -245,9 +247,7 @@ class BackupManager {
                 item["tokens_filename"] = tokenName
                 if let value = entry.tokensProjectionVersion { item["tokensProjectionVersion"] = value }
                 if let value = entry.tokensTextHash { item["tokensTextHash"] = value }
-                if let value = entry.tokensAudioHash, value != Entry.pendingTimingsAudio {
-                    item["tokensAudioHash"] = value
-                }
+                if let value = entry.tokensAudioHash { item["tokensAudioHash"] = value }
             }
 
             // The identity of the audio goes with the chapter even when its file does not (freed, or not here), so a
@@ -414,6 +414,33 @@ class BackupManager {
         let folderID: UUID?
         let file: String?
         let hash: String?
+    }
+
+    private nonisolated struct TimingsCheck: Sendable {
+        let title: String
+        let body: String
+        let document: Data?
+        let tokens: Data?
+        let audioHash: String
+        let tokensAudioHash: String?
+        let identity: TextIdentity?
+    }
+
+    /// Audio is restored only with the word timings of its text, like audio from any other source.
+    @concurrent
+    private nonisolated static func verifyTimings(_ checks: [TimingsCheck]) async throws {
+        for check in checks {
+            do {
+                let projection =
+                    try check.document.map { try DocumentCodec.decode($0).projection() }
+                    ?? MarkdownProjection.make(body: check.body)
+                guard check.tokensAudioHash == check.audioHash else { throw AudioLibrary.UnusableTimings.noWords }
+                try AudioLibrary.requireUsable(
+                    check.tokens, identity: check.identity, for: AudioLibrary.TimedText(projection))
+            } catch {
+                throw refusal("the audio of \"\(check.title)\" has no word timings that fit its text.")
+            }
+        }
     }
 
     private nonisolated static func refusal(_ what: String) -> NSError {
@@ -674,7 +701,7 @@ class BackupManager {
             let leftovers = unusedAudio + loadedAssets.values.compactMap(\.audio?.url) + [backup.tempDir]
             Task { await Self.removeItems(leftovers) }
         }
-        /// Audio the backup replaced; removed only once the save succeeds.
+        /// Audio the backup replaced or removed; deleted only once the save succeeds.
         var replacedAudio: [URL] = []
         let contentDir = backup.contentDir
 
@@ -786,6 +813,19 @@ class BackupManager {
                 audio: audio.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil })
         }
         loadedAssets = try await Self.loadAssets(archived)
+        var timingsChecks: [TimingsCheck] = []
+        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
+            guard let id = (item["id"] as? String).flatMap(UUID.init(uuidString:)), isNewestRecord(index, of: id),
+                let assets = loadedAssets[id], let hash = assets.audio?.hash ?? item["entryAudioHash"] as? String
+            else { continue }
+            timingsChecks.append(
+                TimingsCheck(
+                    title: item["title"] as? String ?? "", body: assets.body, document: assets.document,
+                    tokens: assets.tokens, audioHash: hash, tokensAudioHash: item["tokensAudioHash"] as? String,
+                    identity: TextIdentity(
+                        version: item["tokensProjectionVersion"] as? Int, hash: item["tokensTextHash"] as? String)))
+        }
+        try await Self.verifyTimings(timingsChecks)
 
         let folderDescriptor = FetchDescriptor<Folder>()
         let existingFolders = try modelContext.fetch(folderDescriptor)
@@ -904,10 +944,16 @@ class BackupManager {
 
             let targetFolder = folderId.flatMap { folderMap[$0] }
 
+            let deletedRecordings = item["deletedRecordings"] as? [String] ?? []
+            var keepsRecording = false
+
             /// Runs `update` and gives the entry the backup's tokens and audio.
-            func applyAssets(to entry: Entry, update: (Entry) -> Void) throws {
+            /// - Parameter audio: the backup's audio, nil when it has none or a recording here stays.
+            func applyAssets(to entry: Entry, audio: ImportedAudio?, update: (Entry) -> Void) throws {
                 let hasTimings = item["tokens_filename"] is String
                 let tokens = hasTimings ? assets.tokens : entry.tokens
+                let timingsIdentity = TextIdentity(
+                    version: item["tokensProjectionVersion"] as? Int, hash: item["tokensTextHash"] as? String)
                 // The timings' identity comes only with the timings; kept timings keep their own.
                 func takeTimings(_ entry: Entry) {
                     guard hasTimings else { return }
@@ -916,14 +962,24 @@ class BackupManager {
                         textHash: item["tokensTextHash"] as? String, audioHash: item["tokensAudioHash"] as? String)
                 }
                 // Installed even when the stored hashes match: they don't prove what the local file holds.
-                guard let audio = assets.audio else {
+                guard let audio, let tokens, let identity = timingsIdentity else {
                     let previousTokens = entry.tokens
-                    takeTimings(entry)
+                    let backupHash = item["entryAudioHash"] as? String
+                    // Audio the backup does not have here follows the backup's text as it follows an edit.
+                    if entry.audioHash != nil, entry.audioHash != backupHash {
+                        if entry.hasRecording, !keepsRecording {
+                            AudioLibrary.removeAudio(from: entry, discard: { replacedAudio.append($0) })
+                        } else if entry.contentKind == .markdown {
+                            try AudioLibrary.changeText(of: entry, to: body, discard: { replacedAudio.append($0) })
+                        }
+                    }
+                    let keepsAudio = entry.audioHash != nil && entry.audioHash != backupHash
+                    if !keepsAudio { takeTimings(entry) }
                     update(entry)
                     // The backup has no file for a chapter that had audio: its text and place stay, and the audio
-                    // is missing here. A chapter with audio of its own keeps it.
-                    if entry.audioHash == nil, let hash = item["entryAudioHash"] as? String {
-                        entry.audioHash = hash
+                    // is missing here.
+                    if entry.audioHash == nil, let backupHash {
+                        entry.audioHash = backupHash
                         entry.fileSize = item["fileSize"] as? Int64
                         entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
                         entry.localAudioState = .missing
@@ -932,45 +988,62 @@ class BackupManager {
                     return
                 }
                 try AudioLibrary.install(
-                    audio.url, as: audio.url, in: entry, tokens: tokens, hash: audio.hash,
+                    audio.url, as: audio.url, in: entry, tokens: tokens, timingsIdentity: identity,
+                    text: AudioLibrary.TimedText(identity: identity, length: .max), hash: audio.hash,
                     discard: { replacedAudio.append($0) }
                 ) { entry in
                     entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
-                    takeTimings(entry)
                     update(entry)
                 }
             }
 
             if let existing = entryMap[id] {
-                if updatedAt > existing.updatedAt {
+                // Imported content is immutable: a chapter with another document keeps its own, and its audio.
+                let hasOtherDocument =
+                    assets.document != nil && existing.documentHash != nil
+                    && existing.documentHash != item["documentHash"] as? String
+                let isNewer = updatedAt > existing.updatedAt
+                var blocked = false
+                switch AudioLibrary.fateOfRecording(
+                    of: existing,
+                    text: assets.document == nil ? MarkdownProjection.make(body: body) : existing.projection,
+                    audioHash: assets.audio?.hash ?? item["entryAudioHash"] as? String,
+                    audioIsRecording: assets.audio != nil
+                        && AudioOrigin(jsonObject: item["audio_origin"])?.generated == nil,
+                    deleted: deletedRecordings)
+                {
+                case .givesWay: break
+                case .stays: keepsRecording = true
+                case .blocks: blocked = true
+                }
+                let audio = keepsRecording ? nil : assets.audio
+                if isNewer, !hasOtherDocument, !blocked {
+                    if keepsRecording, let unused = assets.audio { unusedAudio.append(unused.url) }
                     if existing.body != body { entriesToReanchor.insert(existing.id) }
-                    // Imported content is immutable: a document of the same hash is not rewritten, and one of
-                    // another hash is not taken: the chapter keeps its own and the fields that describe it.
-                    let keepsDocument =
-                        assets.document != nil && existing.documentHash != nil
-                        && existing.documentHash != item["documentHash"] as? String
                     let documentChanges = assets.document != nil && existing.documentHash == nil
                     if documentChanges { entriesToReanchor.insert(existing.id) }
-                    try applyAssets(to: existing) { existing in
+                    try applyAssets(to: existing, audio: audio) { existing in
                         existing.title = title
+                        existing.mergeDeletedRecordings(deletedRecordings)
                         if let document = assets.document {
                             if documentChanges { existing.setDocument(document) }
                         } else {
                             existing.replaceBody(body)
                         }
-                        if !keepsDocument { Self.readContentFields(from: item, into: existing) }
+                        Self.readContentFields(from: item, into: existing)
                         existing.updatedAt = updatedAt
                         existing.folder = targetFolder
                         existing.sortOrder = sortOrder
-                        if let hash = assets.audio?.hash {
+                        if let hash = audio?.hash {
                             existing.position.dropSecondsThatCannotFollow(to: hash)
                         }
                         Self.mergeRestoredPosition(
                             from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
-                            restoredHash: assets.audio?.hash, into: existing)
+                            restoredHash: audio?.hash, into: existing)
                     }
                 } else {
-                    // A sync made it newer while the files were loading.
+                    // A sync made it newer while the files were loading, it holds another document, or the backup's
+                    // copy would cost a recording that may be the only one.
                     if let audio = assets.audio { unusedAudio.append(audio.url) }
                     Self.mergeRestoredPosition(
                         from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, restoredHash: nil,
@@ -979,7 +1052,8 @@ class BackupManager {
             } else {
                 let newEntry = Entry(
                     id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
-                try applyAssets(to: newEntry) { newEntry in
+                try applyAssets(to: newEntry, audio: assets.audio) { newEntry in
+                    newEntry.deletedRecordings = deletedRecordings
                     newEntry.folder = targetFolder
                     if let document = assets.document {
                         newEntry.setDocument(document)

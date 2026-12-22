@@ -80,6 +80,7 @@ Instead, one function installs audio for every source — generation, sync, back
 import — and `AudioLibrary` is the only place that replaces an entry's audio file or removes it from a living
 entry (a text edit or sync; deleting the entry removes its file separately). Installing:
 
+- checks the word timings and refuses audio without usable ones, with nothing changed (below);
 - replaces the file and sets the tokens;
 - sets `audioHash` and `fileSize` of the new file. The caller knows the hash before installing: a manifest with
   audio but no hash makes a new peer take the entry without its audio and never ask again;
@@ -88,8 +89,7 @@ entry (a text edit or sync; deleting the entry removes its file separately). Ins
   entry's id, after the position is final and, for a caller that rolls back on failure, after its save.
 
 The position follows "Position and progress" in [the plan](books-plan.md#position-and-progress). Before it replaces
-the file, installing derives `textOffset` from the seconds and the old timings, while both are still there and the
-timings are current, if the seconds belong to the old audio and `textOffset` is older or absent. After the caller's changes it settles the
+the file, installing derives `textOffset` from the seconds and the old timings, while both are still there, if the seconds belong to the old audio and `textOffset` is older or absent. After the caller's changes it settles the
 seconds for the new audio as the plan's table says, and stores their hash with them. The position keeps the date of
 the user's action: replacing audio is not progress through the text, so nothing is dated "now".
 
@@ -107,6 +107,40 @@ applied. Removing audio derives `textOffset` first, then clears the seconds.
 The revision covers work that reads an entry's current audio. `FileHashing.backfillHashes` writes a hash only
 if the revision still matches the one it started with, so a hash of earlier audio is dropped. Revisions are in
 memory, per entry id, so they cover entries that are not playing.
+
+### Audio always has timings
+
+Decided 2026-12-22. Audio on this device, generated or from a file, has word timings that name exactly that audio and
+the entry's current text, and place at least one word in it. Every text place then has its second, so playback has one
+set of rules and no branch for untimed audio. Nothing repairs a broken state; each source prevents it:
+
+| Source | How the rule is kept |
+|---|---|
+| Generation | The result is refused when the text or the audio changed meanwhile, in the queue and for a single entry. Speech without a word, such as of symbols alone, is an error. |
+| A file of the user | An entry gets the audio only from a finished alignment. |
+| ZIP | The manifest names the audio and the timings by their hashes, and the text of the timings. An archive whose audio, text or timings do not fit is refused and adds nothing; the message offers a new entry from the audio file and the text. An archive of text alone is taken. |
+| Text edit (`AudioLibrary.changeText`) | Generated audio is deleted: it speaks the old text and can be made again. A recording stays with the timings of the words that are left. When none are left, the editor asks: cancel, or save and delete the recording. The same holds when the file is only on another device. |
+| Sync | Text, audio and timings are applied together, after the bytes are checked against the peer's record and the timings against the text. What does not fit is left for the next sync. Timings take a new identity only together with the text it names. |
+| Restore | A backup whose audio has no fitting timings is refused whole. Generated audio the backup does not have goes with the text it spoke; a recording follows the rule below. |
+
+**A recording is never deleted without consent.** Its file can exist in one copy, on another device than the one that
+edits, and that device may never have known it. So a peer's or a backup's copy of the entry, with other audio or with
+none, passes one check (`AudioLibrary.fateOfRecording`):
+
+| The other copy | The recording here |
+|---|---|
+| The user deleted or replaced this recording there | Gives way. |
+| Has no audio, or generated speech | Stays with the other copy's text and the timings of the words that are left. The speech is not taken; after a sync the recording replaces it on the peer. |
+| Has another recording, or a text with none of the words | The entry is left as it is; so is the peer. Both devices keep what they have until the user edits or replaces one of them. |
+
+`Entry.deletedRecordings` lists the recordings the user deleted or replaced, by hash and once for each time. It syncs and
+is backed up. Only a deletion the entry here does not know of yet counts, so an old one never deletes the same file
+added again later.
+
+Before the first word, after the last one, and at words the recording does not have, Play starts at the nearest
+following spoken word, else at the last one. A chapter without a file here has only its text place: it is spoken from
+there, waits, or its file is on another device. Speech made on the fly can have a group without words; only the
+highlight pauses there.
 
 ### Noticing changes
 
@@ -175,7 +209,7 @@ Transitions:
 |---|---|---|
 | any | play another entry (reader, mini-player, next, previous) | preparing, new load generation |
 | any | the entry is deleted | idle |
-| idle, finished, failed | the user closes the mini-player | idle |
+| any | the user closes the mini-player | idle, with the position saved |
 | finished | Play on the same entry | preparing, from the beginning |
 | failed | Play or retry | preparing |
 | preparing | audio loaded | ready |
@@ -256,14 +290,13 @@ No next entry means the end of the folder. The order is read at the moment of th
   belong to the audio. Collections keep the timing of the first word for text offset 0.
 - **Contents.** A contents item opens its chapter at the start, also when it names an anchor
   (`ChapterOpening.fromContents`); the reader's preview of that chapter is loaded at 0:00, and Play, which plays
-  from the place the reader shows, starts at 0:00 for a file with or without timings, a stream or a chapter
+  from the place the reader shows, starts at 0:00 for a file, a stream or a chapter
   waiting for its audio. In a Markdown chapter without audio, scrolling before Play replaces the opening
   position with the visible text offset, even before the delayed reading-place save.
   A skip or seek before Play takes precedence over the opening position. The keyboard and the
   player button use the same Play action. When another chapter is playing, the preview and relative skips
   still start at zero.
-  Back to playback discards the preview and resumes at the session’s exact position. Starting playback outside
-  the reader also clears the preview, so a later pause shows the listening position. All of this holds for a paused
+  Starting playback outside the reader clears the preview, so a later pause shows the listening position. All of this holds for a paused
   stream too: its progress shows 0% and a skip counts from the start of the chapter.
 - Next and previous work whether or not `continuousPlayback` is on; it only decides what happens at a natural end.
 - Next on the last entry and previous on the first do nothing; their buttons are disabled, in the reader and in
@@ -273,7 +306,7 @@ No next entry means the end of the folder. The order is read at the moment of th
 
 - From the saved position, resolved as in "Position and progress". The seconds may belong to other audio, after a
   sync for example, so they are used only when `lastPositionAudioHash` matches the entry's audio. Otherwise the
-  start is found from `textOffset` through current word timings; stale timings are never used for it.
+  start is found from `textOffset` through the word timings.
 - From the beginning when there is no position, or it is within 0.5 seconds of the end (the position a natural end
   saves, with rounding).
 - `finishedAt` does not change where playback starts.
@@ -283,10 +316,8 @@ No next entry means the end of the folder. The order is read at the moment of th
 
 ### Saving the position
 
-The session saves `lastPosition`, `lastPositionUpdatedAt` and `lastPositionAudioHash`. With current word timings
-(their audio and text identity both match the entry's, see [the plan](books-plan.md#invariants)) it also
-saves `textOffset` and `textOffsetUpdatedAt`, with the same date; without them the earlier text position and its
-date stay. It saves:
+The session saves `lastPosition`, `lastPositionUpdatedAt` and `lastPositionAudioHash`. With them it
+saves `textOffset` and `textOffsetUpdatedAt`, with the same date. It saves:
 
 - every 15 seconds of wall time while playing;
 - on pause, seek, entry change, end, before the entry's audio is replaced or removed, and when the app goes to the
@@ -421,8 +452,8 @@ Each step builds, passes tests and keeps the app usable.
      position even if it hardly moved, when another one arrived meanwhile.
    - Every save of the position also saves the main context, so autosave is not relied on.
    - After a relaunch the restored entry does not claim Now Playing until the first Play in the app, so the Lock
-     Screen and headphone buttons do not start it. If its audio file is missing the session stays idle and the key
-     stays, as the file may arrive by sync.
+     Screen and headphone buttons do not start it. Without an audio file the session waits, paused, at the place read to; an
+     entry that nothing can speak leaves it idle and the key stays, as the file may arrive by sync.
    - One window on every platform (2026-12-18): a `Window` scene on Mac, which quits when closed and saves the
      position on quitting, and no multiple scenes on iPad.
 5. **Continuous playback.** The next-entry function, end-of-entry rules, `finishedAt`, the folder toggle, check

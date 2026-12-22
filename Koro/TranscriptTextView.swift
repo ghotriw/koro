@@ -109,6 +109,9 @@ struct TranscriptTextView {
     /// Whether the view keeps the spoken word in sight. Without it the word is highlighted and the view stays where it
     /// is. Today's reader always follows; the pause after a touch (`render`) applies on top of it.
     var following = true
+    /// Where playback is when no word is spoken there yet, such as a chapter it just entered. A new one is followed
+    /// once, like a word.
+    var followRange: NSRange?
     /// The displayed text of a caller that has its own rules for image lines (a book built of chapters). Nil: derived
     /// from `imagePlacements` as for a single chapter.
     var displayMap: DisplayMap?
@@ -125,12 +128,13 @@ struct TranscriptTextView {
     /// Where to open when nothing is spoken and no note is shown: an offset in the text, revealed on the first
     /// render and again when the text changes.
     var restoreOffset: Int?
+    /// The user began to scroll: a place reported before is only passed. `onVisibleOffset` follows when it stops.
+    var onScrollStarted: () -> Void = {}
     /// The text offset at the reveal line (a third of the way down) once the user has scrolled. A restored place
     /// is revealed at the same line, so saving and restoring do not drift.
     var onVisibleOffset: (Int) -> Void = { _ in }
-    /// Called with `onVisibleOffset`, once the user's scrolling stops: whether the highlighted word is on screen, or
-    /// nil when no word is highlighted.
-    var onScrollStopped: (Bool?) -> Void = { _ in }
+    /// The view went back to the spoken word after the user had moved or touched it. Called after the update.
+    var onReturnedToWord: () -> Void = {}
     /// The text offset at the reveal line once the view has been still after any move, whatever caused it: the
     /// user's scrolling, a jump, a restore, following. Not a reading place: it also reports a place the user only
     /// was taken to.
@@ -151,11 +155,6 @@ struct TranscriptTextView {
 
     /// The mapping between the projection's text and the displayed one.
     var display: DisplayMap { displayMap ?? DisplayMap(imagePlacements, textLength: projection.text.utf16.count) }
-
-    /// Whether a word lies on screen, given the first character of the top visible line and the end of the bottom one.
-    static func isVisible(word: NSRange, first: Int, last: Int) -> Bool {
-        word.location <= last && NSMaxRange(word) > first
-    }
 
     /// Whether the view moved since an interaction began. Without a baseline it did (a live scroll reports its own).
     static func scrolled(from baseline: CGPoint?, to origin: CGPoint?) -> Bool {
@@ -216,8 +215,73 @@ struct TranscriptTextView {
     @MainActor
     class Renderer: NSObject {
         var parent: TranscriptTextView
-        var lastUserInteraction = Date.distantPast
-        var isInteracting = false
+        var lastUserInteraction = Date.distantPast { didSet { scheduleReturn() } }
+        var isInteracting = false { didSet { if isInteracting != oldValue { scheduleReturn() } } }
+        /// The text still moves after the finger was lifted (iOS).
+        var isCoasting = false { didSet { if isCoasting != oldValue { scheduleReturn() } } }
+        var hasSelection = false {
+            didSet {
+                guard hasSelection != oldValue else { return }
+                // The hold starts when the selection is cleared.
+                if hasSelection { scheduleReturn() } else { lastUserInteraction = Date() }
+            }
+        }
+        /// When the view last went to the spoken word.
+        var lastFollowed = Date.distantPast
+        /// A `followRange` the view has not gone to yet, in displayed coordinates.
+        var pendingFollow: NSRange?
+        /// Takes the view to a displayed range; false when the view is gone.
+        var reveal: (NSRange) -> Bool = { _ in false }
+        /// One sleep until the hold ends, replaced when the user touches the view again.
+        private(set) var returning: (due: Date, task: Task<Void, Never>)?
+        var holdSeconds: TimeInterval = 3
+
+        /// The user moved or touched the view since it last went to the word, or playback went elsewhere.
+        private var isAway: Bool { pendingFollow != nil || lastUserInteraction > lastFollowed }
+
+        var canFollow: Bool {
+            !hasSelection && !isInteracting && !isCoasting
+                && Date().timeIntervalSince(lastUserInteraction) > holdSeconds
+        }
+
+        func followed() {
+            if isAway {
+                // Not during the view update this runs in.
+                Task { [weak self] in self?.parent.onReturnedToWord() }
+            }
+            pendingFollow = nil
+            lastFollowed = Date()
+            scheduleReturn()
+        }
+
+        /// Goes back to the word when the hold ends, also when no further word comes: on a pause or in a silence. While
+        /// the user holds or selects the text nothing waits; letting go schedules it again.
+        func scheduleReturn() {
+            guard parent.following, isAway, !isInteracting, !isCoasting, !hasSelection, returnTarget != nil else {
+                returning?.task.cancel()
+                returning = nil
+                return
+            }
+            let due = lastUserInteraction.addingTimeInterval(holdSeconds)
+            guard returning?.due != due else { return }
+            returning?.task.cancel()
+            let task = Task { [weak self] in
+                // A moment more, so that the hold is over by then.
+                try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow) + 0.01))
+                guard !Task.isCancelled else { return }
+                self?.returnToWord()
+            }
+            returning = (due, task)
+        }
+
+        private var returnTarget: NSRange? { highlightedRange ?? pendingFollow }
+
+        private func returnToWord() {
+            returning = nil
+            guard parent.following, isAway, canFollow, let target = returnTarget, reveal(target) else { return }
+            followed()
+        }
+
         var highlightedRange: NSRange?
         var highlightScheme: ColorScheme?
         #if os(macOS)
@@ -238,7 +302,6 @@ struct TranscriptTextView {
         coordinator: Renderer,
         layoutManager: NSTextLayoutManager? = nil,
         scheme: ColorScheme = .light,
-        allowsPlaybackFollowing: Bool = true,
         reveal: (NSRange, RevealReason) -> Void
     ) {
         let previous = coordinator.parent
@@ -256,6 +319,8 @@ struct TranscriptTextView {
             || (!coordinator.hasRendered && noteNavigationRange != nil)
         coordinator.parent = self
         coordinator.hasRendered = true
+        // The word, or whether the view follows it, may change below.
+        defer { coordinator.scheduleReturn() }
 
         let map = display
         if rebuild {
@@ -353,17 +418,27 @@ struct TranscriptTextView {
             opening && storage.length > 0
             ? shownRestore.map { NSRange(location: max(0, min($0, storage.length - 1)), length: 1) } : nil
         // The highlight is drawn above; where to scroll is a separate choice and never comes from it.
+        if previous.followRange != followRange {
+            coordinator.pendingFollow = followRange.map(map.display).flatMap { $0.fits(in: storage.length) ? $0 : nil }
+        }
         let target = ScrollTarget.choose(
-            navigation: noteTarget, place: placeTarget, word: updateHighlight ? coordinator.highlightedRange : nil,
+            navigation: noteTarget, place: placeTarget,
+            word: updateHighlight ? coordinator.highlightedRange ?? coordinator.pendingFollow : nil,
             following: following)
         guard let target else { return }
 
-        // Selections and manual scrolling pause only automatic playback following.
-        let canFollow =
-            allowsPlaybackFollowing && !coordinator.isInteracting
-            && Date().timeIntervalSince(coordinator.lastUserInteraction) > 3
+        // Selections, manual scrolling and a place just opened pause only automatic playback following.
         var reveals = true
-        if case .word = target { reveals = canFollow }
+        if case .word = target {
+            reveals = coordinator.canFollow
+            if reveals { coordinator.followed() }
+        } else if let word = coordinator.highlightedRange, NSLocationInRange(target.range.location, word) {
+            // Taken to the spoken word: there is nothing to hold, and following goes on from here.
+            coordinator.lastUserInteraction = .distantPast
+            coordinator.pendingFollow = nil
+        } else {
+            coordinator.lastUserInteraction = Date()
+        }
         if reveals {
             reveal(
                 target.range,
@@ -375,7 +450,7 @@ struct TranscriptTextView {
     }
 }
 
-extension NSRange {
+nonisolated extension NSRange {
     func fits(in count: Int) -> Bool {
         location >= 0 && location <= count && length > 0 && length <= count - location
     }

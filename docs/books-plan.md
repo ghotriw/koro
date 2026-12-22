@@ -62,9 +62,9 @@ Breaking any of these loses user data or desynchronizes highlighting.
 - Clearing a value is distinguishable from never having set it.
 - Freeing space on one device never removes audio on another.
 - A derived or converted value keeps the date of the user action it came from, never the time of the sync or calculation.
-- Seconds are used only with the audio they were measured in, for playback and for deriving a text position. Playing them needs no word timings; converting between seconds and `textOffset` needs the timings of that same audio.
-- Word timings are used only when they are current: their audio identity (`audioHash`) and their text identity (projection version and `renderedTextHash`) both match the entry's. Stale timings are never used for highlighting, for finding the time of a text position, or for converting seconds to `textOffset` or back; they count as absent.
-- Derived data never prevents opening a chapter. An invalid range drops its formatting, stale word timings turn highlighting off, and damaged or missing contents fall back to the plain chapter list. A document that cannot be decoded shows an error for that chapter; the other chapters open.
+- Seconds are used only with the audio they were measured in, for playback and for deriving a text position.
+- Installed audio always has usable word timings: made for exactly that audio (`audioHash`) and for the entry's current text (projection version and `renderedTextHash`), with at least one word. `AudioLibrary.install` refuses audio without them before anything changes, and every source keeps the rule ([where it is kept](books-playback.md#audio-always-has-timings)). So every place in a text with audio has its second, and all audio plays by the same rules.
+- Derived data never prevents opening a chapter. An invalid range drops its formatting, and damaged or missing contents fall back to the plain chapter list. A document that cannot be decoded shows an error for that chapter; the other chapters open.
 
 ## Data model
 
@@ -106,9 +106,8 @@ A book has hundreds of entries, and SwiftData loads a whole row when any of its 
 
 This applies to every entry, in a book or not. The model arrives in Phase 1; saving a position while reading without audio arrives in Phase 3.
 
-`textOffset` is the main position, a UTF-16 offset in the main-flow projection (the rendered body of a Markdown entry). No separate text node or block id is stored; the block is found from the offset. `lastPosition` (seconds) keeps playback exact while the audio is the same, and older peers keep sending it. Playback saves both together, with one date, when word timings are available.
+`textOffset` is the main position, a UTF-16 offset in the main-flow projection (the rendered body of a Markdown entry). No separate text node or block id is stored; the block is found from the offset. `lastPosition` (seconds) keeps playback exact while the audio is the same, and older peers keep sending it. Playback saves both together, with one date.
 
-In this section, "word timings" means current timings: their audio and text identity both match the entry's. Timings that match only one of them count as no timings.
 
 | Situation | Result |
 |---|---|
@@ -117,7 +116,6 @@ In this section, "word timings" means current timings: their audio and text iden
 | Dates are equal, the audio matches | Use the seconds. |
 | Seconds are newer or dated equally, their audio differs, is unknown or is not on this device | Use the text position. Never apply seconds to other audio. |
 | Only seconds exist (an entry from before this model) | Keep the current behavior when the audio matches. |
-| Seconds are newer, but there are no word timings | Keep both values. Derive the text position once timings arrive. |
 | The same audio gets other timings, and the dates are equal | Derive `textOffset` again, unless it is at the end. |
 
 "Audio matches" means `lastPositionAudioHash` equals the local `audioHash`. A record from an older peer has no `lastPositionAudioHash`, so its `audioHash` is stored as the position's hash, or an empty string if it has none. A local position saved before the field existed belongs to the audio the entry has.
@@ -132,13 +130,12 @@ After the change:
 
 | Situation | Result |
 |---|---|
-| Same audio (same hash), even with other timings or none | Keep the seconds. |
-| New audio, the winning position has seconds for it | Keep them, with or without timings. |
-| New audio with timings, only a text position for it | Derive the seconds from `textOffset`. |
-| New audio without timings, only a text position for it | Keep `textOffset`, clear the seconds; derive them once timings arrive. |
+| Same audio (same hash), even with other timings | Keep the seconds. |
+| New audio, the winning position has seconds for it | Keep them. |
+| New audio, only a text position for it | Derive the seconds from `textOffset`. |
 | Audio removed | Keep `textOffset`, clear the seconds. |
 
-**Keeping the place when text changes.** `textOffset` belongs to the projected text. It survives any change that leaves that text the same: voice, speed, engine, Markdown formatting. An imported document does not change in the MVP; these rules matter for Markdown entries. When the rendered text changes, `textOffset` and its date are cleared on that device, so a position from a peer can fill them again. Seconds belong to the audio, not the text: they stay with audio that stays, such as an imported audiobook, and go with audio that the edit drops. Carrying a position over to edited text is deferred. A `textOffset` from a peer or a backup applies only when its text identity (projection version and `renderedTextHash`) matches the local one. Until `renderedTextHash` is stored, Phase 1 code compares `bodyHash`, which is stricter, as a change of formatting alone also changes it.
+**Keeping the place when text changes.** `textOffset` belongs to the projected text. It survives any change that leaves that text the same: voice, speed, engine, Markdown formatting. An imported document does not change in the MVP; these rules matter for Markdown entries. When the rendered text changes, `textOffset` and its date are cleared on that device, so a position from a peer can fill them again. Seconds belong to the audio, not the text: they stay with audio that stays, such as a recording, and go with audio that the edit drops. Carrying a position over to edited text is deferred. A `textOffset` from a peer or a backup applies only when its text identity (projection version and `renderedTextHash`) matches the local one. Until `renderedTextHash` is stored, Phase 1 code compares `bodyHash`, which is stricter, as a change of formatting alone also changes it.
 
 The word at a position is found by the range that contains the offset, or the nearest following one, then the nearest preceding one. Engines split words differently, so ranges are not expected to be equal. A position at the end of the audio is saved as `textOffset` at the end of the text, if the timings reach that far: no word may be left after the last timed one. With partial timings, a position past them is saved at the last timed word. It gives no seconds in new audio: playback starts over.
 
@@ -189,9 +186,7 @@ audio:
 **Playback.** While playback holds the intent to play a chapter of the book (`playWhenReady`: playing, or waiting
 for the next chapter's audio), the reading place follows it, and the user's reading elsewhere does not move the
 place. It is saved with the session's own saves (every 15 seconds, pause, seek, chapter change), at the text
-coordinate of the audio position, from current word timings; a chapter without current timings sets the place to
-its start when playback enters it. When the last primary chapter plays to its end, the place goes to its end, with
-or without timings. Paused or stopped, playback has no priority: reading moves the place as in the table.
+coordinate of the audio position. When the last primary chapter plays to its end, the place goes to its end. Paused or stopped, playback has no priority: reading moves the place as in the table.
 
 **Moving between chapters** (decided 2026-12-21). A book is one whole, so a chapter heard halfway earlier does not
 pull the listener into its middle. A chapter that playback reaches by itself, by Next or Previous, or from the
@@ -208,8 +203,8 @@ book opened at, the spoken word while following, and the same place across a fon
 end of the book that never reaches the reading line is still the shown place once chosen. It usually equals the
 reading place, but not after reading
 while playback had priority (a chapter opened from the contents while chapter 3 plays, then paused from the
-mini-player). The *audio position* is the session's and the chapter's. Its text coordinate is the word at its
-seconds from current timings, or the chapter's start without them, the same place playback gives the reading place.
+reader). The *audio position* is the session's and the chapter's. Its text coordinate is the word at its
+seconds, the same place playback gives the reading place.
 Two places are equal when both their chapter and their offset are.
 
 **Which control does what.** The places may differ: listened to the middle of chapter 3, paused, read on to the end
@@ -217,14 +212,13 @@ of chapter 5. A chapter boundary changes none of this; the same holds for readin
 
 | Control | Effect |
 |---|---|
-| Resume, reopening the book | Opens at the reading place. The reader follows playback only when the session holds a chapter of this book and the reading place equals the text coordinate of its audio position; otherwise it opens in free reading, even in the session's chapter. |
-| Play in the reader, following playback | Continues the session, at its exact seconds. |
-| Play in the reader, free reading | Plays from the shown place, not the stored one: its chapter, at the seconds of the word there from current timings. Without current timings: at the chapter's own seconds if the session's audio position is in that chapter, else from the chapter's start. |
-| The mini-player, the system controls | Continue the session. |
-| "Back to playback" | Scrolls to the session's word or paused place and follows; the player is not touched. |
+| Resume, reopening the book | Opens at the reading place. The reader follows playback only when the session holds a chapter of this book and the reading place equals the text coordinate of its audio position; otherwise it opens in free reading, even in the session's chapter. A playing book always follows. |
+| Play anywhere, nothing read since the pause | Continues the session, at its exact seconds. |
+| Play anywhere, after reading on while paused | Plays from the shown place, where the session already is: its chapter, at the seconds of the word there. |
 | A tap on a word | Plays from that word. |
 
-Scrolling and navigation never move the audio.
+While the book plays, scrolling and navigation never move the audio. While it is paused they move it, so there is
+one position (revised 2026-12-22, decision 8 of [books-continuous-reading.md](books-continuous-reading.md)).
 
 **Where the book opens when the place does not apply.**
 
@@ -614,3 +608,4 @@ Fixed 2026-12-17. Backups now save `lastPositionUpdatedAt`, and restore merges t
 - 2026-12-19: Phase 3 step 5: books sync and are backed up; `BookExclusion` and its notices are gone. A book arrives whole or not at all (a staged `PendingBook`, one save in a context of its own); documents, resources and the book's data travel by hash; the source file never syncs; audio and word timings go as for ordinary entries. A deletion from a peer runs first in the merge, on a context with nothing else pending, and `DeletionService.delete` saves what is pending before it deletes a book. No format version raised. Not checked on a device.
 - 2026-12-19: Phase 4a design accepted ([books-speech.md](books-speech.md)) after three reviews: a local SwiftData queue, one speech job at a time in the whole app (`SpeechWork`), priorities that follow the chapter the session waits at, generation ahead of the two next chapters without audio only, the book's voice and speed on `Folder`, the audio's origin and the chapter's source on `Entry`, chosen files stored apart from jobs, every job checked before it starts against the audio it was queued for, and the fetch of a file decided apart from which record is newer.
 - 2026-12-21: Phase 4b: speech on the fly keeps nothing. Play in a chapter without a file here speaks it from the chosen place, through the existing synthesis and playback session; the place is saved as text only. Lasting audio comes only from the generate commands; 4a's generate-ahead (decision 5 of books-speech.md) is removed, and Play no longer queues generation. Supersedes the 2026-12-20 draft that turned every stream into the chapter's audio.
+- 2026-12-22: installed audio always has word timings of its text and of itself; audio without them is refused at every source (generation, ZIP, sync, restore, text edits), and playback has no rules for untimed audio. A recording of the user survives text edits and syncs with the words that are left, and is deleted or replaced only with the user's consent, which syncs and is backed up as `deletedRecordings`. See [books-playback.md](books-playback.md#audio-always-has-timings).

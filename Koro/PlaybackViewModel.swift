@@ -14,7 +14,7 @@ import SwiftUI
 final class PlaybackViewModel {
     var wordTokens: [WordToken] = []
 
-    @ObservationIgnored private let entry: Entry
+    @ObservationIgnored let entry: Entry
     /// Captured up front: `entry` may be deleted by the time the reader is released.
     @ObservationIgnored let entryID: UUID
     @ObservationIgnored private var session: PlaybackSession?
@@ -60,14 +60,18 @@ final class PlaybackViewModel {
         session.readerClosed(entryID)
     }
 
-    /// Start the display and relative skips at zero without loading audio or moving the session.
-    private func previewChapterStart() {
-        if !isPlaying { pendingStart = .chapterStart }
+    func prepareChapter(restorePosition: Bool) {
+        if !restorePosition, !isPlaying { pendingStart = .chapterStart }
+        prepare(restorePosition: restorePosition)
+        chooseChapterStart()
     }
 
-    func prepareChapter(restorePosition: Bool) {
-        if !restorePosition { previewChapterStart() }
-        prepare(restorePosition: restorePosition)
+    /// The chapter was opened at its beginning, which is a place the user chose: the session goes there when it may.
+    /// Until it holds the chapter, the display and relative skips start at zero without it.
+    private func chooseChapterStart() {
+        guard startsAtBeginning, !isPlaying else { return }
+        session?.choosePlace(BookPlace(chapter: entryID, offset: 0))
+        if isActive { clearPendingStart() }
     }
 
     /// Loads the entry's audio, paused, for a reader that opened on it. Does nothing without audio.
@@ -84,20 +88,11 @@ final class PlaybackViewModel {
         // An already playing chapter may be paused remotely before the view observes a change.
         if isPlaying { clearPendingStart() }
         prepare(restorePosition: restorePosition)
+        chooseChapterStart()
     }
 
     func loadTokens() {
-        // Timings made for another text count as absent: highlighting is off until current ones arrive.
-        guard entry.timingsAreCurrent, let data = entry.tokens else {
-            wordTokens = []
-            return
-        }
-        do {
-            wordTokens = try JSONDecoder().decode([WordToken].self, from: data)
-        } catch {
-            wordTokens = []
-            print("❌ ReaderView: Failed to decode tokens: \(error)")
-        }
+        wordTokens = entry.words
     }
 
     /// The session, when it holds this reader's entry.
@@ -105,8 +100,8 @@ final class PlaybackViewModel {
         session?.entryID == entryID ? session : nil
     }
 
-    /// What the entry's timings are now, to notice that they changed: their hash and whether they fit the text.
-    var timingsStamp: String { "\(entry.tokensHash) \(entry.timingsAreCurrent)" }
+    /// What the entry's timings are now, to notice that they changed: their hash.
+    var timingsStamp: String { entry.tokensHash }
 
     /// Whether the session holds this entry.
     var isActive: Bool { active != nil }
@@ -150,49 +145,28 @@ final class PlaybackViewModel {
         pendingStart = nil
     }
 
+    /// - Parameter shownOffset: the place a paused reader shows when its text leads the audio. The session decides where
+    ///   that is in the audio, as for every other control.
     func togglePlayback(startingAt shownOffset: Int? = nil) {
-        if !isPlaying, pendingStart != .manualSeek, let offset = shownOffset ?? (startsAtBeginning ? 0 : nil) {
-            play(fromTextOffset: offset)
-            return
-        }
+        // A cued place is newer than the one shown.
+        let offset = soughtWhilePaused ? nil : shownOffset ?? (startsAtBeginning ? 0 : nil)
         clearPendingStart()
-        if let active {
+        if let active, active.playWhenReady || offset == nil {
             active.togglePlayback()
         } else {
-            session?.play(entryID)
+            session?.play(entryID, shownAt: offset)
         }
     }
 
-    /// Plays from the visible place in the text. The start of a chapter includes the pause before the first word.
-    func play(fromTextOffset offset: Int) {
-        clearPendingStart()
-        if speaksText {
-            session?.play(entryID, fromTextOffset: offset)
-        } else if let time = ReadingPosition.resumeTime(
-            of: offset, in: wordTokens, includeLeadIn: entry.folder?.kind == .book)
-        {
-            session?.play(entryID, at: time)
-        } else if offset == 0, entry.folder?.kind == .book, entry.audioFileURL != nil {
-            // The start of the text is the start of the audio, with or without timings; the chapter's saved
-            // position is not where it starts.
-            session?.play(entryID, at: 0)
-        } else if let active, active.state != .waiting {
-            active.play()
-        } else if entry.audioFileURL == nil {
-            // No audio yet: the session waits for it with this place, and starts there when it arrives.
-            session?.play(entryID, fromTextOffset: offset)
-        } else {
-            session?.play(entryID, at: 0)
-        }
-    }
+    /// The user moved the paused player: that place, not the one shown, is where Play starts.
+    var soughtWhilePaused: Bool { pendingStart == .manualSeek }
 
     func skip(by seconds: TimeInterval) {
-        let fromStart = startsAtBeginning && !isPlaying
+        // The place just scrolled to is where the skip counts from.
+        session?.settleReading()
         let target = max(0, currentTime + seconds)
         pendingStart = isPlaying ? nil : .manualSeek
-        if let active, fromStart {
-            active.skipFromStart(by: seconds)
-        } else if let active {
+        if let active {
             active.skip(by: seconds)
         } else {
             session?.cue(entryID, at: target)

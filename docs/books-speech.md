@@ -293,8 +293,8 @@ iPhone 14 Pro), with progress shown.
   chapter (decision 3).
 - Starting from a chosen place: the session keeps the shown place's text offset while it waits and seeks to its
   seconds from the new timings when the audio arrives. Today `waitForAudio` calls `noteListened`, whose
-  `enterBookPlace` sets the book's reading place from the current seconds, which is the chapter's start when the
-  chapter has no timings. While the session waits with a chosen offset, the reading place takes that offset instead,
+  `enterBookPlace` sets the book's reading place from the current seconds, which is the chapter's start while
+  there is no audio. While the session waits with a chosen offset, the reading place takes that offset instead,
   and a relaunch during the wait keeps it.
 - Generating ahead and its window (decisions 5 and 6).
 

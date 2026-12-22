@@ -276,17 +276,9 @@ package tests, macOS and iOS Simulator builds); nothing is checked on a device.
 - `Entry.tokensAudioHash` sits next to `tokensProjectionVersion` and `tokensTextHash`. It holds the hash of the audio the
   timings were made for. Timings are current only when the text identity **and** this hash match the entry's
   (`timingsAreCurrent`); a missing hash is unknown, and unknown is stale.
-- It is written with the timings: `AudioLibrary.install` names timings it is given for the audio it installs (so
-  generation, alignment and the archive import name the exact file); sync and restore take the peer's and the
-  backup's value with the timings; `setTimings(_:for:)` (text edits that remap timings of kept audio) names the
-  entry's audio. Timings kept while other audio is installed stay named for the old audio and are stale, which closes
-  the case of new audio arriving with old timings.
-- Audio that is not hashed yet: the hash is `Entry.pendingTimingsAudio`, a value that equals no real hash, so the
-  timings are stale meanwhile. `FileHashing.backfillHashes` replaces it with the hash it computes, only when the
-  audio's revision is unchanged since hashing began (the existing guard), so it never names timings for other audio.
-  A pending mark is never sent: the manifest and the backup write nil for it. A peer's nil is unknown, so the
-  timings are stale there until the sender has the hash; when it has, the same bytes arrive under the full identity
-  and the receiver adopts it without a transfer (`adoptTimingsIdentity`: only when the peer knows all three parts).
+- It is written with the timings. Since 2026-12-22 installed audio always has current timings
+  ([books-playback.md](books-playback.md#audio-always-has-timings)): there is no pending hash and no stale state to
+  repair.
 - Format versions: the sync protocol is now 3 and the backup format 3. A peer or backup of version 2 would apply or
   produce timings without the audio hash, which this build reads as stale; refusing it with the message is better
   than silently losing highlighting.
@@ -307,8 +299,7 @@ Decided after review:
   field), deferred with the full algorithm.
 - On the Mac the reading place is reported 150 ms after the last wheel event, live scroll or key press, at the
   character nearest to the reveal line (also on a space or an empty line).
-- A text edit carrying timings (`carryTimings(toEditedBody:)`) renames them only when they are current; stale ones
-  stay as they are. `Entry.textIdentity` of a Markdown entry is always the projection's; the stored fields are what
+- A text edit moves the timings of a recording with its text (`AudioLibrary.changeText`). `Entry.textIdentity` of a Markdown entry is always the projection's; the stored fields are what
   sync and backup carry. The session's text cache is keyed by entry and identity.
 
 Not verified on a device: everything in the list under this step's check.
@@ -445,9 +436,8 @@ with or without these changes); nothing is checked on a device. What was done an
   swipe actions and reordering. The library list and this screen load no `EntryContent`.
 - **Progress** is `Σ renderedTextLength × read fraction / Σ renderedTextLength`. A chapter's fraction is 1 when it is
   finished, otherwise its saved text place over its length when that place was made in the text as it is; a chapter
-  without a recorded length weighs nothing. Listening moves the text place only through current word timings
-  (`recordPosition`), so a chapter with audio but no current timings does not advance the progress until it is
-  finished.
+  without a recorded length weighs nothing. Listening moves the text place through the word timings
+  (`recordPosition`).
 - **`lastEntryID`:** `PlaybackSession` sets it (`noteListened`) when the user plays a chapter and when playback moves on
   (advance, Next, Previous, return to origin); the reader sets it on appearing through `session.noteReading` only
   when `playWhenReady` is false. Listening to 10, rereading 3, playback moving to 11: Resume opens 11. It is set for

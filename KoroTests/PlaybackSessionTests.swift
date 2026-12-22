@@ -488,8 +488,8 @@ import Testing
         session.seek(to: 0.5)
         let previous = try #require(session.currentItem)
 
-        try AudioLibrary.install(
-            library.silence(), as: try #require(entry.audioFileURL), in: entry, tokens: nil, hash: "new"
+        try AudioLibrary.installTimed(
+            library.silence(), as: try #require(entry.audioFileURL), in: entry, hash: "new"
         ) { _ in }
 
         #expect(session.currentItem !== previous)
@@ -513,8 +513,8 @@ import Testing
         let entry = library.entries[0]
         session.prepare(entry.id)
 
-        try AudioLibrary.install(
-            library.silence(), as: library.newFile(), in: entry, tokens: nil, hash: "new"
+        try AudioLibrary.installTimed(
+            library.silence(), as: library.newFile(), in: entry, hash: "new"
         ) { $0.lastPosition = 0.5 }
         session.savePosition()
 
@@ -530,8 +530,8 @@ import Testing
         library.context.insert(entry)
         session.readerOpened(entry.id)
 
-        try AudioLibrary.install(
-            library.silence(), as: library.newFile(), in: entry, tokens: nil, hash: "new"
+        try AudioLibrary.installTimed(
+            library.silence(), as: library.newFile(), in: entry, hash: "new"
         ) { _ in }
 
         #expect(session.entryID == entry.id)
@@ -1021,8 +1021,8 @@ import Testing
         try await settle(session)
         #expect(!session.nowPlayingCanGoPrevious)
 
-        try AudioLibrary.install(
-            library.silence(), as: library.newFile(), in: library.entries[0], tokens: nil, hash: "h"
+        try AudioLibrary.installTimed(
+            library.silence(), as: library.newFile(), in: library.entries[0], hash: "h"
         ) { _ in }
 
         #expect(session.nowPlayingCanGoPrevious)
@@ -1082,6 +1082,7 @@ import Testing
         let file = library.newFile()
         try FileManager.default.moveItem(at: library.silence(), to: file)
         library.entries[1].audioFileURL = file
+        try library.entries[1].timeAudio()
         try library.context.save()
         #expect(session.nowPlayingCanGoNext)
 
@@ -1101,8 +1102,8 @@ import Testing
         try await settle(session)
         #expect(!session.nowPlayingCanGoNext)
 
-        try AudioLibrary.install(
-            library.silence(), as: library.newFile(), in: library.entries[1], tokens: nil, hash: "h"
+        try AudioLibrary.installTimed(
+            library.silence(), as: library.newFile(), in: library.entries[1], hash: "h"
         ) { _ in }
 
         #expect(session.nowPlayingCanGoNext)
@@ -1371,6 +1372,7 @@ private final class Library {
             let file = newFile()
             try FileManager.default.moveItem(at: silence(seconds: seconds), to: file)
             entry.audioFileURL = file
+            try entry.timeAudio(duration: TimeInterval(seconds))
             context.insert(entry)
             entries.append(entry)
         }

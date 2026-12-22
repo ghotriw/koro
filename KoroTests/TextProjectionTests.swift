@@ -374,29 +374,6 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         #expect(!entry.timingsAreCurrent)
     }
 
-    @Test func timingsWrittenBeforeTheAudioIsHashedWaitForItsHash() throws {
-        let entry = Entry(title: "E", body: "one two")
-        entry.recordBodyIdentity()
-        entry.audioFileURL = URL(fileURLWithPath: "/tmp/audio.m4a")
-        entry.setTimings(try words([("one", 0, 3, 0)]), for: entry.projection)
-        #expect(entry.tokensAudioHash == Entry.pendingTimingsAudio)
-        #expect(!entry.timingsAreCurrent)
-
-        // The hash of that very audio arrives (`FileHashing.backfillHashes`).
-        entry.audioHash = "A"
-        entry.tokensAudioHash = Entry.pendingTimingsAudio == entry.tokensAudioHash ? "A" : entry.tokensAudioHash
-        #expect(entry.timingsAreCurrent)
-    }
-
-    @Test func aPendingMarkNeverEqualsAHashOfAnotherAudio() throws {
-        let entry = Entry(title: "E", body: "one two")
-        entry.recordBodyIdentity()
-        entry.audioFileURL = URL(fileURLWithPath: "/tmp/audio.m4a")
-        entry.setTimings(try words([("one", 0, 3, 0)]), for: entry.projection)
-        entry.audioHash = "B"  // other audio arrived before the hash was filled in
-        #expect(!entry.timingsAreCurrent)
-    }
-
     @Test func installingTimingsNamesThemForThatAudio() throws {
         let entry = Entry(title: "E", body: "one two")
         entry.recordBodyIdentity()
@@ -411,12 +388,6 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         #expect(entry.tokensAudioHash == "H")
         #expect(entry.timingsAreCurrent)
 
-        // Other audio with the same timings kept: they are for the old audio.
-        let next = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
-        try Data("b".utf8).write(to: next)
-        try AudioLibrary.install(next, as: destination, in: entry, tokens: entry.tokens, hash: "H2") { _ in }
-        #expect(entry.audioHash == "H2")
-        #expect(!entry.timingsAreCurrent)
     }
 
     // MARK: Note duplicates
@@ -483,29 +454,18 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
                 == .askBeforeRecreating)
     }
 
-    @Test func aTextEditCarriesOnlyCurrentTimings() throws {
-        let current = Entry(title: "E", body: "one two three")
-        current.recordBodyIdentity()
-        current.audioHash = "A"
-        current.setTimings(try words([("one", 0, 3, 0), ("three", 8, 5, 2)]), for: current.projection)
-        current.carryTimings(toEditedBody: "one two three four")
-        current.replaceBody("one two three four")
-        #expect(current.timingsAreCurrent)
+    @Test func aTextEditCarriesTheTimingsOfARecording() throws {
+        let entry = Entry(title: "E", body: "one two three")
+        entry.recordBodyIdentity()
+        entry.audioHash = "A"
+        entry.audioOrigin = .userFile(name: "a.mp3")
+        entry.setTimings(try words([("one", 0, 3, 0), ("three", 8, 5, 2)]), for: entry.projection)
 
-        // Timings made for other audio stay as they are, stale, and are not renamed to this text.
-        let stale = Entry(title: "E", body: "one two three")
-        stale.recordBodyIdentity()
-        stale.audioHash = "A"
-        stale.setTimings(try words([("one", 0, 3, 0)]), for: stale.projection)
-        stale.audioHash = "B"
-        let before = stale.tokens
-        let identity = (stale.tokensProjectionVersion, stale.tokensTextHash, stale.tokensAudioHash)
-        stale.carryTimings(toEditedBody: "one two three four")
-        stale.replaceBody("one two three four")
-        #expect(stale.tokens == before)
-        #expect(stale.tokensTextHash == identity.1)
-        #expect(stale.tokensAudioHash == identity.2)
-        #expect(!stale.timingsAreCurrent)
+        try AudioLibrary.changeText(of: entry, to: "one two three four")
+
+        #expect(entry.timingsAreCurrent)
+        #expect(entry.words.map(\.word) == ["one", "three"])
+        #expect(entry.body == "one two three four")
     }
 
     @Test func theEntrysIdentityIsAlwaysTheCurrentTexts() {
@@ -518,20 +478,6 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         #expect(entry.renderedTextHash == entry.textIdentity.hash)
         entry.position.readTo(3, at: .now, identity: entry.textIdentity)
         #expect(entry.readingPlace == 3)
-    }
-
-    @Test func aPendingAudioMarkIsNeverSent() throws {
-        let entry = Entry(title: "E", body: "one two")
-        entry.recordBodyIdentity()
-        entry.audioFileURL = URL(fileURLWithPath: "/tmp/audio.m4a")
-        entry.setTimings(try words([("one", 0, 3, 0)]), for: entry.projection)
-        #expect(entry.tokensAudioHash == Entry.pendingTimingsAudio)
-
-        let context = try library()
-        context.insert(entry)
-        try context.save()
-        let manifest = try #require(SyncManifest.build(from: context))
-        #expect(try #require(manifest.entries.first).tokensAudioHash == nil)
     }
 
     // MARK: Note edits

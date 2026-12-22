@@ -10,6 +10,7 @@ struct EntryEditView: View {
 
     @State private var title: String
     @State private var bodyText: String
+    @State private var confirmsDeletingRecording = false
 
     init(entry: Entry) {
         self.entry = entry
@@ -46,42 +47,44 @@ struct EntryEditView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    save()
-                    dismiss()
+                    if save() { dismiss() } else { confirmsDeletingRecording = true }
                 }
                 .disabled(title.isEmpty || bodyText.isEmpty)
             }
         }
+        .alert("Delete the Recording?", isPresented: $confirmsDeletingRecording) {
+            Button("Save and Delete Recording", role: .destructive) {
+                _ = save(deletingRecording: true)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Nothing in the new text matches the recording, so it cannot be played with this text. "
+                    + "It is deleted on your other devices too when they sync.")
+        }
     }
 
-    private func save() {
+    /// Returns false, with nothing changed, when the edit needs the user's consent to delete the recording.
+    private func save(deletingRecording: Bool = false) -> Bool {
         let titleChanged = entry.title != title
         let bodyChanged = entry.body != bodyText
 
-        if titleChanged {
-            entry.title = title
-        }
         if bodyChanged {
-            if entry.preservesAudioOnEdit {
-                entry.carryTimings(toEditedBody: bodyText)
-            } else {
-                invalidateAudio(for: entry)
+            do {
+                try AudioLibrary.changeText(of: entry, to: bodyText, deletingRecording: deletingRecording)
+            } catch {
+                return false
             }
-            entry.replaceBody(bodyText)
             NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
         }
+        if titleChanged { entry.title = title }
         if titleChanged || bodyChanged {
             entry.markAsUpdated()
             // Speech of the old text restarts in the new one now, not at the next autosave.
             try? modelContext.save()
         }
-    }
-
-    private func invalidateAudio(for entry: Entry) {
-        AudioLibrary.removeAudio(from: entry)
-        entry.tokens = nil
-        entry.audioHash = nil
-        entry.fileSize = nil
+        return true
     }
 }
 

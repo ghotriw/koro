@@ -65,11 +65,19 @@ Required:
 - Position restored after killing the app, with audio, without audio, after deleting and regenerating audio, and after changing voice or speed.
 - Reopening or rewinding a finished chapter keeps it finished.
 - Listen to one chapter, read another, let playback advance, kill the app: "Resume" opens the playing chapter.
-- Book, one reading place: listen to the middle of chapter 3, pause, read on to the end of chapter 5, kill the app: Resume opens the end of chapter 5 in free reading; the mini-player still holds chapter 3; Play in the reader starts at the end of chapter 5. The same with reading on inside chapter 3 only.
+- Book, one reading place: listen to the middle of chapter 3, pause, read on to the end of chapter 5, kill the app: Resume opens the end of chapter 5 in free reading; the mini-player shows chapter 5, after the relaunch too; Play in the reader, the mini-player or on the Lock Screen starts at the end of chapter 5. The same with reading on inside chapter 3 only.
 - Book: a contents item without an anchor opens the chapter's start, not an older place inside it.
 - Book: progress is 0 % at the start, follows the reading place backward and forward, and is 100 % when the last chapter plays to its end.
 - Book: the reading place and its chapter move to a second device together, never one without the other.
-- Book: listen to chapter 3, open chapter 7 from the contents while it plays, pause from the mini-player, press Play in the reader: playback starts at the place shown in chapter 7. The same, but Play in the mini-player: chapter 3 continues.
+- Book: listen to chapter 3, open chapter 7 from the contents while it plays: after three seconds the reader is back at the spoken word in chapter 3, and the player bar controlled chapter 3 throughout.
+- Book: while it plays, scroll within the chapter and into another one, forward and back: the audio goes on, and three seconds after the last touch the view returns to the word. Hold a finger still for longer: it does not return.
+- Book: pause without scrolling, press Play: playback continues at the same second. Pause, skip forward, press Play: it continues where the skip led.
+- Book: paused, scroll and stop: half a second later the highlight is on the word at the reading line, and the progress bar and the Lock Screen show its time; the text does not move by itself, not after three seconds either. Skip from the Lock Screen: the text goes along.
+- Book: paused, fling through several chapters, press Play the moment the text stops: it plays from there.
+- Pause book A, open book B and read on: the mini-player keeps A at its second. Press Play in B: B plays from the place read to. Reading B with nothing played: no mini-player appears.
+- While it plays, select text for longer than three seconds: the view stays; three seconds after the selection is cleared it returns to the word.
+- An aligned recording, a generated file and a chapter spoken on the fly, paused, scroll within the chapter and into another one and back: each behaves the same, and Play starts at the shown word.
+- Close the mini-player while playing and while paused: the sound stops, the mini-player goes, and the entry opens at the saved position.
 - Book: paused, read on within the same chapter, relaunch: the reader opens at the place read, in free reading.
 - Book: paused, scroll a little so the paused word stays on screen, press Play in the reader: playback starts at the place shown, not at the paused word.
 - Book: choose a three-line last chapter from the contents, so the chapter before stays at the reading line, press Play: the last chapter plays.
@@ -79,20 +87,22 @@ Required:
 - Different audio for the same chapter on two devices: the place carries over by text, not by seconds.
 - A position derived during sync does not beat a newer position from a third device.
 - Regenerate on Mac, then listen on iPhone before its next sync: after the sync, iPhone stays at the place listened last.
-- A sync brings a newer text position for new audio that does not arrive. With matching text and local word timings, the old audio plays from that text position.
-- The local entry wins the sync and its audio has no word timings. A peer sends newer seconds for different audio without a usable text position. Playback resumes at the exact local seconds.
-- Listen after local word timings become unavailable, then replace the audio by sync or restore. The incoming seconds for the replacement are newer than the saved text position but older than the last local listen. Playback resumes at the incoming seconds and keeps their date.
+- A sync brings a newer text position for new audio that does not arrive. With matching text, the old audio plays from that text position.
 - Edit the visible text on one device: a peer's older position in the previous text is not applied.
-- A position, note or word timing recorded for another text identity (projection version or `renderedTextHash`) is not used as is: the position is not applied, the note is re-anchored by its quote, highlighting turns off.
+- A position, note or word timing recorded for another text identity (projection version or `renderedTextHash`) is not used as is: the position is not applied, the note is re-anchored by its quote, audio with such timings is refused.
 - A change of formatting alone, in a Markdown or a document entry, keeps positions, notes and timings.
-- Stale word timings are never used. Case 1: edit the text of an entry with an imported recording kept through the edit, so the timings match the audio but not the text. Case 2: new audio arrives before its timings, so the timings match the text but not the audio. In both: no highlighting, a word tap does not seek by those timings, playback saves seconds without deriving `textOffset`, and a text position is not turned into seconds. Once current timings arrive, both conversions work again.
+- Edit the text of an entry with a recording: the audio stays, the words that are left are highlighted. Replace the whole text: the editor asks, Cancel keeps both, "Save and Delete Recording" deletes the file here and, after a sync, on the other device.
+- The same edit on a device that has only the record of the recording, not its file: after a sync the device with the file still has it and plays it with the new text.
+- An entry with a recording on one device and only its text on the other: edit the text there and generate speech, then sync. The recording stays, with the new text, and replaces the speech on the other device. With an unrelated text both devices keep their own.
+- Edit the text of an article while its audio is generated: the audio is refused with "The entry changed".
+- Import a ZIP exported by this build: it plays with highlighting. Remove or damage its timings file: the import is refused and no entry appears.
 - Seconds for new audio arrive before the file, then the file installs: playback resumes at those exact seconds.
 - New text and a position in it arrive in one sync: the old position is cleared and the new one stays.
 - Realigning the same audio file keeps the exact seconds, even if the words are split differently.
 - Realign with other audio (More, Realign with Audio File…): the place in the text carries over and no old audio file stays in Documents. If the audio changes (sync, regeneration) while aligning, the result is refused with "The entry changed".
 - Regenerating during playback keeps the place the player had reached.
 - Several voice changes in a row without listening do not move the text position.
-- An invalid range, stale timings or damaged contents: the chapter still opens. A document that cannot be decoded shows an error for that chapter; the others open.
+- An invalid range or damaged contents: the chapter still opens. A document that cannot be decoded shows an error for that chapter; the others open.
 
 Desirable:
 

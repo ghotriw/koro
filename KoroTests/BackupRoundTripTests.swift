@@ -19,8 +19,8 @@ import Testing
     let folder = Folder(name: "Папка")
     let body = "Ünïcode 👋🏽 body\nsecond line"
     let entry = Entry(title: "Глава 1", body: body, folder: folder)
-    entry.tokens = Data(#"[{"word":"Ünïcode"}]"#.utf8)
     entry.audioFileURL = sourceAudio
+    try entry.timeAudio(duration: 60, hash: FileHashing.sha256(data: audioBytes))
     entry.lastPosition = 12.5
     let note = Note(entryId: entry.id, quote: "👋🏽", comment: "wave", range: NSRange(location: 8, length: 4))
     source.insert(folder)
@@ -75,6 +75,7 @@ import Testing
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
     archived.audioFileURL = sourceAudio
+    try archived.timeAudio(hash: FileHashing.sha256(url: sourceAudio))
     source.insert(archived)
     try source.save()
     let archive = try await BackupManager.shared.createBackup(modelContext: source)
@@ -281,7 +282,7 @@ import Testing
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
     archived.audioFileURL = sourceAudio
-    archived.audioHash = FileHashing.sha256(data: audioBytes)
+    try archived.timeAudio(duration: 100, hash: FileHashing.sha256(data: audioBytes))
     archived.lastPosition = 90
     archived.lastPositionUpdatedAt = .now.addingTimeInterval(-3600)
     source.insert(archived)
@@ -293,6 +294,8 @@ import Testing
     let localEntry = Entry(
         id: archived.id, title: "Local", body: "local body", updatedAt: .now.addingTimeInterval(-7200))
     localEntry.audioHash = "old audio"
+    localEntry.audioOrigin = SpeechInput.origin(
+        textIdentity: localEntry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
     localEntry.lastPosition = 10
     localEntry.lastPositionUpdatedAt = .now
     local.insert(localEntry)
@@ -348,75 +351,13 @@ import Testing
     #expect(entry.lastPositionUpdatedAt == nil)
 }
 
-/// Audio files whose hashes are not known yet are not taken for the same audio.
-@MainActor
-@Test func backupPositionForUnhashedAudioIsIgnored() async throws {
-    let source = try ModelContext(inMemoryContainer())
-    let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
-    archived.audioFileURL = URL.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).m4a")
-    archived.lastPosition = 90
-    archived.lastPositionUpdatedAt = .now
-    source.insert(archived)
-    try source.save()
-    let archive = try await BackupManager.shared.createBackup(modelContext: source)
-    defer { try? FileManager.default.removeItem(at: archive) }
-
-    let local = try ModelContext(inMemoryContainer())
-    let localEntry = Entry(id: archived.id, title: "Local", body: "local body")
-    localEntry.audioFileURL = URL.temporaryDirectory.appending(path: "local-\(UUID().uuidString).m4a")
-    localEntry.lastPosition = 10
-    localEntry.lastPositionUpdatedAt = .now.addingTimeInterval(-3600)
-    local.insert(localEntry)
-    try local.save()
-    try await BackupManager.shared.restoreBackup(from: archive, modelContext: local)
-
-    let entry = try #require(try local.fetch(FetchDescriptor<Entry>()).first)
-    #expect(entry.lastPosition == 10)
-}
-
-/// Audio restored from the backup carries the backup's position, even when its hash was unknown at export.
-@MainActor
-@Test func restoredAudioWithUnknownHashBringsItsPosition() async throws {
-    let fm = FileManager.default
-    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    let audioBytes = Data("same audio".utf8)
-    let sourceAudio = documents.appending(path: "\(UUID().uuidString).m4a")
-    try audioBytes.write(to: sourceAudio)
-    var cleanup = [sourceAudio]
-    defer { cleanup.forEach { try? fm.removeItem(at: $0) } }
-
-    let source = try ModelContext(inMemoryContainer())
-    let archived = Entry(title: "Archived", body: "archived body")
-    archived.audioFileURL = sourceAudio
-    archived.lastPosition = 90
-    archived.lastPositionUpdatedAt = .now
-    source.insert(archived)
-    try source.save()
-    let archive = try await BackupManager.shared.createBackup(modelContext: source)
-    cleanup.append(archive)
-
-    let local = try ModelContext(inMemoryContainer())
-    let localEntry = Entry(
-        id: archived.id, title: "Local", body: "local body", updatedAt: .now.addingTimeInterval(-7200))
-    localEntry.audioHash = FileHashing.sha256(data: audioBytes)
-    localEntry.lastPosition = 10
-    localEntry.lastPositionUpdatedAt = .now.addingTimeInterval(-3600)
-    local.insert(localEntry)
-    try local.save()
-    try await BackupManager.shared.restoreBackup(from: archive, modelContext: local)
-
-    let entry = try #require(try local.fetch(FetchDescriptor<Entry>()).first)
-    if let restoredAudio = entry.audioFileURL { cleanup.append(restoredAudio) }
-    #expect(entry.lastPosition == 90)
-}
-
 /// A new entry whose audio file was missing from the backup gets no seconds for that audio.
 @MainActor
 @Test func newEntryWithoutRestoredAudioGetsNoPositionForIt() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
     archived.audioFileURL = URL.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).m4a")
-    archived.audioHash = "missing audio"
+    try archived.timeAudio(duration: 100, hash: "missing audio")
     archived.lastPosition = 90
     archived.lastPositionUpdatedAt = .now
     source.insert(archived)

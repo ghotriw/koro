@@ -496,7 +496,7 @@ identity they were made in. Sync and backup carry it with them.
 | `textOffset` | Sent with the position | Not applied; the plan's rules for changed text apply |
 | A book's reading place | Of its chapter, stored and sent with the place | A peer's or a backup's is not taken; a local one opens its chapter's start ([plan](books-plan.md#a-books-reading-place)) |
 | `Note` range | When the note was created or last re-anchored | Re-anchored by its quote and nearby text; kept unresolved without a verified match |
-| `WordToken` ranges | Of the text the audio was generated or aligned for, together with the audio identity | Timings are stale: see below |
+| `WordToken` ranges | Of the text the audio was generated or aligned for, together with the audio identity | Cannot happen with installed audio: see below |
 | Contents and link anchors | None: resolved through the current projection | Fall back to the entry start |
 
 The same check serves Markdown and document entries. A change of formatting that
@@ -504,14 +504,9 @@ keeps the text keeps every coordinate; a different text never receives one.
 Neither `bodyHash` nor `documentHash` decides it. Until `renderedTextHash` is
 stored, the Phase 1 code compares `bodyHash`, which is stricter.
 
-Word timings are current only when both their audio identity (`audioHash`) and
-their text identity match the entry's. Only current timings are used to
-highlight words, to find the time of a text position and to convert seconds to
-`textOffset` or back. Stale timings count as absent for all three: highlighting
-is off, and seconds and text positions are kept apart until current timings
-arrive. The seconds still play the audio they were measured in. This happens,
-for example, when an imported recording is kept through an edit of its text, or
-when new audio arrives before its timings.
+Audio is installed only with word timings that name both that audio (`audioHash`)
+and the entry's text identity, so installed audio always has current timings
+([books-playback.md](books-playback.md#audio-always-has-timings)).
 
 ### Projection v1 rules
 
@@ -723,8 +718,7 @@ version.
 Each part records source coverage, file identity, duration, and optional word
 timings with source ranges and times relative to that file. Generated parts
 also record their effective speech input hash, including context that affects
-their sound. Keep coverage explicit even when timings are absent. An unaligned
-imported recording can have unknown coverage and still play by time.
+their sound. Keep coverage explicit.
 
 For example, a listener starts halfway through a chapter. Only the middle
 part exists. The position is still a chapter text offset. A second device

@@ -99,19 +99,16 @@ import Testing
         #expect(device.entry.lastPosition == 3)
     }
 
-    @Test func audioWithoutTimingsKeepsOnlyTheTextPosition() throws {
+    @Test func audioWithoutTimingsIsRefusedAndNothingMoves() throws {
         let device = try Device()
         defer { device.cleanUp() }
         device.listen(to: 2.4, at: earlier)
 
-        try device.install("B", words: [])
+        #expect(throws: AudioLibrary.UnusableTimings.self) { try device.install("B", words: []) }
 
-        #expect(device.entry.lastPosition == nil)
+        #expect(device.entry.audioHash == sha("A"))
+        #expect(device.entry.lastPosition == 2.4)
         #expect(device.entry.textOffset == 8)
-
-        device.entry.setTimings(try JSONEncoder().encode(timings(speed: 2)), for: device.entry.projection)
-
-        #expect(device.entry.startTime() == 4)
     }
 
     @Test func formattingKeepsTheTextPositionAndOtherWordsClearIt() throws {
@@ -526,6 +523,8 @@ private struct Device {
         entry.audioFileURL = audio
         entry.audioHash = sha("A")
         entry.fileSize = 1
+        entry.audioOrigin = SpeechInput.origin(
+            textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
         entry.setTimings(try JSONEncoder().encode(timings(speed: 1)), for: entry.projection)
         context.insert(entry)
         try context.save()
@@ -550,10 +549,7 @@ private struct Device {
     }
 
     func edit(_ body: String) {
-        AudioLibrary.removeAudio(from: entry)
-        entry.tokens = nil
-        entry.replaceBody(body)
-        entry.bodyHash = FileHashing.sha256(string: body)
+        try? AudioLibrary.changeText(of: entry, to: body)
         entry.markAsUpdated()
     }
 

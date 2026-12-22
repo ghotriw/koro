@@ -119,6 +119,8 @@
                 }
                 guard let coordinator else { return }
                 coordinator.isInteracting = isDown
+                // A finger stops a moving text.
+                if isDown { coordinator.isCoasting = false }
                 coordinator.lastUserInteraction = Date()
             }
             touchObserver.delegate = context.coordinator
@@ -138,9 +140,7 @@
             render(
                 in: uiView.textStorage,
                 coordinator: context.coordinator,
-                layoutManager: uiView.textLayoutManager, scheme: context.environment.colorScheme,
-                allowsPlaybackFollowing: uiView.selectedRange.length == 0 && !uiView.isDragging
-                    && !uiView.isDecelerating
+                layoutManager: uiView.textLayoutManager, scheme: context.environment.colorScheme
             ) { range, reason in
                 if initialLayout || uiView.window == nil || uiView.bounds.isEmpty || uiView.contentSize.height <= 0 {
                     uiView.pendingReveal = { [weak uiView] in
@@ -154,6 +154,12 @@
                         range, reason: reason, in: uiView, animated: context.coordinator.hasRevealedWord && !navigating)
                 }
             }
+            context.coordinator.reveal = { [weak uiView] range in
+                guard let uiView, uiView.window != nil else { return false }
+                uiView.correction?.cancel()
+                scrollToRange(range, reason: .follow, in: uiView, animated: true)
+                return true
+            }
             uiView.highlightedRange = context.coordinator.highlightedRange
             uiView.highlightColor = highlightColor
             uiView.refreshHighlight()
@@ -165,7 +171,9 @@
             manager.ensureLayoutThrough(word, reason: reason)
             guard let wordRect = manager.firstSegmentRect(for: word) else { return }
             let clampedY = textView.revealOffset(for: wordRect)
-            guard animated else {
+            // Flying over many screens would show text that is not laid out: a far word is a jump.
+            let isNear = abs(clampedY - textView.contentOffset.y) <= 2 * textView.bounds.height
+            guard animated, isNear else {
                 textView.setContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
                 textView.correction = manager.settleReveal(of: word) { [weak textView] rect in
                     guard let textView, textView.window != nil, !textView.isDragging, !textView.isDecelerating else {
@@ -214,6 +222,10 @@
 
                 lastUserInteraction = Date()
                 parent.wordTapped(range)
+            }
+
+            func textViewDidChangeSelection(_ textView: UITextView) {
+                hasSelection = textView.selectedRange.length > 0
             }
 
             // Selection menu: add "Add to Notes" alongside the system actions (Copy, Look Up, Translate, …).
@@ -304,14 +316,23 @@
             // Detect manual scrolling
             func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
                 lastUserInteraction = Date()
+                parent.onScrollStarted()
             }
 
             func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+                isCoasting = decelerate
                 lastUserInteraction = Date()
                 if !decelerate { reportVisibleOffset(of: scrollView) }
             }
 
             func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+                isCoasting = false
+                lastUserInteraction = Date()
+                reportVisibleOffset(of: scrollView)
+            }
+
+            /// A tap on the status bar.
+            func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
                 lastUserInteraction = Date()
                 reportVisibleOffset(of: scrollView)
             }
@@ -331,27 +352,6 @@
                     return
                 }
                 parent.visibleOffset(offset)
-                parent.onScrollStopped(isHighlightedWordVisible(in: textView))
-            }
-
-            /// Whether the highlighted word lies between the first and the last character that are on screen, not
-            /// behind the bars. Nil without a highlighted word.
-            private func isHighlightedWordVisible(in textView: UITextView) -> Bool? {
-                guard let word = highlightedRange else { return nil }
-                let inset = textView.adjustedContentInset
-                let top = textView.contentOffset.y + inset.top
-                let bottom = textView.contentOffset.y + textView.bounds.height - inset.bottom
-                func offset(atY y: CGFloat, x: CGFloat? = nil) -> Int? {
-                    let point = CGPoint(x: x ?? textView.textContainerInset.left + 1, y: y)
-                    return textView.closestPosition(to: point).map {
-                        textView.offset(from: textView.beginningOfDocument, to: $0)
-                    }
-                }
-                // The end of the bottom line, not its start: a word in the middle of it is on screen.
-                guard bottom > top, let first = offset(atY: top + 1),
-                    let last = offset(atY: bottom - 1, x: textView.bounds.width)
-                else { return nil }
-                return TranscriptTextView.isVisible(word: word, first: first, last: last)
             }
         }
     }

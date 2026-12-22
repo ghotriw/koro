@@ -109,13 +109,14 @@ private struct ReaderScreen: View {
     /// `startRange` applies to the first appearance only; later ones keep the listener's position.
     @State private var didApplyStartRange = false
     @State private var noteNavigationID = 0
-    @State private var readingSave: Task<Void, Never>?
     @State private var noteNavigationRange: NSRange?
     @State private var toast: ToastMessage?
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
     @State private var visibleOffset: Int?
+    /// The text `visibleOffset` was made in; nil for the start, which is the same in any.
+    @State private var visibleIdentity: TextIdentity?
 
     init(
         entry: Entry, startRange: NSRange?, startsAtBeginning: Bool, onPlayerMove: @escaping () -> Void
@@ -338,11 +339,15 @@ private struct ReaderScreen: View {
                 session.noteReading(entry)
                 session.rate = Float(playbackRate)
                 viewModel.attach(to: session, restorePosition: !openAtNote && !viewModel.startsAtBeginning)
+                if viewModel.isPlaying {
+                    visibleOffset = nil
+                }
                 if openAtNote, let startRange {
                     navigateToNote(startRange)
                 }
                 didApplyStartRange = true
             }
+            .onDisappear { session.settleReading() }
             .onChange(of: playbackRate) { _, newValue in
                 session.rate = Float(newValue)
             }
@@ -352,11 +357,18 @@ private struct ReaderScreen: View {
                     visibleOffset = nil
                 }
             }
+            .onChange(of: viewModel.soughtWhilePaused) { _, sought in
+                if sought { showSoughtWord() }
+            }
+            // The session's own seeks too, such as from the Lock Screen.
+            .onChange(of: session.pausedMove) {
+                guard !session.playWhenReady, session.entryID == entry.id else { return }
+                viewModel.clearPendingStart()
+                showSoughtWord()
+            }
+            .onChange(of: entry.textIdentity) { textChanged() }
             // The session follows the audio itself; only the timings are the reader's own.
             .onChange(of: entry.tokens) {
-                viewModel.loadTokens()
-            }
-            .onChange(of: entry.timingsAreCurrent) {
                 viewModel.loadTokens()
             }
             // Playback and saving the position belong to the session; leaving the reader changes neither.
@@ -433,11 +445,14 @@ private struct ReaderScreen: View {
                 invertHighlightedText: invertHighlightedText,
                 noteNavigationRange: noteNavigationRange,
                 noteRanges: notes.compactMap { $0.range(in: entry.textIdentity) },
+                // Paused and read on, the text leads.
+                following: viewModel.isPlaying || visibleOffset == nil,
                 onWordTapped: viewModel.seekToWord,
                 onCharacterTapped: noteReferenceTapped,
                 imagePlacements: entry.imagePlacements,
                 blockStyles: entry.readerBlockStyles,
-                restoreOffset: hasAudio || startRange != nil ? nil : (visibleOffset ?? entry.readingPlace),
+                restoreOffset: openingOffset,
+                onScrollStarted: { session.cancelReading() },
                 onVisibleOffset: readingMoved,
                 onAddNote: addNote,
                 onPlaybackKey: { key in
@@ -467,24 +482,69 @@ private struct ReaderScreen: View {
         return true
     }
 
-    /// Without audio the reader is the only thing that moves the place: it saves where the user has read to, once
-    /// they stop scrolling. With audio the session owns the position, and scrolling the text changes nothing.
+    /// Where the text opens, before any word is spoken: the place read to, else nil with audio, whose word shows it.
+    private var openingOffset: Int? {
+        guard startRange == nil else { return nil }
+        if let shownOffset { return shownOffset }
+        return hasAudio ? nil : entry.readingPlace
+    }
+
+    /// The same rule as in a book: while the entry plays the audio leads the text, otherwise the text leads the audio
+    /// and Play starts at the place read to.
     private func readingMoved(_ offset: Int) {
-        guard !hasPlaybackSource else { return }
-        if showsPlayer {
-            viewModel.clearPendingStart()
-            visibleOffset = offset
+        guard !viewModel.isPlaying else { return }
+        viewModel.clearPendingStart()
+        show(offset)
+        session.readOn(to: BookPlace(chapter: entry.id, offset: offset))
+    }
+
+    /// The text leads from `offset`.
+    private func show(_ offset: Int) {
+        visibleOffset = offset
+        visibleIdentity = entry.textIdentity
+    }
+
+    /// `visibleOffset` in the text as it is now, also on the render that brings an edit.
+    private var shownOffset: Int? {
+        guard let visibleOffset, let visibleIdentity else { return visibleOffset }
+        return entry.currentOffset(of: visibleOffset, madeIn: visibleIdentity)
+    }
+
+    /// An edit moves the place read to with its text, and cleared the saved one.
+    private func textChanged() {
+        guard visibleIdentity != nil, visibleOffset != nil else { return }
+        guard let offset = shownOffset else {
+            visibleOffset = nil
+            return
         }
-        readingSave?.cancel()
-        readingSave = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, !hasPlaybackSource else { return }
-            entry.recordReadingPlace(offset: offset)
-        }
+        show(offset)
+        session.readOn(to: BookPlace(chapter: entry.id, offset: offset))
+        session.settleReading()
+    }
+
+    /// The user moved the paused audio after reading on: the text goes to its word.
+    private func showSoughtWord() {
+        visibleOffset = nil
+        // Speech that is not made yet may have no word there, but it has its place.
+        let place = session.pausedMove.place.flatMap { $0.chapter == entry.id && viewModel.isActive ? $0.offset : nil }
+        let length = entry.projection.text.utf16.count
+        guard
+            let target = viewModel.activeRange
+                ?? place.flatMap({ length > 0 ? NSRange(location: min($0, length - 1), length: 1) : nil })
+        else { return }
+        noteNavigationRange = target
+        noteNavigationID += 1
     }
 
     private func navigateToNote(_ range: NSRange) {
-        viewModel.show(range)
+        if viewModel.isPlaying {
+            viewModel.show(range)
+            visibleOffset = nil
+        } else {
+            viewModel.clearPendingStart()
+            show(range.location)
+            session.choosePlace(BookPlace(chapter: entry.id, offset: range.location))
+        }
         // A paused reader can navigate to the same word more than once.
         noteNavigationRange = range
         noteNavigationID += 1
@@ -507,7 +567,7 @@ private struct ReaderScreen: View {
     /// Previous and next drive the session, so they apply while it holds this reader's entry and the folder has an
     /// entry to play in that direction.
     private func movesSession(_ direction: PlaybackDirection) -> Bool {
-        session.entryID == entry.id && session.hasNeighbour(direction)
+        session.canMove(direction, from: entry.id)
     }
 
     private func move(_ direction: PlaybackDirection) {
@@ -518,7 +578,7 @@ private struct ReaderScreen: View {
 
     private func togglePlayback() {
         // A scroll updates the visible position before the delayed reading-place save.
-        viewModel.togglePlayback(startingAt: hasPlaybackSource ? nil : visibleOffset)
+        viewModel.togglePlayback(startingAt: shownOffset)
     }
 
     private var playerBar: some View {

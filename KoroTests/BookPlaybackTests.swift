@@ -106,6 +106,7 @@ final class BookLibrary {
                 let file = newFile()
                 try FileManager.default.moveItem(at: try Self.silence(), to: file)
                 entry.audioFileURL = file
+                try entry.timeAudio()
             }
             context.insert(entry)
             entries.append(entry)
@@ -123,12 +124,13 @@ final class BookLibrary {
     }
 
     /// Installs a second of silence into the entry the way generation and sync do.
-    /// With `words`, the audio comes with those timings of the chapter's current text.
+    /// The timings are `words`, or even ones.
     func installAudio(in entry: Entry, words: [WordToken]? = nil, hash: String = UUID().uuidString) throws {
         let destination = newFile()
         try AudioLibrary.install(
-            try Self.silence(), as: destination, in: entry, tokens: try words.map { try JSONEncoder().encode($0) },
-            timingsIdentity: words == nil ? nil : entry.textIdentity, hash: hash, update: { _ in },
+            try Self.silence(), as: destination, in: entry,
+            tokens: try words.map { try JSONEncoder().encode($0) } ?? entry.evenTimings(),
+            timingsIdentity: entry.textIdentity, hash: hash, update: { _ in },
             commit: { try context.save() })
     }
 
@@ -557,6 +559,7 @@ final class BookLibrary {
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
         library.entries[1].audioFileURL = file
+        try library.entries[1].timeAudio()
 
         session.play()
         try await library.settle()
@@ -591,6 +594,7 @@ final class BookLibrary {
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
         episode.audioFileURL = file
+        try episode.timeAudio()
         library.context.insert(episode)
         try library.context.save()
         library.session.play(episode.id)

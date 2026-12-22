@@ -436,7 +436,7 @@ private func isBookData(_ name: String) -> Bool {
         }
         try await a.importBook()
         let chapter = try #require(try a.entries().first)
-        let timings = Data(#"[{"word":"One"}]"#.utf8)
+        let timings = try chapter.evenTimings()
         try AudioLibrary.install(
             audio, as: audio, in: chapter, tokens: timings, timingsIdentity: chapter.textIdentity,
             hash: FileHashing.sha256(data: bytes), update: { _ in })
@@ -473,8 +473,8 @@ private func isBookData(_ name: String) -> Bool {
         }
         try await a.importBook()
         let chapter = try #require(try a.entries().first)
-        try AudioLibrary.install(
-            audio, as: audio, in: chapter, tokens: nil, hash: FileHashing.sha256(data: Data("some audio".utf8)),
+        try AudioLibrary.installTimed(
+            audio, as: audio, in: chapter, hash: FileHashing.sha256(data: Data("some audio".utf8)),
             update: { _ in })
         chapter.version = 3
         try a.context.save()
@@ -493,7 +493,7 @@ private func isBookData(_ name: String) -> Bool {
         let again = try sync(from: a, to: b, peer: peer, deliver: false)
         #expect(again.contains("audio:\(chapter.id.uuidString)"))
         #expect(!again.contains { $0.hasPrefix("bookdata:") || $0.hasPrefix("doc:") })
-        try b.receive(again.filter { $0.hasPrefix("audio:") }, from: a, peerID: peer)
+        try b.receive(again.filter { $0.hasPrefix("audio:") || $0.hasPrefix("tokens:") }, from: a, peerID: peer)
         let completed = try #require(try b.entries().first { $0.id == chapter.id })
         defer { completed.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
         #expect(completed.audioHash == chapter.audioHash && completed.version == 3)
@@ -872,8 +872,8 @@ private func isBookData(_ name: String) -> Bool {
             FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appending(path: "\(UUID().uuidString).m4a"))
         try bytes.write(to: file)
-        try AudioLibrary.install(
-            file, as: file, in: chapter, tokens: nil, hash: hash,
+        try AudioLibrary.installTimed(
+            file, as: file, in: chapter, hash: hash,
             update: {
                 $0.audioOrigin = SpeechInput.origin(
                     textIdentity: $0.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
@@ -1040,8 +1040,8 @@ private func isBookData(_ name: String) -> Bool {
             FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appending(path: "\(UUID().uuidString).m4a"))
         try regenerated.write(to: file)
-        try AudioLibrary.install(
-            file, as: file, in: source, tokens: nil, hash: FileHashing.sha256(data: regenerated),
+        try AudioLibrary.installTimed(
+            file, as: file, in: source, hash: FileHashing.sha256(data: regenerated),
             update: { $0.markAsUpdated() }, commit: { try a.context.save() })
 
         _ = try sync(from: a, to: b)
