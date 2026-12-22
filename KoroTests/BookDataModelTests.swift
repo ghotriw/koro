@@ -894,7 +894,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 
 @Test(arguments: [
     // retry, outbound, helloReceived, refused, helloSent → outcome
-    (true, true, false, false, true, PeerConnection.EndOutcome.refuseUnanswered),
+    (true, true, false, false, true, PeerConnection.EndOutcome.unanswered),
     (true, true, false, false, false, .retryOtherEndpoint),
     (true, true, true, false, true, .none),
     (true, true, false, true, true, .none),
@@ -911,19 +911,31 @@ func endOfAnOutboundConnectionIsJudgedByWhatWasExchanged(
 }
 
 @MainActor
-@Test func peerThatClosedAfterOurHelloIsRefusedWithoutClaimingAVersionAndNotDialedAgain() {
+@Test func peerThatKeepsClosingAfterOurHelloIsGivenUpWithoutClaimingAVersionUntilItComesBack() {
     let manager = P2PManager.shared
     let peer = UUID()
     defer { manager.stop() }
 
-    manager.connectionEnded(
-        .refuseUnanswered, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
+    func end() {
+        manager.connectionEnded(
+            .unanswered, peerName: "iPhone", peerID: peer, endpoint: .hostPort(host: "127.0.0.1", port: 9))
+    }
+    // A dropped connection or two is no refusal.
+    for _ in 1..<P2PManager.unansweredLimit { end() }
+    #expect(manager.refusals.isEmpty)
+    end()
 
-    #expect(manager.refusedPeerIDs.contains(peer))
+    #expect(manager.unansweredAttempts[peer] == P2PManager.unansweredLimit)
+    #expect(!manager.refusedPeerIDs.contains(peer))
     let message = manager.refusals[peer.uuidString] ?? ""
     #expect(message.contains("iPhone did not answer"))
     #expect(!message.contains("version 1") && !message.contains("version 2"))
     #expect(manager.failedEndpoints[peer] == nil)
+
+    manager.forgetUnansweredPeers(notIn: [peer])
+    #expect(manager.unansweredAttempts[peer] != nil)
+    manager.forgetUnansweredPeers(notIn: [])
+    #expect(manager.unansweredAttempts.isEmpty && manager.refusals.isEmpty)
 }
 
 @MainActor
@@ -958,10 +970,11 @@ func endOfAnOutboundConnectionIsJudgedByWhatWasExchanged(
 @Test func stoppingSyncForgetsAnUnansweredPeer() {
     let manager = P2PManager.shared
     let peer = UUID()
-    manager.refuseUnanswered(peer: "iPhone", peerID: peer)
+    for _ in 0..<P2PManager.unansweredLimit { manager.helloUnanswered(by: "iPhone", peerID: peer) }
+    #expect(!manager.refusals.isEmpty)
 
     manager.stop()
 
     #expect(manager.refusals.isEmpty)
-    #expect(manager.refusedPeerIDs.isEmpty)
+    #expect(manager.unansweredAttempts.isEmpty)
 }

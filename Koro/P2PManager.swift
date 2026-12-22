@@ -199,6 +199,10 @@ final class P2PManager: NSObject, ObservableObject {
     var pendingOutboundPeerIDs: Set<UUID> = []
     /// Peers that speak another version of a format, until sync is restarted.
     var refusedPeerIDs: Set<UUID> = []
+    /// Attempts in a row that a peer ended without answering our hello. At the limit it is not dialed again until it
+    /// leaves the network and comes back, or sync is restarted.
+    private(set) var unansweredAttempts: [UUID: Int] = [:]
+    static let unansweredLimit = 3
     /// Candidate endpoints per service type, keyed by peer id. One peer may appear under several types.
     private var discovered: [String: [UUID: (name: String, endpoint: NWEndpoint)]] = [:]
     /// Endpoints that already failed for a peer; the next attempt falls through to another service type.
@@ -259,6 +263,7 @@ final class P2PManager: NSObject, ObservableObject {
         pendingConnections.removeAll()
         pendingOutboundPeerIDs.removeAll()
         refusedPeerIDs.removeAll()
+        unansweredAttempts.removeAll()
         refusals.removeAll()
         discovered.removeAll()
         failedEndpoints.removeAll()
@@ -295,6 +300,7 @@ final class P2PManager: NSObject, ObservableObject {
         pendingConnections.removeAll()
         pendingOutboundPeerIDs.removeAll()
         refusedPeerIDs.removeAll()
+        unansweredAttempts.removeAll()
         refusals.removeAll()
         discovered.removeAll()
         failedEndpoints.removeAll()
@@ -422,7 +428,9 @@ final class P2PManager: NSObject, ObservableObject {
         // A fresh browse update gives previously failed endpoints another chance (unless an attempt is running).
         failedEndpoints = failedEndpoints.filter { pendingOutboundPeerIDs.contains($0.key) }
 
-        for id in Set(discovered.values.flatMap { $0.keys }) {
+        let present = Set(discovered.values.flatMap { $0.keys })
+        forgetUnansweredPeers(notIn: present)
+        for id in present {
             connectIfNeeded(peerID: id)
         }
     }
@@ -430,7 +438,7 @@ final class P2PManager: NSObject, ObservableObject {
     /// Starts one outbound attempt for the peer, using the first service type whose endpoint hasn't failed yet.
     private func connectIfNeeded(peerID: UUID) {
         guard activeConnections[peerID] == nil, !pendingOutboundPeerIDs.contains(peerID),
-            !refusedPeerIDs.contains(peerID)
+            !refusedPeerIDs.contains(peerID), unansweredAttempts[peerID, default: 0] < Self.unansweredLimit
         else { return }
         let failed = failedEndpoints[peerID] ?? []
         for type in serviceTypes {
@@ -451,17 +459,37 @@ final class P2PManager: NSObject, ObservableObject {
             break
         case .retryOtherEndpoint:
             if let peerID, let endpoint { outboundAttemptFailed(peerID: peerID, endpoint: endpoint) }
-        case .refuseUnanswered:
-            syncLog(.rejected, "\(peerName) closed the connection before answering our hello — not dialing it again")
-            refuseUnanswered(peer: peerName, peerID: peerID)
+        case .unanswered:
+            helloUnanswered(by: peerName, peerID: peerID)
         }
     }
 
-    /// The peer did not answer our hello. The message claims no version: it is not known.
-    func refuseUnanswered(peer name: String, peerID: UUID?) {
-        if let peerID { refusedPeerIDs.insert(peerID) }
+    /// The peer did not answer our hello: a dropped connection, a suspended app, or an older build that ignores ours.
+    /// Tried again a few times, then given up. The message claims no version: it is not known.
+    func helloUnanswered(by name: String, peerID: UUID?) {
+        if let peerID {
+            let attempts = unansweredAttempts[peerID, default: 0] + 1
+            unansweredAttempts[peerID] = attempts
+            if attempts < Self.unansweredLimit {
+                syncLog(.waiting, "\(name) ended the connection before answering our hello — trying again")
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(3 * attempts))
+                    self?.connectIfNeeded(peerID: peerID)
+                }
+                return
+            }
+        }
+        syncLog(.rejected, "\(name) did not answer our hello — not dialing it again")
         refusals[peerID?.uuidString ?? name] =
             "\(name) did not answer. It may run a different version of Koro; update the app on both devices."
+    }
+
+    /// A peer that left the network starts anew when it comes back. A refusal over a format version stays.
+    func forgetUnansweredPeers(notIn present: Set<UUID>) {
+        for id in unansweredAttempts.keys where !present.contains(id) {
+            unansweredAttempts[id] = nil
+            if !refusedPeerIDs.contains(id) { refusals[id.uuidString] = nil }
+        }
     }
 
     /// Called when an outbound attempt ended before a valid Hello; falls back to the peer's other service type.
@@ -513,6 +541,7 @@ final class P2PManager: NSObject, ObservableObject {
     func handlePeerHello(hello: HelloPayload, connection: PeerConnection) {
         pendingConnections.removeAll { $0 === connection }
         refusals[hello.peerUUID.uuidString] = nil
+        unansweredAttempts[hello.peerUUID] = nil
         let remoteUUID = hello.peerUUID
         if remoteUUID == P2PManager.ownPeerUUID {
             connection.cancel()
@@ -709,14 +738,14 @@ nonisolated final class PeerConnection: @unchecked Sendable {
         case retryOtherEndpoint
         /// Our hello was sent and the peer closed or fell silent without answering: an older build drops frames
         /// of a version it does not know without a word. Another address would meet the same silence.
-        case refuseUnanswered
+        case unanswered
     }
 
     nonisolated static func endOutcome(
         retry: Bool, isOutbound: Bool, helloReceived: Bool, refused: Bool, helloSent: Bool
     ) -> EndOutcome {
         guard retry, isOutbound, !helloReceived, !refused else { return .none }
-        return helloSent ? .refuseUnanswered : .retryOtherEndpoint
+        return helloSent ? .unanswered : .retryOtherEndpoint
     }
 
     private func markRefused() {
