@@ -123,8 +123,11 @@ nonisolated struct SyncFolder: Sendable {
             do {
                 let data = try await newestManifest(of: id)
                 found.append(("\(id.uuidString).json", try header(of: data, device: id, libraryID: libraryID), data))
-            } catch SyncFolderError.notDownloaded {
-                result.waiting.append(id)
+            } catch let error as SyncFolderError {
+                switch error {
+                case .notDownloaded, .busy, .missing: result.waiting.append(id)
+                default: throw error
+                }
             }
         }
         for item in found {
@@ -145,7 +148,8 @@ nonisolated struct SyncFolder: Sendable {
     /// - Parameter lastGeneration: the last one this device published, in case its file was lost.
     @concurrent
     func publish(
-        _ manifest: SyncManifest, libraryID: UUID, deviceID: UUID, deviceName: String, lastGeneration: UInt64 = 0
+        _ manifest: SyncManifest, damagedObjects: Set<String> = [], libraryID: UUID, deviceID: UUID, deviceName: String,
+        lastGeneration: UInt64 = 0
     ) async throws -> UInt64 {
         // The folder may have been emptied, or replaced by another library's, since it was connected.
         guard let library = try await library() else { throw SyncFolderError.missing("library.json") }
@@ -163,6 +167,7 @@ nonisolated struct SyncFolder: Sendable {
                     NSFileVersion.unresolvedConflictVersionsOfItem(at: file)?.isEmpty ?? true,
                     header.versionMismatch == nil, header.libraryID == libraryID, header.deviceName == deviceName,
                     let published = try? JSONDecoder().decode(DeviceManifest.self, from: data),
+                    published.damagedObjects == damagedObjects.sorted(),
                     try published.manifest.hasSameContent(as: manifest)
                 {
                     return header.generation
@@ -174,7 +179,7 @@ nonisolated struct SyncFolder: Sendable {
             header: .init(
                 libraryID: libraryID, deviceID: deviceID, deviceName: deviceName, generation: generation,
                 publishedAt: .now),
-            manifest: manifest.canonical
+            manifest: manifest.canonical, damagedObjects: damagedObjects.sorted()
         ).encoded()
         try FileManager.default.createDirectory(at: devices, withIntermediateDirectories: true)
         try await coordinate(.writingIntent(with: file, options: .forReplacing)) { url in
@@ -245,15 +250,22 @@ nonisolated struct SyncFolder: Sendable {
         FileManager.default.fileExists(atPath: try objectFile(hash).path)
     }
 
+    /// Those of `hashes` that are not in the folder, downloaded or not.
+    @concurrent
+    func missingObjects(among hashes: Set<String>) async throws -> Set<String> {
+        try hashes.filter { try !hasObject($0) }
+    }
+
     /// Puts the contents of `file` in the folder under `hash`. Returns false when the object is there already. A
     /// downloaded copy is read to see that it is whole, and a damaged one is replaced: to skip objects cheaply, ask
-    /// `hasObject` first. The file may change meanwhile: what is published is a snapshot, and only if it has that hash.
+    /// `hasObject` first. One that another device found damaged (`isSuspect`) is downloaded for that. The file may change meanwhile: what is published is a snapshot, and only if it has that hash.
     @concurrent
     @discardableResult
-    func putObject(_ hash: String, from file: URL) async throws -> Bool {
+    func putObject(_ hash: String, from file: URL, isSuspect: Bool = false) async throws -> Bool {
         let staged = FileManager.default.temporaryDirectory.appending(path: "sync-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staged) }
         let destination = try objectFile(hash)
+        if isSuspect { try await downloadForCheck(destination) }
         if let size = Self.size(of: file), Self.holds(hash, size: size, at: destination) { return false }
         do {
             try FileSnapshot.make(of: file, at: staged)
@@ -265,13 +277,21 @@ nonisolated struct SyncFolder: Sendable {
 
     @concurrent
     @discardableResult
-    func putObject(_ hash: String, data: Data) async throws -> Bool {
+    func putObject(_ hash: String, data: Data, isSuspect: Bool = false) async throws -> Bool {
         let staged = FileManager.default.temporaryDirectory.appending(path: "sync-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staged) }
         let destination = try objectFile(hash)
+        if isSuspect { try await downloadForCheck(destination) }
         if Self.holds(hash, size: data.count, at: destination) { return false }
         try data.write(to: staged)
         return try await publish(staged, as: hash, at: destination)
+    }
+
+    /// One that cannot be downloaded now is checked by a later run.
+    private func downloadForCheck(_ file: URL) async throws {
+        do {
+            try await download(file, timeout: downloadTimeout)
+        } catch is SyncFolderError {}
     }
 
     private func publish(_ staged: URL, as hash: String, at destination: URL) async throws -> Bool {
@@ -297,10 +317,8 @@ nonisolated struct SyncFolder: Sendable {
     func fetchObject(_ hash: String, to destination: URL, timeout: Duration = .seconds(600)) async throws {
         let file = try objectFile(hash)
         try await download(file, timeout: timeout)
-        try await coordinate(.readingIntent(with: file)) { url in
-            try FileManager.default.copyItem(at: url, to: destination)
-        }
         do {
+            try await reading(file) { try FileManager.default.copyItem(at: $0, to: destination) }
             guard try FileHashing.sha256(url: destination) == hash else { throw SyncFolderError.damaged(hash) }
         } catch {
             try? FileManager.default.removeItem(at: destination)
@@ -350,7 +368,25 @@ nonisolated struct SyncFolder: Sendable {
 
     private func read(_ file: URL) async throws -> Data {
         try await download(file, timeout: downloadTimeout)
-        return try await coordinate(.readingIntent(with: file)) { try Data(contentsOf: $0) }
+        return try await reading(file) { try Data(contentsOf: $0) }
+    }
+
+    /// A coordinated read. That iCloud cannot give the file now is about this file only, unlike a failure to write the
+    /// copy here: the first becomes `missing` or `notDownloaded`, the second is thrown as it is.
+    /// A copy whose source cannot be read fails with a code for writing too, so only what is surely local counts as such.
+    private func reading<T: Sendable>(_ file: URL, _ body: @escaping @Sendable (URL) throws -> T) async throws -> T {
+        do {
+            return try await coordinate(.readingIntent(with: file), body)
+        } catch let error as CocoaError {
+            switch error.code {
+            case .fileReadNoSuchFile, .fileNoSuchFile:
+                throw SyncFolderError.missing(file.lastPathComponent)
+            case .fileWriteOutOfSpace, .fileWriteVolumeReadOnly, .fileWriteFileExists:
+                throw error
+            default:
+                throw SyncFolderError.notDownloaded(file.lastPathComponent)
+            }
+        }
     }
 
     /// Asks iCloud for the current version and waits for it: a coordinated read alone waits without a limit when the

@@ -11,6 +11,9 @@ nonisolated struct SyncLibrary: Codable, Equatable {
 nonisolated struct DeviceManifest: Codable {
     let header: Header
     let manifest: SyncManifest
+    /// Objects this device needs and found damaged in the folder. A device that has their contents puts them there again:
+    /// it would not notice on its own, since it never reads what it already has.
+    var damagedObjects: [String] = []
 
     /// Decoded before the rest, because a manifest of other versions may not decode at all.
     struct Header: Codable, Equatable {

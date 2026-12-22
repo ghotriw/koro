@@ -1045,10 +1045,10 @@ enum SyncEngine {
         l.awaitedCoverHash = nil
         if let peerHash = r.coverHash {
             if l.coverHash != peerHash {
-                if let existingName = localCoverByHash[peerHash] {
+                if let copy = localCoverByHash[peerHash].flatMap(copyOfCover) {
                     // Dedup: reuse a local file with matching hash. Plan §4 step 3.
-                    duplicateCoverFile(fromName: existingName, toName: r.coverImageName)
-                    l.coverImageName = r.coverImageName
+                    if let oldName = l.coverImageName { CoverImageManager.shared.deleteImage(named: oldName) }
+                    l.coverImageName = copy
                     l.coverHash = peerHash
                 } else {
                     // The cover here stays until the new one arrives.
@@ -1106,9 +1106,8 @@ enum SyncEngine {
         // applyCover (sendResource). Setting it pointing to a non-existent file confuses SwiftUI:
         // the view renders a placeholder, and when the file later arrives applyCover writes the
         // same filename back, which SwiftData treats as a no-op change → no re-render until next launch.
-        if let peerHash = r.coverHash, let existingName = localCoverByHash[peerHash] {
-            duplicateCoverFile(fromName: existingName, toName: r.coverImageName)
-            f.coverImageName = r.coverImageName
+        if let peerHash = r.coverHash, let copy = localCoverByHash[peerHash].flatMap(copyOfCover) {
+            f.coverImageName = copy
             f.coverHash = peerHash
         } else if r.coverHash != nil {
             f.coverImageName = nil
@@ -1124,16 +1123,13 @@ enum SyncEngine {
         return f
     }
 
-    private static func duplicateCoverFile(fromName: String, toName: String?) {
-        guard let toName = toName, toName != fromName else { return }
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let coversDir = docs.appendingPathComponent("Covers")
-        try? fm.createDirectory(at: coversDir, withIntermediateDirectories: true)
-        let src = coversDir.appendingPathComponent(fromName)
-        let dst = coversDir.appendingPathComponent(toName)
-        guard fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) else { return }
-        try? fm.copyItem(at: src, to: dst)
+    /// Copies a cover to a file of this device's own naming and returns its name; nil when there is no such file. The
+    /// name in a peer's record is of its file, which it may not even have yet.
+    private static func copyOfCover(_ name: String) -> String? {
+        guard let source = CoverImageManager.shared.getURL(for: name) else { return nil }
+        let copy = "\(UUID().uuidString).jpg"
+        let destination = source.deletingLastPathComponent().appendingPathComponent(copy)
+        return (try? FileManager.default.copyItem(at: source, to: destination)).map { copy }
     }
 
     // MARK: - Entry diff

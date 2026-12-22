@@ -1740,3 +1740,345 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try b.entries().count == 2)
     }
 }
+
+// MARK: - Whole syncs through a folder
+
+@MainActor
+@Suite(.serialized) struct FolderSyncTests {
+    /// Devices that share one folder. Each remembers the generation it published, as the app does.
+    private final class Group {
+        let root = URL.temporaryDirectory.appending(path: "Sync-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let devices: [Device]
+        let library: SyncLibrary
+        private var identities: [SyncDevice]
+        var folder: SyncFolder { SyncFolder(root: root) }
+
+        init(_ count: Int) async throws {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            devices = try (0..<count).map { _ in try Device() }
+            let library = try await SyncFolder(root: root).createLibrary()
+            self.library = library
+            identities = (0..<count).map {
+                SyncDevice(libraryID: library.libraryID, deviceID: UUID(), name: "Device \($0)")
+            }
+        }
+
+        @discardableResult
+        func sync(_ index: Int, didPut: @escaping (Int, Int) -> Void = { _, _ in }) async throws -> FolderSync.Outcome {
+            let device = devices[index]
+            let outcome = try await FolderSync(
+                folder: folder, context: device.context, device: identities[index], books: device.storage,
+                didPut: didPut
+            ).run()
+            identities[index].generation = outcome.published.generation
+            for entry in try device.entries() {
+                if let url = entry.audioFileURL { _ = device.track(AudioLibrary.file(of: url)) }
+            }
+            return outcome
+        }
+
+        func manifest(of index: Int) async throws -> DeviceManifest? {
+            try await folder.manifests(of: library.libraryID, except: UUID()).devices
+                .first { $0.header.deviceID == identities[index].deviceID }
+        }
+
+        func objects() throws -> Set<String> {
+            let files = FileManager.default.enumerator(
+                at: root.appending(path: "objects"), includingPropertiesForKeys: nil)
+            return Set((files?.allObjects as? [URL] ?? []).map(\.lastPathComponent).filter { $0.count == 64 })
+        }
+
+        func cleanUp() {
+            for device in devices { device.cleanUp() }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    @discardableResult
+    private func addEntry(_ title: String = "Entry", to device: Device, audio: String? = nil) throws -> Koro.Entry {
+        let entry = Entry(title: title, body: "alpha beta gamma")
+        entry.recordBodyIdentity()
+        entry.version = 1
+        if let audio {
+            let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+            try Data(audio.utf8).write(to: file)
+            entry.audioFileURL = file
+            entry.localAudioState = .available
+            try entry.timeAudio(hash: FileHashing.sha256(string: audio))
+            entry.audioOrigin = SpeechInput.origin(
+                textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
+        }
+        device.context.insert(entry)
+        try device.context.save()
+        return entry
+    }
+
+    private func summary(_ device: Device) throws -> [String] {
+        try device.folders().map { "\($0.id) \($0.name) \($0.bookDataHash ?? "-") v\($0.version)" }.sorted()
+            + device.entries().map {
+                "\($0.id) \($0.title) \($0.bodyHash ?? "-") \($0.documentHash ?? "-") \($0.audioHash ?? "-") v\($0.version)"
+            }.sorted()
+    }
+
+    @Test func devicesEndWithTheSameLibraryAndThenPublishNothing() async throws {
+        let group = try await Group(3)
+        defer { group.cleanUp() }
+        try await group.devices[0].importBook()
+        try addEntry("With audio", to: group.devices[1], audio: "speech")
+        try addEntry("Text", to: group.devices[2])
+        for _ in 0..<2 { for index in 0..<3 { try await group.sync(index) } }
+
+        let states = try group.devices.map(summary)
+        #expect(states[0] == states[1] && states[1] == states[2])
+        for device in group.devices {
+            #expect(try device.entries().count == 4)
+            #expect(try device.entries().filter { $0.localAudioState == .available }.count == 1)
+        }
+
+        // Nothing changed: no device answers another's manifest with a new one of its own, for ever.
+        let objects = try group.objects()
+        var generations: [[UInt64]] = []
+        for _ in 0..<2 {
+            var round: [UInt64] = []
+            for index in 0..<3 {
+                let outcome = try await group.sync(index)
+                #expect(!outcome.isIncomplete && outcome.published.omitted.isEmpty && outcome.devices.count == 2)
+                round.append(outcome.published.generation)
+            }
+            generations.append(round)
+        }
+        #expect(generations[0] == generations[1])
+        #expect(try group.objects() == objects)
+    }
+
+    @Test func aDeletionReachesADeviceThatWasAwayAndItsOldManifestBringsNothingBack() async throws {
+        let group = try await Group(3)
+        defer { group.cleanUp() }
+        let entry = try addEntry(to: group.devices[0])
+        for index in [0, 1, 2, 0] { try await group.sync(index) }
+        DeletionService.delete(entry, in: group.devices[0].context)
+        // The third device's manifest still has the entry.
+        for index in [0, 1, 0, 1] { try await group.sync(index) }
+        #expect(try group.devices[0].entries().isEmpty && group.devices[1].entries().isEmpty)
+        try await group.sync(2)
+        #expect(try group.devices[2].entries().isEmpty)
+    }
+
+    @Test func audioFreedByItsMakerStillComesFromTheFolder() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let entry = try addEntry(to: group.devices[0], audio: "speech")
+        try await group.sync(0)
+        try AudioLibrary.free(entry)
+        try await group.sync(0)
+        #expect(try await group.manifest(of: 0)?.manifest.entries.first?.audioIsShared == true)
+        try await group.sync(1)
+        #expect(try group.devices[1].entries().first?.localAudioState == .available)
+        #expect(entry.localAudioState == .evicted)
+    }
+
+    @Test func aRecordWhoseContentsAreDamagedHereIsLeftOutAndTheRestIsPublished() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let a = group.devices[0]
+        let book = try await a.importBook()
+        let sound = try addEntry("Sound", to: a, audio: "speech")
+        try addEntry("Fine", to: a)
+        // A chapter's document that is not the one its hash names, and an audio file with other bytes.
+        try #require(book.entries.first).content?.document = Data("damaged".utf8)
+        try Data("other".utf8).write(to: AudioLibrary.file(of: try #require(sound.audioFileURL)))
+
+        let outcome = try await group.sync(0)
+        #expect(outcome.published.omitted.contains(book.id))
+        let record = try #require(try await group.manifest(of: 0)?.manifest)
+        #expect(record.folders.isEmpty && Set(record.entries.map(\.title)) == ["Sound", "Fine"])
+        #expect(record.entries.allSatisfy { !$0.audioIsShared })
+        try await group.sync(1)
+        #expect(try Set(group.devices[1].entries().map(\.title)) == ["Sound", "Fine"])
+        // The device that left it out keeps it.
+        #expect(try a.folders().count == 1)
+    }
+
+    private func object(_ hash: String, in group: Group) -> URL {
+        group.root.appending(path: "objects/\(hash.prefix(2))/\(hash)")
+    }
+
+    @Test(arguments: ["cut", "SAME SIZE AS THE BODY"]) func aDamagedObjectIsPutAgainByTheDeviceThatHasIt(bytes: String)
+        async throws
+    {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let entry = try addEntry(to: group.devices[0])
+        entry.replaceBody("same size as the body")
+        try await group.sync(0)
+        let hash = try #require(entry.bodyHash)
+        try Data(bytes.utf8).write(to: object(hash, in: group))
+
+        #expect(try await group.sync(1).missing == [hash: .damaged(hash)])
+        #expect(try group.devices[1].entries().isEmpty)
+        try await group.sync(0)
+        #expect(try await group.sync(1).missing.isEmpty)
+        #expect(try group.devices[1].entries().map(\.body) == ["same size as the body"])
+        #expect(try await group.manifest(of: 1)?.damagedObjects == [])
+    }
+
+    @Test func aResourceLostFromTheFolderIsPutAgainThoughTheBooksDataIsThere() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let book = try await group.devices[0].importBook()
+        try await group.sync(0)
+        let resource = try #require(try book.bookDataPayload()?.resources.first?.hash)
+        try FileManager.default.removeItem(at: object(resource, in: group))
+        try await group.sync(1)
+        #expect(try group.devices[1].folders().isEmpty)
+        try await group.sync(0)
+        try await group.sync(1)
+        #expect(try group.devices[1].folders().map(\.id) == [book.id])
+    }
+
+    @Test func aBookIsPublishedThoughAnotherWithTheSameFilesIsDamaged() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let a = group.devices[0]
+        let books = [try await a.importBook()]
+        for folder in books { folder.name = "First" }
+        let resource = try #require(try books[0].bookDataPayload()?.resources.first?.hash)
+        var second: UUID?
+        do {
+            var epub = TestEPUB.standard()
+            epub.cover = nil
+            let url = try epub.write()
+            defer { try? FileManager.default.removeItem(at: url) }
+            second = try await BookImportService.importBook(from: url, into: a.context, storage: a.storage).folderID
+        }
+        try FileManager.default.removeItem(at: try #require(a.storage.file(named: resource, of: books[0].id)))
+        try await group.sync(0)
+        // The other book's copy makes the first whole again, at the latest for the next run.
+        try await group.sync(0)
+        try await group.sync(1)
+        #expect(try Set(group.devices[1].folders().map(\.id)) == [books[0].id, try #require(second)])
+    }
+
+    @Test(arguments: [true, false]) func aBookWhoseStoredDataCannotBeReadHoldsBackOnlyItself(contents: Bool)
+        async throws
+    {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let book = try await group.devices[0].importBook()
+        try addEntry("Fine", to: group.devices[0])
+        if contents {
+            book.bookManifest?.contents = Data("{".utf8)
+        } else {
+            book.bookManifest?.resources = Data("{".utf8)
+        }
+        #expect(try await group.sync(0).published.omitted.contains(book.id))
+        try await group.sync(1)
+        #expect(try group.devices[1].entries().map(\.title) == ["Fine"])
+    }
+
+    @Test func anObjectThatCannotBeReadHoldsBackOnlyItsRecord() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let entry = try addEntry("Unreadable", to: group.devices[0])
+        entry.replaceBody("unreadable")
+        try addEntry("Fine", to: group.devices[0])
+        try await group.sync(0)
+        let hash = try #require(entry.bodyHash)
+        let file = object(hash, in: group)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        #expect(try await group.sync(1).missing == [hash: .notDownloaded(hash)])
+        #expect(try group.devices[1].entries().map(\.title) == ["Fine"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        #expect(try await group.sync(1).missing.isEmpty)
+        #expect(try group.devices[1].entries().count == 2)
+    }
+
+    /// The sender names a cover it still waits for itself, with the file name of an older one or none.
+    @Test func aCoverThisDeviceHasIsTakenUnderItsOwnName() async throws {
+        let group = try await Group(2)
+        let covers = URL.documentsDirectory.appending(path: "Covers")
+        try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+        defer { group.cleanUp() }
+        let (sender, receiver) = (group.devices[0], group.devices[1])
+        let hash = FileHashing.sha256(string: "cover")
+        let waiting = Folder(name: "Waiting")
+        waiting.awaitedCoverHash = hash
+        sender.context.insert(waiting)
+        let own = Folder(name: "Own")
+        own.coverImageName = "\(UUID().uuidString).jpg"
+        own.coverHash = hash
+        let file = receiver.track(covers.appending(path: try #require(own.coverImageName)))
+        try Data("cover".utf8).write(to: file)
+        receiver.context.insert(own)
+        try await group.sync(0)
+        try await group.sync(1)
+        let received = try #require(try receiver.folders().first { $0.id == waiting.id })
+        let name = try #require(received.coverImageName)
+        #expect(name != own.coverImageName && received.coverHash == hash && received.awaitedCoverHash == nil)
+        #expect(try Data(contentsOf: receiver.track(covers.appending(path: name))) == Data("cover".utf8))
+    }
+
+    @Test func anInterruptedPublicationNamesNothingAndTheNextGoesOn() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        try await group.devices[0].importBook()
+        var running: Task<FolderSync.Outcome, any Error>?
+        running = Task {
+            try await group.sync(0) { done, _ in if done == 2 { running?.cancel() } }
+        }
+        await #expect(throws: CancellationError.self) { try await running?.value }
+        let first = try group.objects()
+        #expect(first.count == 2)
+        #expect(try await group.manifest(of: 0) == nil)
+        try await group.sync(1)
+        #expect(try group.devices[1].entries().isEmpty)
+
+        var total = 0
+        try await group.sync(0) { _, all in total = all }
+        #expect(try group.objects().isSuperset(of: first) && group.objects().count == first.count + total)
+        try await group.sync(1)
+        #expect(try group.devices[1].folders().count == 1)
+    }
+
+    @Test func aChangeDuringPublicationNeverNamesAnObjectThatIsNotThere() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let entries = try (0..<3).map { try addEntry("Entry \($0)", to: group.devices[0]) }
+        for (index, entry) in entries.enumerated() { entry.replaceBody("body \(index)") }
+        var edited = false
+        try await group.sync(0) { _, _ in
+            guard !edited else { return }
+            edited = true
+            for entry in entries {
+                entry.replaceBody("\(entry.body), edited")
+                entry.markAsUpdated()
+            }
+        }
+        let manifest = try #require(try await group.manifest(of: 0)?.manifest)
+        #expect(manifest.entries.count == 3)
+        let objects = try group.objects()
+        #expect(manifest.entries.allSatisfy { $0.bodyHash.map(objects.contains) == true })
+        try await group.sync(0)
+        try await group.sync(1)
+        #expect(try Set(group.devices[1].entries().map(\.body)) == Set((0..<3).map { "body \($0), edited" }))
+    }
+
+    @Test func aDeviceOfAnotherVersionStopsTheSyncBeforeAnythingChanges() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        try addEntry(to: group.devices[0])
+        try await group.sync(0)
+        let file = try #require(
+            try FileManager.default.contentsOfDirectory(
+                at: group.root.appending(path: "devices"), includingPropertiesForKeys: nil
+            ).first)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        try Data(text.replacing("\"syncProtocol\":\(FormatVersions.syncProtocol)", with: "\"syncProtocol\":99").utf8)
+            .write(to: file)
+        try addEntry("Mine", to: group.devices[1])
+        await #expect(throws: FormatVersions.Mismatch.self) { try await group.sync(1) }
+        #expect(try group.devices[1].entries().map(\.title) == ["Mine"])
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: group.root.appending(path: "devices").path).count == 1)
+    }
+}

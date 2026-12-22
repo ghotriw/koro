@@ -4,7 +4,7 @@ Replaces peer sync. The devices share a folder of iCloud Drive that the user pic
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 3 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
+Status: steps 1 to 4 of the plan below are done. Nothing in the app uses the folder yet. Peer sync works, with the merge
 rules below.
 
 ## The folder
@@ -20,8 +20,8 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 - **Objects are immutable** and named by their hash. They are staged outside the folder and moved in whole, and checked
   against their name before use. A manifest is published after the objects it names, but can arrive before them: an
   object that is not here yet is waited for, not an error of the sync.
-- **A damaged object** is replaced by a device that has its contents, when that device's copy in the folder is downloaded.
-  One that is not downloaded is judged by its size alone.
+- **A damaged object** is named in the manifest of the device that found it (`damagedObjects`), since a device never reads
+  what it already has. One that has the contents checks the object and puts it again.
 - **A folder in the Trash is lost access**: a bookmark follows it there. How iOS places a deleted iCloud Drive folder is
   not checked on a device yet.
 - **A library is created only by the user's choice**, on the first device; the others join it. `library.json` missing
@@ -37,6 +37,8 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/SyncFolder.swift` | Files of the folder: coordinated access with bounded waits, download, eviction |
 | `Koro/Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
 | `Koro/Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
+| `Koro/Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
+| `Koro/Sync/FolderSync.swift` | One whole sync |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
@@ -64,13 +66,27 @@ each is fetched and checked against its hash.
 
 - **Nothing is remembered between runs.** A record's version moves only when the record is applied, so a run that ends at
   any point is worked out again by the next one. Each run has pending state of its own.
-- **One missing object holds back its own record only.** A book is taken whole or not at all.
+- **One missing or unreadable object holds back its own record only.** A book is taken whole or not at all.
 - **Texts come before audio.** A new entry, or a chapter of a new book, is taken with its audio missing, and missing audio
   is fetched after the texts of every device. Audio the user freed is not.
 - **Audio that replaces other audio** is awaited with the rest of its record, so what plays stays until then. The record
   says whether the audio was shared when it was published (`audioIsShared`); if not, it is taken without it.
 - **Covers.** A folder remembers the cover it lacks (`awaitedCoverHash`) and shows the old one until it arrives.
 - **An edit made while a download runs** is newer than the record that waited, which is then dropped.
+
+## Publishing
+
+`FolderSync` is one whole sync: it checks the library and every manifest's versions, merges the other devices, then
+`FolderPublisher` publishes this one. A run that fails publishes nothing.
+
+- **Only what is saved is published**, objects first and the manifest last. Objects already in the folder are not read.
+- **An interruption** leaves whole objects and the previous manifest. The next run puts what is still absent. Every
+  book is checked for all of its files, whoever put them: iCloud brings files in any order, and some can get lost.
+- **A change during publication** starts it over if the contents a record names are gone. Otherwise the manifest describes
+  the library as it was at the start, and the next run publishes the change.
+- **A record whose contents here are not what it says** is left out and reported. Others are published; a book is left out
+  whole. Audio that is not here or is damaged only makes its record say so (`audioIsShared`).
+- **Nothing changed, nothing written.** Devices do not answer each other's manifests with new ones.
 
 ## Decisions for the next steps
 
@@ -85,7 +101,7 @@ each is fetched and checked against its hash.
 1. The folder, its library and the devices' manifests. Done.
 2. Merge rules that converge, permanent tombstones, tests with three devices in every order. Done.
 3. The merge without the network: what it needs is asked from the folder. Done.
-4. Publishing objects and manifests; resuming after an interruption.
+4. Publishing objects and manifests; resuming after an interruption. Done.
 5. A manual sync with its screen; Mac and iPhone checked.
 6. Removing peer sync, Bonjour and the local network permission.
 7. Automatic sync: at launch, on return, after changes, on the folder's change notifications and at an interval, through
