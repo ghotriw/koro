@@ -62,6 +62,9 @@ nonisolated struct SyncFolder: Sendable {
         return values.ubiquitousItemDownloadingStatus == .current
     }
 
+    /// Removes a file's local copy. Tests replace it.
+    var evict: @Sendable (URL) -> Eviction = { Self.evict($0) }
+
     private var libraryFile: URL { root.appending(path: "library.json", directoryHint: .notDirectory) }
     private var devices: URL { root.appending(path: "devices", directoryHint: .isDirectory) }
     private var objects: URL { root.appending(path: "objects", directoryHint: .isDirectory) }
@@ -388,16 +391,69 @@ nonisolated struct SyncFolder: Sendable {
         }
     }
 
-    /// Removes the object's local copy, never the object, once iCloud has it. Returns whether it did. Not coordinated:
-    /// see `FileManager.evictUbiquitousItem(at:)`.
+    // MARK: - Space
+
+    struct Usage: Equatable, Sendable {
+        /// Of all objects: what they take in iCloud.
+        var total: Int64 = 0
+        /// Of the copies on this device.
+        var local: Int64 = 0
+    }
+
+    /// Nil when the folder cannot be read now.
     @concurrent
-    @discardableResult
-    func evictObject(_ hash: String) async throws -> Bool {
-        let file = try objectFile(hash)
-        let values = Self.values(of: file, [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey])
-        guard values?.isUbiquitousItem == true, values?.ubiquitousItemIsUploaded == true else { return false }
-        try FileManager.default.evictUbiquitousItem(at: file)
-        return true
+    func usage() async -> Usage? {
+        guard let files = try? objectFiles() else { return nil }
+        var usage = Usage()
+        for file in files {
+            if Task.isCancelled { return nil }
+            let values = Self.values(of: file, [.fileSizeKey, .totalFileAllocatedSizeKey])
+            usage.total += Int64(values?.fileSize ?? 0)
+            if isLocal(file) { usage.local += Int64(values?.totalFileAllocatedSize ?? 0) }
+        }
+        return usage
+    }
+
+    struct Freed: Sendable {
+        var hashes: Set<String> = []
+        /// Copies that iCloud does not have yet, so they stay.
+        var notUploaded = 0
+    }
+
+    /// Removes the local copies of objects, never the objects: what the library took from them or put in them it has
+    /// itself. A copy that cannot be removed, such as in a folder kept downloaded, stays.
+    @concurrent
+    func freeLocalCopies(except kept: Set<String>) async -> Freed {
+        var freed = Freed()
+        for file in (try? objectFiles()) ?? [] {
+            if Task.isCancelled { break }
+            let hash = file.lastPathComponent
+            guard !kept.contains(hash), isLocal(file) else { continue }
+            switch evict(file) {
+            case .evicted: freed.hashes.insert(hash)
+            case .notUploaded: freed.notUploaded += 1
+            case .refused: break
+            }
+        }
+        return freed
+    }
+
+    enum Eviction: Sendable { case evicted, notUploaded, refused }
+
+    /// Not coordinated: see `FileManager.evictUbiquitousItem(at:)`.
+    private static func evict(_ file: URL) -> Eviction {
+        let values = values(of: file, [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey])
+        guard values?.isUbiquitousItem == true else { return .refused }
+        guard values?.ubiquitousItemIsUploaded == true else { return .notUploaded }
+        return (try? FileManager.default.evictUbiquitousItem(at: file)) == nil ? .refused : .evicted
+    }
+
+    /// Every object in the folder, downloaded or not.
+    private func objectFiles() throws -> [URL] {
+        guard try contents(of: root).contains(where: { $0.lastPathComponent == "objects" }) else { return [] }
+        return try contents(of: objects).filter { $0.lastPathComponent.utf8.count == 2 }
+            .flatMap { (try? contents(of: $0)) ?? [] }
+            .filter { (try? objectFile($0.lastPathComponent)) != nil }
     }
 
     // MARK: - Files

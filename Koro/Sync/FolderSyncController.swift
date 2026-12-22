@@ -46,6 +46,8 @@ final class FolderSyncController {
     /// Files put in the folder by the sync that runs, of how many.
     private(set) var progress: (done: Int, total: Int)?
     private(set) var summary: Summary?
+    /// What the folder's files take, once it is known.
+    private(set) var usage: SyncFolder.Usage?
     private(set) var error: String?
     /// Off to keep audio out of iCloud and fetch none that is missing here.
     var syncsAudio: Bool {
@@ -83,6 +85,11 @@ final class FolderSyncController {
     private let books: BookStorage
     private let activity: LibraryActivity
     private var candidate: SyncFolder?
+    private var freeing: Task<Void, Never>?
+    /// Copies of files iCloud did not have yet stay to be removed.
+    private var hasCopiesToFree = false
+    /// Removed since the launch. If the system brings them back, they stay: removing them again would never end.
+    private var freed: Set<String> = []
     /// The sync that runs.
     private(set) var task: Task<Void, Never>?
 
@@ -173,6 +180,8 @@ final class FolderSyncController {
         folderName = nil
         summary = nil
         error = nil
+        freeing?.cancel()
+        (usage, hasCopiesToFree, freed) = (nil, false, [])
         onEvent?(.disconnected)
     }
 
@@ -214,9 +223,14 @@ final class FolderSyncController {
             books: books, syncsAudio: syncsAudio, patience: patience,
             didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")
+        let freeing = freeing
+        freeing?.cancel()
+        hasCopiesToFree = false
         let time = BackgroundTime { [weak self] in self?.cancel() }
         let task = activity.run { [weak self] in
             defer { time.end() }
+            // It must not remove what this sync downloads.
+            await freeing?.value
             let result: Result<FolderSync.Outcome, any Error>
             do { result = .success(try await sync.run()) } catch { result = .failure(error) }
             self?.finish(result, libraryID: connection.libraryID)
@@ -254,6 +268,8 @@ final class FolderSyncController {
                 .finished,
                 "Folder sync done: \(outcome.devices.count) other devices, \(outcome.missing.count) files missing, generation \(outcome.published.generation)"
             )
+            // A book that waits for its last file needs the others again.
+            if outcome.missing.isEmpty { freeCopies() } else { measure() }
             onEvent?(.ended(outcome.isIncomplete ? .incomplete : .complete, outcome.stamp))
         case .failure(is CancellationError):
             syncLog(.stopped, "Folder sync cancelled")
@@ -262,6 +278,40 @@ final class FolderSyncController {
             syncLog(.error, "Folder sync failed: \(error)")
             self.error = error.localizedDescription
             onEvent?(.ended(.failed, nil))
+        }
+    }
+}
+
+extension FolderSyncController {
+    // MARK: - Space
+
+    /// Finds out what the folder's files take.
+    func measure() {
+        guard let folder, !isSyncing, freeing == nil else { return }
+        freeing = Task {
+            let usage = await folder.usage()
+            if !Task.isCancelled, let usage { self.usage = usage }
+            freeing = nil
+        }
+    }
+
+    /// Goes on with the copies that were not uploaded when the last sync ended.
+    func freeUploadedCopies() {
+        if hasCopiesToFree, !isSyncing, freeing == nil { freeCopies() }
+    }
+
+    private func freeCopies() {
+        guard let folder else { return }
+        freeing?.cancel()
+        let kept = freed
+        freeing = Task {
+            let result = await folder.freeLocalCopies(except: kept)
+            let usage = Task.isCancelled ? nil : await folder.usage()
+            guard !Task.isCancelled else { return }
+            freed.formUnion(result.hashes)
+            hasCopiesToFree = result.notUploaded > 0
+            if let usage { self.usage = usage }
+            freeing = nil
         }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 
 @testable import Koro
@@ -63,6 +64,8 @@ import Testing
         await mac.controller.createLibrary()
         #expect(mac.controller.isConnected && mac.controller.found == nil && mac.controller.error == nil)
         await mac.controller.sync(mac.context)?.value
+        while mac.controller.usage == nil { await Task.yield() }
+        #expect(mac.controller.usage?.total == Int64("From the Mac".utf8.count))
 
         await phone.controller.choose(folder)
         guard case .library = phone.controller.found else {
@@ -543,5 +546,44 @@ struct SyncScheduleTests {
         await device.automatic.finish()?.value
         #expect(try generations(in: folder) == before.map { $0 + 1 })
         #expect(device.automatic.finish() == nil)
+    }
+}
+
+// MARK: - Space
+
+@MainActor
+struct SyncFolderSpaceTests {
+    @Test func onlyCopiesThatICloudHasAreRemovedAndManifestsStay() async throws {
+        let root = URL.temporaryDirectory.appending(path: "Space-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var folder = SyncFolder(root: root)
+        _ = try await folder.createLibrary()
+        var hashes: [String] = []
+        for text in ["one", "two!", "three"] {
+            hashes.append(FileHashing.sha256(string: text))
+            try await folder.putObject(hashes.last!, data: Data(text.utf8))
+        }
+        // Not an object, so nobody's to touch.
+        try Data("x".utf8).write(to: root.appending(path: "objects/\(hashes[0].prefix(2))/note.txt"))
+
+        let away = Mutex(Set<String>())
+        let (uploading, kept) = (hashes[1], hashes[2])
+        folder.isLocal = { file in !away.withLock { $0.contains(file.lastPathComponent) } }
+        folder.evict = { file in
+            if file.lastPathComponent == uploading { return .notUploaded }
+            away.withLock { _ = $0.insert(file.lastPathComponent) }
+            return .evicted
+        }
+        let before = try #require(await folder.usage())
+        #expect(before.total == 12 && before.local > 0)
+        let freed = await folder.freeLocalCopies(except: [kept])
+        #expect(freed.hashes == [hashes[0]] && freed.notUploaded == 1)
+        #expect(away.withLock { $0 } == [hashes[0]])
+        let after = try #require(await folder.usage())
+        #expect(after.total == 12 && after.local < before.local)
+        // A file outside iCloud is never removed.
+        #expect(await SyncFolder(root: root).freeLocalCopies(except: []).hashes.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "library.json").path))
     }
 }

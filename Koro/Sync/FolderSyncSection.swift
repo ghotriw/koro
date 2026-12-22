@@ -45,7 +45,10 @@ struct FolderSyncSection: View {
                 Text(explanation)
             #endif
         }
-        .onAppear { controller.open() }
+        .onAppear {
+            controller.open()
+            controller.measure()
+        }
         #if os(iOS)
             .sheet(isPresented: $isChoosing) {
                 FolderPicker { url in
@@ -133,6 +136,14 @@ struct FolderSyncSection: View {
                 .disabled(!controller.canSync)
         }
         if let summary = controller.summary { result(summary) }
+        if let usage = controller.usage {
+            LabeledContent("Space in iCloud Drive") {
+                Text(usage.total, format: .byteCount(style: .file))
+            }
+            LabeledContent("Copies on This Device") {
+                Text(usage.local, format: .byteCount(style: .file))
+            }
+        }
         Toggle("Sync Automatically", isOn: $controller.syncsAutomatically)
         Toggle("Sync Audio", isOn: $controller.syncsAudio)
             .disabled(controller.isSyncing)

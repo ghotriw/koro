@@ -1,7 +1,6 @@
 import Foundation
 import SwiftData
 import SwiftUI
-import Synchronization
 
 /// Runs the syncs nobody asked for: at launch, on return to the app, after changes here, after changes in the folder, and
 /// again after a run that did not bring everything. The user's own syncs go through the same controller, so one runs at
@@ -57,7 +56,10 @@ final class AutomaticSync {
             }
         }
         polling = Task { [weak self, interval = schedule.timing.interval] in
-            while (try? await Task.sleep(for: interval)) != nil { self?.look() }
+            while (try? await Task.sleep(for: interval)) != nil {
+                self?.look()
+                self?.controller.freeUploadedCopies()
+            }
         }
         schedule.request(at: .now)
         if wasActive {
@@ -205,21 +207,6 @@ final class AutomaticSync {
                 self?.reschedule()
             }
         }
-    }
-}
-
-/// Marks the saves a sync makes itself. They run on the main thread from start to end, so nothing else saves meanwhile
-/// there.
-nonisolated enum OwnSave {
-    private static let running = Atomic(false)
-
-    static var isRunning: Bool { Thread.isMainThread && running.load(ordering: .relaxed) }
-
-    @MainActor
-    static func perform(_ save: () throws -> Void) rethrows {
-        running.store(true, ordering: .relaxed)
-        defer { running.store(false, ordering: .relaxed) }
-        try save()
     }
 }
 

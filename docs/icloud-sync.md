@@ -4,7 +4,7 @@ The only sync of the app. The devices share a folder of iCloud Drive that the us
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 7 of the plan below are written. The app has not been checked in iCloud Drive on devices yet: that is
+Status: steps 1 to 8 of the plan below are written. The app has not been checked in iCloud Drive on devices yet: that is
 done at the end, for all steps together.
 
 ## The folder
@@ -45,6 +45,7 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/SyncLog.swift` | The diagnostics log of the sync screen |
 | `Koro/SyncEngine.swift`, `SyncManifest.swift` | The merge itself and the records it compares |
 | `Koro/Sync/AutomaticSync.swift`, `SyncSchedule.swift` | Automatic syncs, and when the next one is due |
+| `Koro/Sync/OwnSave.swift` | Tells a sync's own saves from changes |
 | `Koro/Sync/ItemsInUse.swift` | What screens show, which a sync does not delete |
 | `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
@@ -132,6 +133,19 @@ each is fetched and checked against its hash.
   return. Launched in the background, the app syncs nothing until it is opened.
 - **Quitting on the Mac** waits up to 5 seconds for changes that are not published yet.
 
+## Space
+
+The library keeps its own files, so the folder's copies on this device are only on their way through.
+
+- **After a sync that misses nothing** the local copies of all objects are removed with `evictUbiquitousItem`: the objects
+  stay in iCloud. One that is not uploaded yet stays, and is removed at a later look, every 5 minutes. After an incomplete
+  sync nothing is removed: a book that waits for its last file needs the others again.
+- **Once per launch.** If the system brings a copy back, or keeps the folder downloaded, it stays.
+- **Manifests stay downloaded.** They are small and every sync reads them.
+- **The sync screen** shows what the objects take in iCloud and what their copies take here. Copies can share their blocks
+  with the library's files (APFS clones), so the second can be more than removing them would free.
+- **Freeing a chapter's audio in Koro** is another action: it removes the library's own file.
+
 ## Decisions for the next steps
 
 - **After a change of a format version** two devices can refuse each other for ever: each is stopped by the other's old
@@ -151,6 +165,6 @@ each is fetched and checked against its hash.
 6. Removing peer sync, Bonjour and the local network permission. Done.
 7. Automatic sync: at launch, on return, after changes, on the folder's change notifications and at an interval, through
    one coordinator. Done.
-8. Evicting local copies, showing the space used, documentation and the benches.
+8. Evicting local copies, showing the space used, documentation and the benches. Done.
 9. Cleaning up objects and forgetting a device, designed together.
 10. The checks on a Mac and an iPhone in iCloud Drive: both ways, offline, after a relaunch, during reading and playback.

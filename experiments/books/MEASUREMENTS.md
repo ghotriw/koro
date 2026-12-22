@@ -230,6 +230,12 @@ median length and its longest length, next to the same chapters without timings.
 | Hashing the incoming files, on the main actor | 24 ms for the whole book | 382 documents (6.0 MB) 21 ms, slowest 0.1 ms; 19 resources 3 ms |
 | Memory after scrolling the chapter list | iPhone only | |
 
+**2026-12-23, after peer sync was replaced by the iCloud Drive folder** (same Mac, book and method; the bench has stand-ins
+for the speech engines and the queue now, which no scenario calls): sync with no changes 134 ms in all, 257 KB. Manifest
+build 39, encode 4, decode 3, merge 72, 5 log lines 7: a record in sync is no longer logged. The merge and the build run
+on the main actor, and a sync builds the manifest twice. Not measured on an iPhone. The other scenarios are within about
+10% of the table, and the book text of the whole book is faster: 206 ms.
+
 ### Findings
 
 1. **A sort of the chapters costs 46 ms and runs many times per screen.** `inLibraryOrder()` compares
