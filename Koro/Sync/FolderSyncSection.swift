@@ -8,6 +8,8 @@ struct FolderSyncSection: View {
     @Environment(\.modelContext) private var modelContext
     @State private var isChoosing = false
     @State private var isDisconnecting = false
+    @State private var isCleaning = false
+    @State private var forgetting: FolderSyncController.Summary.Device?
 
     var body: some View {
         Section {
@@ -70,6 +72,14 @@ struct FolderSyncSection: View {
         } message: {
             Text("The library on this device and the files in iCloud Drive stay as they are.")
         }
+        .confirmationDialog(
+            "Delete files that are not needed?", isPresented: $isCleaning, titleVisibility: .visible
+        ) {
+            Button("Delete from iCloud Drive", role: .destructive) { controller.sync(modelContext, cleansUpNow: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(cleaningExplanation)
+        }
 
         if let summary = controller.summary, !summary.devices.isEmpty {
             Section("Other Devices") {
@@ -77,10 +87,56 @@ struct FolderSyncSection: View {
                     LabeledContent(device.name) {
                         Text(device.publishedAt, format: .dateTime.day().month().hour().minute())
                             .foregroundStyle(.secondary)
+                        Button("Forget…") { forgetting = device }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.tint)
+                            .disabled(!controller.canSync)
+                            .accessibilityLabel("Forget \(device.name)")
                     }
                 }
             }
+            .confirmationDialog(
+                "Forget “\(forgetting?.name ?? "")”?",
+                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+                titleVisibility: .visible, presenting: forgetting
+            ) { device in
+                Button("Forget This Device", role: .destructive) {
+                    controller.sync(modelContext, forgets: device)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(
+                    "For a device you no longer use. What it shared stays in your library. Changes it did not share are not "
+                        + "known here. If it syncs again, it comes back.")
+            }
+            .confirmationDialog(
+                "“\(controller.notForgotten?.device.name ?? "")” was not forgotten",
+                isPresented: Binding(
+                    get: { controller.notForgotten != nil }, set: { if !$0 { controller.notForgotten = nil } }),
+                titleVisibility: .visible, presenting: controller.notForgotten
+            ) { answer in
+                Button("Forget Anyway", role: .destructive) {
+                    controller.sync(modelContext, forgets: answer.device, forgetsAnyway: true)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { answer in
+                Text(
+                    answer.problem == .hasMore
+                        ? "It shared something this device does not have: files that have not arrived, or its own recording "
+                            + "of an entry. If you forget it anyway, that is lost."
+                        : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
+                            + "lost.")
+            }
         }
+    }
+
+    private var cleaningExplanation: String {
+        let names = (controller.summary?.devices ?? []).map { "“\($0.name)”" }.formatted(.list(type: .and))
+        let devices =
+            names.isEmpty
+            ? "No other device shares this folder yet. If you use one, cancel and sync it first."
+            : "They belong to nothing on this device or on \(names). If you use another device, cancel and sync it first."
+        return devices + " Koro deletes such files on its own after 7 days. This cannot be undone."
     }
 
     private var explanation: String {
@@ -142,6 +198,15 @@ struct FolderSyncSection: View {
             }
             LabeledContent("Copies on This Device") {
                 Text(usage.local, format: .byteCount(style: .file))
+            }
+        }
+        if let unneeded = controller.summary?.unneeded, unneeded > 0 {
+            LabeledContent("Not Needed Any More") {
+                Text(unneeded, format: .byteCount(style: .file))
+                Button("Delete Now…") { isCleaning = true }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+                    .disabled(!controller.canSync)
             }
         }
         Toggle("Sync Automatically", isOn: $controller.syncsAutomatically)

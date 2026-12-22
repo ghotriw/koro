@@ -1786,7 +1786,8 @@ private func isBookData(_ name: String) -> Bool {
         let root = URL.temporaryDirectory.appending(path: "Sync-\(UUID().uuidString)", directoryHint: .isDirectory)
         let devices: [Device]
         let library: SyncLibrary
-        private var identities: [SyncDevice]
+        private(set) var identities: [SyncDevice]
+        private var unneeded: [Int: FolderCleanup.Unneeded] = [:]
         var folder: SyncFolder { SyncFolder(root: root) }
 
         init(_ count: Int) async throws {
@@ -1800,13 +1801,21 @@ private func isBookData(_ name: String) -> Bool {
         }
 
         @discardableResult
-        func sync(_ index: Int, didPut: @escaping (Int, Int) -> Void = { _, _ in }) async throws -> FolderSync.Outcome {
+        func sync(
+            _ index: Int, cleansUpNow: Bool = false, forgets: Int? = nil,
+            forgetsAnyway: Bool = false,
+            didPut: @escaping (Int, Int) -> Void = { _, _ in }
+        ) async throws -> FolderSync.Outcome {
             let device = devices[index]
             let outcome = try await FolderSync(
                 folder: folder, context: device.context, device: identities[index], books: device.storage,
+                unneeded: unneeded[index] ?? .init(), cleansUpNow: cleansUpNow,
+                forgets: forgets.map { identities[$0].deviceID },
+                forgetsAnyway: forgetsAnyway,
                 didPut: didPut
             ).run()
             identities[index].generation = outcome.published.generation
+            if let cleanup = outcome.cleanup { unneeded[index] = cleanup.unneeded }
             for entry in try device.entries() {
                 if let url = entry.audioFileURL { _ = device.track(AudioLibrary.file(of: url)) }
             }
@@ -1854,6 +1863,229 @@ private func isBookData(_ name: String) -> Bool {
             + device.entries().map {
                 "\($0.id) \($0.title) \($0.bodyHash ?? "-") \($0.documentHash ?? "-") \($0.audioHash ?? "-") v\($0.version)"
             }.sorted()
+    }
+
+    // MARK: Cleaning up
+
+    @Test func filesStayWhileAnyDeviceNamesThemAndThenForAWeek() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let (mac, phone) = (group.devices[0], group.devices[1])
+        let book = try await mac.importBook()
+        try addEntry("Kept", to: mac, audio: "speech")
+        for index in [0, 1, 0] { try await group.sync(index) }
+        let all = try group.objects()
+        // Everything is needed, the book's images included.
+        #expect(try await group.sync(0, cleansUpNow: true).cleanup?.remaining == 0)
+        #expect(try group.objects() == all && all.count > 6)
+
+        try DeletionService.delete(book, in: mac.context, books: mac.storage)
+        try mac.context.save()
+        // The phone does not know yet, and still names it.
+        #expect(try await group.sync(0, cleansUpNow: true).cleanup?.remaining == 0)
+        #expect(try group.objects() == all)
+        try await group.sync(1)
+        let seen = try #require(try await group.sync(0).cleanup)
+        #expect(seen.deleted == 0 && seen.remaining > 0 && !seen.unneeded.since.isEmpty)
+        #expect(try group.objects() == all)
+
+        // Not a week later, and a week later, once the device has looked for a while.
+        let cleanup = FolderCleanup(folder: group.folder, unneeded: seen.unneeded)
+        let (mine, day) = (group.identities[0], TimeInterval(24 * 3600))
+        let early = try #require(await cleanup.run(as: mine, local: [], now: .now + 6 * day))
+        #expect(early.deleted == 0)
+        let opened = try #require(await cleanup.run(as: mine, local: [], now: .now + 8 * day))
+        #expect(opened.deleted == 0 && opened.remaining == seen.remaining)
+        let late = try #require(
+            await FolderCleanup(folder: group.folder, unneeded: opened.unneeded)
+                .run(as: mine, local: [], now: .now + 8 * day + 3600))
+        #expect(late.deleted == seen.unneeded.since.count && late.remaining == 0 && late.unneeded.since.isEmpty)
+        let manifests = [try await group.manifest(of: 0), try await group.manifest(of: 1)].compactMap { $0?.manifest }
+        #expect(try group.objects() == FolderCleanup.needed(by: manifests)?.filter { all.contains($0) })
+
+        // The rest is whole: a third device gets it.
+        #expect(try await group.sync(1).missing.isEmpty)
+        #expect(try phone.entries().map(\.title) == ["Kept"])
+        #expect(try phone.entries().first?.localAudioState == .available)
+    }
+
+    @Test func theUserNeedNotWaitAndAMistakeHeals() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let entry = try addEntry("Gone", to: group.devices[0], audio: "other speech")
+        let kept = try addEntry("Kept", to: group.devices[0], audio: "speech")
+        for index in [0, 1, 0] { try await group.sync(index) }
+        DeletionService.delete(entry, in: group.devices[0].context)
+        for index in [0, 1] { try await group.sync(index) }
+        let before = try group.objects()
+        // Only what the user was shown.
+        let found = try #require(try await group.sync(0, cleansUpNow: true).cleanup)
+        #expect(found.deleted == 0 && found.remaining > 0)
+        let outcome = try #require(try await group.sync(0, cleansUpNow: true).cleanup)
+        #expect(outcome.deleted > 0 && outcome.remaining == 0)
+        #expect(try group.objects().count == before.count - outcome.deleted)
+
+        // Deleted although it is needed: whoever has it puts it back.
+        let hash = try #require(kept.audioHash)
+        #expect(await group.folder.deleteObjects([hash]) == [hash])
+        try await group.sync(1)
+        #expect(try group.objects().contains(hash))
+    }
+
+    @Test func nothingIsDeletedWhileItIsNotKnownWhatIsNeeded() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        try await group.devices[0].importBook()
+        for index in [0, 1] { try await group.sync(index) }
+        var manifest = try #require(try await group.manifest(of: 0)?.manifest)
+        #expect(FolderCleanup.needed(by: [manifest])?.isEmpty == false)
+        manifest.folders[0].bookResources = nil
+        #expect(FolderCleanup.needed(by: [manifest]) == nil)
+        let objects = try group.objects()
+        // This device's own manifest is not there.
+        let stranger = SyncDevice(libraryID: group.library.libraryID, deviceID: UUID(), name: "Stranger")
+        #expect(await FolderCleanup(folder: group.folder, isImmediate: true).run(as: stranger, local: []) == nil)
+        #expect(try group.objects() == objects)
+    }
+
+    @Test func aDeviceIsForgottenOnlyOnceEverythingItSharedIsHereAndItCanComeBack() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let (mac, phone) = (group.devices[0], group.devices[1])
+        let entry = try addEntry("From the phone", to: phone, audio: "speech")
+        try await group.sync(1)
+        // Its text is not here yet.
+        let hash = try #require(entry.bodyHash)
+        let object = object(hash, in: group)
+        let aside = group.root.appending(path: "aside")
+        try FileManager.default.moveItem(at: object, to: aside)
+        #expect(try await group.sync(0, forgets: 1).forgetProblem == .hasMore)
+        #expect(try await group.manifest(of: 1) != nil)
+        try FileManager.default.moveItem(at: aside, to: object)
+
+        let outcome = try await group.sync(0, forgets: 1)
+        #expect(outcome.forgetProblem == nil && outcome.devices.isEmpty)
+        #expect(try await group.manifest(of: 1) == nil)
+        #expect(try mac.entries().map(\.title) == ["From the phone"])
+        #expect(try await group.sync(0, cleansUpNow: true).cleanup?.deleted == 0)
+
+        try addEntry("Later", to: phone)
+        try await group.sync(1)
+        try await group.sync(0)
+        #expect(try mac.entries().count == 2)
+    }
+
+    /// The merge and the publication take time, and other devices publish meanwhile.
+    @Test func whatArrivesDuringTheSyncIsNotDeleted() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let (mac, phone) = (group.devices[0], group.devices[1])
+        try addEntry("Old", to: phone)
+        for index in [1, 0] { try await group.sync(index) }
+        try addEntry("From the Mac", to: mac, audio: "speech")
+        let new = try addEntry("New", to: phone, audio: "new speech")
+        var publishing: Task<Void, any Error>?
+        let outcome = try await group.sync(0, cleansUpNow: true, forgets: 1) { _, _ in
+            if publishing == nil { publishing = Task { try await group.sync(1) } }
+        }
+        // It may have failed when its manifest went under it: the app would run it again.
+        _ = await publishing?.result
+        // Whichever came first, nothing of the new entry is gone, and no manifest that was not merged is.
+        #expect(try group.objects().contains(try #require(new.audioHash)))
+        if outcome.forgetProblem != nil { #expect(try await group.manifest(of: 1) != nil) }
+        try await group.sync(1)
+        try await group.sync(0)
+        #expect(Set(try mac.entries().map(\.title)) == ["Old", "From the Mac", "New"])
+    }
+
+    @Test func whatALeftOutRecordNamesIsKept() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let entry = try addEntry("Damaged", to: group.devices[0], audio: "speech")
+        try await group.sync(0)
+        let audio = try #require(entry.audioHash)
+        try AudioLibrary.free(entry)
+        // The text is not what its record says, here and in the folder.
+        entry.bodyHash = FileHashing.sha256(string: "something else")
+        try group.devices[0].context.save()
+        let outcome = try await group.sync(0, cleansUpNow: true)
+        #expect(outcome.published.omitted == [entry.id])
+        #expect(try group.objects().contains(audio))
+    }
+
+    @Test func aDeviceWithARecordingOfItsOwnIsForgottenOnlyIfTheUserAgrees() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        let (mac, phone) = (group.devices[0], group.devices[1])
+        let entry = try addEntry("Entry", to: phone)
+        for index in [1, 0] { try await group.sync(index) }
+        let mine = try #require(try mac.entries().first)
+        for (copy, bytes, device) in [(entry, "phone", phone), (mine, "mac", mac)] {
+            let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+            try Data(bytes.utf8).write(to: file)
+            copy.audioFileURL = file
+            copy.localAudioState = .available
+            try copy.timeAudio(hash: FileHashing.sha256(string: bytes))
+            copy.audioOrigin = nil
+            copy.markAsUpdated()
+        }
+        mine.markAsUpdated()
+        for device in [mac, phone] { try device.context.save() }
+        try await group.sync(1)
+        #expect(try await group.sync(0, forgets: 1).forgetProblem == .hasMore)
+        #expect(try await group.manifest(of: 1) != nil)
+        #expect(try await group.sync(0, forgets: 1, forgetsAnyway: true).forgetProblem == nil)
+        #expect(try await group.manifest(of: 1) == nil)
+        #expect(mine.audioHash == FileHashing.sha256(string: "mac"))
+    }
+
+    @Test func aFolderChangedAfterItsDeletionStaysWithWhatIsInIt() async throws {
+        let group = try await Group(3)
+        defer { group.cleanUp() }
+        let (mac, phone) = (group.devices[0], group.devices[1])
+        let folder = Folder(name: "Folder")
+        mac.context.insert(folder)
+        let entry = try addEntry("In it", to: mac)
+        entry.folder = folder
+        try mac.context.save()
+        for index in [0, 1, 2] { try await group.sync(index) }
+        try DeletionService.delete(try #require(try phone.folders().first), in: phone.context)
+        try phone.context.save()
+        try await group.sync(1)
+
+        // Its properties are open on the Mac: nothing of it goes.
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([folder.id])
+        try await group.sync(0)
+        #expect(try mac.folders().count == 1 && mac.entries().count == 1)
+        folder.name = "Renamed"
+        folder.markAsUpdated()
+        try mac.context.save()
+        #expect(hold != nil)
+        hold = nil
+        for index in [0, 1, 2, 0, 1, 2] { try await group.sync(index) }
+        for device in group.devices {
+            #expect(try device.folders().map(\.name) == ["Renamed"])
+            #expect(try device.entries().map(\.title) == ["In it"])
+            #expect(try device.entries().first?.folder?.name == "Renamed")
+        }
+    }
+
+    @Test func theWeekStartsOverWhenAFileIsNeededAgain() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let day: TimeInterval = 24 * 3600
+        var unneeded = FolderCleanup.Unneeded()
+        // The device looks twice a day.
+        for look in 0..<14 {
+            let hashes: Set<String> = look == 6 ? ["b"] : ["a", "b"]
+            #expect(unneeded.update(hashes, now: start + Double(look) * day / 2).isEmpty)
+        }
+        #expect(unneeded.update(["a", "b"], now: start + 7 * day) == ["b"])
+        // After a long gap iCloud gets time to bring what came meanwhile.
+        #expect(unneeded.update(["a", "b"], now: start + 20 * day).isEmpty)
+        #expect(unneeded.update(["a", "b"], now: start + 20 * day + 60).isEmpty)
+        #expect(unneeded.update(["a", "b"], now: start + 20 * day + 3600) == ["a", "b"])
+        // A clock set back.
+        #expect(unneeded.update(["a"], now: start).isEmpty)
     }
 
     @Test func devicesEndWithTheSameLibraryAndThenPublishNothing() async throws {

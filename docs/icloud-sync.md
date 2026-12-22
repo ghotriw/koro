@@ -4,7 +4,7 @@ The only sync of the app. The devices share a folder of iCloud Drive that the us
 moves the files. No iCloud entitlement is used, so it works with an unsigned IPA, in LiveContainer and in a Mac app
 signed ad hoc. [The probe](../experiments/icloud-folder/README.md) checked this on devices on 22 December 2026.
 
-Status: steps 1 to 8 of the plan below are written. The app has not been checked in iCloud Drive on devices yet: that is
+Status: steps 1 to 9 of the plan below are written. The app has not been checked in iCloud Drive on devices yet: that is
 done at the end, for all steps together.
 
 ## The folder
@@ -39,6 +39,7 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
 | `Koro/Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
 | `Koro/Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
+| `Koro/Sync/FolderCleanup.swift` | Deleting objects nobody needs |
 | `Koro/Sync/FolderSync.swift` | One whole sync |
 | `Koro/Sync/FolderSyncController.swift`, `FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
 | `Koro/Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
@@ -57,7 +58,8 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
   compared, not what a device may keep or still wait for.
 - **Deletions.** A tombstone wins over a live record of the same version or a lower one. A record of a higher version
   comes back. A merge takes a tombstone in the version it has.
-- **Folders** are deleted with everything in them, also what another device changed or added meanwhile.
+- **Folders** are deleted with everything in them, also what another device changed or added meanwhile. A folder that was
+  changed after the deletion stays, with what is in it.
 - **Fields with a date of their own** (position, resume entry, voice, finished) merge by that date.
 - **A note's place** follows from the text and moves no version, so it never wins over a comment edited elsewhere. A place
   made in the very text a device has is taken as it is.
@@ -146,14 +148,32 @@ The library keeps its own files, so the folder's copies on this device are only 
   with the library's files (APFS clones), so the second can be more than removing them would free.
 - **Freeing a chapter's audio in Koro** is another action: it removes the library's own file.
 
+## Cleaning up
+
+`FolderCleanup` deletes objects that no manifest names, at the end of a sync.
+
+- **After 7 days.** Each device remembers since when it has seen an object that nobody names (`Unneeded`), not how old the
+  file is. iCloud can bring an object before the manifest that names it, and it then looks the same. After a day without a
+  look the device first watches for half an hour: iCloud may have brought nothing while the app was closed.
+- **As things are now.** The objects are listed and then every manifest is read again, since the merge and the publication
+  can take long. What this device's library names is kept too, also in records it could not publish.
+- **Only when everything is known.** With a manifest that is not here, or a book whose files are not listed
+  (`bookResources`), nothing is deleted. Nor in the short sync when the app is left.
+- **At once** when the user asks ("Delete Now…"), what an earlier run had found: a file another device has just put is not
+  named yet. The question names the devices that were found: on a device that just
+  joined, iCloud may not have listed all the manifests yet.
+- **A mistake heals** where the contents still are: every publication puts back the objects its manifest names and the
+  folder lacks. Audio freed on every device cannot come back.
+- **Forgetting a device** deletes its manifest, which would keep its files for ever. Only after a sync that took
+  everything it published, its own recordings included, unless the user agrees to lose the rest: a device that broke
+  before its last upload could not be forgotten otherwise. If it comes back, it publishes again, and tombstones keep what was deleted from returning.
+
 ## Decisions for the next steps
 
 - **After a change of a format version** two devices can refuse each other for ever: each is stopped by the other's old
   manifest before it publishes its own. Versions are not raised before the release; this must be settled before that.
 
 - **Audio.** Freeing audio in Koro, evicting an object's local copy and deleting the object are three different actions.
-- **Objects are not deleted automatically.** An object without a visible reference may belong to a manifest that has not
-  arrived. A book's resources are named in its `BookDataPayload` too, not only in the manifest.
 
 ## Plan
 
@@ -166,5 +186,5 @@ The library keeps its own files, so the folder's copies on this device are only 
 7. Automatic sync: at launch, on return, after changes, on the folder's change notifications and at an interval, through
    one coordinator. Done.
 8. Evicting local copies, showing the space used, documentation and the benches. Done.
-9. Cleaning up objects and forgetting a device, designed together.
+9. Cleaning up objects and forgetting a device. Done.
 10. The checks on a Mac and an iPhone in iCloud Drive: both ways, offline, after a relaunch, during reading and playback.

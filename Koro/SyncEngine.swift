@@ -307,6 +307,8 @@ enum SyncEngine {
             .union(localTombstoneMap.filter { $0.value.entityType == "entry" }.keys)
             .union(remoteTombstoneMap.filter { $0.value.entityType == "entry" }.keys)
 
+        // Folders deleted elsewhere that are open here: what is in them waits too.
+        var heldFolders: Set<UUID> = []
         for id in allFolderIDs {
             try processFolderDiff(
                 id: id,
@@ -315,6 +317,7 @@ enum SyncEngine {
                 context: context,
                 localFolderMap: &localFolderMap,
                 localCoverByHash: localCoverByHash,
+                heldFolders: &heldFolders,
                 from: deviceID
             )
         }
@@ -326,6 +329,22 @@ enum SyncEngine {
         }
 
         for id in allEntryIDs where bookOfChapter[id] == nil {
+            if let entry = localEntryMap[id], !entry.isDeleted, remoteEntryMap[id] == nil,
+                let tombstone = remoteTombstoneMap[id], tombstone.version >= entry.version,
+                let folder = entry.folder, let deletion = remoteTombstoneMap[folder.id]
+            {
+                if heldFolders.contains(folder.id) {
+                    entry.outranksWhenEdited(tombstone.version)
+                    continue
+                }
+                if deletion.version < folder.version {
+                    // The folder was changed here after that deletion and stays: not empty, on any device.
+                    syncLog(.entry, "Entry \(id) [\(entry.title)]: its folder outranks the deletion → stays with it")
+                    entry.outranksWhenEdited(tombstone.version)
+                    entry.markAsUpdated()
+                    continue
+                }
+            }
             processEntryDiff(
                 id: id,
                 local: localEntryMap[id], remote: remoteEntryMap[id],
@@ -801,6 +820,7 @@ enum SyncEngine {
         context: ModelContext,
         localFolderMap: inout [UUID: Folder],
         localCoverByHash: [String: String],
+        heldFolders: inout Set<UUID>,
         from deviceID: UUID
     ) throws {
         switch (local, remote, localTomb, remoteTomb) {
@@ -834,6 +854,7 @@ enum SyncEngine {
                 if !l.hasImportedBook {
                     if try isInUse(l, context) {
                         l.outranksWhenEdited(rt.version)
+                        heldFolders.insert(id)
                     } else {
                         deleteFolder(l, deletedBy: remoteManifest, context: context)
                     }

@@ -161,6 +161,8 @@ nonisolated struct SyncFolder: Sendable {
     /// The state of the other devices' manifests: another one means that some device published. Nothing is downloaded.
     struct Stamp: Equatable, Sendable {
         fileprivate var files: [String: String] = [:]
+
+        mutating func remove(_ id: UUID) { files[id.uuidString] = nil }
     }
 
     /// Nil when the folder cannot be read now.
@@ -237,6 +239,15 @@ nonisolated struct SyncFolder: Sendable {
             }
         }
         return generation
+    }
+
+    /// Takes a device out of the library. If it comes back, it publishes again.
+    @concurrent
+    func removeManifest(of deviceID: UUID) async throws {
+        guard try deviceIDs().contains(deviceID) else { return }
+        try await coordinate(.writingIntent(with: deviceFile(deviceID), options: .forDeleting)) {
+            try FileManager.default.removeItem(at: $0)
+        }
     }
 
     /// Files named by a device's id. Others, such as a copy iCloud renamed, are nobody's manifest.
@@ -436,6 +447,35 @@ nonisolated struct SyncFolder: Sendable {
             }
         }
         return freed
+    }
+
+    /// Every object in the folder with its size, downloaded or not.
+    @concurrent
+    func objects() async throws -> [String: Int64] {
+        var sizes: [String: Int64] = [:]
+        for file in try objectFiles() { sizes[file.lastPathComponent] = Int64(Self.size(of: file) ?? 0) }
+        return sizes
+    }
+
+    /// Deletes objects for good, in iCloud and on every device. Returns those that are gone.
+    @concurrent
+    func deleteObjects(_ hashes: Set<String>) async -> Set<String> {
+        var deleted: Set<String> = []
+        for hash in hashes {
+            guard !Task.isCancelled, let file = try? objectFile(hash) else { break }
+            do {
+                try await coordinate(.writingIntent(with: file, options: .forDeleting)) {
+                    try FileManager.default.removeItem(at: $0)
+                }
+                deleted.insert(hash)
+            } catch CocoaError.fileNoSuchFile {
+                // Another device was first.
+                deleted.insert(hash)
+            } catch {
+                syncLog(.warning, "SyncFolder: could not delete object \(hash.prefix(8)): \(error)")
+            }
+        }
+        return deleted
     }
 
     enum Eviction: Sendable { case evicted, notUploaded, refused }

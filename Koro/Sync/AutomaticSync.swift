@@ -117,6 +117,7 @@ final class AutomaticSync {
             schedule.hasChanges || controller.isSyncing
         else { return nil }
         return Task {
+            // The one that runs may publish it all.
             await controller.task?.value
             guard schedule.hasChanges else { return }
             await controller.sync(context, patience: .seconds(1))?.value

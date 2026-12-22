@@ -21,6 +21,14 @@ struct FolderSync {
     var syncsAudio = true
     /// How long to wait for downloads that do not come; nil for as long as usual.
     var patience: Duration?
+    /// What is known of objects nobody needs, from earlier runs.
+    var unneeded = FolderCleanup.Unneeded()
+    /// Deletes all of them now, not only those that have not been needed for long.
+    var cleansUpNow = false
+    /// A device to take out of the library once everything it published is here.
+    var forgets: UUID?
+    /// Also when something of it is not.
+    var forgetsAnyway = false
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -31,6 +39,10 @@ struct FolderSync {
         /// Objects that were not there or could not be downloaded.
         var missing: FolderMerge.Missing
         var published: FolderPublisher.Outcome
+        /// Nil when it is not known what the devices need: a manifest is not here, or time is short.
+        var cleanup: FolderCleanup.Outcome?
+        /// Set when the device was not forgotten.
+        var forgetProblem: ForgetProblem?
         /// The other devices' manifests before they were read.
         var stamp: SyncFolder.Stamp?
 
@@ -66,8 +78,57 @@ struct FolderSync {
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)
-        return Outcome(
+        var outcome = Outcome(
             devices: manifests.devices.map(\.header), waiting: manifests.waiting, missing: missing,
             published: published, stamp: stamp)
+        if let forgets {
+            outcome.forgetProblem = try await forget(forgets, merged: manifests.devices, missing: missing)
+            if outcome.forgetProblem == nil {
+                syncLog(.deleted, "FolderSync: device \(forgets) forgotten")
+                outcome.devices.removeAll { $0.deviceID == forgets }
+                outcome.waiting.removeAll { $0 == forgets }
+                outcome.stamp?.remove(forgets)
+            }
+        }
+        if patience == nil, let named = published.named {
+            outcome.cleanup = await FolderCleanup(folder: folder, unneeded: unneeded, isImmediate: cleansUpNow)
+                .run(as: device, local: named)
+            if let deleted = outcome.cleanup?.deleted, deleted > 0 {
+                syncLog(.deleted, "FolderSync: \(deleted) files nobody needs deleted from the folder")
+            }
+        }
+        return outcome
+    }
+
+    /// Takes the device out of the library, unless something it shared is not here and the user did not agree to lose it.
+    private func forget(
+        _ id: UUID, merged: [DeviceManifest], missing: FolderMerge.Missing
+    ) async throws -> ForgetProblem? {
+        if !forgetsAnyway {
+            guard let theirs = merged.first(where: { $0.header.deviceID == id }) else { return .isArriving }
+            // As they are now: the merge and the publication can have taken long.
+            let now = try await folder.manifests(of: device.libraryID, except: UUID())
+            guard now.devices.first(where: { $0.header.deviceID == id })?.header == theirs.header,
+                let own = now.devices.first(where: { $0.header.deviceID == device.deviceID })
+            else { return .isArriving }
+            // What this device could not publish, others would not know either.
+            guard !theirs.manifest.isAhead(of: own.manifest),
+                let needed = FolderCleanup.needed(by: [theirs.manifest]), needed.isDisjoint(with: missing.keys),
+                try !hasOwnRecordings(theirs.manifest)
+            else { return .hasMore }
+        }
+        try await folder.removeManifest(of: id)
+        return nil
+    }
+
+    /// Two devices with different recordings of an entry each keep their own, whichever record is newer.
+    private func hasOwnRecordings(_ manifest: SyncManifest) throws -> Bool {
+        let entries = Dictionary(
+            try context.fetch(FetchDescriptor<Entry>()).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return manifest.entries.contains { record in
+            guard let hash = record.audioHash, record.audioOrigin?.generated == nil, let entry = entries[record.id]
+            else { return false }
+            return entry.audioHash != hash && !entry.deletedRecordings.contains(hash)
+        }
     }
 }

@@ -38,8 +38,11 @@ nonisolated struct SyncSchedule {
 
     init(timing: Timing = Timing()) { self.timing = timing }
 
+    /// The run that is on, or the last one if it did not publish, began with changes here.
+    private var hasUnpublished = false
+
     /// Whether something here may not be published.
-    var hasChanges: Bool { firstChange != nil }
+    var hasChanges: Bool { firstChange != nil || hasUnpublished }
 
     var due: Instant? {
         var times = [requested, retryAt].compactMap { $0 }
@@ -68,6 +71,7 @@ nonisolated struct SyncSchedule {
 
     /// A sync takes everything there is now.
     mutating func began() {
+        hasUnpublished = hasChanges
         (firstChange, lastChange, requested, retryAt) = (nil, nil, nil, nil)
         isUnfinished = false
     }
@@ -75,8 +79,10 @@ nonisolated struct SyncSchedule {
     mutating func ended(_ end: End, at now: Instant) {
         switch end {
         case .complete:
+            hasUnpublished = false
             retries = 0
         case .incomplete, .failed:
+            if end == .incomplete { hasUnpublished = false }
             let factor = 1 << min(retries, 10)
             retryAt = now + min(timing.retry * factor, timing.longestRetry)
             retries += 1

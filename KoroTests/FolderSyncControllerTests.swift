@@ -51,6 +51,28 @@ import Testing
         return url
     }
 
+    /// An automatic sync can begin while the user reads the question.
+    @Test func whatTheUserConfirmedWaitsForTheSyncThatRuns() async throws {
+        let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try mac.addEntry("Entry")
+        await mac.controller.choose(folder)
+        await mac.controller.createLibrary()
+        await mac.controller.sync(mac.context)?.value
+        await phone.controller.choose(folder)
+        phone.controller.join()
+        await phone.controller.sync(phone.context)?.value
+        await mac.controller.sync(mac.context)?.value
+        let other = try #require(mac.controller.summary?.devices.first)
+
+        let running = try #require(mac.controller.sync(mac.context))
+        #expect(mac.controller.sync(mac.context, forgets: other) == nil)
+        await running.value
+        await mac.controller.task?.value
+        #expect(mac.controller.summary?.devices.isEmpty == true && mac.controller.notForgotten == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path).count == 1)
+    }
+
     @Test func twoDevicesShareAFolderOneCreatedAndTheOtherJoined() async throws {
         let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -320,7 +342,8 @@ struct SyncScheduleTests {
         for second in stride(from: 20, to: 400, by: 10) { schedule.libraryChanged(at: start + .seconds(second)) }
         #expect(schedule.due == start + .seconds(300))
         schedule.began()
-        #expect(schedule.due == nil && !schedule.hasChanges)
+        // Not published before the sync has ended.
+        #expect(schedule.due == nil && schedule.hasChanges)
         // A change made while the sync runs is not lost with it.
         schedule.libraryChanged(at: start + .seconds(400))
         schedule.ended(.complete, at: start + .seconds(401))
@@ -348,9 +371,24 @@ struct SyncScheduleTests {
         var schedule = SyncSchedule()
         schedule.began()
         schedule.ended(.stopped, at: start)
-        #expect(schedule.due == nil && schedule.isUnfinished)
+        #expect(schedule.due == nil && schedule.isUnfinished && !schedule.hasChanges)
         schedule.folderChanged(at: start)
         #expect(schedule.due == start + .seconds(5))
+    }
+
+    @Test(arguments: [SyncSchedule.End.failed, .stopped]) func changesOfARunThatDidNotPublishAreNotForgotten(
+        end: SyncSchedule.End
+    ) {
+        var schedule = SyncSchedule()
+        schedule.libraryChanged(at: start)
+        schedule.began()
+        schedule.ended(end, at: start)
+        // For leaving the app; by itself it only waits for its turn.
+        #expect(schedule.hasChanges)
+        #expect(schedule.due == (end == .failed ? start + .seconds(60) : nil))
+        schedule.began()
+        schedule.ended(.incomplete, at: start)
+        #expect(!schedule.hasChanges)
     }
 
     @Test func returningToTheAppTakesWhatTheLastRunLeftAtOnce() {

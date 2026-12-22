@@ -28,17 +28,32 @@ class BackupManager {
         let path: String
     }
 
+    /// An entry's audio in the staged archive and the hash it must have.
+    fileprivate nonisolated struct ArchivedAudio: Sendable {
+        let entryID: UUID
+        let title: String
+        let path: String
+        let hash: String
+    }
+
     /// A staged archive: audio and covers already snapshotted into `stagingDir`, the rest still in memory.
     nonisolated struct PreparedBackup: Sendable {
         let stagingDir: URL
         fileprivate let manifest: Data
         fileprivate let files: [ArchiveFile]
+        fileprivate let audio: [ArchivedAudio]
         fileprivate let name: String
     }
 
     /// Reads the library and snapshots its files on the main actor; writing and zipping run off it.
-    func createBackup(modelContext: ModelContext, books: BookStorage = BookStorage()) async throws -> URL {
-        try await Self.writeArchive(prepareBackup(modelContext: modelContext, books: books))
+    /// - Parameter leftOut: told the titles of entries whose audio file is damaged. The rest is in the backup, and a
+    ///   restore takes such audio for missing; with the file in it, the whole backup would be refused.
+    func createBackup(
+        modelContext: ModelContext, books: BookStorage = BookStorage(), leftOut: ([String]) -> Void = { _ in }
+    ) async throws -> URL {
+        let (url, damaged) = try await Self.writeArchive(prepareBackup(modelContext: modelContext, books: books))
+        if !damaged.isEmpty { leftOut(damaged) }
+        return url
     }
 
     /// Runs without suspending, so the snapshots match the library it reads: a sync may replace audio or a
@@ -62,6 +77,7 @@ class BackupManager {
             try fm.createDirectory(at: tempDir.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
         var files: [ArchiveFile] = []
+        var audio: [ArchivedAudio] = []
 
         /// The archive must hold the bytes that match its manifest. Instant unless neither a clone nor a link works.
         func addSnapshot(of source: URL, at path: String) -> Bool {
@@ -269,6 +285,11 @@ class BackupManager {
                     let newName = "\(entry.id.uuidString).\(ext)"
                     if addSnapshot(of: currentAudioURL, at: "audio/\(newName)") {
                         item["audio_filename"] = newName
+                        if let hash = entry.audioHash {
+                            audio.append(
+                                ArchivedAudio(
+                                    entryID: entry.id, title: entry.title, path: "audio/\(newName)", hash: hash))
+                        }
                         if let origin = entry.audioOrigin?.jsonObject { item["audio_origin"] = origin }
                     }
                 }
@@ -309,16 +330,22 @@ class BackupManager {
         formatter.dateFormat = "yyyy-MM-dd_HH-mm"
         let dateString = formatter.string(from: Date())
         return PreparedBackup(
-            stagingDir: tempDir, manifest: manifestData, files: files, name: "KoroBackup_\(dateString).korobackup")
+            stagingDir: tempDir, manifest: manifestData, files: files, audio: audio,
+            name: "KoroBackup_\(dateString).korobackup")
     }
 
     /// Writes and zips a prepared backup, then removes its staging directory.
     @concurrent
-    nonisolated static func writeArchive(_ backup: PreparedBackup) async throws -> URL {
+    nonisolated static func writeArchive(_ backup: PreparedBackup) async throws -> (url: URL, damagedAudio: [String]) {
         let fm = FileManager.default
         let tempDir = backup.stagingDir
         defer { try? fm.removeItem(at: tempDir) }
-        try backup.manifest.write(to: tempDir.appendingPathComponent("manifest.json"))
+        let damaged = backup.audio.filter {
+            (try? FileHashing.sha256(url: tempDir.appendingPathComponent($0.path))) != $0.hash
+        }
+        for audio in damaged { try fm.removeItem(at: tempDir.appendingPathComponent(audio.path)) }
+        try manifest(backup.manifest, without: Set(damaged.map(\.entryID.uuidString)))
+            .write(to: tempDir.appendingPathComponent("manifest.json"))
         // Restore refuses an archive with a file missing, so one that cannot be written fails the backup.
         for file in backup.files {
             try file.data.write(to: tempDir.appendingPathComponent(file.path))
@@ -347,7 +374,21 @@ class BackupManager {
             throw NSError(domain: "Backup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create archive"])
         }
 
-        return finalResult
+        return (finalResult, damaged.map(\.title))
+    }
+
+    /// The manifest with the audio files of these entries left out; their hashes stay.
+    private nonisolated static func manifest(_ data: Data, without entries: Set<String>) throws -> Data {
+        guard !entries.isEmpty, var manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let items = manifest["items"] as? [[String: Any]]
+        else { return data }
+        manifest["items"] = items.map { item in
+            guard item["type"] as? String == "entry", entries.contains(item["id"] as? String ?? "") else { return item }
+            var item = item
+            item["audio_filename"] = nil
+            return item
+        }
+        return try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted)
     }
 
     /// An unzipped archive and its manifest.

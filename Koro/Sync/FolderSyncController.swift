@@ -26,6 +26,8 @@ final class FolderSyncController {
         var waiting: Int
         /// Files that have not arrived or could not be read.
         var missing: Int
+        /// The size of the files in the folder that no device needs. Nil when it is not known.
+        var unneeded: Int64?
         /// Books and entries left out because their files here are damaged.
         var omitted: Int
 
@@ -49,6 +51,8 @@ final class FolderSyncController {
     /// What the folder's files take, once it is known.
     private(set) var usage: SyncFolder.Usage?
     private(set) var error: String?
+    /// The device the user asked to forget and why it is still there, until they answer.
+    var notForgotten: (device: Summary.Device, problem: ForgetProblem)?
     /// Off to keep audio out of iCloud and fetch none that is missing here.
     var syncsAudio: Bool {
         didSet {
@@ -66,6 +70,18 @@ final class FolderSyncController {
 
     private static let audioOffKey = "koro.syncFolder.audioOff"
     private static let automaticOffKey = "koro.syncFolder.automaticOff"
+    private static let unneededKey = "koro.syncFolder.unneeded"
+
+    private var unneeded: FolderCleanup.Unneeded {
+        get {
+            defaults.data(forKey: Self.unneededKey)
+                .flatMap { try? JSONDecoder().decode(FolderCleanup.Unneeded.self, from: $0) } ?? .init()
+        }
+        set {
+            guard newValue != unneeded else { return }
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.unneededKey)
+        }
+    }
 
     enum Event {
         case connected, disconnected, settingsChanged, began
@@ -86,6 +102,9 @@ final class FolderSyncController {
     private let activity: LibraryActivity
     private var candidate: SyncFolder?
     private var freeing: Task<Void, Never>?
+    private var freeingID: UUID?
+    /// What the user asked for while a sync ran.
+    private var queued: (() -> Void)?
     /// Copies of files iCloud did not have yet stay to be removed.
     private var hasCopiesToFree = false
     /// Removed since the launch. If the system brings them back, they stay: removing them again would never end.
@@ -180,8 +199,11 @@ final class FolderSyncController {
         folderName = nil
         summary = nil
         error = nil
+        queued = nil
+        notForgotten = nil
         freeing?.cancel()
         (usage, hasCopiesToFree, freed) = (nil, false, [])
+        defaults.removeObject(forKey: Self.unneededKey)
         onEvent?(.disconnected)
     }
 
@@ -208,9 +230,19 @@ final class FolderSyncController {
     var canSync: Bool { isConnected && access.folder != nil && !isSyncing && !isPreparing && found == nil }
 
     /// Runs one sync, unless one runs already. Tracked as library work, so erasing the library waits for its end.
-    /// - Parameter patience: as in `FolderSync`.
+    /// - Parameters: as in `FolderSync`. Those that delete something need the user's word.
     @discardableResult
-    func sync(_ context: ModelContext, patience: Duration? = nil) -> Task<Void, Never>? {
+    func sync(
+        _ context: ModelContext, patience: Duration? = nil, cleansUpNow: Bool = false,
+        forgets: Summary.Device? = nil, forgetsAnyway: Bool = false
+    ) -> Task<Void, Never>? {
+        if isSyncing, cleansUpNow || forgets != nil {
+            // Another one began while the user was asked.
+            queued = { [weak self] in
+                self?.sync(context, cleansUpNow: cleansUpNow, forgets: forgets, forgetsAnyway: forgetsAnyway)
+            }
+            return nil
+        }
         guard canSync, let folder = access.folder, let connection = access.connection else { return nil }
         isSyncing = true
         progress = nil
@@ -220,7 +252,8 @@ final class FolderSyncController {
             device: SyncDevice(
                 libraryID: connection.libraryID, deviceID: deviceID, name: DeviceIdentity.name,
                 generation: connection.generation),
-            books: books, syncsAudio: syncsAudio, patience: patience,
+            books: books, syncsAudio: syncsAudio, patience: patience, unneeded: unneeded,
+            cleansUpNow: cleansUpNow, forgets: forgets?.id, forgetsAnyway: forgetsAnyway,
             didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")
         let freeing = freeing
@@ -233,7 +266,9 @@ final class FolderSyncController {
             await freeing?.value
             let result: Result<FolderSync.Outcome, any Error>
             do { result = .success(try await sync.run()) } catch { result = .failure(error) }
-            self?.finish(result, libraryID: connection.libraryID)
+            self?.finish(
+                result, libraryID: connection.libraryID, cleansUpNow: cleansUpNow, forgets: forgets)
+            self?.runQueued()
         }
         self.task = task
         return task
@@ -241,7 +276,16 @@ final class FolderSyncController {
 
     func cancel() { task?.cancel() }
 
-    private func finish(_ result: Result<FolderSync.Outcome, any Error>, libraryID: UUID) {
+    private func runQueued() {
+        let next = queued
+        queued = nil
+        next?()
+    }
+
+    private func finish(
+        _ result: Result<FolderSync.Outcome, any Error>, libraryID: UUID, cleansUpNow: Bool,
+        forgets: Summary.Device?
+    ) {
         isSyncing = false
         progress = nil
         task = nil
@@ -253,6 +297,14 @@ final class FolderSyncController {
         switch result {
         case .success(let outcome):
             error = nil
+            if let forgets, let problem = outcome.forgetProblem {
+                notForgotten = (forgets, problem)
+            } else if cleansUpNow, outcome.cleanup == nil {
+                error =
+                    "Nothing was deleted: the changes of another device have not arrived yet, so Koro cannot tell what it "
+                    + "needs. Try again later."
+            }
+            if let cleanup = outcome.cleanup { unneeded = cleanup.unneeded }
             access.published(generation: outcome.published.generation)
             summary = Summary(
                 date: .now,
@@ -260,7 +312,7 @@ final class FolderSyncController {
                     .init(id: $0.deviceID, name: $0.deviceName, publishedAt: $0.publishedAt)
                 },
                 waiting: outcome.waiting.count, missing: outcome.missing.count,
-                omitted: outcome.published.omitted.count)
+                unneeded: outcome.cleanup?.remaining, omitted: outcome.published.omitted.count)
             for (hash, reason) in outcome.missing {
                 syncLog(.waiting, "Object \(hash.prefix(8)): \(reason.localizedDescription)")
             }
@@ -288,10 +340,9 @@ extension FolderSyncController {
     /// Finds out what the folder's files take.
     func measure() {
         guard let folder, !isSyncing, freeing == nil else { return }
-        freeing = Task {
+        runFreeing {
             let usage = await folder.usage()
             if !Task.isCancelled, let usage { self.usage = usage }
-            freeing = nil
         }
     }
 
@@ -302,16 +353,25 @@ extension FolderSyncController {
 
     private func freeCopies() {
         guard let folder else { return }
-        freeing?.cancel()
         let kept = freed
-        freeing = Task {
+        runFreeing {
             let result = await folder.freeLocalCopies(except: kept)
             let usage = Task.isCancelled ? nil : await folder.usage()
             guard !Task.isCancelled else { return }
-            freed.formUnion(result.hashes)
-            hasCopiesToFree = result.notUploaded > 0
+            self.freed.formUnion(result.hashes)
+            self.hasCopiesToFree = result.notUploaded > 0
             if let usage { self.usage = usage }
-            freeing = nil
+        }
+    }
+
+    /// One at a time; also one that was cancelled makes way for the next.
+    private func runFreeing(_ work: @escaping () async -> Void) {
+        freeing?.cancel()
+        let id = UUID()
+        freeingID = id
+        freeing = Task {
+            await work()
+            if freeingID == id { freeing = nil }
         }
     }
 }

@@ -599,6 +599,8 @@ struct LibrarySettingsView: View {
     @State private var exportItems: [URL] = []
     @State private var isSharing = false
     @State private var confirmingErase = false
+    /// Entries whose audio is not in the backup just made.
+    @State private var damagedAudio: [String]?
 
     @State private var showingImporter = false
     @State private var isImporting = false
@@ -698,6 +700,19 @@ struct LibrarySettingsView: View {
                     actionError = error.localizedDescription
                 }
             }
+            .alert(
+                "Damaged Audio Was Left Out",
+                isPresented: Binding(get: { damagedAudio != nil }, set: { if !$0 { damagedAudio = nil } }),
+                presenting: damagedAudio
+            ) { _ in
+                Button("Save the Backup") { isSharing = true }
+                Button("Cancel", role: .cancel) {}
+            } message: { titles in
+                Text(
+                    "The audio files of these entries are damaged on this device, so the backup does not have them: "
+                        + titles.prefix(5).joined(separator: ", ")
+                        + (titles.count > 5 ? " and \(titles.count - 5) more." : ".") + " Everything else is in it.")
+            }
             .alert("Error", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -714,9 +729,15 @@ struct LibrarySettingsView: View {
 
         Task {
             do {
-                let url = try await BackupManager.shared.createBackup(modelContext: modelContext)
+                var damaged: [String] = []
+                let url = try await BackupManager.shared.createBackup(modelContext: modelContext) { damaged = $0 }
                 self.exportItems = [url]
-                self.isSharing = true
+                if damaged.isEmpty {
+                    self.isSharing = true
+                } else {
+                    // The backup is offered once this was read.
+                    self.damagedAudio = damaged
+                }
                 self.isExporting = false
             } catch {
                 self.actionError = error.localizedDescription

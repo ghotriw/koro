@@ -33,7 +33,7 @@ import Testing
     let replacement = documents.appending(path: "\(UUID().uuidString).m4a")
     try Data("regenerated".utf8).write(to: replacement)
     _ = try fm.replaceItemAt(sourceAudio, withItemAt: replacement)
-    let archive = try await BackupManager.writeArchive(prepared)
+    let archive = try await BackupManager.writeArchive(prepared).url
     cleanup.append(archive)
 
     let restored = try ModelContext(inMemoryContainer())
@@ -469,4 +469,42 @@ private func inMemoryContainer() throws -> ModelContainer {
         #expect(entry.title == "v11" && entry.version == version && entry.observedVersion == observed)
     }
     #expect(try deleted.fetch(FetchDescriptor<Tombstone>()).isEmpty)
+}
+
+/// A restore refuses a backup with audio that is not what its record says, so a damaged file must not get into one.
+@MainActor
+@Test func aDamagedAudioFileIsLeftOutOfTheBackupAndTheRestIsRestored() async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    let source = try library()
+    var files: [URL] = []
+    defer { for file in files { try? FileManager.default.removeItem(at: file) } }
+    for title in ["Whole", "Damaged"] {
+        let entry = Entry(title: title, body: "alpha beta")
+        entry.recordBodyIdentity()
+        let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        try Data(title.utf8).write(to: file)
+        files.append(file)
+        entry.audioFileURL = file
+        entry.localAudioState = .available
+        try entry.timeAudio(hash: FileHashing.sha256(string: title))
+        source.insert(entry)
+    }
+    try source.save()
+    try Data("Dam".utf8).write(to: files[1])
+    var leftOut: [String] = []
+    let archive = try await BackupManager.shared.createBackup(modelContext: source) { leftOut = $0 }
+    defer { try? FileManager.default.removeItem(at: archive) }
+    #expect(leftOut == ["Damaged"])
+
+    let target = try library()
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: target)
+    let entries = try target.fetch(FetchDescriptor<Entry>())
+    files += entries.compactMap { $0.audioFileURL.map(AudioLibrary.file(of:)) }
+    let states = Dictionary(uniqueKeysWithValues: entries.map { ($0.title, $0.localAudioState) })
+    #expect(states == ["Whole": .available, "Damaged": .missing])
+    #expect(entries.first { $0.title == "Damaged" }?.audioHash == FileHashing.sha256(string: "Damaged"))
 }

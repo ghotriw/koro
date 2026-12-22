@@ -22,6 +22,8 @@ struct FolderPublisher {
         /// Folders and entries left out: their contents here are not what their records say, so nobody could take them.
         /// A record that is not named changes nothing on the other devices.
         var omitted: Set<UUID> = []
+        /// Every object the library here names, in the records left out too. Nil when a book's list cannot be read.
+        var named: Set<String>? = []
     }
 
     struct LibraryUnreadable: LocalizedError {
@@ -66,6 +68,8 @@ struct FolderPublisher {
             resources[object.owner] = try self.resources(of: object.owner)
             if resources[object.owner] == nil { omitted.insert(object.owner) }
         }
+        let isWholeKnown = named.allSatisfy { $0.content != .book || resources[$0.owner] != nil }
+        let entryObjects = manifest.entries.flatMap(\.objects)
         let all = named.flatMap { $0.content == .book ? (resources[$0.owner] ?? []) + [$0] : [$0] }
         let absent = try await folder.missingObjects(among: Set(all.map(\.hash)))
         let needed = all.filter {
@@ -102,11 +106,18 @@ struct FolderPublisher {
         for index in manifest.entries.indices {
             manifest.entries[index].audioIsShared = manifest.entries[index].audioHash.map(isInFolder) ?? false
         }
+        for index in manifest.folders.indices {
+            manifest.folders[index].bookResources = resources[manifest.folders[index].id].map {
+                Set($0.map(\.hash)).sorted()
+            }
+        }
         let generation = try await folder.publish(
             manifest, damagedObjects: damaged, libraryID: device.libraryID, deviceID: device.deviceID,
             deviceName: device.name,
             lastGeneration: device.generation)
-        return Outcome(generation: generation, omitted: omitted)
+        return Outcome(
+            generation: generation, omitted: omitted,
+            named: isWholeKnown ? Set(all.map(\.hash)).union(entryObjects) : nil)
     }
 
     /// What the records name, texts before audio, a book's data after its chapters.

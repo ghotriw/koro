@@ -33,6 +33,9 @@ nonisolated struct SyncManifest: Codable {
         /// The hash of the book's shared data; nil for a folder that is not an imported book. A device without the
         /// book fetches the data, the documents and the resources; one with the same hash fetches nothing.
         var bookDataHash: String? = nil
+        /// The hashes of the book's files, which its data names too: what to keep in the folder is known from the manifests
+        /// alone. Set when the manifest is published.
+        var bookResources: [String]? = nil
         /// The book's voice and speed with their date; nil for a folder that has none.
         var speechSettings: BookSpeechSettings? = nil
     }
