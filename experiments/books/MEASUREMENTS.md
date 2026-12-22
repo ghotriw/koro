@@ -393,6 +393,9 @@ No Kokoro model failed on the tested path. The run did not trace CPU fallback or
 foreground-loaded models across lock. The loop was independent of synthesis, so the two-hour
 end-to-end test across chapters remains necessary.
 
+Update 2026-12-22: the developer checked the app's own speech on the fly with the screen locked and reports that it
+works. This was a check by hand: engine, duration, thermal state and battery were not recorded.
+
 ## Direct playback of existing synthesis buffers
 
 2026-12-21, iPhone 14 Pro, foreground Release build, no debugger. Same 4,896-word chapter

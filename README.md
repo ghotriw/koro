@@ -1,7 +1,8 @@
 # Koro
 
-Koro is a reader for iOS and macOS that highlights words as audio plays. Paste text or import
-a TXT or Markdown file, then choose how to create the book.
+Koro is a reader for iOS and macOS that highlights words as audio plays. Paste text, import
+a TXT or Markdown file, or import a whole EPUB book. Koro speaks text without audio as you listen.
+To keep audio, choose how to make it.
 
 | Mode | What it does |
 | --- | --- |
@@ -123,8 +124,8 @@ version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
   [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
 - [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
-- [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text. The app links
-  it; books reach the library in later steps of [Phase 3](docs/books-library.md).
+- [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text. See
+  [the book support plan](docs/books-plan.md).
 - [KoroModels](Packages/KoroModels/) downloads, verifies and removes model packs.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the

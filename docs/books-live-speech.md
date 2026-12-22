@@ -1,6 +1,6 @@
 # Phase 4b design: speaking on the fly
 
-Status: **draft** (2026-12-21), rewritten from scratch. Part of [the book support plan](books-plan.md), Phase 4b. It
+Status: **built** (2026-12-21), except preparing models ahead (decision 13). Part of [the book support plan](books-plan.md), Phase 4b. It
 builds on [the Phase 4a design](books-speech.md) and changes two of its decisions (see "Changes to 4a"). Measurements:
 [experiments/books/MEASUREMENTS.md](../experiments/books/MEASUREMENTS.md#direct-playback-of-existing-synthesis-buffers).
 
@@ -217,6 +217,10 @@ Settle decision 13 from the results and record them in the measurements.
 - Warm-up: what to prepare and when (decision 13), after step 1.
 
 ## Decision log
+
+- 2026-12-22, step 4. The developer checked speech on the fly with the screen locked on a device: it works. Engine,
+  duration, heat and battery were not recorded. No code was added for decision 14: the Kokoro pack ships a folded
+  generator that runs without the GPU and serves when the hybrid one is off.
 
 - 2026-12-21, entries outside books. Play speaks an entry without audio with the app's voice and speed
   (Settings → Voice, kept on the device, Phonon until the user chooses). An entry whose audio exists but is not
