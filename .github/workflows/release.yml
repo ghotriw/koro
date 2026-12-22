@@ -63,7 +63,7 @@ jobs:
 
       - name: Test packages
         run: |
-          for package in Packages/SpeechAlignment Packages/KoroModels Packages/KoroKokoro test/Reader; do
+          for package in Packages/SpeechAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro test/Reader; do
             echo "::group::$package"
             swift test --package-path "$package"
             echo "::endgroup::"

@@ -104,20 +104,6 @@ nonisolated extension ReaderBlockStyle {
     }
 }
 
-nonisolated extension Entry {
-    /// Presentation of a document entry's blocks; empty for Markdown and for a document that cannot be read.
-    /// Cached by document hash like the projection.
-    var readerBlockStyles: [ReaderBlockStyle] {
-        guard contentKind == .document, let hash = documentHash, let document = try? chapterDocument() else {
-            return []
-        }
-        // The reader's cached projection: building another one would double the first opening of a long chapter.
-        return ReaderBlockStyleCache.shared.styles(for: hash) {
-            ReaderBlockStyle.make(document: document, projection: projection)
-        }
-    }
-}
-
 nonisolated final class ReaderBlockStyleCache: @unchecked Sendable {
     static let shared = ReaderBlockStyleCache()
 

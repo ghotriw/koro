@@ -4,7 +4,7 @@ import Testing
 
 private func transcript() -> TranscriptTextView {
     TranscriptTextView(
-        text: "👩🏽‍💻 **Привіт** *світ*",
+        projection: MarkdownProjection.make(body: "👩🏽‍💻 **Привіт** *світ*"),
         fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
         textOpacity: 1, highlightColor: .yellow,
         onWordTapped: { _ in }
@@ -14,7 +14,7 @@ private func transcript() -> TranscriptTextView {
 @Test func noteUsesRenderedUTF16AfterEmojiAndTrimsWhitespace() {
     var view = transcript()
     let storage = NSTextStorage()
-    view.render(in: storage, coordinator: .init(view)) { _ in }
+    view.render(in: storage, coordinator: .init(view)) { _, _ in }
     #expect(storage.string == "👩🏽‍💻 Привіт світ")
     var quotes: [String] = []
     view.onAddNote = { range, quote in
@@ -34,10 +34,10 @@ private func transcript() -> TranscriptTextView {
     let renderer = TranscriptTextView.Renderer(view)
     view.noteRanges = [NSUnionRange(first, second), second, NSRange(location: NSNotFound, length: 1)]
     view.activeRange = first
-    view.render(in: storage, coordinator: renderer) { _ in }
+    view.render(in: storage, coordinator: renderer) { _, _ in }
     view.noteRanges = [second]
     view.activeRange = second
-    view.render(in: storage, coordinator: renderer) { _ in }
+    view.render(in: storage, coordinator: renderer) { _, _ in }
     #expect(storage.attribute(.underlineStyle, at: first.location, effectiveRange: nil) == nil)
     #expect(storage.attribute(.underlineStyle, at: second.location, effectiveRange: nil) != nil)
     #expect(renderer.highlightedRange == second)
@@ -51,7 +51,7 @@ private func transcript() -> TranscriptTextView {
     var revealed: [NSRange] = []
     func update(_ location: Int) {
         view.activeRange = NSRange(location: location, length: 1)
-        view.render(in: storage, coordinator: renderer) { revealed.append($0) }
+        view.render(in: storage, coordinator: renderer) { range, _ in revealed.append(range) }
         #expect(renderer.highlightedRange == view.activeRange)
     }
     renderer.isInteracting = true
@@ -70,11 +70,10 @@ private func transcript() -> TranscriptTextView {
     let storage = NSTextStorage()
     let renderer = TranscriptTextView.Renderer(view)
     let destination = NSRange(location: 15, length: 4)
+    view.following = false
     var revealed: [NSRange] = []
     func update() {
-        view.render(in: storage, coordinator: renderer, allowsPlaybackFollowing: false) {
-            revealed.append($0)
-        }
+        view.render(in: storage, coordinator: renderer) { range, _ in revealed.append(range) }
     }
 
     view.activeRange = NSRange(location: 8, length: 6)
@@ -83,6 +82,7 @@ private func transcript() -> TranscriptTextView {
 
     renderer.lastUserInteraction = .now
     view.activeRange = destination
+    view.noteNavigationRange = destination
     view.noteNavigationID += 1
     update()
     update()
@@ -111,7 +111,8 @@ private func transcriptPositionsActiveLine(_ scenario: RevealScenario) async thr
         of: "світ", options: atEnd ? .backwards : [],
         range: NSRange(location: plain.length / 2, length: plain.length / 2))
     let transcript = TranscriptTextView(
-        text: text, activeRange: scenario == .playbackGap ? plain.range(of: "світ") : target,
+        projection: MarkdownProjection.make(body: text),
+        activeRange: scenario == .playbackGap ? plain.range(of: "світ") : target,
         fontSize: 20, lineSpacing: 1.2, fontDesign: .standard,
         textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in }
     )
@@ -253,7 +254,8 @@ func markdownWeightPreservesRenderedTextAndItalic(_ weight: ReaderFontWeight) th
     let first = NSRange(location: 8, length: 6)
     var reveals = 0
     func render(_ scheme: ColorScheme) {
-        model.render(in: storage, coordinator: renderer, layoutManager: manager, scheme: scheme) { _ in reveals += 1 }
+        model.render(in: storage, coordinator: renderer, layoutManager: manager, scheme: scheme) { _, _ in reveals += 1
+        }
     }
     func ink(_ range: NSRange) -> NSColor? {
         storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor
@@ -297,9 +299,11 @@ private func playbackWindow() async throws -> (
 ) {
     _ = NSApplication.shared
     var model = TranscriptTextView(
-        text: String(repeating: "👩🏽‍💻 **Привіт** *світ* hello again\n", count: 500), fontSize: 20, lineSpacing: 1.2,
-        fontDesign: .standard, textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in })
-    let plain = MarkdownTextHelper.cleanText(from: model.text) as NSString
+        projection: MarkdownProjection.make(
+            body: String(repeating: "👩🏽‍💻 **Привіт** *світ* hello again\n", count: 500)),
+        fontSize: 20, lineSpacing: 1.2, fontDesign: .standard, textOpacity: 1, highlightColor: .yellow,
+        onWordTapped: { _ in })
+    let plain = model.projection.text as NSString
     let words = try NSRegularExpression(pattern: "\\p{L}+").matches(
         in: plain as String, range: NSRange(location: 0, length: plain.length))
     model.activeRange = words[800].range

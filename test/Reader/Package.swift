@@ -4,9 +4,16 @@ import PackageDescription
 let package = Package(
     name: "ReaderTests",
     platforms: [.macOS(.v26)],
+    dependencies: [
+        .package(path: "../../Packages/BookImport")
+    ],
     targets: [
-        .testTarget(name: "ReaderTests", path: "Tests", swiftSettings: [
-            .defaultIsolation(MainActor.self)
-        ])
+        .testTarget(
+            name: "ReaderTests",
+            dependencies: [.product(name: "BookImport", package: "BookImport")],
+            path: "Tests",
+            swiftSettings: [
+                .defaultIsolation(MainActor.self)
+            ])
     ]
 )

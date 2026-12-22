@@ -25,15 +25,6 @@ nonisolated struct ImagePlacement: Equatable, Sendable {
     }
 }
 
-nonisolated extension Entry {
-    /// The image blocks of the chapter in reading order, with their alternative text. Empty for other entries and for
-    /// a chapter that cannot be read.
-    var imagePlacements: [ImagePlacement] {
-        guard contentKind == .document, let document = try? chapterDocument() else { return [] }
-        return document.imagePlacements(in: projection)
-    }
-}
-
 nonisolated extension ChapterDocument {
     /// The image blocks of `projection`, the document's main-flow projection, in reading order.
     func imagePlacements(in projection: TextProjection) -> [ImagePlacement] {
@@ -107,6 +98,8 @@ nonisolated struct DisplayMap: Equatable {
     }
 
     func display(_ range: NSRange) -> NSRange {
+        // `NSNotFound` with a length: left as it is, the caller drops a range that does not fit the text.
+        guard !range.location.addingReportingOverflow(range.length).overflow else { return range }
         let start = displayOffset(range.location)
         let end = displayOffset(range.location + range.length, isEnd: true)
         return NSRange(location: start, length: max(0, end - start))
