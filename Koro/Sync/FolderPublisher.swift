@@ -11,8 +11,9 @@ struct FolderPublisher {
     /// What this device published last. What the library here has not taken of it stays published: no other manifest
     /// may name them.
     var previous: SyncManifest?
-    /// The user agreed to replace this device's manifest although it cannot be read.
-    var replacesUnreadable = false
+    /// As in `SyncFolder.publish`.
+    var replacesDamaged = false
+    var basis: SyncFolder.Basis?
     var putsAudio = true
     /// Objects this device needs and found damaged, for the others to put again.
     var damaged: Set<String> = []
@@ -127,7 +128,7 @@ struct FolderPublisher {
         let generation = try await folder.publish(
             manifest, damagedObjects: damaged, libraryID: device.libraryID, deviceID: device.deviceID,
             deviceName: device.name,
-            lastGeneration: device.generation, replacesUnreadable: replacesUnreadable)
+            lastGeneration: device.generation, replacesDamaged: replacesDamaged, basis: basis)
         return Outcome(
             generation: generation, omitted: omitted,
             named: isWholeKnown ? Set(all.map(\.hash)).union(entryObjects) : nil)

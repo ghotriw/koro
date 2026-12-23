@@ -1995,6 +1995,35 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try await group.manifest(of: 0)?.manifest.entries.first?.finishedAt != nil)
     }
 
+    /// iCloud can bring this device's own newer manifest only while it syncs a library restored from an old backup.
+    @Test func itsOwnManifestThatComesDuringTheSyncIsMergedFirst() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let file = group.root.appending(path: "devices/\(group.identities[0].deviceID.uuidString).json")
+        try addEntry("First", to: group.devices[0])
+        try await group.sync(0)
+        let older = try Data(contentsOf: file)
+        try addEntry("Second", to: group.devices[0])
+        try await group.sync(0)
+        let newer = try Data(contentsOf: file)
+
+        try group.eraseLibrary(of: 0)
+        try older.write(to: file)
+        let third = try addEntry("Third", to: group.devices[0])
+        third.body = "a text the folder does not have"
+        third.recordBodyIdentity()
+        try group.devices[0].context.save()
+        var came = false
+        try await group.sync(0) { _, _ in
+            guard !came else { return }
+            came = true
+            #expect(throws: Never.self) { try newer.write(to: file) }
+        }
+        #expect(came)
+        #expect(Set(try group.devices[0].entries().map(\.title)) == ["First", "Second", "Third"])
+        #expect(try await group.manifest(of: 0)?.manifest.entries.count == 3)
+    }
+
     @Test func aDeletionThatWaitsForAScreenStaysPublished() async throws {
         let group = try await Group(1)
         defer { group.cleanUp() }

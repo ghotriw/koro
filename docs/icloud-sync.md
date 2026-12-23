@@ -35,8 +35,10 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
   manifest that is not downloaded yet is checked at the sync that reads it.
 - **A manifest that names a record twice** is damaged and refused, like one that cannot be decoded.
 - **A device's own manifest** is refused too when it is damaged or of another version, before anything changes: publishing
-  would replace it, and it can be the only one that names records of a lost library. The user can have it replaced from
-  the sync screen, unless a newer version of the app wrote it.
+  would replace it, and it can be the only one that names records of a lost library. The user can have a damaged one
+  replaced from the sync screen. One of another version is refused like any other device's.
+- **Another version of it that comes during a sync** is not replaced unread: the sync starts again and merges it first.
+- **A generation or a record's version too great to count on from** is damage: Koro never gets there.
 
 ## Code
 

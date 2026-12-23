@@ -54,7 +54,7 @@ final class FolderSyncController {
     private(set) var error: String?
     /// The device the user asked to forget and why it is still there, until they answer.
     var notForgotten: (device: Summary.Device, problem: ForgetProblem)?
-    /// What this device published last cannot be read, and the user may have it replaced.
+    /// What this device published last is damaged, and the user may have it replaced.
     private(set) var canReplaceRecord = false
     /// Off to keep audio out of iCloud and fetch none that is missing here.
     var syncsAudio: Bool {
@@ -302,7 +302,7 @@ final class FolderSyncController {
             books: books, syncsAudio: syncsAudio, patience: patience, unneeded: unneeded,
             cleansUpNow: cleansUpNow, forgets: forgets?.id, forgetsAnyway: forgetsAnyway,
             goesWithoutVersions: patience == nil && unreadVersion?.isGivenUp() == true,
-            replacesUnreadable: replacesRecord,
+            replacesDamaged: replacesRecord,
             didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")
         let freeing = freeing
@@ -386,7 +386,7 @@ final class FolderSyncController {
             onEvent?(.ended(.stopped, nil))
         case .failure(let error):
             syncLog(.error, "Folder sync failed: \(error)")
-            canReplaceRecord = (error as? OwnManifestProblem)?.isReplaceable == true
+            canReplaceRecord = error as? SyncFolderError == .recordDamaged
             if case SyncFolderError.versionNotDownloaded = error {
                 var unread = unreadVersion ?? UnreadVersion()
                 unread.add()

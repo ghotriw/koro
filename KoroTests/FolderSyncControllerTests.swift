@@ -118,7 +118,7 @@ import Testing
         try damaged.write(to: file)
         for _ in 0..<2 {
             await mac.controller.sync(mac.context)?.value
-            #expect(mac.controller.error == OwnManifestProblem.damaged.localizedDescription)
+            #expect(mac.controller.error == SyncFolderError.recordDamaged.localizedDescription)
             #expect(mac.controller.canReplaceRecord)
             // Before anything changes, here or there.
             #expect(try mac.titles() == ["From the Mac"])

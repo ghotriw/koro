@@ -31,8 +31,8 @@ struct FolderSync {
     var forgetsAnyway = false
     /// Goes on without versions of this device's own manifest that cannot be read, which holds up every sync otherwise.
     var goesWithoutVersions = false
-    /// Replaces this device's own manifest if it cannot be read. What only that one names is lost: the user decides.
-    var replacesUnreadable = false
+    /// Replaces this device's own manifest if it is damaged. What only that one names is lost: the user decides.
+    var replacesDamaged = false
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -58,6 +58,18 @@ struct FolderSync {
     ///   accessible; later when the library cannot be read or saved, or the task is cancelled. A run that throws
     ///   publishes nothing.
     func run() async throws -> Outcome {
+        for _ in 0..<2 {
+            do {
+                return try await attempt()
+            } catch SyncFolderError.recordChanged {
+                // It can name what the library here lacks: merged first, from the start.
+                syncLog(.merge, "FolderSync: this device's manifest changed meanwhile — once more")
+            }
+        }
+        return try await attempt()
+    }
+
+    private func attempt() async throws -> Outcome {
         var folder = folder
         if let patience { folder.downloadTimeout = patience }
         let stamp = await folder.stamp(except: device.deviceID)
@@ -70,7 +82,7 @@ struct FolderSync {
         var sources = manifests.devices
         let own = try await folder.manifest(
             of: device.deviceID, libraryID: device.libraryID, lastGeneration: device.generation,
-            goesWithout: goesWithoutVersions, replacesUnreadable: replacesUnreadable)
+            goesWithout: goesWithoutVersions, replacesDamaged: replacesDamaged)
         if let own, let library = SyncManifest.build(from: context),
             try own.manifest.isAhead(of: library) || own.manifest.hasLaterFields(than: library)
                 || isMissingFiles(of: own.manifest)
@@ -83,7 +95,8 @@ struct FolderSync {
         let missing = try await merge.run(sources)
         let published = try await FolderPublisher(
             folder: folder, context: context, books: books, previous: own?.manifest,
-            replacesUnreadable: replacesUnreadable, putsAudio: syncsAudio,
+            replacesDamaged: replacesDamaged,
+            basis: .init(header: own?.header, goesWithout: goesWithoutVersions), putsAudio: syncsAudio,
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)
