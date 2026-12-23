@@ -94,15 +94,17 @@ import Testing
 
 /// What cannot be read whole is refused whole: a record Koro would not write says the file was changed or damaged.
 @MainActor
-@Test(arguments: ["an entry twice", "no title", "no JSON"])
+@Test(arguments: ["an entry twice", "no title", "no JSON", "no text", "a missing file"])
 func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
     let fm = FileManager.default
     let dir = URL.temporaryDirectory.appending(path: "bad-\(UUID().uuidString)")
     try fm.createDirectory(at: dir.appending(path: "texts"), withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
     try Data("body".utf8).write(to: dir.appending(path: "texts/body.txt"))
-    let item = BackupManifest.EntryItem(
+    var item = BackupManifest.EntryItem(
         record: EntryRecord(Entry(title: "Title", body: "body")), textFile: "body.txt")
+    if fault == "no text" { item.textFile = nil }
+    if fault == "a missing file" { item.tokensFile = "tokens.json" }
     let whole = BackupManifest(
         folders: [.init(record: FolderRecord(Folder(name: "Folder")))],
         entries: fault == "an entry twice" ? [item, item] : [item])
@@ -582,4 +584,75 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     let states = Dictionary(uniqueKeysWithValues: entries.map { ($0.title, $0.localAudioState) })
     #expect(states == ["Whole": .available, "Damaged": .missing])
     #expect(entries.first { $0.title == "Damaged" }?.audioHash == FileHashing.sha256(string: "Damaged"))
+}
+
+/// The backup is newer and has the same audio without its file, which is here.
+@MainActor
+@Test func aBackupWithoutTheAudioFileKeepsTheOneHere() async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    let bytes = UUID().uuidString
+    let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+    try Data(bytes.utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    func addEntry(id: UUID, title: String, updatedAt: Date, file: URL?, to context: ModelContext) throws -> Entry {
+        let entry = Entry(id: id, title: title, body: "alpha beta", updatedAt: updatedAt)
+        entry.audioFileURL = file
+        try entry.timeAudio(hash: FileHashing.sha256(string: bytes))
+        entry.audioOrigin = .userFile(name: "a.mp3")
+        context.insert(entry)
+        try context.save()
+        return entry
+    }
+    let (source, target, id) = (try library(), try library(), UUID())
+    _ = try addEntry(id: id, title: "Newer", updatedAt: Date(timeIntervalSince1970: 200), file: nil, to: source)
+    let entry = try addEntry(
+        id: id, title: "Older", updatedAt: Date(timeIntervalSince1970: 100), file: file, to: target)
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: target)
+    #expect(entry.title == "Newer" && entry.localAudioState == .available && entry.timingsAreCurrent)
+    #expect(entry.audioFileURL.map(AudioLibrary.file(of:))?.lastPathComponent == file.lastPathComponent)
+    #expect(try String(contentsOf: file, encoding: .utf8) == bytes)
+}
+
+@MainActor
+@Test func aNoteDeletedHereComesBackAndOutranksItsDeletion() async throws {
+    let context = ModelContext(
+        try ModelContainer(
+            for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    let entry = Entry(title: "Entry", body: "alpha beta")
+    entry.recordBodyIdentity()
+    let note = Note(entryId: entry.id, quote: "beta", comment: "Kept", range: NSRange(location: 6, length: 4))
+    note.version = 4
+    context.insert(entry)
+    context.insert(note)
+    try context.save()
+    let archive = try await BackupManager.shared.createBackup(modelContext: context)
+    defer { try? FileManager.default.removeItem(at: archive) }
+    try DeletionService.delete(note, in: context)
+    let deletion = try #require(try context.fetch(FetchDescriptor<Tombstone>()).first).version
+
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
+    let restored = try #require(try context.fetch(FetchDescriptor<Note>()).first)
+    #expect(restored.comment == "Kept" && restored.range == NSRange(location: 6, length: 4))
+    #expect(restored.version > deletion)
+    #expect(try context.fetch(FetchDescriptor<Tombstone>()).isEmpty)
+}
+
+/// A chapter that waited for its audio during a sync has the earliest date there is.
+@MainActor
+@Test func anEntryWithTheEarliestDateIsRestored() async throws {
+    let source = try ModelContext(inMemoryContainer())
+    source.insert(Entry(title: "Entry", body: "text", updatedAt: .distantPast))
+    try source.save()
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+    let restored = try ModelContext(inMemoryContainer())
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: restored)
+    #expect(try restored.fetch(FetchDescriptor<Entry>()).map(\.body) == ["text"])
 }
