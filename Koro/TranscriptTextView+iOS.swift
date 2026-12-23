@@ -101,6 +101,8 @@
             textView.clipsToBounds = false
             textView.showsVerticalScrollIndicator = true
             textView.contentInsetAdjustmentBehavior = .always
+            // A tap on the status bar must not lose the reading place.
+            textView.scrollsToTop = false
 
             textView.textContainerInset = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
 
@@ -327,12 +329,6 @@
 
             func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
                 isCoasting = false
-                lastUserInteraction = Date()
-                reportVisibleOffset(of: scrollView)
-            }
-
-            /// A tap on the status bar.
-            func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
                 lastUserInteraction = Date()
                 reportVisibleOffset(of: scrollView)
             }
