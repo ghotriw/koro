@@ -1,0 +1,43 @@
+name: Test
+
+# The tests of the packages and the app. Called by ci.yml for every push and by release.yml before publishing.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Packages and app
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      # The image's default Xcode is not its newest; Core AI wants the newest SDK.
+      - name: Select the newest Xcode 27
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Test packages
+        run: |
+          for package in Packages/SpeechAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro test/Reader; do
+            echo "::group::$package"
+            swift test --package-path "$package"
+            echo "::endgroup::"
+          done
+
+      - name: Test the app
+        run: |
+          xcodebuild test \
+            -project Koro.xcodeproj \
+            -scheme Koro \
+            -destination 'platform=macOS' \
+            -derivedDataPath ./build \
+            -disableAutomaticPackageResolution \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=

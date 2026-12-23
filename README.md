@@ -103,14 +103,16 @@ git tag -a v1.0.0 -m "Koro 1.0.0"
 git push origin v1.0.0
 ```
 
-[The release workflow](.github/workflows/release.yml) runs the package and app tests
-and builds on GitHub's Xcode 27 runner: an ad-hoc signed Mac app and an unsigned IPA.
-It then publishes `Koro-X.Y.Z-macos.zip`, `Koro-X.Y.Z-ios.ipa` and their `.sha256`
-files. The apps get `X.Y.Z` from the tag and the commit count as the build number.
-A tag with a suffix, such as `v1.1.0-beta.1`, makes a prerelease of a `1.1.0` build.
-The Homebrew tap follows the latest release that is not a prerelease. To test and
-build without publishing, run the workflow from the Actions tab and download the apps
-from the run.
+[The CI workflow](.github/workflows/ci.yml) runs the package and app tests on every push
+to a branch and on pull requests from forks.
+
+[The release workflow](.github/workflows/release.yml) runs the same tests and builds on
+GitHub's Xcode 27 runner: an ad-hoc signed Mac app and an unsigned IPA. It then
+publishes `Koro-X.Y.Z-macos.zip`, `Koro-X.Y.Z-ios.ipa` and their `.sha256` files. The
+apps get `X.Y.Z` from the tag and the commit count as the build number. A tag with a
+suffix, such as `v1.1.0-beta.1`, makes a prerelease of a `1.1.0` build. The Homebrew tap
+follows the latest release that is not a prerelease. To test and build without
+publishing, run the workflow from the Actions tab and download the apps from the run.
 
 Bump the major version when a release can no longer exchange libraries with older
 versions, the minor version for features and new model pack revisions, and the patch

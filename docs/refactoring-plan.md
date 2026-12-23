@@ -39,7 +39,8 @@ First, so that it guards the steps after it.
 **Problem.** The only workflow, `release.yml`, runs for a version tag or by hand. A regression shows at the release.
 
 **Change.** Move the test job to a reusable workflow, called by `release.yml` and by a new one for pushes and pull
-requests. First check what the `xcode-27` runner is: if it is self-hosted, pull requests from forks must not run on it.
+requests. The `xcode-27` runner is hosted by GitHub (checked on 23 December 2026), so pull requests from forks may
+run on it.
 
 **Done when** a push to a branch runs the package tests and the app tests, and a release still depends on them.
 
@@ -108,8 +109,8 @@ Add one type for changes to the library. Every command runs these steps on the m
 **Problem and change.**
 
 - `SyncEngine.flushIfComplete` reads the entry with `try? fetch`, so a failed read counts as "no such entry" and an insert
-  goes on. Make a failed read hold the record back and reach `throwFailure`. Check the other `try? fetch` calls of
-  `SyncEngine` for the same mistake.
+  goes on. Make a failed read hold the record back and reach `throwFailure`. `applyBookIfComplete`
+  does the same for a whole book. Check the other `try? fetch` calls of `SyncEngine` too.
 - `FolderView.importZip` unzips on the main actor. Unzip and check the archive off it; only the change to the library
   stays there. Run it through `LibraryActivity`, since it then suspends and erasing the library must wait for it.
   The folder can be deleted meanwhile (`keepsInLibrary` holds off a sync only while its screen is open), so the work gets

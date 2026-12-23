@@ -1,0 +1,23 @@
+name: CI
+
+# Tests every push to a branch and every pull request from a fork. A tag is tested by release.yml.
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push makes the run of the previous one pointless.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    # A pull request from a branch of this repository was tested when the branch was pushed.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/test.yml
