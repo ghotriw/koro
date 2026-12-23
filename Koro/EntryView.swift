@@ -13,6 +13,7 @@ struct EntryEditView: View {
     @State private var title: String
     @State private var bodyText: String
     @State private var confirmsDeletingRecording = false
+    @State private var saveError: String?
 
     init(entry: Entry) {
         self.entry = entry
@@ -50,16 +51,13 @@ struct EntryEditView: View {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    if save() { dismiss() } else { confirmsDeletingRecording = true }
-                }
-                .disabled(title.isEmpty || bodyText.isEmpty)
+                Button("Save") { save() }
+                    .disabled(title.isEmpty || bodyText.isEmpty)
             }
         }
         .alert("Delete the Recording?", isPresented: $confirmsDeletingRecording) {
             Button("Save and Delete Recording", role: .destructive) {
-                _ = save(deletingRecording: true)
-                dismiss()
+                save(deletingRecording: true)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -67,28 +65,30 @@ struct EntryEditView: View {
                 "Nothing in the new text matches the recording, so it cannot be played with this text. "
                     + "It is deleted on your other devices too when they sync.")
         }
+        .alert(
+            "Couldn’t Save the Entry",
+            isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
     }
 
-    /// Returns false, with nothing changed, when the edit needs the user's consent to delete the recording.
-    private func save(deletingRecording: Bool = false) -> Bool {
+    /// Closes the editor once the change is stored; otherwise the draft stays.
+    private func save(deletingRecording: Bool = false) {
         let titleChanged = title != started.title && title != entry.title
         let bodyChanged = bodyText != started.body && bodyText != entry.body
-
-        if bodyChanged {
-            do {
-                try AudioLibrary.changeText(of: entry, to: bodyText, deletingRecording: deletingRecording)
-            } catch {
-                return false
-            }
-            NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+        do {
+            try LibraryCommands.edit(
+                entry, title: titleChanged ? title : nil, body: bodyChanged ? bodyText : nil,
+                deletingRecording: deletingRecording, in: modelContext)
+            dismiss()
+        } catch is AudioLibrary.RecordingWouldBeLost {
+            confirmsDeletingRecording = true
+        } catch {
+            saveError = error.localizedDescription
         }
-        if titleChanged { entry.title = title }
-        if titleChanged || bodyChanged {
-            entry.markAsUpdated()
-            // Speech of the old text restarts in the new one now, not at the next autosave.
-            try? modelContext.save()
-        }
-        return true
     }
 }
 

@@ -203,13 +203,12 @@ final class AudioQueue {
         startDriver(entryID)
     }
 
-    /// The chapter changed in a way a result of the job in progress would not fit (a chosen file, the source):
-    /// its revision rises, so that result is discarded, and a running job starts over.
-    func invalidate(_ entryID: UUID) {
+    /// The chapter changes in `transaction` in a way a result of the job in progress would not fit (a chosen file, the
+    /// source): its revision rises, so that result is discarded, and a running job starts over.
+    func invalidate(_ entryID: UUID, within transaction: LibraryTransaction) {
         guard let job = job(for: entryID) else { return }
         job.revision += 1
-        save()
-        if job.state == .running { work.cancel(entryID) }
+        if job.state == .running { transaction.afterStoring { [work] in work.cancel(entryID) } }
     }
 
     /// Removes the chapter's job, stopping it if it runs. Its result, if one arrives, is discarded.
@@ -217,41 +216,27 @@ final class AudioQueue {
         guard let job = job(for: entryID) else { return }
         context?.delete(job)
         save()
+        stop(entryID)
+    }
+
+    /// Ends the work of a job that is gone.
+    private func stop(_ entryID: UUID) {
         work.cancel(entryID)
         drivers[entryID]?.task.cancel()
         drivers[entryID] = nil
         flushRetiredCopies(of: entryID)
     }
 
-    /// Removes a deleted chapter's job and chosen file, with the copy on disk. Called by `DeletionService`.
-    /// - Parameter discard: gets the copy, whose record goes only when the caller saves.
-    static func forget(
-        entryID: UUID, in context: ModelContext,
-        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
-    ) {
-        let copies = deleteRecords(entryID: entryID, in: context)
-        stopWork(entryID: entryID)
-        copies.forEach(discard)
-    }
-
-    /// Deletes the entry's job and chosen file in the context only. The returned closure stops the work and removes
-    /// the copies: call it once the deletion is saved, so a save that fails leaves both.
-    static func forgetRecords(entryID: UUID, in context: ModelContext) -> () -> Void {
-        let copies = deleteRecords(entryID: entryID, in: context)
-        return {
-            stopWork(entryID: entryID)
-            for copy in copies { try? FileManager.default.removeItem(at: copy) }
-        }
-    }
-
-    private static func stopWork(entryID: UUID) {
+    /// Stops the work for a deleted chapter. Called by `DeletionService`.
+    static func stopWork(entryID: UUID) {
         shared.drivers[entryID]?.task.cancel()
         shared.drivers[entryID] = nil
         shared.work.cancel(entryID)
     }
 
-    /// Returns the copies of the chosen files whose records are deleted.
-    private static func deleteRecords(entryID: UUID, in context: ModelContext) -> [URL] {
+    /// Deletes a chapter's job and chosen file in the context only. Returns the copies of the chosen files, to be removed
+    /// once that is saved.
+    static func deleteRecords(entryID: UUID, in context: ModelContext) -> [URL] {
         for job in (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })))
             ?? []
         {
@@ -448,10 +433,13 @@ final class AudioQueue {
     private func finish(_ entryID: UUID, deletingChosenFile fileID: UUID? = nil) {
         if let job = job(for: entryID) { context?.delete(job) }
         if let chosen = chosenFile(for: entryID), chosen.fileID == fileID {
-            try? FileManager.default.removeItem(at: chosen.copyURL(in: copiesDirectory))
+            let copy = chosen.copyURL(in: copiesDirectory)
             context?.delete(chosen)
+            // Unsaved, the store still names the copy. One that stays is swept at launch.
+            if (try? context?.save()) != nil { try? FileManager.default.removeItem(at: copy) }
+        } else {
+            save()
         }
-        save()
     }
 
     private func fail(_ job: AudioJob, _ error: Error) {
@@ -479,10 +467,12 @@ final class AudioQueue {
     /// Chooses `url` as the audio of `chapter` (decisions 12 and 13): checks the space, copies the file into
     /// the queue's folder under a new file id, replaces the chapter's earlier choice and makes the chapter's
     /// source a user file. No job is queued: that is "Align". The caller holds access to `url`.
-    /// - Throws: `SpeechWork.Failure.notEnoughSpace` when the copy would not fit, the copy's own errors, and
+    /// - Throws: `SpeechWork.Failure.notEnoughSpace` when the copy would not fit, the errors of the copy and the save, and
     ///   `ResultDiscarded` when the chapter was deleted meanwhile.
     @discardableResult
-    func chooseFile(for chapter: Entry, from url: URL, name: String? = nil) async throws -> ChosenAudioFile {
+    func chooseFile(
+        for chapter: Entry, from url: URL, name: String? = nil, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) async throws -> ChosenAudioFile {
         guard let context else { throw ResultDiscarded() }
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
         let needed = SpeechSpace.copy(fileSize: size)
@@ -510,20 +500,28 @@ final class AudioQueue {
             try? FileManager.default.removeItem(at: destination)
             throw ResultDiscarded()
         }
-        if let earlier = chosenFile(for: chapter.id) {
-            context.delete(earlier)
-            retireCopy(earlier.copyURL(in: directory), of: chapter.id)
+        let earlier = chosenFile(for: chapter.id)
+        let earlierCopy = earlier?.copyURL(in: directory)
+        do {
+            try LibraryTransaction.run(in: context, save: save) { transaction in
+                if let earlier { context.delete(earlier) }
+                context.insert(record)
+                chapter.setAudioSource(.userFile)
+                // An alignment queued with the earlier file no longer fits: one that waits or failed is removed now (the
+                // user presses Align again), one that runs is restarted by the revision and then dropped by the check
+                // before it starts.
+                if let queued = job(for: chapterID), queued.intent == .align, queued.state != .running {
+                    context.delete(queued)
+                    transaction.afterStoring { [self] in stop(chapterID) }
+                } else {
+                    invalidate(chapterID, within: transaction)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
-        context.insert(record)
-        chapter.setAudioSource(.userFile)
-        // An alignment queued with the earlier file no longer fits: one that waits is removed now (the user presses
-        // Align again), one that runs is restarted by the revision and then dropped by the check before it starts.
-        if let queued = job(for: chapter.id), queued.intent == .align, queued.state != .running {
-            cancel(chapter.id)
-        } else {
-            invalidate(chapter.id)
-        }
-        save()
+        if let earlierCopy { retireCopy(earlierCopy, of: chapter.id) }
         return record
     }
 

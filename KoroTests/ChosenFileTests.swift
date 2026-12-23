@@ -115,7 +115,7 @@ import Testing
         let choosing = Task { _ = try await s.queue.chooseFile(for: chapter, from: source) }
         // The task runs until it waits for the copy.
         await Task.yield()
-        DeletionService.delete(chapter, in: s.library.context)
+        try DeletionService.delete(chapter, in: s.library.context)
         try s.library.context.save()
 
         await #expect(throws: AudioQueue.ResultDiscarded.self) { try await choosing.value }
@@ -259,6 +259,43 @@ import Testing
         #expect(s.queue.job(for: chapter.id)?.message == "The file cannot be read.")
         #expect(s.queue.chosenFile(for: chapter.id)?.fileID == chosen.fileID)
         #expect(copies(in: s) == ["\(chosen.fileID.uuidString).mp3"])
+    }
+
+    /// A failure of the earlier file must not outlive it, also when the app ends right after the save.
+    @Test func theFailedAlignmentOfTheEarlierFileGoesInTheSameSave() async throws {
+        struct Unreadable: Error {}
+        struct DiskFull: Error {}
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chapter = s.chapters[0]
+        let first = try await s.queue.chooseFile(for: chapter, from: try file("a.mp3"))
+        s.fake.onAlign = { _ in throw Unreadable() }
+        s.queue.queueAlignment(of: [chapter])
+        await settle { s.queue.job(for: chapter.id)?.state == .failed }
+
+        var saves = 0
+        await #expect(throws: DiskFull.self) {
+            _ = try await s.queue.chooseFile(for: chapter, from: try file("b.mp3")) {
+                saves += 1
+                if saves == 2 { throw DiskFull() }
+                try $0.save()
+            }
+        }
+        #expect(s.queue.job(for: chapter.id)?.state == .failed)
+        #expect(s.queue.chosenFile(for: chapter.id)?.fileID == first.fileID)
+        #expect(copies(in: s) == ["\(first.fileID.uuidString).mp3"])
+
+        saves = 0
+        let second = try await s.queue.chooseFile(for: chapter, from: try file("b.mp3")) {
+            saves += 1
+            try $0.save()
+            guard saves == 2 else { return }
+            let stored = ModelContext($0.container)
+            #expect(try stored.fetch(FetchDescriptor<AudioJob>()).isEmpty)
+            #expect(try stored.fetch(FetchDescriptor<ChosenAudioFile>()).map(\.originalName) == ["b.mp3"])
+        }
+        #expect(saves == 2)
+        #expect(copies(in: s) == ["\(second.fileID.uuidString).mp3"])
     }
 
     @Test func playOnAChapterWithAChosenFileQueuesItsAlignmentAsListen() async throws {

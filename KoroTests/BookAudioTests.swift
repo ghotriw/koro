@@ -226,7 +226,7 @@ import Testing
         try Data("x".utf8).write(to: chosen.copyURL())
         library.context.insert(chosen)
 
-        queue.useBookVoice(for: entry)
+        try queue.useBookVoice(for: entry)
         #expect(entry.audioSource == .book)
         #expect(!FileManager.default.fileExists(atPath: chosen.copyURL().path))
         #expect(try library.context.fetch(FetchDescriptor<ChosenAudioFile>()).isEmpty)

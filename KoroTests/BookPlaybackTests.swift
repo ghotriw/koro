@@ -459,7 +459,7 @@ final class BookLibrary {
         session.play(library.entries[0].id)
         try await library.endCurrentItem()
 
-        DeletionService.delete(library.entries[1], in: library.context)
+        try DeletionService.delete(library.entries[1], in: library.context)
         try library.context.save()
 
         #expect(session.state == .idle)

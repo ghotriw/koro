@@ -186,7 +186,14 @@ private final class Device {
         }
         let next = try staged(sameAudio ? "old" : "new")
         defer { next.discard() }
-        #expect(throws: DiskFull.self) { try service.install(next, in: entry) { _ in throw DiskFull() } }
+        var saves = 0
+        #expect(throws: DiskFull.self) {
+            try service.install(next, in: entry) {
+                saves += 1
+                if saves == 2 { throw DiskFull() }
+                try $0.save()
+            }
+        }
 
         #expect(entry.audioHash == hash && entry.version == version && entry.timingsAreCurrent)
         #expect(AudioLibrary.existingFile(for: entry) == old)
@@ -202,23 +209,27 @@ private final class Device {
     }
 
     @Test func speechOfATextEditedMeanwhileIsNotInstalled() throws {
+        let context = ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
         let entry = Entry(title: "E", body: "alpha beta")
         entry.recordBodyIdentity()
+        context.insert(entry)
         let staged = TTSService.StagedSpeech(
             entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
             audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
             audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
-        try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
+        try TTSService.requireUnchanged(entry, since: staged, audio: nil)
 
         // Audio that arrived meanwhile is not replaced either.
         entry.audioHash = "arrived"
         #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
         }
         entry.audioHash = nil
         entry.replaceBody("alpha beta gamma")
         #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: false)
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
         }
     }
 
@@ -235,11 +246,11 @@ private final class Device {
             entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
             audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
             audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
-        try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: true)
+        try TTSService.requireUnchanged(entry, since: staged, audio: nil)
         context.delete(entry)
         try context.save()
         #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil, wasStored: true)
+            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
         }
     }
 }

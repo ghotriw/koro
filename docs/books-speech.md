@@ -207,8 +207,8 @@ iPhone 14 Pro), with progress shown.
     and installed with the entry's own timings; nothing else of the entry changes and no version moves. An update that
     names other audio waits for it only where the old file is here. A freed chapter takes the update and stays freed.
 20. **Freeing audio** applies only to chapters whose origin is *generated*: audio from a user file may exist in one
-    copy only. `AudioLibrary.free` announces `WillChange`, keeps the place as text (`keepPlaceAsText`, as the plan's
-    "Keeping the place when audio changes" requires before audio is removed), deletes the file and sets `evicted`. It
+    copy only. `AudioLibrary.free` keeps the place as text (`keepPlaceAsText`, as the plan's "Keeping the place when
+    audio changes" requires before audio is removed) and sets `evicted`; the file goes once that is saved. It
     keeps `audioHash`, `fileSize`, the word timings and the seconds with their `lastPositionAudioHash`: they belong to
     audio that still exists, and apply again if the same file returns. It does not bump the entry version.
 21. **A restore over a library keeps the local queue and chosen files.** Jobs whose chapter is gone are dropped by the

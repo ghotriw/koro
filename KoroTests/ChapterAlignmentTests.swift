@@ -257,7 +257,7 @@ private struct Chapter {
             for: source, id: entry.id, hash: FileHashing.sha256(string: audio), in: directory)
     }
     let (named, left) = (try received("named"), try received("left"))
-    let others = ["\(UUID().uuidString).m4a", TTSService.newAudioFileName(entryID: entry.id), "My notes.m4a"]
+    let others = ["\(UUID().uuidString).m4a", "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a", "My notes.m4a"]
         .map { directory.appending(path: $0) }
     for file in [named, left] + others { try Data("audio".utf8).write(to: file) }
     entry.audioFileURL = named

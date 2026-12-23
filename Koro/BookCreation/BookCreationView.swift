@@ -415,20 +415,15 @@ struct BookCreationView: View {
                 } else {
                     guard case .new(let folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
+                    var staged: TTSService.StagedSpeech?
                     if mode == .speech {
                         BookSpeechSettings.select(voice: voice.voice, speed: voice.speed)
-                        try await speech.generateAudio(for: entry, voiceName: voice.voice, speed: voice.speed)
-                    } else {
-                        entry.recordBodyIdentity()
+                        staged = try await speech.makeSpeech(for: entry, voiceName: voice.voice, speed: voice.speed)
                     }
-                    entry.sortOrder = (folder.entries.map(\.sortOrder).max() ?? -1) + 1
-                    entry.folder = folder
-                    modelContext.insert(entry)
                     do {
-                        try modelContext.save()
+                        try LibraryCommands.add(entry, to: folder, speech: staged, in: modelContext)
                     } catch {
-                        if let url = entry.audioFileURL { try? FileManager.default.removeItem(at: url) }
-                        modelContext.delete(entry)
+                        staged?.discard()
                         throw error
                     }
                 }

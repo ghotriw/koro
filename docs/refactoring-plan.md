@@ -90,11 +90,13 @@ Add one type for changes to the library. Every command runs these steps on the m
 
 - [x] Write a failing test for the restore, then make `WillChange` and `Change` follow the transaction, and move restore to
       it. Done: `LibraryTransaction`; a new name for generated audio every time; the whole hash in the name of received
-      audio, so that a sync takes over the file an unsaved one left. The other callers of `AudioLibrary` still use
-      `discard` and `commit`. A sync keeps them until step 5: it saves record by record and rolls nothing back.
-- [ ] Move the actions in the table, generation and alignment. Screens only call a command and show its error; success
-      messages come after the save.
-- [ ] Handle a cover whose hash cannot be computed as an error. `try?` hides it now.
+      audio, so that a sync takes over the file an unsaved one left.
+- [x] Move the actions that change files: deletion, covers and folder properties, text edits, new entries, generation,
+      alignment, chapter archives, freed audio and the files chosen for chapters. Done: `LibraryCommands` and
+      `DeletionService`. `AudioLibrary` takes a transaction; only a sync still passes `discard` and `commit`, until step 5:
+      it saves record by record and rolls nothing back. A cover whose hash cannot be computed is an error.
+- [ ] Move the rest: notes, order, marking as unfinished, the book's voice, asking for freed audio. Success messages come
+      after the save.
 
 **Take care.** A rollback of objects that were not loaded traps in SwiftData: load what the deletion cascades to first, as
 `DeletionService` does for books.

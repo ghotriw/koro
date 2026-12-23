@@ -358,7 +358,7 @@ import Testing
         s = try setup(chapters: 1, held: true)
         s.queue.enqueue(s.chapters[0], intent: .create, priority: .batch)
         await settle { s.fake.count(s.chapters[0].id) == 1 }
-        s.queue.invalidate(s.chapters[0].id)
+        try LibraryTransaction.run(in: s.context) { s.queue.invalidate(s.chapters[0].id, within: $0) }
         await settle { s.fake.count(s.chapters[0].id) == 2 }
         s.fake.releaseAll()
         await idle(s)
@@ -559,7 +559,7 @@ import Testing
         try FileManager.default.createDirectory(at: ChosenAudioFile.directory, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: chosen.copyURL())
         s.context.insert(chosen)
-        AudioQueue.forget(entryID: chapter.id, in: s.context)
+        try DeletionService.delete(chapter, in: s.context)
         #expect(s.queue.job(for: chapter.id) == nil)
         #expect(!FileManager.default.fileExists(atPath: chosen.copyURL().path))
         #expect(try s.context.fetch(FetchDescriptor<ChosenAudioFile>()).isEmpty)

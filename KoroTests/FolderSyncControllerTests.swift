@@ -383,7 +383,7 @@ import Testing
         await device.controller.sync(device.context)?.value
         let deleted = try #require(
             try device.context.fetch(FetchDescriptor<Entry>()).first { $0.title == "Deleted" })
-        DeletionService.delete(deleted, in: device.context)
+        try DeletionService.delete(deleted, in: device.context)
         await device.controller.sync(device.context)?.value
 
         for disconnects in [true, false] {
@@ -698,7 +698,9 @@ struct SyncScheduleTests {
         for device in [mac, phone] { device.controller.syncsAutomatically = false }
         #expect(try await wait { !mac.controller.isSyncing && !phone.controller.isSyncing })
 
-        for entry in try mac.context.fetch(FetchDescriptor<Entry>()) { DeletionService.delete(entry, in: mac.context) }
+        for entry in try mac.context.fetch(FetchDescriptor<Entry>()) {
+            try DeletionService.delete(entry, in: mac.context)
+        }
         try mac.context.save()
         await mac.controller.sync(mac.context)?.value
         var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
@@ -724,7 +726,7 @@ struct SyncScheduleTests {
         #expect(try await wait { phone.titles().count == 1 })
         for device in [mac, phone] { device.controller.syncsAutomatically = false }
         #expect(try await wait { !mac.controller.isSyncing && !phone.controller.isSyncing })
-        DeletionService.delete(try #require(try mac.context.fetch(FetchDescriptor<Entry>()).first), in: mac.context)
+        try DeletionService.delete(try #require(try mac.context.fetch(FetchDescriptor<Entry>()).first), in: mac.context)
         try mac.context.save()
         await mac.controller.sync(mac.context)?.value
 

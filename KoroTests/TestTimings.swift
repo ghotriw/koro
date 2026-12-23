@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import SwiftData
 
 @testable import Koro
 
@@ -40,5 +41,42 @@ extension AudioLibrary {
         try install(
             staged, as: destination, in: entry, tokens: entry.evenTimings(duration: duration),
             timingsIdentity: entry.textIdentity, hash: hash, update: update, commit: commit)
+    }
+
+    // The calls below delete replaced files at once, which the app never does.
+
+    static func install(
+        _ staged: URL, as destination: URL, in entry: Entry, tokens: Data, timingsIdentity: TextIdentity,
+        text: TimedText? = nil, hash: String, update: (Entry) -> Void, commit: () throws -> Void = {}
+    ) throws {
+        try install(
+            staged, as: destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity, text: text,
+            hash: hash, discard: { try? FileManager.default.removeItem(at: $0) }, update: update, commit: commit)
+    }
+
+    static func removeAudio(from entry: Entry) {
+        removeAudio(from: entry, discard: { try? FileManager.default.removeItem(at: $0) })
+    }
+
+    /// As a change of its own, in the entry's library or, for an entry in none, in one made for it.
+    static func changeText(of entry: Entry, to body: String, deletingRecording: Bool = false) throws {
+        try LibraryTransaction.run(in: try library(of: entry), changingAudioOf: [entry.id]) {
+            try changeText(of: entry, to: body, deletingRecording: deletingRecording, within: $0)
+        }
+    }
+
+    static func freeNow(_ entry: Entry) throws {
+        try LibraryTransaction.run(in: try library(of: entry), changingAudioOf: [entry.id]) {
+            try free(entry, within: $0)
+        }
+    }
+
+    private static func library(of entry: Entry) throws -> ModelContext {
+        if let context = entry.modelContext { return context }
+        let context = ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        context.insert(entry)
+        return context
     }
 }

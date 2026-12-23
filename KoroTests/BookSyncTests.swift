@@ -1217,7 +1217,7 @@ private func isBookData(_ name: String) -> Bool {
             let edited = try entry(ids.one, on: devices[0])
             edited.title = "Edited"
             edited.markAsUpdated()
-            DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
+            try DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
         }
         #expect(!state.contains { $0.hasPrefix("entry \(ids.one)") || $0.hasPrefix("note") })
         #expect(state.contains { $0.hasPrefix("tombstone \(ids.one)") })
@@ -1232,7 +1232,7 @@ private func isBookData(_ name: String) -> Bool {
                 edited.title = title
                 edited.markAsUpdated()
             }
-            DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
+            try DeletionService.delete(try entry(ids.one, on: devices[1]), in: devices[1].context)
         }
         #expect(state.contains { $0.contains("\(ids.one) Edited twice alpha beta gamma in Folder") })
         #expect(!state.contains { $0.hasPrefix("tombstone \(ids.one)") })
@@ -1316,7 +1316,7 @@ private func isBookData(_ name: String) -> Bool {
         }
         try fill(device, ids)
         try fill(peer, ids)
-        DeletionService.delete(try entry(ids.one, on: peer), in: peer.context)
+        try DeletionService.delete(try entry(ids.one, on: peer), in: peer.context)
         try peer.context.save()
         let before = try state(of: device)
         SyncEngine.willRead = { throw Failure() }
@@ -1530,7 +1530,7 @@ private func isBookData(_ name: String) -> Bool {
         if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
 
         // Freed audio is not fetched back.
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         #expect(try await run(b, shared, published).isEmpty)
         #expect(entry.localAudioState == .evicted)
     }
@@ -1543,7 +1543,7 @@ private func isBookData(_ name: String) -> Bool {
         let chapter = try #require(try a.entries().first)
         try setAudio("speech", of: chapter, on: a)
         chapter.markAsUpdated()
-        try AudioLibrary.free(chapter)
+        try AudioLibrary.freeNow(chapter)
         var published = try publish(a)
         try await shared.put(published)
         _ = try await run(b, shared, published)
@@ -1770,7 +1770,7 @@ private func isBookData(_ name: String) -> Bool {
         try Data("x".utf8).write(to: copy)
         b.context.insert(chosen)
         try b.context.save()
-        DeletionService.delete(theirs, in: a.context)
+        try DeletionService.delete(theirs, in: a.context)
         try a.context.save()
         let published = try publish(a)
         let ownTest = Test.current?.id
@@ -1957,7 +1957,7 @@ private func isBookData(_ name: String) -> Bool {
         group.devices[0].context.insert(note)
         let deleted = try addEntry("Deleted", to: group.devices[0])
         try await group.sync(0)
-        DeletionService.delete(deleted, in: group.devices[0].context)
+        try DeletionService.delete(deleted, in: group.devices[0].context)
         try group.devices[0].context.save()
         try await group.sync(0)
         let before = try summary(group.devices[0])
@@ -2063,7 +2063,7 @@ private func isBookData(_ name: String) -> Bool {
         let entry = try addEntry(to: group.devices[0])
         let id = entry.id
         try await group.sync(0)
-        DeletionService.delete(entry, in: group.devices[0].context)
+        try DeletionService.delete(entry, in: group.devices[0].context)
         try group.devices[0].context.save()
         try await group.sync(0)
 
@@ -2198,7 +2198,7 @@ private func isBookData(_ name: String) -> Bool {
         let entry = try addEntry("Gone", to: group.devices[0], audio: "other speech")
         let kept = try addEntry("Kept", to: group.devices[0], audio: "speech")
         for index in [0, 1, 0] { try await group.sync(index) }
-        DeletionService.delete(entry, in: group.devices[0].context)
+        try DeletionService.delete(entry, in: group.devices[0].context)
         for index in [0, 1] { try await group.sync(index) }
         let before = try group.objects()
         // Only what the user was shown.
@@ -2287,7 +2287,7 @@ private func isBookData(_ name: String) -> Bool {
         let entry = try addEntry("Damaged", to: group.devices[0], audio: "speech")
         try await group.sync(0)
         let audio = try #require(entry.audioHash)
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         // The text is not what its record says, here and in the folder.
         entry.bodyHash = FileHashing.sha256(string: "something else")
         try group.devices[0].context.save()
@@ -2407,7 +2407,7 @@ private func isBookData(_ name: String) -> Bool {
         defer { group.cleanUp() }
         let entry = try addEntry(to: group.devices[0])
         for index in [0, 1, 2, 0] { try await group.sync(index) }
-        DeletionService.delete(entry, in: group.devices[0].context)
+        try DeletionService.delete(entry, in: group.devices[0].context)
         // The third device's manifest still has the entry.
         for index in [0, 1, 0, 1] { try await group.sync(index) }
         #expect(try group.devices[0].entries().isEmpty && group.devices[1].entries().isEmpty)
@@ -2420,7 +2420,7 @@ private func isBookData(_ name: String) -> Bool {
         defer { group.cleanUp() }
         let entry = try addEntry(to: group.devices[0], audio: "speech")
         try await group.sync(0)
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         try await group.sync(0)
         #expect(try await group.manifest(of: 0)?.manifest.entries.first?.audioIsShared == true)
         try await group.sync(1)

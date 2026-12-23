@@ -369,37 +369,52 @@ final class TTSService: ObservableObject {
         }
 
         func discard() { try? FileManager.default.removeItem(at: directory) }
+
+        /// Makes this the audio of `entry`, as a part of `transaction`.
+        @MainActor
+        func install(in entry: Entry, within transaction: LibraryTransaction) throws {
+            // Another name every time, so that new audio never lands on the current file.
+            let file = URL.documentsDirectory.appending(
+                path: "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a")
+            try AudioLibrary.install(
+                audioURL, as: file, in: entry, tokens: tokens, timingsIdentity: textIdentity, hash: audioHash,
+                within: transaction
+            ) { entry in
+                entry.audioOrigin = origin
+                entry.recordBodyIdentity()
+                entry.markAsUpdated()
+            }
+            transaction.afterStoring(discard)
+        }
     }
 
-    /// Makes the audio of `entry` and installs it. The making waits for its turn in `SpeechWork`; `validate` runs
-    /// between the making and the installing, and may throw to discard the result.
-    func generateAudio(
-        for entry: Entry, voiceName: String, speed: Double, priority: SpeechWork.Priority = .request,
-        order: Int = 0, validate: (StagedSpeech) throws -> Void = { _ in }
-    ) async throws {
+    /// Makes the audio of `entry`, which is in the library, and installs it.
+    func generateAudio(for entry: Entry, voiceName: String, speed: Double) async throws {
+        let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
+        let staged = try await makeSpeech(for: entry, voiceName: voiceName, speed: speed)
+        do {
+            try Self.requireUnchanged(entry, since: staged, audio: audioBefore)
+            try install(staged, in: entry)
+        } catch {
+            staged.discard()
+            throw error
+        }
+    }
+
+    /// Makes the audio of `entry` when its turn comes in `SpeechWork`. Changes nothing in the library; the entry need not
+    /// be in one yet.
+    func makeSpeech(for entry: Entry, voiceName: String, speed: Double) async throws -> StagedSpeech {
         let characters = entry.renderedTextLength ?? entry.body.utf16.count
         let charactersPerSecond = SpeechSpace.charactersPerSecond(in: entry.modelContext)
         let request = SpeechWork.Request(
-            key: entry.id, kind: .generate, priority: priority, order: order,
-            engine: SpeechEngineKind(voiceID: voiceName),
+            key: entry.id, kind: .generate, priority: .request, engine: SpeechEngineKind(voiceID: voiceName),
             spaceNeeded: {
                 SpeechSpace.generation(
                     duration: SpeechSpace.estimatedDuration(
                         characters: characters, speed: speed, charactersPerSecond: charactersPerSecond))
             })
-        let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
-        // A new entry is stored only once it has its audio.
-        let wasStored = entry.modelContext != nil
-        let staged = try await SpeechWork.shared.run(request) { report in
+        return try await SpeechWork.shared.run(request) { report in
             try await self.makeAudio(for: entry, voiceName: voiceName, speed: speed, report: report)
-        }
-        do {
-            try validate(staged)
-            try Self.requireUnchanged(entry, since: staged, audio: audioBefore, wasStored: wasStored)
-            try install(staged, in: entry)
-        } catch {
-            staged.discard()
-            throw error
         }
     }
 
@@ -413,12 +428,10 @@ final class TTSService: ObservableObject {
 
     /// The text or the audio can change while speech is made: an edit, a sync. So can the entry be deleted, and its
     /// properties must not be read then.
-    /// - Parameter wasStored: the entry was in the library when the making began.
     static func requireUnchanged(
-        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?,
-        wasStored: Bool
+        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?
     ) throws {
-        guard !wasStored || entry.modelContext != nil, !entry.isDeleted, entry.textIdentity == staged.textIdentity,
+        guard entry.modelContext != nil, !entry.isDeleted, entry.textIdentity == staged.textIdentity,
             AlignmentBookCreationService.CurrentAudio(of: entry) == audio
         else { throw EntryChanged() }
     }
@@ -546,41 +559,15 @@ final class TTSService: ObservableObject {
             modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
     }
 
-    /// Makes `staged` the audio of `entry` and saves an entry that is in a library; the replaced file is deleted only
-    /// after that. Throws, leaving the entry and its audio as they were, when the file cannot be put in place or the
-    /// change cannot be saved; the caller then discards `staged`.
+    /// Makes `staged` the audio of `entry`, stored whole or not at all. When this throws, the caller discards `staged`.
     func install(
         _ staged: StagedSpeech, in entry: Entry, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let finalAudioURL = documentsURL.appendingPathComponent(Self.newAudioFileName(entryID: entry.id))
-        // A new entry is in no library yet: its caller inserts and saves it.
-        let context = entry.modelContext
-        // Keep unrelated pending changes safe if saving the audio fails.
-        try context?.save()
-        do {
-            try AudioLibrary.install(
-                staged.audioURL, as: finalAudioURL, in: entry, tokens: staged.tokens,
-                timingsIdentity: staged.textIdentity, hash: staged.audioHash,
-                update: { entry in
-                    entry.audioOrigin = staged.origin
-                    entry.recordBodyIdentity()
-                    entry.markAsUpdated()
-                },
-                commit: { if let context { try save(context) } })
-        } catch {
-            context?.rollback()
-            try? FileManager.default.removeItem(at: finalAudioURL)
-            throw error
+        guard let context = entry.modelContext else { throw EntryChanged() }
+        try LibraryTransaction.run(in: context, changingAudioOf: [entry.id], save: save) {
+            try staged.install(in: entry, within: $0)
         }
-        staged.discard()
         progress = 1.0
-    }
-
-    /// `tts-<entry id>-<new id>.m4a`: another name every time, so that new audio never lands on the current file. If the
-    /// save fails, the old audio is still there.
-    nonisolated static func newAudioFileName(entryID: UUID) -> String {
-        "tts-\(entryID.uuidString)-\(UUID().uuidString).m4a"
     }
 
     /// A fill returns at a native boundary. Call again with .resume(end) when the

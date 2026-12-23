@@ -132,38 +132,38 @@ final class AlignmentBookCreationService: ObservableObject {
                 // What the caller also needs unchanged, such as the job and the file it was queued with.
                 try beforeInstall?()
             }
-            // Keep unrelated pending changes safe if saving the alignment fails.
-            try modelContext.save()
-            let entry: Entry
+            var changed: [UUID] = []
             switch target {
-            case .new(let folder):
-                let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
-                entry = Entry(
-                    title: artifact.title, body: artifact.body ?? "",
-                    sortOrder: nextOrder, folder: folder)
-                modelContext.insert(entry)
-            case .existing(let existing):
-                entry = existing
+            case .existing(let entry): changed = [entry.id]
+            case .new(let folder): try LibraryCommands.requireInLibrary(folder)
             }
-            do {
+            let entry = try LibraryTransaction.run(in: modelContext, changingAudioOf: changed) { transaction in
+                let entry: Entry
+                switch target {
+                case .new(let folder):
+                    let nextOrder = folder.entries.map(\.sortOrder).max().map { $0 + 1 } ?? 0
+                    entry = Entry(
+                        title: artifact.title, body: artifact.body ?? "",
+                        sortOrder: nextOrder, folder: folder)
+                    modelContext.insert(entry)
+                case .existing(let existing):
+                    entry = existing
+                }
                 try AudioLibrary.install(
                     artifact.audioURL, as: storedAudioURL, in: entry, tokens: artifact.tokens,
                     timingsIdentity: artifact.text.identity, text: artifact.text, hash: artifact.audioHash,
-                    update: { entry in
-                        // Here, so that the place in the old text is settled against the old audio first.
-                        if let body = artifact.body, !entry.body.utf8.elementsEqual(body.utf8) {
-                            entry.replaceBody(body)
-                            NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
-                        }
-                        entry.audioOrigin = .userFile(name: displayName ?? artifact.sourceName)
-                        entry.recordBodyIdentity()
-                        entry.markAsUpdated()
-                    },
-                    commit: { try modelContext.save() })
-            } catch {
-                modelContext.rollback()
-                try? FileManager.default.removeItem(at: storedAudioURL)
-                throw error
+                    within: transaction
+                ) { entry in
+                    // Here, so that the place in the old text is settled against the old audio first.
+                    if let body = artifact.body, !entry.body.utf8.elementsEqual(body.utf8) {
+                        entry.replaceBody(body)
+                        NoteAnchoring.reanchorNotes(of: entry, in: modelContext)
+                    }
+                    entry.audioOrigin = .userFile(name: displayName ?? artifact.sourceName)
+                    entry.recordBodyIdentity()
+                    entry.markAsUpdated()
+                }
+                return entry
             }
             progress = 1
             stage = .done
@@ -295,13 +295,14 @@ final class AlignmentBookCreationService: ObservableObject {
         _ entry: Entry, markdown: String, chapter: TextProjection?, audio: CurrentAudio?,
         in modelContext: ModelContext
     ) throws {
-        let unchanged =
+        let changed = AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
+        // First: nothing else of a deleted entry may be read.
+        guard entry.modelContext === modelContext, !entry.isDeleted else { throw changed }
+        let isSameText =
             if let chapter { entry.projection.identity == chapter.identity } else {
                 entry.body.utf8.elementsEqual(markdown.utf8)
             }
-        guard entry.modelContext === modelContext, !entry.isDeleted, unchanged, CurrentAudio(of: entry) == audio else {
-            throw AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
-        }
+        guard isSameText, CurrentAudio(of: entry) == audio else { throw changed }
     }
 
     private nonisolated static func buildArtifact(

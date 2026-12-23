@@ -254,7 +254,7 @@ nonisolated enum BookImportService {
         folder.language = book.language
         folder.setSpeechSettings(voice: speech.voice, speed: speech.speed, now: speech.updatedAt)
         if let coverName, let url = CoverImageManager.shared.getURL(for: coverName) {
-            folder.coverHash = try? FileHashing.sha256(url: url)
+            folder.coverHash = try FileHashing.sha256(url: url)
         }
         context.insert(folder)
 

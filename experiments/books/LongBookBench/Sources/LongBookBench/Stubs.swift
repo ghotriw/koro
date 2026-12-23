@@ -56,10 +56,8 @@ enum AlignmentBookCreationService {
 }
 
 enum AudioQueue {
-    static func forget(entryID: UUID, in context: ModelContext) { fatalError("not used by the bench") }
-    static func forgetRecords(entryID: UUID, in context: ModelContext) -> () -> Void {
-        fatalError("not used by the bench")
-    }
+    static func stopWork(entryID: UUID) { fatalError("not used by the bench") }
+    static func deleteRecords(entryID: UUID, in context: ModelContext) -> [URL] { fatalError("not used by the bench") }
 }
 
 /// No model packs: the bench compares no audio with the settings.

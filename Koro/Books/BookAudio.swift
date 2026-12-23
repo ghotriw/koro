@@ -87,16 +87,25 @@ nonisolated enum BookAudioCommands {
     }
 
     /// Frees generated audio that is on this device. A chapter with a job that makes its audio is left alone, and
-    /// so is the chapter the session plays or is about to play.
+    /// so is the chapter the session plays or is about to play. All are freed, or none when it cannot be saved.
     @MainActor
-    static func free(_ chapters: [Entry], queue: AudioQueue, session: PlaybackSession? = nil) -> FreeResult {
+    static func free(
+        _ chapters: [Entry], in context: ModelContext, queue: AudioQueue, session: PlaybackSession? = nil,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> FreeResult {
         var result = FreeResult()
+        var candidates: [Entry] = []
         for chapter in chapters where queue.job(for: chapter.id) == nil {
             if let session, session.entryID == chapter.id, session.playWhenReady {
                 if chapter.localAudioState == .available { result.playing += 1 }
-                continue
+            } else {
+                candidates.append(chapter)
             }
-            if (try? AudioLibrary.free(chapter)) != nil { result.freed += 1 }
+        }
+        try LibraryTransaction.run(in: context, changingAudioOf: candidates.map(\.id), save: save) { transaction in
+            for chapter in candidates where (try? AudioLibrary.free(chapter, within: transaction)) != nil {
+                result.freed += 1
+            }
         }
         return result
     }
@@ -168,14 +177,18 @@ extension AudioQueue {
 
     /// "Use the Book's Voice": the chapter's source goes back to the book. A job queued for the file is no longer
     /// needed, and the file chosen for the chapter is deleted with its copy (decision 13).
-    func useBookVoice(for chapter: Entry) {
-        chapter.setAudioSource(.book)
-        if let chosen = chosenFile(for: chapter.id) {
-            try? FileManager.default.removeItem(at: chosen.copyURL(in: copiesDirectory))
-            context?.delete(chosen)
+    func useBookVoice(
+        for chapter: Entry, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        guard let context else { return }
+        try LibraryTransaction.run(in: context, save: save) { transaction in
+            chapter.setAudioSource(.book)
+            if let chosen = chosenFile(for: chapter.id) {
+                transaction.discards(chosen.copyURL(in: copiesDirectory))
+                context.delete(chosen)
+            }
+            invalidate(chapter.id, within: transaction)
         }
-        invalidate(chapter.id)
-        try? context?.save()
     }
 }
 

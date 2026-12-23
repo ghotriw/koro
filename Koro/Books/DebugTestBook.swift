@@ -83,10 +83,13 @@
                 .appending(path: "\(UUID().uuidString).m4a")
             let projection = entry.projection
             let tokens = try JSONEncoder().encode(evenTimings(of: projection.text, duration: duration))
-            try AudioLibrary.install(
-                staged, as: destination, in: entry, tokens: tokens, timingsIdentity: projection.identity,
-                hash: try FileHashing.sha256(url: staged), update: { $0.audioOrigin = .userFile(name: name) },
-                commit: { try entry.modelContext?.save() })
+            guard let context = entry.modelContext else { throw Failure.notImported }
+            try LibraryTransaction.run(in: context, changingAudioOf: [entry.id]) {
+                try AudioLibrary.install(
+                    staged, as: destination, in: entry, tokens: tokens, timingsIdentity: projection.identity,
+                    hash: try FileHashing.sha256(url: staged), within: $0
+                ) { $0.audioOrigin = .userFile(name: name) }
+            }
         }
 
         /// One timing per word, each given an equal share of the audio.

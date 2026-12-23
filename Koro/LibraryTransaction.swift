@@ -9,6 +9,7 @@ final class LibraryTransaction {
     private var added: [URL] = []
     private var replaced: [URL] = []
     private var changes: [AudioLibrary.Change] = []
+    private var following: [() -> Void] = []
 
     private init() {}
 
@@ -36,6 +37,7 @@ final class LibraryTransaction {
             throw error
         }
         remove(transaction.replaced)
+        for work in transaction.following { work() }
         for change in transaction.changes { AudioLibrary.announce(change) }
         return result
     }
@@ -45,6 +47,9 @@ final class LibraryTransaction {
 
     /// The library names `file` no more: removed once the change is stored.
     func discards(_ file: URL) { replaced.append(file) }
+
+    /// Runs `work` once the change is stored, such as stopping work for an entry that is gone.
+    func afterStoring(_ work: @escaping () -> Void) { following.append(work) }
 
     /// Told to the player once the change is stored.
     func announces(_ change: AudioLibrary.Change) { changes.append(change) }

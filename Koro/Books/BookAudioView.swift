@@ -138,7 +138,8 @@ private struct BookAudioContent: View, Equatable {
         case .free: free([chapter])
         case .chooseFile: fileChoice.begin(for: chapter)
         case .align: align([chapter])
-        case .useBookVoice: queue.useBookVoice(for: chapter)
+        case .useBookVoice:
+            do { try queue.useBookVoice(for: chapter) } catch { notice = error.localizedDescription }
         }
     }
 
@@ -221,8 +222,13 @@ private struct BookAudioContent: View, Equatable {
     /// Frees the generated audio of `chapters` on this device. Audio from a file, and chapters without a file here,
     /// are left. Other devices keep theirs.
     private func free(_ chapters: [Entry]) {
-        let result = BookAudioCommands.free(chapters, queue: queue, session: session)
-        try? modelContext.save()
+        let result: BookAudioCommands.FreeResult
+        do {
+            result = try BookAudioCommands.free(chapters, in: modelContext, queue: queue, session: session)
+        } catch {
+            notice = "Nothing was freed. \(error.localizedDescription)"
+            return
+        }
         if result.playing > 0 {
             notice = "\(result.playing) chapter is playing and was not freed."
         } else if result.freed == 0 {

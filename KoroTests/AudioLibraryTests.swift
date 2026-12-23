@@ -97,11 +97,6 @@ import Testing
         #expect(entry.audioHash == "old")
     }
 
-    @Test func generatedAudioGetsANewNameEveryTime() {
-        let id = UUID()
-        #expect(TTSService.newAudioFileName(entryID: id) != TTSService.newAudioFileName(entryID: id))
-    }
-
     @Test(arguments: ["../outside.m4a", "audio/../../outside.m4a", "link.m4a", ""])
     func importRejectsFilesOutsideTheArchive(name: String) throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)

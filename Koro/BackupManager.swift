@@ -963,7 +963,7 @@ class BackupManager {
             let iconName = item["iconName"] as? String ?? "folder.fill"
             let coverImageName = item["coverImageName"] as? String
 
-            let applyCover: (Folder, String?) -> Void = { folder, cName in
+            let applyCover: (Folder, String?) throws -> Void = { folder, cName in
                 // The backup was made before the cover came: a sync brings it, unless it is here.
                 let awaited = item["awaitedCoverHash"] as? String
                 if let awaited, folder.coverHash == awaited {
@@ -985,7 +985,7 @@ class BackupManager {
                             let savedURL = CoverImageManager.shared.getURL(for: newName)
                         {
                             transaction.adds(savedURL)
-                            folder.coverHash = try? FileHashing.sha256(url: savedURL)
+                            folder.coverHash = try FileHashing.sha256(url: savedURL)
                         } else {
                             folder.coverHash = nil
                         }
@@ -1007,14 +1007,14 @@ class BackupManager {
                     existing.iconName = iconName
                     outrank(item, in: existing)
                     Self.readBookMetadata(from: item, into: existing)
-                    applyCover(existing, coverImageName)
+                    try applyCover(existing, coverImageName)
                 }
             } else {
                 let newFolder = Folder(
                     id: id, name: name, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder,
                     iconName: iconName)
                 Self.readBookMetadata(from: item, into: newFolder)
-                applyCover(newFolder, coverImageName)
+                try applyCover(newFolder, coverImageName)
                 takeVersion(of: item, as: newFolder)
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder

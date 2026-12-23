@@ -93,38 +93,13 @@ struct LibraryView: View {
                 SyncView()
             }
             .sheet(isPresented: $showingAddFolder) {
-                FolderEditView { name, icon, imageName, continuous in
-                    addFolder(name: name, icon: icon, imageName: imageName, continuous: continuous)
+                FolderEditView { properties in
+                    try withAnimation { _ = try LibraryCommands.addFolder(properties, in: modelContext) }
                 }
             }
             .sheet(item: $folderToEdit) { folder in
-                FolderEditView(folder: folder) { name, icon, imageName, continuous in
-                    folder.name = name
-                    folder.iconName = icon
-                    folder.applyContinuousPlaybackChoice(continuous)
-                    // The user's own choice replaces a cover that is still on its way.
-                    if imageName != folder.coverImageName { folder.awaitedCoverHash = nil }
-
-                    if let imageName {
-                        // Delete old image if it exists and is different
-                        if let old = folder.coverImageName, old != imageName {
-                            CoverImageManager.shared.deleteImage(named: old)
-                        }
-                        folder.coverImageName = imageName
-                        if let url = CoverImageManager.shared.getURL(for: imageName) {
-                            folder.coverHash = try? FileHashing.sha256(url: url)
-                        } else {
-                            folder.coverHash = nil
-                        }
-                    } else {
-                        if let old = folder.coverImageName {
-                            CoverImageManager.shared.deleteImage(named: old)
-                        }
-                        folder.coverImageName = nil
-                        folder.coverHash = nil
-                    }
-
-                    folder.markAsUpdated()
+                FolderEditView(folder: folder) { properties in
+                    try LibraryCommands.change(folder, to: properties, in: modelContext)
                 }
                 .keepsInLibrary([folder.id])
             }
@@ -320,18 +295,6 @@ struct LibraryView: View {
         return Color(hue: hue, saturation: 0.4, brightness: 0.8)
     }
 
-    private func addFolder(name: String, icon: String, imageName: String?, continuous: Bool) {
-        withAnimation {
-            let maxOrder = folders.map { $0.sortOrder }.max() ?? -1
-            let newFolder = Folder(name: name, sortOrder: maxOrder + 1, coverImageName: imageName, iconName: icon)
-            if let imageName, let url = CoverImageManager.shared.getURL(for: imageName) {
-                newFolder.coverHash = try? FileHashing.sha256(url: url)
-            }
-            newFolder.applyContinuousPlaybackChoice(continuous)
-            modelContext.insert(newFolder)
-        }
-    }
-
     private func question(about folder: Folder) -> DeletionQuestion<Folder> {
         DeletionQuestion(
             item: folder,
@@ -374,10 +337,12 @@ struct FolderEditView: View {
     @State private var showingFileImporter = false
     @State private var pendingCover: String?
     @State private var coverError = false
+    @State private var saveError: String?
     @State private var coverImageName: String?
     @State private var continuousPlayback: Bool
 
-    let onSave: (String, String, String?, Bool) -> Void
+    /// Stores the properties. When it throws, the editor stays open with what the user entered.
+    let onSave: (LibraryCommands.FolderProperties) throws -> Void
 
     let icons = [
         "folder.fill", "book.fill", "books.vertical.fill",
@@ -412,7 +377,7 @@ struct FolderEditView: View {
         }
     }
 
-    init(folder: Folder? = nil, onSave: @escaping (String, String, String?, Bool) -> Void) {
+    init(folder: Folder? = nil, onSave: @escaping (LibraryCommands.FolderProperties) throws -> Void) {
         let values = Values(folder)
         _started = State(initialValue: values)
         _continuousPlayback = State(initialValue: values.continuous)
@@ -523,13 +488,19 @@ struct FolderEditView: View {
                 ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Save") {
                         let now = Values(folder)
-                        onSave(
-                            name == started.name && isEditing ? now.name : name,
-                            selectedIcon == started.icon ? now.icon : selectedIcon,
-                            coverImageName == started.cover ? now.cover : coverImageName,
-                            continuousPlayback == started.continuous ? now.continuous : continuousPlayback)
-                        pendingCover = nil
-                        dismiss()
+                        do {
+                            try onSave(
+                                LibraryCommands.FolderProperties(
+                                    name: name == started.name && isEditing ? now.name : name,
+                                    icon: selectedIcon == started.icon ? now.icon : selectedIcon,
+                                    cover: coverImageName == started.cover ? now.cover : coverImageName,
+                                    continuousPlayback: continuousPlayback == started.continuous
+                                        ? now.continuous : continuousPlayback))
+                            pendingCover = nil
+                            dismiss()
+                        } catch {
+                            saveError = error.localizedDescription
+                        }
                     }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -537,6 +508,14 @@ struct FolderEditView: View {
             .onDisappear { discardPendingCover() }
             .alert("Couldn’t load cover image", isPresented: $coverError) {
                 Button("OK", role: .cancel) {}
+            }
+            .alert(
+                "Couldn’t Save the Folder",
+                isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveError ?? "")
             }
             .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.image]) { result in
                 switch result {

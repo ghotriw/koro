@@ -940,7 +940,7 @@ enum SyncEngine {
         for entry in folder.entries where deleted[entry.id].map({ $0 < entry.version }) ?? true {
             context.insert(Tombstone(id: entry.id, entityType: "entry", version: entry.version))
         }
-        try? DeletionService.delete(folder, in: context, tombstones: false, discard: discardAfterSave)
+        DeletionService.remove(folder, in: context, tombstones: false, discard: discardAfterSave)
     }
 
     private static func applyFolderRecord(
@@ -1089,7 +1089,7 @@ enum SyncEngine {
                 if isInUse(l, context) {
                     l.outranksWhenEdited(rt.version)
                 } else {
-                    DeletionService.delete(l, in: context, tombstone: false, discard: discardAfterSave)
+                    DeletionService.remove(l, in: context, tombstone: false, discard: discardAfterSave)
                 }
             } else {
                 syncLog(
@@ -1634,7 +1634,8 @@ enum SyncEngine {
             try keepReceived(file, as: destination)
             try AudioLibrary.install(
                 destination, as: destination, in: entry, tokens: tokens,
-                timingsIdentity: entry.textIdentity, hash: hash, update: { _ in }, commit: { try save(context) })
+                timingsIdentity: entry.textIdentity, hash: hash, discard: discardAfterSave, update: { _ in },
+                commit: { try save(context) })
         } catch {
             syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
             noteFailure(error)

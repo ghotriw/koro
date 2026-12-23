@@ -55,39 +55,56 @@ final class AudioLibrary {
         try save()
     }
 
-    /// Announces the change now, or once `transaction` is stored.
-    private static func announce(_ kind: Change.Kind, of entry: Entry, within transaction: LibraryTransaction?) {
-        let change = Change(entryID: entry.id, kind: kind)
-        if let transaction { transaction.announces(change) } else { announce(change) }
-    }
-
-    /// Moves `staged` to `destination` and makes it the entry's audio.
+    /// Moves `staged` to `destination` and makes it the entry's audio, as a part of `transaction`.
     ///
     /// Throws, leaving the entry as it was, when the file cannot be put in place. A file at `destination` is never
     /// replaced: the store may still name it if the change is not saved. So every new file gets a name of its own.
     /// - Parameters:
-    ///   - transaction: the change this is a part of. It saves, removes the replaced file and tells the player;
-    ///     `discard` and `commit` are not used.
     ///   - hash: the file's SHA-256. Known before the file is put in place: a peer that gets an entry whose
     ///     audio has no hash takes it without the audio, and never asks again.
     ///   - tokens: the word timings of this audio. Installed audio always has timings that fit the entry's text, so
     ///     that every place in the text has its second: without them it is refused before anything changes.
     ///   - timingsIdentity: the text identity `tokens` were made for.
     ///   - text: the entry's text once `update` has run, when `update` changes it.
-    ///   - discard: takes the replaced file; callers that may still fail keep it until they have saved.
     ///   - update: the caller's other changes, including the position that suits this audio. Runs once the
     ///     file is in place.
-    ///   - commit: saves the change, for callers that roll it back on failure. When it throws, nothing is
-    ///     announced and the replaced file stays.
     static func install(
         _ staged: URL, as destination: URL, in entry: Entry, tokens: Data, timingsIdentity: TextIdentity,
-        text: TimedText? = nil, hash: String, within transaction: LibraryTransaction? = nil,
-        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
-        update: (Entry) -> Void, commit: () throws -> Void = {}
+        text: TimedText? = nil, hash: String, within transaction: LibraryTransaction, update: (Entry) -> Void
     ) throws {
-        if staged == destination { transaction?.adds(destination) }
+        if staged == destination { transaction.adds(destination) }
+        let replaced = try put(
+            staged, as: destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity, text: text,
+            hash: hash, didMove: { transaction.adds(destination) }, update: update)
+        if let replaced { transaction.discards(replaced) }
+        transaction.announces(Change(entryID: entry.id, kind: .installed))
+    }
+
+    /// As above, for a sync: it saves record by record, and a failed save rolls nothing back.
+    /// - Parameters:
+    ///   - discard: takes the replaced file, to delete it once the library is saved.
+    ///   - commit: saves the change, when it is saved here. When it throws, nothing is announced and the replaced file
+    ///     stays.
+    static func install(
+        _ staged: URL, as destination: URL, in entry: Entry, tokens: Data, timingsIdentity: TextIdentity,
+        text: TimedText? = nil, hash: String, discard: (URL) -> Void, update: (Entry) -> Void,
+        commit: () throws -> Void = {}
+    ) throws {
+        let replaced = try put(
+            staged, as: destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity, text: text,
+            hash: hash, willChange: { announceWillChange(entry.id) }, update: update)
+        try storing([entry.id], commit)
+        if let replaced { discard(replaced) }
+        announce(Change(entryID: entry.id, kind: .installed))
+    }
+
+    /// Returns the file the entry had, if it is another one.
+    private static func put(
+        _ staged: URL, as destination: URL, in entry: Entry, tokens: Data, timingsIdentity: TextIdentity,
+        text: TimedText?, hash: String, willChange: () -> Void = {}, didMove: () -> Void = {}, update: (Entry) -> Void
+    ) throws -> URL? {
         try requireUsable(tokens, identity: timingsIdentity, for: text ?? TimedText(entry.projection))
-        if transaction == nil { announceWillChange(entry.id) }
+        willChange()
         entry.keepPlaceAsText()
         let previousHash = entry.audioHash
         let previousTokens = entry.tokens
@@ -96,7 +113,7 @@ final class AudioLibrary {
         if staged != destination {
             // Throws when there is a file already.
             try fm.moveItem(at: staged, to: destination)
-            transaction?.adds(destination)
+            didMove()
         }
         let replaced = entry.audioFileURL
         // Say which audio the seconds were measured in before the entry takes another.
@@ -122,11 +139,8 @@ final class AudioLibrary {
             entry.keepPlaceAsText()
         }
 
-        if transaction == nil { try storing([entry.id], commit) }
-        if let replaced, replaced.lastPathComponent != destination.lastPathComponent {
-            if let transaction { transaction.discards(file(of: replaced)) } else { discard(file(of: replaced)) }
-        }
-        announce(.installed, of: entry, within: transaction)
+        guard let replaced, replaced.lastPathComponent != destination.lastPathComponent else { return nil }
+        return file(of: replaced)
     }
 
     // MARK: - Timings
@@ -180,22 +194,19 @@ final class AudioLibrary {
     /// are still there.
     /// - Parameter deletingRecording: the user agreed to delete a recording none of whose words are left; without it
     ///   such an edit throws and changes nothing.
-    /// `transaction` and `discard` are as in `install`.
     static func changeText(
-        of entry: Entry, to body: String, deletingRecording: Bool = false,
-        within transaction: LibraryTransaction? = nil,
-        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
+        of entry: Entry, to body: String, deletingRecording: Bool = false, within transaction: LibraryTransaction
     ) throws {
         let text = MarkdownProjection.make(body: body)
         if let hash = entry.audioHash, entry.textIdentity != text.identity {
             if !entry.hasRecording {
-                removeAudio(from: entry, within: transaction, discard: discard)
+                removeAudio(from: entry, within: transaction)
             } else if let tokens = entry.timings(carriedTo: text) {
                 entry.keepPlaceAsText()
                 entry.setTimings(
                     tokens, projectionVersion: text.identity.version, textHash: text.identity.hash, audioHash: hash)
             } else if deletingRecording {
-                removeAudio(from: entry, within: transaction, discard: discard)
+                removeAudio(from: entry, within: transaction)
                 entry.deletedRecordings.append(hash)
             } else {
                 throw RecordingWouldBeLost()
@@ -240,17 +251,24 @@ final class AudioLibrary {
 
     /// Deletes the entry's audio, or its record when the file is on another device. The seconds were measured in it,
     /// so they go with the timings; the place in the text stays.
-    /// `transaction` and `discard` are as in `install`.
-    static func removeAudio(
-        from entry: Entry, within transaction: LibraryTransaction? = nil,
-        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
-    ) {
+    static func removeAudio(from entry: Entry, within transaction: LibraryTransaction) {
         guard entry.audioFileURL != nil || entry.audioHash != nil else { return }
-        if transaction == nil { announceWillChange(entry.id) }
+        if let file = clearAudio(of: entry) { transaction.discards(file) }
+        transaction.announces(Change(entryID: entry.id, kind: .removed))
+    }
+
+    /// As above, for a sync. `discard` is as in `install`.
+    static func removeAudio(from entry: Entry, discard: (URL) -> Void) {
+        guard entry.audioFileURL != nil || entry.audioHash != nil else { return }
+        announceWillChange(entry.id)
+        if let file = clearAudio(of: entry) { discard(file) }
+        announce(Change(entryID: entry.id, kind: .removed))
+    }
+
+    /// Returns the file the entry had.
+    private static func clearAudio(of entry: Entry) -> URL? {
         entry.keepPlaceAsText()
-        if let url = entry.audioFileURL {
-            if let transaction { transaction.discards(file(of: url)) } else { discard(file(of: url)) }
-        }
+        let file = entry.audioFileURL.map(file(of:))
         entry.audioFileURL = nil
         entry.audioHash = nil
         entry.audioOrigin = nil
@@ -258,7 +276,7 @@ final class AudioLibrary {
         entry.fileSize = nil
         entry.tokens = nil
         entry.position.clearSeconds()
-        announce(.removed, of: entry, within: transaction)
+        return file
     }
 
     enum FreeFailure: LocalizedError {
@@ -276,15 +294,14 @@ final class AudioLibrary {
     /// deleted and the state becomes `evicted`. The hash, size, word timings and seconds stay: they belong to audio
     /// that still exists elsewhere, and apply again if the same file returns. The entry's version does not move, so
     /// no other device is told, and none loses its audio.
-    static func free(_ entry: Entry) throws {
+    static func free(_ entry: Entry, within transaction: LibraryTransaction) throws {
         guard entry.audioOrigin?.generated != nil else { throw FreeFailure.notGenerated }
         guard entry.audioHash != nil, let url = entry.audioFileURL else { throw FreeFailure.noFile }
-        announceWillChange(entry.id)
         entry.keepPlaceAsText()
-        try? FileManager.default.removeItem(at: file(of: url))
+        transaction.discards(file(of: url))
         entry.audioFileURL = nil
         entry.localAudioState = .evicted
-        announce(.freed, of: entry, within: nil)
+        transaction.announces(Change(entryID: entry.id, kind: .freed))
     }
 
     /// The user asked for freed audio back: the next sync may fetch it.

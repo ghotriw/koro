@@ -82,20 +82,22 @@ enum ChapterArchive {
         let body = manifest.textIsPlain ? markdown(showing: content) : content
         let audio = try manifest.audio.map { try checked($0, body: body, in: directory) }
 
-        let entry = Entry(
-            title: manifest.title, body: body, sortOrder: (folder.entries.map(\.sortOrder).max() ?? -1) + 1)
-        entry.recordBodyIdentity()
-        if let audio {
-            let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appending(path: "\(UUID().uuidString).\(audio.file.pathExtension)")
-            try AudioLibrary.install(
-                audio.file, as: destination, in: entry, tokens: audio.tokens, timingsIdentity: entry.textIdentity,
-                hash: audio.hash
-            ) { $0.audioOrigin = .userFile(name: audio.file.lastPathComponent) }
+        return try LibraryTransaction.run(in: context) { transaction in
+            let entry = Entry(
+                title: manifest.title, body: body, sortOrder: (folder.entries.map(\.sortOrder).max() ?? -1) + 1)
+            entry.recordBodyIdentity()
+            context.insert(entry)
+            entry.folder = folder
+            if let audio {
+                let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appending(path: "\(UUID().uuidString).\(audio.file.pathExtension)")
+                try AudioLibrary.install(
+                    audio.file, as: destination, in: entry, tokens: audio.tokens, timingsIdentity: entry.textIdentity,
+                    hash: audio.hash, within: transaction
+                ) { $0.audioOrigin = .userFile(name: audio.file.lastPathComponent) }
+            }
+            return entry
         }
-        entry.folder = folder
-        context.insert(entry)
-        return entry
     }
 
     private static func checked(_ audio: Manifest.Audio, body: String, in directory: URL) throws

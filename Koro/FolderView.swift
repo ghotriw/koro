@@ -25,6 +25,7 @@ struct FolderView: View {
 
     @State private var showingImporter = false
     @State private var importError: String?
+    @State private var deleteError: String?
     @State private var isImporting = false
 
     var sortedEntries: [Entry] {
@@ -128,6 +129,14 @@ struct FolderView: View {
             case .failure(let error):
                 importError = error.localizedDescription
             }
+        }
+        .alert(
+            "Couldn’t Delete the Entry",
+            isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deleteError ?? "")
         }
         .alert("Import Error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } }))
         {
@@ -453,8 +462,12 @@ struct FolderView: View {
     private func deleteEntry(_ entry: Entry) {
         // A sync deleted it while the question was open.
         guard entry.modelContext != nil, !folder.protectsStructure else { return }
-        withAnimation {
-            DeletionService.delete(entry, in: modelContext)
+        do {
+            try withAnimation {
+                try DeletionService.delete(entry, in: modelContext)
+            }
+        } catch {
+            deleteError = error.localizedDescription
         }
     }
 }

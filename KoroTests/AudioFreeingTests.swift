@@ -55,7 +55,7 @@ import Testing
         }
         defer { NotificationCenter.default.removeObserver(token) }
 
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
 
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(entry.audioFileURL == nil)
@@ -72,15 +72,15 @@ import Testing
     @Test func audioFromAFileAndChaptersWithoutAFileCannotBeFreed() throws {
         let context = ModelContext(try container())
         let (fromFile, file) = try generatedEntry(in: context, origin: .userFile(name: "a.mp3"))
-        #expect(throws: AudioLibrary.FreeFailure.notGenerated) { try AudioLibrary.free(fromFile) }
+        #expect(throws: AudioLibrary.FreeFailure.notGenerated) { try AudioLibrary.freeNow(fromFile) }
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(fromFile.localAudioState == .available)
 
         let (generated, _) = try generatedEntry(in: context)
-        try AudioLibrary.free(generated)
-        #expect(throws: AudioLibrary.FreeFailure.noFile) { try AudioLibrary.free(generated) }
+        try AudioLibrary.freeNow(generated)
+        #expect(throws: AudioLibrary.FreeFailure.noFile) { try AudioLibrary.freeNow(generated) }
         let empty = Entry(title: "Empty", body: "text")
-        #expect(throws: AudioLibrary.FreeFailure.notGenerated) { try AudioLibrary.free(empty) }
+        #expect(throws: AudioLibrary.FreeFailure.notGenerated) { try AudioLibrary.freeNow(empty) }
     }
 
     @Test func askingForFreedAudioMakesItMissingForTheNextSync() throws {
@@ -88,7 +88,7 @@ import Testing
         let (entry, _) = try generatedEntry(in: context)
         AudioLibrary.requestFetch(of: entry)
         #expect(entry.localAudioState == .available)  // not freed: nothing to ask for
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         AudioLibrary.requestFetch(of: entry)
         #expect(entry.localAudioState == .missing)
         #expect(entry.audioHash == "hash-1")
@@ -104,7 +104,7 @@ import Testing
         library.session.play(entry.id)
         try await library.settle()
 
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         #expect(library.session.liveSpeech != nil)
         #expect(library.session.playWhenReady)
         #expect(library.queue?.jobs().isEmpty == true)
@@ -126,7 +126,8 @@ import Testing
         library.session.play(playing.id)
         try await library.settle()
 
-        let result = BookAudioCommands.free(library.entries, queue: queue, session: library.session)
+        let result = try BookAudioCommands.free(
+            library.entries, in: library.context, queue: queue, session: library.session)
         #expect(result == .init(freed: 1, playing: 1))
         #expect(playing.localAudioState == .available)
         #expect(playing.audioFileURL != nil)
@@ -136,7 +137,8 @@ import Testing
         // Paused, it can be freed.
         library.session.pause()
         #expect(
-            BookAudioCommands.free([playing], queue: queue, session: library.session) == .init(freed: 1, playing: 0))
+            try BookAudioCommands.free([playing], in: library.context, queue: queue, session: library.session)
+                == .init(freed: 1, playing: 0))
     }
 
     // MARK: The local state
@@ -171,7 +173,7 @@ import Testing
         freed.folder = folder
         let never = Entry(title: "Never", body: "no audio", folder: folder)
         source.insert(never)
-        try AudioLibrary.free(freed)
+        try AudioLibrary.freeNow(freed)
         try source.save()
 
         let archive = try await BackupManager.shared.createBackup(modelContext: source)
@@ -208,7 +210,7 @@ import Testing
         let context = ModelContext(try container())
         let (entry, _) = try generatedEntry(in: context)
         entry.bodyHash = FileHashing.sha256(string: entry.body)
-        try AudioLibrary.free(entry)
+        try AudioLibrary.freeNow(entry)
         let newer = record(of: entry, hash: "hash-2", version: 9)
 
         try SyncEngine.merge(

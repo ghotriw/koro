@@ -451,7 +451,7 @@ import Testing
         defer { library.cleanUp() }
         library.session.play(library.entries[0].id)
         library.session.pause()
-        DeletionService.delete(library.entries[0], in: library.context)
+        try DeletionService.delete(library.entries[0], in: library.context)
         try library.context.save()
 
         let relaunched = library.makeSession()
@@ -555,7 +555,7 @@ import Testing
         defer { library.cleanUp() }
         library.session.play(library.entries[0].id)
 
-        DeletionService.delete(library.entries[0], in: library.context)
+        try DeletionService.delete(library.entries[0], in: library.context)
         try library.context.save()
 
         #expect(library.session.state == .idle)
