@@ -207,6 +207,13 @@ chapter, replaced audio, and stopping, each while the next chapter is being prep
 The session stays the only owner of the state and the position. Pass in the sync obstacle and the synthesizer instead of
 reaching for `FolderSyncController.shared` and `TTSService.shared` (done). Then look again whether more is worth taking out.
 
+**Decided.** The refactoring of the session ends here. Live speech, the reading place and the moves between chapters all
+change the same state and position; taking them out only to make the class smaller would add ties. Come back to it when a
+concrete problem asks for it.
+
+A failed read of the held entry is no longer taken for its deletion: the session still stops, since it can neither save
+the place nor show the entry, but the entry stays the last one played.
+
 **Done when** the three parts are types of their own and the existing playback tests pass unchanged. On a device: seeking, word
 highlighting, an interruption, the lock screen controls and the move to the next chapter.
 

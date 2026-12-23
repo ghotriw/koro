@@ -106,6 +106,8 @@ final class PlaybackSession {
     @ObservationIgnored var synthesize: LiveSpeech.Synthesize
     /// Why a sync does not bring audio that is missing here; nil when it does.
     @ObservationIgnored private let syncObstacle: () -> String?
+    /// Before every read of an entry; tests make reads fail here.
+    @ObservationIgnored var willRead: () throws -> Void = {}
     @ObservationIgnored private var tracksWaitingProgress = false
     @ObservationIgnored private var queueSyncScheduled = false
     @ObservationIgnored private var player: AVPlayer?
@@ -289,8 +291,16 @@ final class PlaybackSession {
     func restoreLastEntry() {
         guard entryID == nil, let text = defaults.string(forKey: Self.lastEntryKey), let id = UUID(uuidString: text)
         else { return }
-        guard let entry = entry(with: id) else {
-            defaults.removeObject(forKey: Self.lastEntryKey)
+        let found: Entry?
+        do {
+            found = try find(id)
+        } catch {
+            // The entry is still the last one, for the next launch.
+            print("❌ PlaybackSession: couldn't read the entry that played last: \(error)")
+            return
+        }
+        guard let entry = found else {
+            forgetLastEntry()
             return
         }
         // Without a file here the session waits at the entry, unless nothing can speak it.
@@ -946,9 +956,16 @@ final class PlaybackSession {
         entryID.flatMap(entry(with:))
     }
 
+    /// Nil also when the library could not be read: what follows from a deletion asks `find`.
     private func entry(with id: UUID) -> Entry? {
+        try? find(id)
+    }
+
+    /// The entry, or nil when the library has none.
+    private func find(_ id: UUID) throws -> Entry? {
+        try willRead()
         let descriptor = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == id })
-        return (try? context.fetch(descriptor))?.first { !$0.isDeleted }
+        return try context.fetch(descriptor).first { !$0.isDeleted }
     }
 
     private func audioFile(of id: UUID) -> URL? {
@@ -1609,7 +1626,17 @@ final class PlaybackSession {
             postponedSave = true
             return
         }
-        guard let loaded = self.entry(with: entryID) else {
+        let found: Entry?
+        do {
+            found = try find(entryID)
+        } catch {
+            // Without its entry the session can neither save its place nor show it, so it stops as for a deleted one.
+            // But it may still be there: it stays the last one, for a relaunch or until it is played again.
+            print("❌ PlaybackSession: couldn't read the entry after a save: \(error)")
+            stop()
+            return
+        }
+        guard let loaded = found else {
             if defaults.string(forKey: Self.lastEntryKey) == entryID.uuidString { forgetLastEntry() }
             stop()
             return

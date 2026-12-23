@@ -1068,6 +1068,50 @@ import Testing
         #expect(!session.audioSessionHeld)
     }
 
+    @Test(arguments: [true, false])
+    func anEntryThatCouldNotBeReadAfterASaveIsNotForgotten(playing: Bool) async throws {
+        let library = try Library(count: 1, seconds: 8)
+        defer { library.cleanUp() }
+        let session = library.session
+        let entry = library.entries[0]
+        session.play(entry.id)
+        try await settle(session)
+        if !playing { session.pause() }
+
+        session.willRead = { throw CocoaError(.fileReadUnknown) }
+        entry.recordPosition(seconds: 5, duration: 8, words: { [] }, text: { entry.projection })
+        try library.context.save()
+        session.willRead = {}
+        #expect(session.state == .idle)
+        // Nothing counts from the old place, nor writes it.
+        session.skip(by: 1)
+        #expect(entry.lastPosition == 5)
+
+        let relaunched = library.makeSession()
+        relaunched.restoreLastEntry()
+        #expect(relaunched.entryID == entry.id)
+
+        session.play(entry.id)
+        #expect(abs(session.currentTime - 5) < Self.positionTolerance)
+        #expect(session.playWhenReady)
+    }
+
+    @Test func anEntryThatCannotBeReadAtLaunchIsStillTheLastOne() async throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        library.session.play(library.entries[0].id)
+        try await settle(library.session)
+
+        let unreadable = library.makeSession()
+        unreadable.willRead = { throw CocoaError(.fileReadUnknown) }
+        unreadable.restoreLastEntry()
+        #expect(unreadable.entryID == nil)
+
+        let next = library.makeSession()
+        next.restoreLastEntry()
+        #expect(next.entryID == library.entries[0].id)
+    }
+
     @Test func theSystemShowsAnEntryFromItsFirstPlayUntilItIsDismissed() async throws {
         let library = try Library(count: 1)
         defer { library.cleanUp() }
