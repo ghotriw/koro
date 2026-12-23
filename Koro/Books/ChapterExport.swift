@@ -48,6 +48,18 @@ enum ChapterExport {
         var errorDescription: String? { message }
     }
 
+    /// The title as a file's name without its extension. Titles have no limit and names do, of 255 bytes on some systems,
+    /// with room here for what is added to it.
+    nonisolated static func fileName(for title: String) -> String {
+        let safe = title.components(separatedBy: CharacterSet.alphanumerics.inverted).joined(separator: "_")
+        var name = ""
+        for character in safe.prefix(100) {
+            guard name.utf8.count + character.utf8.count <= 200 else { break }
+            name.append(character)
+        }
+        return name.isEmpty ? "Chapter" : name
+    }
+
     /// Calls `completion` on the main actor with the archive or the reason it could not be made.
     @MainActor
     static func export(_ entry: Entry, completion: @escaping @MainActor (Result<URL, Failure>) -> Void) {
@@ -55,7 +67,7 @@ enum ChapterExport {
         let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        let safeTitle = entry.title.components(separatedBy: CharacterSet.alphanumerics.inverted).joined(separator: "_")
+        let safeTitle = fileName(for: entry.title)
         let folderURL = tempDir.appendingPathComponent(safeTitle)
         do {
             try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
