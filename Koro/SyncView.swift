@@ -3,11 +3,12 @@ import SwiftUI
 struct SyncView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var logger = SyncLogger.shared
+    @State private var prompts = FolderSyncPrompts()
 
     var body: some View {
         NavigationStack {
             List {
-                FolderSyncSection(controller: .shared)
+                FolderSyncSection(controller: .shared, prompts: $prompts)
 
                 if !logger.logs.isEmpty {
                     Section {
@@ -28,23 +29,24 @@ struct SyncView: View {
                             }
                             .font(.caption)
                             .textCase(nil)
+                            // Not in the toolbar as the cancelling action: Escape would press it.
+                            Button("Clear") { logger.clear() }
+                                .font(.caption)
+                                .textCase(nil)
                         }
                     }
                 }
             }
+            .modifier(FolderSyncDialogs(controller: .shared, prompts: $prompts))
             #if os(macOS)
                 .frame(width: 480, height: 560)
+                .onExitCommand { dismiss() }
             #endif
             .navigationTitle("Sync")
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: dialogConfirmationPlacement) {
                     Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    if !logger.logs.isEmpty {
-                        Button("Clear") { logger.clear() }
-                    }
                 }
             }
         }

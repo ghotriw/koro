@@ -6,11 +6,7 @@ import UniformTypeIdentifiers
 struct FolderSyncSection: View {
     @Bindable var controller: FolderSyncController
     @Environment(\.modelContext) private var modelContext
-    @State private var isChoosing = false
-    @State private var isDisconnecting = false
-    @State private var isCleaning = false
-    @State private var isReplacing = false
-    @State private var forgetting: FolderSyncController.Summary.Device?
+    @Binding var prompts: FolderSyncPrompts
 
     var body: some View {
         Section {
@@ -27,7 +23,7 @@ struct FolderSyncSection: View {
             } else if controller.isConnected {
                 connected
             } else {
-                Button("Choose Folder…", systemImage: "folder.badge.plus") { isChoosing = true }
+                Button("Choose Folder…", systemImage: "folder.badge.plus") { prompts.isChoosing = true }
             }
             if controller.waitsToChoose {
                 HStack {
@@ -43,7 +39,7 @@ struct FolderSyncSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if controller.canReplaceRecord {
-                Button("Replace This Device’s Record…", role: .destructive) { isReplacing = true }
+                Button("Replace This Device’s Record…", role: .destructive) { prompts.isReplacing = true }
                     .disabled(!controller.canSync)
             }
             #if os(macOS)
@@ -60,71 +56,6 @@ struct FolderSyncSection: View {
                 Text(explanation)
             #endif
         }
-        .onAppear {
-            controller.open()
-            controller.measure()
-        }
-        #if os(iOS)
-            .sheet(isPresented: $isChoosing) {
-                FolderPicker { url in
-                    isChoosing = false
-                    if let url { Task { await controller.choose(url) } }
-                }
-                .ignoresSafeArea()
-            }
-        #else
-            .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { Task { await controller.choose(url) } }
-            }
-        #endif
-        .confirmationDialog(
-            "Stop syncing through this folder?", isPresented: $isDisconnecting, titleVisibility: .visible
-        ) {
-            Button("Stop Syncing", role: .destructive) { controller.disconnect() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The library on this device and the files in iCloud Drive stay as they are.")
-        }
-        .confirmationDialog(
-            "Delete files that are not needed?", isPresented: $isCleaning, titleVisibility: .visible
-        ) {
-            Button("Delete from iCloud Drive", role: .destructive) { controller.sync(modelContext, cleansUpNow: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(cleaningExplanation)
-        }
-        .confirmationDialog(
-            "Replace this device’s record?", isPresented: $isReplacing, titleVisibility: .visible
-        ) {
-            Button("Replace", role: .destructive) { controller.sync(modelContext, replacesRecord: true) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "Koro will write it again from the library on this device. Do this only if that library is complete: what "
-                    + "only the old record names is lost. This cannot be undone.")
-        }
-        // Here and not beside the devices: that section can go with the answer.
-        .confirmationDialog(
-            "“\(controller.notForgotten?.device.name ?? "")” was not forgotten",
-            isPresented: Binding(
-                get: { controller.notForgotten != nil }, set: { if !$0 { controller.notForgotten = nil } }),
-            titleVisibility: .visible, presenting: controller.notForgotten
-        ) { answer in
-            Button("Forget Anyway", role: .destructive) {
-                controller.sync(modelContext, forgets: answer.device, forgetsAnyway: true)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { answer in
-            Text(
-                answer.problem == .isUnusable
-                    ? "Its record in the folder is damaged or of another version of Koro, and stops every sync. If you forget "
-                        + "it anyway, what it shared last and is not here yet is lost."
-                    : answer.problem == .hasMore
-                        ? "It shared something this device does not have: files that have not arrived, or its own recording "
-                            + "of an entry. If you forget it anyway, that is lost."
-                        : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
-                            + "lost.")
-        }
 
         if !controller.devices.isEmpty {
             Section("Other Devices") {
@@ -138,7 +69,7 @@ struct FolderSyncSection: View {
                             }
                         }
                         .foregroundStyle(.secondary)
-                        Button("Forget…") { forgetting = device }
+                        Button("Forget…") { prompts.forgetting = device }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.tint)
                             .disabled(!controller.canSync)
@@ -146,30 +77,7 @@ struct FolderSyncSection: View {
                     }
                 }
             }
-            .confirmationDialog(
-                "Forget “\(forgetting?.name ?? "")”?",
-                isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-                titleVisibility: .visible, presenting: forgetting
-            ) { device in
-                Button("Forget This Device", role: .destructive) {
-                    controller.sync(modelContext, forgets: device)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text(
-                    "For a device you no longer use. What it shared stays in your library. Changes it did not share are not "
-                        + "known here. If it syncs again, it comes back.")
-            }
         }
-    }
-
-    private var cleaningExplanation: String {
-        let names = controller.devices.map { "“\($0.name)”" }.formatted(.list(type: .and))
-        let devices =
-            names.isEmpty
-            ? "No other device shares this folder yet. If you use one, cancel and sync it first."
-            : "They belong to nothing on this device or on \(names). If you use another device, cancel and sync it first."
-        return devices + " Koro deletes such files on its own after 7 days. This cannot be undone."
     }
 
     private var explanation: String {
@@ -236,7 +144,7 @@ struct FolderSyncSection: View {
         if let unneeded = controller.summary?.unneeded, unneeded > 0 {
             LabeledContent("Not Needed Any More") {
                 Text(unneeded, format: .byteCount(style: .file))
-                Button("Delete Now…") { isCleaning = true }
+                Button("Delete Now…") { prompts.isCleaning = true }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tint)
                     .disabled(!controller.canSync)
@@ -245,9 +153,9 @@ struct FolderSyncSection: View {
         Toggle("Sync Automatically", isOn: $controller.syncsAutomatically)
         Toggle("Sync Audio", isOn: $controller.syncsAudio)
             .disabled(controller.isSyncing)
-        Button("Choose Folder Again…") { isChoosing = true }
+        Button("Choose Folder Again…") { prompts.isChoosing = true }
             .disabled(controller.isSyncing)
-        Button("Stop Syncing Through This Folder…", role: .destructive) { isDisconnecting = true }
+        Button("Stop Syncing Through This Folder…", role: .destructive) { prompts.isDisconnecting = true }
             .disabled(controller.isSyncing)
     }
 
@@ -273,6 +181,116 @@ struct FolderSyncSection: View {
             )
             .foregroundStyle(.orange)
         }
+    }
+}
+
+/// What the sync screen asks, one at a time.
+struct FolderSyncPrompts {
+    var isChoosing = false
+    var isDisconnecting = false
+    var isCleaning = false
+    var isReplacing = false
+    var forgetting: FolderSyncController.Summary.Device?
+}
+
+/// The folder picker and the questions of `FolderSyncSection`. They go on the list: what is put on a section goes on each
+/// of its rows, and a picker presented by every row at once closes right away.
+struct FolderSyncDialogs: ViewModifier {
+    @Bindable var controller: FolderSyncController
+    @Binding var prompts: FolderSyncPrompts
+    @Environment(\.modelContext) private var modelContext
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                controller.open()
+                controller.measure()
+            }
+            #if os(iOS)
+                .sheet(isPresented: $prompts.isChoosing) {
+                    FolderPicker { url in
+                        prompts.isChoosing = false
+                        if let url { Task { await controller.choose(url) } }
+                    }
+                    .ignoresSafeArea()
+                }
+            #else
+                .fileImporter(isPresented: $prompts.isChoosing, allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { Task { await controller.choose(url) } }
+                }
+            #endif
+            .confirmationDialog(
+                "Stop syncing through this folder?", isPresented: $prompts.isDisconnecting, titleVisibility: .visible
+            ) {
+                Button("Stop Syncing", role: .destructive) { controller.disconnect() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The library on this device and the files in iCloud Drive stay as they are.")
+            }
+            .confirmationDialog(
+                "Delete files that are not needed?", isPresented: $prompts.isCleaning, titleVisibility: .visible
+            ) {
+                Button("Delete from iCloud Drive", role: .destructive) {
+                    controller.sync(modelContext, cleansUpNow: true)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(cleaningExplanation)
+            }
+            .confirmationDialog(
+                "Replace this device’s record?", isPresented: $prompts.isReplacing, titleVisibility: .visible
+            ) {
+                Button("Replace", role: .destructive) { controller.sync(modelContext, replacesRecord: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Koro will write it again from the library on this device. Do this only if that library is complete: what "
+                        + "only the old record names is lost. This cannot be undone.")
+            }
+            .confirmationDialog(
+                "“\(controller.notForgotten?.device.name ?? "")” was not forgotten",
+                isPresented: Binding(
+                    get: { controller.notForgotten != nil }, set: { if !$0 { controller.notForgotten = nil } }),
+                titleVisibility: .visible, presenting: controller.notForgotten
+            ) { answer in
+                Button("Forget Anyway", role: .destructive) {
+                    controller.sync(modelContext, forgets: answer.device, forgetsAnyway: true)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { answer in
+                Text(
+                    answer.problem == .isUnusable
+                        ? "Its record in the folder is damaged or of another version of Koro, and stops every sync. If you forget "
+                            + "it anyway, what it shared last and is not here yet is lost."
+                        : answer.problem == .hasMore
+                            ? "It shared something this device does not have: files that have not arrived, or its own recording "
+                                + "of an entry. If you forget it anyway, that is lost."
+                            : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
+                                + "lost.")
+            }
+            .confirmationDialog(
+                "Forget “\(prompts.forgetting?.name ?? "")”?",
+                isPresented: Binding(get: { prompts.forgetting != nil }, set: { if !$0 { prompts.forgetting = nil } }),
+                titleVisibility: .visible, presenting: prompts.forgetting
+            ) { device in
+                Button("Forget This Device", role: .destructive) {
+                    controller.sync(modelContext, forgets: device)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(
+                    "For a device you no longer use. What it shared stays in your library. Changes it did not share are not "
+                        + "known here. If it syncs again, it comes back.")
+            }
+    }
+
+    private var cleaningExplanation: String {
+        let names = controller.devices.map { "“\($0.name)”" }.formatted(.list(type: .and))
+        let devices =
+            names.isEmpty
+            ? "No other device shares this folder yet. If you use one, cancel and sync it first."
+            : "They belong to nothing on this device or on \(names). If you use another device, cancel and sync it first."
+        return devices + " Koro deletes such files on its own after 7 days. This cannot be undone."
     }
 }
 
