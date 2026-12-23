@@ -23,6 +23,7 @@ struct NotesView: View {
     @State private var noteToEdit: Note?
     @State private var destination: NoteDestination?
     @State private var toast: ToastMessage?
+    @State private var deleteError: String?
 
     init(entry: Entry? = nil, canSelect: ((Note) -> Bool)? = nil, onSelect: ((Note) -> Void)? = nil) {
         self.entry = entry
@@ -110,6 +111,14 @@ struct NotesView: View {
                 ReaderView(entry: dest.entry, startRange: dest.range)
             }
             .toast($toast)
+            .alert(
+                "Couldn’t Delete the Note",
+                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteError ?? "")
+            }
     }
 
     private var isEmpty: Bool {
@@ -212,7 +221,13 @@ struct NotesView: View {
     }
 
     private func delete(_ note: Note) {
-        DeletionService.delete(note, in: modelContext)
+        // A sync deleted it while the menu was open.
+        guard note.modelContext != nil else { return }
+        do {
+            try DeletionService.delete(note, in: modelContext)
+        } catch {
+            deleteError = error.localizedDescription
+        }
     }
 
     private var allNotesText: String {
@@ -270,11 +285,13 @@ private struct NoteRow: View {
 // MARK: - Comment editor
 
 struct NoteCommentEditor: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     let note: Note
     @State private var text: String
     /// What the user started from: a sync may bring another comment meanwhile.
     @State private var started: String
+    @State private var saveError: String?
 
     init(note: Note) {
         self.note = note
@@ -306,15 +323,27 @@ struct NoteCommentEditor: View {
                 Button("Cancel") { dismiss() }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if trimmed != started, trimmed != note.comment {
-                        note.comment = trimmed
-                        note.markAsUpdated()
-                    }
-                    dismiss()
-                }
+                Button("Save", action: save)
             }
+        }
+        .alert(
+            "Couldn’t Save the Comment",
+            isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
+    }
+
+    /// When it cannot be saved, the editor stays open with what the user wrote.
+    private func save() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if trimmed != started { try LibraryCommands.setComment(trimmed, of: note, in: modelContext) }
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }

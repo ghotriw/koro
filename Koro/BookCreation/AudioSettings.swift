@@ -229,6 +229,7 @@ private struct AlignmentEncodingSettings: View {
 struct AudioSettingsForm: View {
     let folder: Folder?
     @State private var encoding = false
+    @State private var saveError: String?
 
     var body: some View {
         Form {
@@ -241,7 +242,7 @@ struct AudioSettingsForm: View {
             if encoding {
                 AlignmentEncodingSettings()
             } else if let folder, folder.kind == .book {
-                BookVoiceSection(folder: folder, loadsEngine: false)
+                BookVoiceSection(folder: folder, loadsEngine: false) { saveError = $0 }
             } else {
                 AppVoiceSettings()
             }
@@ -251,6 +252,14 @@ struct AudioSettingsForm: View {
         #endif
         .navigationTitle("Audio Settings")
         .inlineTitle()
+        .alert(
+            "Audio Settings",
+            isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
     }
 }
 

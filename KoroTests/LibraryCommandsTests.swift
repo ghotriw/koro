@@ -13,12 +13,13 @@ import Testing
 
     enum Command: CaseIterable {
         case deleteEntry, deleteFolder, editText, changeCover, removeCover, free, addSpokenEntry, addFolder,
-            useBookVoice
+            useBookVoice, addNote, commentNote, deleteNote, orderFolders, orderEntries, markUnfinished, setSpeech,
+            requestFetch
     }
 
     @Test(arguments: Command.allCases)
     func aCommandThatCannotBeSavedLeavesTheRecordsAndTheFiles(command: Command) throws {
-        let library = try Library()
+        let library = try Library(freed: command == .requestFetch)
         defer { library.cleanUp() }
         let before = try library.snapshot()
         let id = try library.entry().id
@@ -45,7 +46,7 @@ import Testing
 
     @Test(arguments: Command.allCases)
     func aCommandIsStoredWithItsFilesAtOnce(command: Command) throws {
-        let library = try Library()
+        let library = try Library(freed: command == .requestFetch)
         defer { library.cleanUp() }
         let before = try library.snapshot()
 
@@ -56,11 +57,11 @@ import Testing
         func gone(_ name: String) -> Bool { before.files[name] != nil && after.files[name] == nil }
         switch command {
         case .deleteEntry:
-            #expect(after.entries.isEmpty && after.notes == 0 && after.chosen.isEmpty)
+            #expect(after.entries.isEmpty && after.notes.isEmpty && after.chosen.isEmpty)
             #expect(after.folders == before.folders && after.tombstones == ["entry"])
             #expect(gone(library.audioName) && gone(library.chosenName) && !gone(library.coverName))
         case .deleteFolder:
-            #expect(after.entries.isEmpty && after.folders.isEmpty && after.notes == 0 && after.chosen.isEmpty)
+            #expect(after.entries.isEmpty && after.folders.isEmpty && after.notes.isEmpty && after.chosen.isEmpty)
             #expect(after.tombstones == ["entry", "folder"])
             #expect(gone(library.audioName) && gone(library.chosenName) && gone(library.coverName))
         case .editText:
@@ -85,7 +86,41 @@ import Testing
             #expect(after.folders.first?.cover == library.newCoverName && after.folders.first?.coverHash != nil)
         case .useBookVoice:
             #expect(after.chosen.isEmpty && gone(library.chosenName) && !gone(library.audioName))
+        case .addNote:
+            #expect(after.notes == ["alpha: ", "beta: "])
+        case .commentNote:
+            #expect(after.notes == ["alpha: remark"])
+        case .deleteNote:
+            #expect(after.notes.isEmpty && after.tombstones == ["note"] && after.entries == before.entries)
+        case .orderFolders:
+            #expect(after.folders.map(\.order) == [0] && after.folders[0].version > before.folders[0].version)
+        case .orderEntries:
+            #expect(after.entries.map(\.order) == [0] && after.entries[0].version > before.entries[0].version)
+        case .markUnfinished:
+            #expect(before.entries.map(\.isFinished) == [true] && after.entries.map(\.isFinished) == [false])
+        case .setSpeech:
+            #expect(after.folders.map(\.voice) == ["bf_emma"])
+        case .requestFetch:
+            #expect(before.entries.map(\.audioState) == [.evicted] && after.entries.map(\.audioState) == [.missing])
         }
+    }
+
+    @Test func entriesAndFoldersAreStoredInTheOrderGiven() throws {
+        let library = try Library()
+        defer { library.cleanUp() }
+        let (context, folder, first) = (library.context, try library.folder(), try library.entry())
+        let second = Entry(title: "Second", body: "text")
+        try LibraryCommands.add(second, to: folder, in: context)
+        try LibraryCommands.addFolder(
+            .init(name: "Added", icon: "book.fill", cover: nil, continuousPlayback: false), in: context)
+        let added = try #require(try context.fetch(FetchDescriptor<Folder>()).first { $0.name == "Added" })
+
+        try LibraryCommands.order([second, first], in: context)
+        try LibraryCommands.order([added, folder], in: context)
+
+        let stored = try library.snapshot()
+        #expect(stored.entries.sorted { $0.order < $1.order }.map(\.title) == ["Second", "Entry"])
+        #expect(stored.folders.sorted { $0.order < $1.order }.map(\.name) == ["Added", "Folder"])
     }
 
     /// What is pending may be another screen's edit.
@@ -198,17 +233,23 @@ import Testing
             var audio: String?
             var hash: String?
             var timings: Data?
+            var audioState: LocalAudioState
+            var isFinished: Bool
+            var order: Int
             var version: Int64
         }
         struct FolderState: Equatable {
             var name: String
             var cover: String?
             var coverHash: String?
+            var voice: String?
+            var order: Int
             var version: Int64
         }
         var entries: [EntryState]
         var folders: [FolderState]
-        var notes: Int
+        /// Each note's quote and comment.
+        var notes: [String]
         var tombstones: [String]
         var chosen: [UUID]
         /// The contents of the library's files, by name.
@@ -228,7 +269,7 @@ import Testing
         private let entryID: UUID
         private let queue = AudioQueue(work: SpeechWork())
 
-        init(recording: Bool = false) throws {
+        init(recording: Bool = false, freed: Bool = false) throws {
             let fm = FileManager.default
             for directory in [store, .documentsDirectory.appending(path: "Covers"), ChosenAudioFile.directory] {
                 try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -241,6 +282,7 @@ import Testing
             let making = ModelContext(try open(store))
             let folder = Folder(name: "Folder", coverImageName: coverName)
             folder.coverHash = FileHashing.sha256(string: "cover")
+            folder.sortOrder = 4
             making.insert(folder)
             let entry = Entry(title: "Entry", body: "alpha beta", folder: folder)
             entryID = entry.id
@@ -251,6 +293,12 @@ import Testing
                 recording
                 ? .userFile(name: "a.mp3")
                 : SpeechInput.origin(textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
+            entry.sortOrder = 4
+            entry.mergeFinished(at: .now, updatedAt: .now)
+            if freed {
+                entry.audioFileURL = nil
+                entry.localAudioState = .evicted
+            }
             making.insert(Note(entryId: entry.id, quote: "alpha", range: NSRange(location: 0, length: 5)))
             let chosen = ChosenAudioFile(entryID: entry.id, originalName: "a.mp3", fileExtension: "mp3")
             chosenName = chosen.copyURL().lastPathComponent
@@ -270,6 +318,7 @@ import Testing
 
         func entry() throws -> Entry { try #require(try context.fetch(FetchDescriptor<Entry>()).first) }
         func folder() throws -> Folder { try #require(try context.fetch(FetchDescriptor<Folder>()).first) }
+        func note() throws -> Note { try #require(try context.fetch(FetchDescriptor<Note>()).first) }
         func fileExists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: url(name).path) }
 
         private func url(_ name: String) -> URL {
@@ -308,6 +357,19 @@ import Testing
                 added.name = "Added"
                 try LibraryCommands.addFolder(added, in: context, save: save)
             case .useBookVoice: try queue.useBookVoice(for: try entry(), save: save)
+            case .addNote:
+                let entry = try entry()
+                try LibraryCommands.addNote(
+                    quote: "beta", range: NSRange(location: 6, length: 4), in: entry.textIdentity, to: entry.id,
+                    in: context, save: save)
+            case .commentNote: try LibraryCommands.setComment("remark", of: try note(), in: context, save: save)
+            case .deleteNote: try DeletionService.delete(try note(), in: context, save: save)
+            case .orderFolders: try LibraryCommands.order([folder], in: context, save: save)
+            case .orderEntries: try LibraryCommands.order([try entry()], in: context, save: save)
+            case .markUnfinished: try LibraryCommands.markUnfinished(try entry(), in: context, save: save)
+            case .setSpeech:
+                try LibraryCommands.setSpeech(voice: "bf_emma", speed: 1.2, of: folder, in: context, save: save)
+            case .requestFetch: _ = try BookAudioCommands.requestFetch([try entry()], in: context, save: save)
             }
         }
 
@@ -325,12 +387,15 @@ import Testing
                 entries: entries.map {
                     .init(
                         title: $0.title, body: $0.body, audio: $0.audioFileURL?.lastPathComponent, hash: $0.audioHash,
-                        timings: $0.tokens, version: $0.version)
+                        timings: $0.tokens, audioState: $0.localAudioState, isFinished: $0.finishedAt != nil,
+                        order: $0.sortOrder, version: $0.version)
                 },
                 folders: try stored.fetch(FetchDescriptor<Folder>(sortBy: [SortDescriptor(\.name)])).map {
-                    .init(name: $0.name, cover: $0.coverImageName, coverHash: $0.coverHash, version: $0.version)
+                    .init(
+                        name: $0.name, cover: $0.coverImageName, coverHash: $0.coverHash,
+                        voice: $0.speechSettings?.voice, order: $0.sortOrder, version: $0.version)
                 },
-                notes: try stored.fetchCount(FetchDescriptor<Note>()),
+                notes: try stored.fetch(FetchDescriptor<Note>()).map { "\($0.quote): \($0.comment)" }.sorted(),
                 tombstones: try stored.fetch(FetchDescriptor<Tombstone>()).map(\.entityType).sorted(),
                 chosen: try stored.fetch(FetchDescriptor<ChosenAudioFile>()).map(\.fileID), files: files)
         }

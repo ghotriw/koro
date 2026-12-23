@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `Models.swift` for SwiftData models, `PlaybackSession.swift` for playback, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files, `LibraryCommands.swift` for the user’s changes to folders and entries, and `ReaderView.swift` for transcript interaction. Book creation lives in `Koro/BookCreation/`.
+Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `Models.swift` for SwiftData models, `PlaybackSession.swift` for playback, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files, `LibraryCommands.swift` for the user’s changes to folders, entries and notes, and `ReaderView.swift` for transcript interaction. Book creation lives in `Koro/BookCreation/`.
 
 `Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 

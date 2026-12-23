@@ -110,15 +110,15 @@ nonisolated enum BookAudioCommands {
         return result
     }
 
-    /// Marks freed chapters as wanted back and returns how many.
+    /// Marks freed chapters as wanted back and returns how many. All are marked, or none when it cannot be saved.
     @MainActor
-    static func requestFetch(_ chapters: [Entry]) -> Int {
-        var asked = 0
-        for chapter in chapters where chapter.localAudioState == .evicted {
-            AudioLibrary.requestFetch(of: chapter)
-            asked += 1
-        }
-        return asked
+    static func requestFetch(
+        _ chapters: [Entry], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> Int {
+        let freed = chapters.filter { $0.localAudioState == .evicted }
+        guard !freed.isEmpty else { return 0 }
+        try LibraryTransaction.run(in: context, save: save) { _ in freed.forEach(AudioLibrary.requestFetch) }
+        return freed.count
     }
 
     /// The selected chapters, in book order.
@@ -187,7 +187,7 @@ extension AudioQueue {
                 transaction.discards(chosen.copyURL(in: copiesDirectory))
                 context.delete(chosen)
             }
-            invalidate(chapter.id, within: transaction)
+            endJob(of: chapter.id, within: transaction) { $0.intent == .align }
         }
     }
 }

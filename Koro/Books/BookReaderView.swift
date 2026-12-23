@@ -606,11 +606,13 @@ struct BookReaderView: View {
     private func addNote(range: NSRange, quote: String, in map: BookTextMap) {
         // A note stays inside one chapter (decision 9).
         guard let place = map.chapterRange(of: range), let identity = map.identity(of: place.entryID) else { return }
-        let note = Note(entryId: place.entryID, quote: quote, range: place.range)
-        note.projectionVersion = identity.version
-        note.renderedTextHash = identity.hash
-        note.markAsUpdated()
-        modelContext.insert(note)
+        do {
+            try LibraryCommands.addNote(
+                quote: quote, range: place.range, in: identity, to: place.entryID, in: modelContext)
+        } catch {
+            errorMessage = "The note could not be added: \(error.localizedDescription)"
+            return
+        }
         #if os(iOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif

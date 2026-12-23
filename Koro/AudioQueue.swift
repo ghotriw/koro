@@ -211,6 +211,19 @@ final class AudioQueue {
         if job.state == .running { transaction.afterStoring { [work] in work.cancel(entryID) } }
     }
 
+    /// The chapter's source changes in `transaction`. A job that runs starts over and is dropped by the check before it
+    /// starts, if it is not needed. One that waits or failed is removed now if `isObsolete`: nothing would start a failed
+    /// job again, and its error would stand in the way of the new source.
+    func endJob(
+        of entryID: UUID, within transaction: LibraryTransaction, if isObsolete: (AudioJob) -> Bool = { _ in true }
+    ) {
+        guard let job = job(for: entryID), job.state != .running, isObsolete(job) else {
+            return invalidate(entryID, within: transaction)
+        }
+        context?.delete(job)
+        transaction.afterStoring { [self] in stop(entryID) }
+    }
+
     /// Removes the chapter's job, stopping it if it runs. Its result, if one arrives, is discarded.
     func cancel(_ entryID: UUID) {
         guard let job = job(for: entryID) else { return }
@@ -507,15 +520,8 @@ final class AudioQueue {
                 if let earlier { context.delete(earlier) }
                 context.insert(record)
                 chapter.setAudioSource(.userFile)
-                // An alignment queued with the earlier file no longer fits: one that waits or failed is removed now (the
-                // user presses Align again), one that runs is restarted by the revision and then dropped by the check
-                // before it starts.
-                if let queued = job(for: chapterID), queued.intent == .align, queued.state != .running {
-                    context.delete(queued)
-                    transaction.afterStoring { [self] in stop(chapterID) }
-                } else {
-                    invalidate(chapterID, within: transaction)
-                }
+                // Neither speech nor an alignment with the earlier file is wanted: the user presses Align again.
+                endJob(of: chapterID, within: transaction)
             }
         } catch {
             try? FileManager.default.removeItem(at: destination)

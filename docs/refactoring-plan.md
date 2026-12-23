@@ -24,7 +24,7 @@ one of the restore (step 2) has been reproduced by a test.
 ## Progress
 
 - [ ] 1. Tests on every push
-- [ ] 2. Safe library writes
+- [x] 2. Safe library writes
 - [ ] 3. Small fixes in sync and import
 - [ ] 4. One description of a record for sync and backup
 - [ ] 5. An explicit sync merge session
@@ -95,8 +95,8 @@ Add one type for changes to the library. Every command runs these steps on the m
       alignment, chapter archives, freed audio and the files chosen for chapters. Done: `LibraryCommands` and
       `DeletionService`. `AudioLibrary` takes a transaction; only a sync still passes `discard` and `commit`, until step 5:
       it saves record by record and rolls nothing back. A cover whose hash cannot be computed is an error.
-- [ ] Move the rest: notes, order, marking as unfinished, the book's voice, asking for freed audio. Success messages come
-      after the save.
+- [x] Move the rest: notes, order, marking as unfinished, the book's voice, asking for freed audio. Success messages come
+      after the save. Done: `LibraryCommands`, `DeletionService` and `BookAudioCommands`; the screens show the errors.
 
 **Take care.** A rollback of objects that were not loaded traps in SwiftData: load what the deletion cascades to first, as
 `DeletionService` does for books.

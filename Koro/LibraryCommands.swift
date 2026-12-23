@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// The user's changes to folders and entries. Each is stored whole or not at all (`LibraryTransaction`), so a screen only
+/// The user's changes to folders, entries and notes. Each is stored whole or not at all (`LibraryTransaction`), so a screen only
 /// calls it and shows its error. Deletions are in `DeletionService`.
 enum LibraryCommands {
     struct CoverUnreadable: LocalizedError {
@@ -61,6 +61,28 @@ enum LibraryCommands {
         }
     }
 
+    /// Stores the order of the library's folders.
+    static func order(
+        _ folders: [Folder], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in
+            for (index, folder) in folders.enumerated() {
+                folder.sortOrder = index
+                folder.markAsUpdated()
+            }
+        }
+    }
+
+    /// Sets the voice and speed the book's audio is made with. Audio made with others becomes outdated.
+    static func setSpeech(
+        voice: String, speed: Double, of folder: Folder, in context: ModelContext,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in
+            folder.setSpeechSettings(voice: voice, speed: speed)
+        }
+    }
+
     /// Without its hash, a cover would never reach the other devices.
     private static func hash(ofCover name: String) throws -> String {
         guard let file = CoverImageManager.shared.getURL(for: name) else { throw CoverUnreadable() }
@@ -105,6 +127,51 @@ enum LibraryCommands {
             }
             if let title { entry.title = title }
             entry.markAsUpdated()
+        }
+    }
+
+    /// Stores the order of a folder's entries.
+    static func order(
+        _ entries: [Entry], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in
+            for (index, entry) in entries.enumerated() {
+                entry.sortOrder = index
+                entry.markAsUpdated()
+            }
+        }
+    }
+
+    static func markUnfinished(
+        _ entry: Entry, in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in entry.markUnfinished() }
+    }
+
+    // MARK: - Notes
+
+    /// - Parameter identity: the text `range` was chosen in, the one on screen.
+    static func addNote(
+        quote: String, range: NSRange, in identity: TextIdentity, to entryID: UUID, in context: ModelContext,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in
+            let note = Note(entryId: entryID, quote: quote, range: range)
+            note.projectionVersion = identity.version
+            note.renderedTextHash = identity.hash
+            note.markAsUpdated()
+            context.insert(note)
+        }
+    }
+
+    static func setComment(
+        _ comment: String, of note: Note, in context: ModelContext,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        guard comment != note.comment else { return }
+        try LibraryTransaction.run(in: context, save: save) { _ in
+            note.comment = comment
+            note.markAsUpdated()
         }
     }
 }

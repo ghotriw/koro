@@ -1299,7 +1299,7 @@ private func isBookData(_ name: String) -> Bool {
             let note = try #require(try devices[0].notes().first)
             note.comment = "Kept?"
             note.markAsUpdated()
-            DeletionService.delete(try #require(try devices[1].notes().first), in: devices[1].context)
+            try DeletionService.delete(try #require(try devices[1].notes().first), in: devices[1].context)
             let folder = try #require(try devices[2].folders().first)
             try DeletionService.delete(folder, in: devices[2].context)
         }

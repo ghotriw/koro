@@ -37,7 +37,7 @@ struct LibraryView: View {
     @State private var showingSync = false
     @State private var bookImport = BookImportController()
     @State private var showingBookImporter = false
-    @State private var deleteError: String?
+    @State private var changeError: String?
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
@@ -61,12 +61,12 @@ struct LibraryView: View {
                 }
             }
             .alert(
-                "Delete Folder",
-                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })
+                "Couldn’t Change the Library",
+                isPresented: Binding(get: { changeError != nil }, set: { if !$0 { changeError = nil } })
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(deleteError ?? "")
+                Text(changeError ?? "")
             }
             .fileImporter(isPresented: $showingBookImporter, allowedContentTypes: [.epub]) { result in
                 switch result {
@@ -171,7 +171,7 @@ struct LibraryView: View {
                 do {
                     try await DebugTestBook.importWithAudio(into: modelContext)
                 } catch {
-                    deleteError = error.localizedDescription
+                    changeError = error.localizedDescription
                 }
             }
         }
@@ -184,7 +184,7 @@ struct LibraryView: View {
                     }
                     try await DebugTestBook.installLastAudio(in: folder)
                 } catch {
-                    deleteError = error.localizedDescription
+                    changeError = error.localizedDescription
                 }
             }
         }
@@ -311,7 +311,7 @@ struct LibraryView: View {
                 try DeletionService.delete(folder, in: modelContext)
             }
         } catch {
-            deleteError = "The folder could not be deleted: \(error.localizedDescription)"
+            changeError = "The folder could not be deleted: \(error.localizedDescription)"
         }
     }
 
@@ -319,12 +319,11 @@ struct LibraryView: View {
         var revisedFolders = folders
         revisedFolders.move(fromOffsets: source, toOffset: destination)
 
-        for reverseIndex in 0..<revisedFolders.count {
-            revisedFolders[reverseIndex].sortOrder = reverseIndex
-            revisedFolders[reverseIndex].markAsUpdated()
+        do {
+            try LibraryCommands.order(revisedFolders, in: modelContext)
+        } catch {
+            changeError = "The order could not be saved: \(error.localizedDescription)"
         }
-
-        try? modelContext.save()
     }
 }
 

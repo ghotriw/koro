@@ -25,7 +25,7 @@ struct FolderView: View {
 
     @State private var showingImporter = false
     @State private var importError: String?
-    @State private var deleteError: String?
+    @State private var changeError: String?
     @State private var isImporting = false
 
     var sortedEntries: [Entry] {
@@ -33,8 +33,13 @@ struct FolderView: View {
     }
 
     private func markUnfinished(_ entry: Entry) {
-        entry.markUnfinished()
-        try? modelContext.save()
+        // A sync deleted it while the menu was open.
+        guard entry.modelContext != nil else { return }
+        do {
+            try LibraryCommands.markUnfinished(entry, in: modelContext)
+        } catch {
+            changeError = "The entry could not be marked as unfinished: \(error.localizedDescription)"
+        }
     }
 
     @ViewBuilder private func unfinishedAction(for entry: Entry) -> some View {
@@ -131,12 +136,12 @@ struct FolderView: View {
             }
         }
         .alert(
-            "Couldn’t Delete the Entry",
-            isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })
+            "Couldn’t Change the Library",
+            isPresented: Binding(get: { changeError != nil }, set: { if !$0 { changeError = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(deleteError ?? "")
+            Text(changeError ?? "")
         }
         .alert("Import Error", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } }))
         {
@@ -407,12 +412,11 @@ struct FolderView: View {
         var revisedEntries = sortedEntries
         revisedEntries.move(fromOffsets: source, toOffset: destination)
 
-        for index in 0..<revisedEntries.count {
-            revisedEntries[index].sortOrder = index
-            revisedEntries[index].markAsUpdated()
+        do {
+            try LibraryCommands.order(revisedEntries, in: modelContext)
+        } catch {
+            changeError = "The order could not be saved: \(error.localizedDescription)"
         }
-
-        try? modelContext.save()
     }
 
     private func importZip(from url: URL) {
@@ -467,7 +471,7 @@ struct FolderView: View {
                 try DeletionService.delete(entry, in: modelContext)
             }
         } catch {
-            deleteError = error.localizedDescription
+            changeError = "The entry could not be deleted: \(error.localizedDescription)"
         }
     }
 }

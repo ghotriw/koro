@@ -40,6 +40,13 @@ enum DeletionService {
         }
     }
 
+    /// Deletes a note.
+    static func delete(
+        _ note: Note, in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) throws {
+        try LibraryTransaction.run(in: context, save: save) { _ in remove(note, in: context, tombstone: true) }
+    }
+
     /// Loads what goes with the entry: a rollback of unloaded objects traps in SwiftData.
     private static func load(_ entry: Entry) { _ = entry.content?.tokens }
 
@@ -88,8 +95,8 @@ enum DeletionService {
         release(entry.id)
     }
 
-    /// - Parameter tombstone: as `tombstones` for a folder.
-    static func delete(_ note: Note, in context: ModelContext, tombstone: Bool = true) {
+    /// As above, for a note.
+    static func remove(_ note: Note, in context: ModelContext, tombstone: Bool) {
         if tombstone { writeNoteTombstone(note, in: context) }
         context.delete(note)
     }

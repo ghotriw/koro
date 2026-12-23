@@ -1337,7 +1337,7 @@ enum SyncEngine {
                     return nil
                 }
                 syncLog(.deleted, "Note \(id): remote tombstone v\(rt.version) ≥ local v\(l.version) → delete")
-                DeletionService.delete(l, in: context, tombstone: false)
+                DeletionService.remove(l, in: context, tombstone: false)
             }
 
         case (nil, let r?, let lt?, _):

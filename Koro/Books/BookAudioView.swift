@@ -60,7 +60,7 @@ private struct BookAudioContent: View, Equatable {
     var body: some View {
         let chapters = model.chapters
         List {
-            BookVoiceSection(folder: folder, outdatedChapters: model.outdatedCount)
+            BookVoiceSection(folder: folder, outdatedChapters: model.outdatedCount) { notice = $0 }
             Section {
                 ForEach(model.rows) { row in
                     BookAudioRow(
@@ -243,8 +243,13 @@ private struct BookAudioContent: View, Equatable {
             notice = "Nothing was asked for. \(obstacle)"
             return
         }
-        let asked = BookAudioCommands.requestFetch(chapters)
-        try? modelContext.save()
+        let asked: Int
+        do {
+            asked = try BookAudioCommands.requestFetch(chapters, in: modelContext)
+        } catch {
+            notice = "Nothing was asked for. \(error.localizedDescription)"
+            return
+        }
         notice =
             asked == 0
             ? "Nothing to fetch: only audio freed on this device can be fetched."
@@ -418,6 +423,8 @@ struct BookVoiceSection: View {
     let folder: Folder
     var outdatedChapters = 0
     var loadsEngine = true
+    /// Shows why the choice was not stored. The screen does it: an alert here would be put on each of the sections.
+    let showError: (String) -> Void
 
     var body: some View {
         let settings = folder.speechSettings ?? BookSpeechSettings.lastSelected(now: .distantPast)
@@ -428,8 +435,11 @@ struct BookVoiceSection: View {
                 : "\(outdatedChapters) chapters have audio made with other settings. It keeps playing until you generate it again.",
             loadsEngine: loadsEngine
         ) { voice, speed in
-            folder.setSpeechSettings(voice: voice, speed: speed)
-            try? modelContext.save()
+            do {
+                try LibraryCommands.setSpeech(voice: voice, speed: speed, of: folder, in: modelContext)
+            } catch {
+                showError("The voice and speed could not be saved: \(error.localizedDescription)")
+            }
         }
     }
 }

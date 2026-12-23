@@ -161,6 +161,56 @@ import Testing
         await settle { s.queue.jobs().isEmpty }
     }
 
+    /// It would hide "Align" behind an error about audio the chapter no longer wants.
+    @Test func choosingAFileRemovesAFailedGeneration() async throws {
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chapter = s.chapters[0]
+        try insertFailedJob(.create, for: chapter, in: s)
+        try await s.queue.chooseFile(for: chapter, from: try file())
+        #expect(s.queue.job(for: chapter.id) == nil)
+        #expect(!s.library.context.hasChanges)
+    }
+
+    /// It would hide "Generate" behind an error about a file the chapter no longer has.
+    @Test func goingBackToTheBooksVoiceRemovesAFailedAlignment() async throws {
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chapter = s.chapters[0]
+        try await s.queue.chooseFile(for: chapter, from: try file())
+        try insertFailedJob(.align, for: chapter, in: s)
+        try s.queue.useBookVoice(for: chapter)
+        #expect(s.queue.job(for: chapter.id) == nil)
+        #expect(!s.library.context.hasChanges)
+    }
+
+    @Test func aFailedJobStaysWhenTheNewSourceCannotBeSaved() async throws {
+        struct DiskFull: Error {}
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chapter = s.chapters[0]
+        try await s.queue.chooseFile(for: chapter, from: try file())
+        try insertFailedJob(.align, for: chapter, in: s)
+        var saves = 0
+        #expect(throws: DiskFull.self) {
+            try s.queue.useBookVoice(for: chapter) {
+                saves += 1
+                if saves == 2 { throw DiskFull() }
+                try $0.save()
+            }
+        }
+        #expect(s.queue.job(for: chapter.id)?.state == .failed)
+        #expect(chapter.audioSource == .userFile && copies(in: s).count == 1)
+    }
+
+    private func insertFailedJob(_ intent: AudioJobIntent, for chapter: Entry, in s: Setup) throws {
+        let job = AudioJob(
+            entry: chapter, intent: intent, priority: .batch, chosenFileID: s.queue.chosenFile(for: chapter.id)?.fileID)
+        job.state = .failed
+        s.library.context.insert(job)
+        try s.library.context.save()
+    }
+
     // MARK: Align
 
     @Test func alignQueuesOnlyChaptersWithAFileChosenHereAndAFileSource() async throws {

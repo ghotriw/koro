@@ -557,13 +557,13 @@ private struct ReaderScreen: View {
     }
 
     private func addNote(range: NSRange, quote: String) {
-        let note = Note(entryId: entry.id, quote: quote, range: range)
-        // The range was chosen in the text on screen.
-        let identity = entry.textIdentity
-        note.projectionVersion = identity.version
-        note.renderedTextHash = identity.hash
-        note.markAsUpdated()
-        modelContext.insert(note)
+        do {
+            try LibraryCommands.addNote(
+                quote: quote, range: range, in: entry.textIdentity, to: entry.id, in: modelContext)
+        } catch {
+            errorMessage = "The note could not be added: \(error.localizedDescription)"
+            return
+        }
         #if os(iOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
