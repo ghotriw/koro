@@ -44,6 +44,15 @@ import Testing
         #expect(library.queue?.jobs().isEmpty == true)
     }
 
+    @Test func freedAudioIsOfferedOnlyWhenASyncCanBringIt() {
+        var status = WaitingStatus(decision: .freed(.nothing))
+        #expect(status.actions == [.fetch])
+        status.syncObstacle = "Turn it on."
+        #expect(status.actions.isEmpty && status.text.hasSuffix("Turn it on."))
+        status.decision = .missing(.nothing)
+        #expect(!status.text.contains("next sync"))
+    }
+
     @Test func aChapterWhoseSourceIsAFileIsNeverGenerated() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         defer { library.cleanUp() }

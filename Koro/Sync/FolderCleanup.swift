@@ -100,4 +100,11 @@ nonisolated enum ForgetProblem: Equatable, Sendable {
     case hasMore
     /// Its manifest is not here, or another one came during the sync.
     case isArriving
+    /// Its manifest is damaged or of another version, and stops every sync.
+    case isUnusable
+}
+
+/// Thrown by a sync that cannot go on because of the device it should forget.
+nonisolated struct NotForgotten: Error {
+    let problem: ForgetProblem
 }

@@ -183,6 +183,27 @@ nonisolated struct SyncFolder: Sendable {
         return result
     }
 
+    /// The devices with a manifest in the folder, whatever it says, but `ownID`. Nil when the folder cannot be read now.
+    @concurrent
+    func otherDevices(than ownID: UUID) async -> [UUID]? {
+        try? deviceIDs().filter { $0 != ownID }
+    }
+
+    /// Whether the device's manifest is here and no sync can take it: damaged, or of another version or library.
+    @concurrent
+    func isUnusable(manifestOf id: UUID, libraryID: UUID) async throws -> Bool {
+        guard try deviceIDs().contains(id) else { return false }
+        do {
+            let data = try await newestManifest(of: id).data
+            return try header(of: data, device: id, libraryID: libraryID).versionMismatch != nil
+                || DeviceManifest.decoded(from: data) == nil
+        } catch SyncFolderError.damaged, SyncFolderError.otherLibrary {
+            return true
+        } catch SyncFolderError.notDownloaded, SyncFolderError.busy, SyncFolderError.missing {
+            return false
+        }
+    }
+
     /// The state of the other devices' manifests: another one means that some device published. Nothing is downloaded.
     struct Stamp: Equatable, Sendable {
         fileprivate var files: [String: String] = [:]

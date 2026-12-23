@@ -23,13 +23,15 @@ import Testing
                     for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
             defaults = try #require(UserDefaults(suiteName: suite))
             access = SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
-            controller = FolderSyncController(access: access, deviceID: id, defaults: defaults, activity: activity)
+            controller = FolderSyncController(
+                access: access, deviceID: { [id] in id }, defaults: defaults, activity: activity)
         }
 
         /// The app started again with the same settings.
         func relaunched() -> FolderSyncController {
             FolderSyncController(
-                access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: id, defaults: defaults,
+                access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: { [id] in id },
+                defaults: defaults,
                 activity: activity)
         }
 
@@ -96,6 +98,93 @@ import Testing
         await mac.controller.sync(mac.context, forgets: waiting, forgetsAnyway: true)?.value
         #expect(mac.controller.summary?.devices.isEmpty == true && mac.controller.error == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aLostDeviceWhoseRecordIsDamagedCanBeForgotten() async throws {
+        let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await phone.controller.choose(folder)
+        await phone.controller.createLibrary()
+        try phone.addEntry("From the phone")
+        await phone.controller.sync(phone.context)?.value
+        await mac.controller.choose(folder)
+        guard case .library = mac.controller.found else {
+            Issue.record("The library was not found")
+            return
+        }
+        mac.controller.join()
+        await mac.controller.sync(mac.context)?.value
+        let known = try #require(mac.controller.devices.first)
+        let file = folder.appending(path: "devices/\(known.id.uuidString).json")
+        try Data("cut".utf8).write(to: file)
+
+        // Started again: the list is there although no sync ends well.
+        let controller = mac.relaunched()
+        controller.open()
+        await controller.sync(mac.context)?.value
+        #expect(controller.error != nil && controller.summary == nil)
+        let lost = try #require(controller.devices.first)
+        #expect(lost.id == known.id && lost.name == known.name)
+
+        await controller.sync(mac.context, forgets: lost)?.value
+        #expect(controller.notForgotten?.problem == .isUnusable)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        controller.notForgotten = nil
+        await controller.sync(mac.context, forgets: lost, forgetsAnyway: true)?.value
+        #expect(controller.error == nil && controller.devices.isEmpty && controller.notForgotten == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try mac.titles() == ["From the phone"])
+    }
+
+    @Test func stoppingASyncDropsWhatTheUserAskedForMeanwhile() async throws {
+        let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await mac.controller.choose(folder)
+        await mac.controller.createLibrary()
+        await phone.controller.choose(folder)
+        phone.controller.join()
+        await phone.controller.sync(phone.context)?.value
+        await mac.controller.sync(mac.context)?.value
+        let other = try #require(mac.controller.devices.first)
+
+        let running = try #require(mac.controller.sync(mac.context))
+        mac.controller.sync(mac.context, forgets: other, forgetsAnyway: true)
+        mac.controller.cancel()
+        await running.value
+        #expect(!mac.controller.isSyncing)
+        await mac.controller.task?.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path).count == 2)
+    }
+
+    @Test func theDevicesIDOutlivesALaunchBeforeTheFirstUnlock() throws {
+        let suite = "DeviceIdentity-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        #expect(DeviceIdentity.id(vendor: nil, in: defaults) == nil)
+        let vendor = UUID()
+        let id = try #require(DeviceIdentity.id(vendor: vendor, in: defaults))
+        #expect(DeviceIdentity.id(vendor: nil, in: defaults) == id)
+        #expect(DeviceIdentity.id(vendor: vendor, in: defaults) == id)
+        // Settings that came from another device.
+        #expect(DeviceIdentity.id(vendor: UUID(), in: defaults) != id)
+    }
+
+    @Test func withoutAnIDNothingIsSynced() async throws {
+        let (device, folder) = (try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var id: UUID?
+        let controller = FolderSyncController(
+            access: device.access, deviceID: { id }, defaults: device.defaults, activity: device.activity)
+        #expect(controller.audioObstacle != nil)
+        await controller.choose(folder)
+        await controller.createLibrary()
+        #expect(controller.audioObstacle == nil)
+        controller.syncsAudio = false
+        #expect(controller.audioObstacle != nil)
+        #expect(controller.sync(device.context) == nil && controller.error != nil && !controller.isSyncing)
+        id = UUID()
+        await controller.sync(device.context)?.value
+        #expect(controller.error == nil && controller.summary != nil)
     }
 
     @Test func aRecordThatCannotBeReadStopsTheSyncUntilTheUserHasItReplaced() async throws {
@@ -492,7 +581,7 @@ struct SyncScheduleTests {
                     for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
             defaults = try #require(UserDefaults(suiteName: suite))
             controller = FolderSyncController(
-                access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: UUID(),
+                access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: { [id = UUID()] in id },
                 defaults: defaults, activity: LibraryActivity())
             var timing = SyncSchedule.Timing()
             timing.quiet = quiet

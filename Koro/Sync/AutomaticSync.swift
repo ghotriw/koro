@@ -169,7 +169,7 @@ final class AutomaticSync {
         else {
             return
         }
-        let id = controller.deviceID
+        guard let id = controller.deviceID else { return }
         looking = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             let stamp = await folder.stamp(except: id)

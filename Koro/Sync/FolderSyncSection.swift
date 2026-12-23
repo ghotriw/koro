@@ -108,22 +108,25 @@ struct FolderSyncSection: View {
             Button("Cancel", role: .cancel) {}
         } message: { answer in
             Text(
-                answer.problem == .hasMore
-                    ? "It shared something this device does not have: files that have not arrived, or its own recording "
-                        + "of an entry. If you forget it anyway, that is lost."
-                    : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
-                        + "lost.")
+                answer.problem == .isUnusable
+                    ? "Its record in the folder is damaged or of another version of Koro, and stops every sync. If you forget "
+                        + "it anyway, what it shared last and is not here yet is lost."
+                    : answer.problem == .hasMore
+                        ? "It shared something this device does not have: files that have not arrived, or its own recording "
+                            + "of an entry. If you forget it anyway, that is lost."
+                        : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
+                            + "lost.")
         }
 
-        if let summary = controller.summary, !summary.devices.isEmpty {
+        if !controller.devices.isEmpty {
             Section("Other Devices") {
-                ForEach(summary.devices) { device in
+                ForEach(controller.devices) { device in
                     LabeledContent(device.name) {
                         Group {
                             if let date = device.publishedAt {
                                 Text(date, format: .dateTime.day().month().hour().minute())
                             } else {
-                                Text("On its way")
+                                Text("Not read yet")
                             }
                         }
                         .foregroundStyle(.secondary)
@@ -153,7 +156,7 @@ struct FolderSyncSection: View {
     }
 
     private var cleaningExplanation: String {
-        let names = (controller.summary?.devices ?? []).map { "“\($0.name)”" }.formatted(.list(type: .and))
+        let names = controller.devices.map { "“\($0.name)”" }.formatted(.list(type: .and))
         let devices =
             names.isEmpty
             ? "No other device shares this folder yet. If you use one, cancel and sync it first."

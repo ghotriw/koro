@@ -116,6 +116,9 @@ each is fetched and checked against its hash.
 
 `FolderSyncController` holds the folder and runs one sync at a time; `FolderSyncSection` shows it on the sync screen.
 
+- **Stop** also drops what the user asked for while the sync ran, such as a cleanup.
+- **This device's ID** is not replaced when the system does not tell the vendor's, before the first unlock after a restart.
+  Without a stored one nothing is synced until then.
 - **A picked folder changes nothing** until the user creates a library in it or joins the one there. Access that was lost
   is restored by picking the same folder again.
 - **A library that was erased or lost**, or replaced by an old backup, takes back what this device published itself: records
@@ -178,7 +181,8 @@ The library keeps its own files, so the folder's copies on this device are only 
   folder lacks. Audio freed on every device cannot come back.
 - **Forgetting a device** deletes its manifest, which would keep its files for ever. Only after a sync that took
   everything it published, its own recordings included, unless the user agrees to lose the rest: a device that broke
-  before its last upload could not be forgotten otherwise. If it comes back, it publishes again, and tombstones keep what was deleted from returning.
+  before its last upload could not be forgotten otherwise. A manifest that is damaged or of another version stops every
+  sync, so it is deleted before the others are read, when the user agrees. If it comes back, it publishes again, and tombstones keep what was deleted from returning.
 
 ## Decisions for the next steps
 

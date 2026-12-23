@@ -184,12 +184,15 @@ nonisolated extension SyncManifest {
         return count
     }
 
-    /// As `hasPlausibleGeneration`, for the versions of records: an edit goes on from them.
+    /// The versions of records that an edit can go on from.
+    static let plausibleVersions = 0..<Double(1 << 53)
+
+    /// As `hasPlausibleGeneration`, for the versions of records.
     var hasPlausibleVersions: Bool {
         let versions =
             folders.flatMap { [$0.version, $0.observedVersion] } + entries.flatMap { [$0.version, $0.observedVersion] }
             + (notes ?? []).flatMap { [$0.version, $0.observedVersion] } + tombstones.map(\.version)
-        return versions.allSatisfy { $0 < 1 << 53 }
+        return versions.allSatisfy { Self.plausibleVersions.contains(Double($0)) }
     }
 
     /// False for a file that was damaged or edited: nothing Koro writes names a record twice.

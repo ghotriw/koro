@@ -10,7 +10,7 @@ import SwiftData
 /// comes from here.
 @Observable
 final class FolderSyncController {
-    static let shared = FolderSyncController(access: SyncFolderAccess(), deviceID: DeviceIdentity.id)
+    static let shared = FolderSyncController(access: SyncFolderAccess(), deviceID: { DeviceIdentity.id })
 
     /// What a folder just picked turned out to hold. Nothing is created or joined until the user says so.
     enum Found: Equatable {
@@ -34,7 +34,7 @@ final class FolderSyncController {
         struct Device: Equatable, Identifiable {
             var id: UUID
             var name: String
-            /// Nil when its manifest is still on its way.
+            /// Nil when its manifest has not been read.
             var publishedAt: Date?
         }
     }
@@ -49,6 +49,8 @@ final class FolderSyncController {
     /// Files put in the folder by the sync that runs, of how many.
     private(set) var progress: (done: Int, total: Int)?
     private(set) var summary: Summary?
+    /// The other devices, as the last sync found them, also one that failed.
+    private(set) var devices: [Summary.Device] = []
     /// What the folder's files take, once it is known.
     private(set) var usage: SyncFolder.Usage?
     private(set) var error: String?
@@ -140,7 +142,13 @@ final class FolderSyncController {
     var folder: SyncFolder? { access.folder }
 
     private let access: SyncFolderAccess
-    let deviceID: UUID
+    /// Nil while the system does not tell it.
+    var deviceID: UUID? {
+        if knownID == nil { knownID = findID() }
+        return knownID
+    }
+    @ObservationIgnored private var knownID: UUID?
+    private let findID: () -> UUID?
     private let defaults: UserDefaults
     private let books: BookStorage
     private let activity: LibraryActivity
@@ -157,12 +165,12 @@ final class FolderSyncController {
     private(set) var task: Task<Void, Never>?
 
     init(
-        access: SyncFolderAccess, deviceID: UUID, defaults: UserDefaults = .standard,
+        access: SyncFolderAccess, deviceID: @escaping () -> UUID?, defaults: UserDefaults = .standard,
         books: BookStorage = BookStorage(),
         activity: LibraryActivity = .shared
     ) {
         self.access = access
-        self.deviceID = deviceID
+        findID = deviceID
         self.defaults = defaults
         self.books = books
         self.activity = activity
@@ -175,6 +183,12 @@ final class FolderSyncController {
 
     /// Opens the connected folder, once. When it cannot be opened, the error says to choose it again.
     func open() {
+        if !isConnected, access.connection != nil {
+            // Launched before the device was first unlocked, when the settings could not be read.
+            isConnected = true
+            syncsAudio = !defaults.bool(forKey: Self.audioOffKey)
+            syncsAutomatically = !defaults.bool(forKey: Self.automaticOffKey)
+        }
         guard isConnected, access.folder == nil else { return }
         attempt { folderName = try access.restore()?.root.lastPathComponent }
     }
@@ -242,6 +256,7 @@ final class FolderSyncController {
         candidate = nil
         folderName = nil
         summary = nil
+        devices = []
         error = nil
         canReplaceRecord = false
         queued = nil
@@ -291,6 +306,10 @@ final class FolderSyncController {
             return nil
         }
         guard canSync, let folder = access.folder, let connection = access.connection else { return nil }
+        guard let deviceID else {
+            error = "This device cannot be told from the others until it is unlocked. Try again later."
+            return nil
+        }
         isSyncing = true
         progress = nil
         onEvent?(.began)
@@ -314,16 +333,32 @@ final class FolderSyncController {
             // It must not remove what this sync downloads.
             await freeing?.value
             let result: Result<FolderSync.Outcome, any Error>
-            do { result = .success(try await sync.run()) } catch { result = .failure(error) }
+            var others: [UUID]?
+            do {
+                result = .success(try await sync.run())
+            } catch {
+                result = .failure(error)
+                others = await folder.otherDevices(than: deviceID)
+            }
             self?.finish(
-                result, libraryID: connection.libraryID, cleansUpNow: cleansUpNow, forgets: forgets)
+                result, libraryID: connection.libraryID, cleansUpNow: cleansUpNow, forgets: forgets, others: others)
             self?.runQueued()
         }
         self.task = task
         return task
     }
 
-    func cancel() { task?.cancel() }
+    /// Stops the sync that runs, and what the user asked for meanwhile.
+    func cancel() {
+        queued = nil
+        task?.cancel()
+    }
+
+    /// Why audio that is missing here does not come with the next sync; nil when it does.
+    var audioObstacle: String? {
+        if !isConnected { return "Connect a sync folder in iCloud Drive to get it." }
+        return syncsAudio ? nil : "Turn on Sync Audio on the sync screen to get it."
+    }
 
     private func runQueued() {
         let next = queued
@@ -333,7 +368,7 @@ final class FolderSyncController {
 
     private func finish(
         _ result: Result<FolderSync.Outcome, any Error>, libraryID: UUID, cleansUpNow: Bool,
-        forgets: Summary.Device?
+        forgets: Summary.Device?, others: [UUID]?
     ) {
         isSyncing = false
         progress = nil
@@ -357,14 +392,10 @@ final class FolderSyncController {
             if let cleanup = outcome.cleanup { unneeded = cleanup.unneeded }
             unreadVersion = nil
             access.published(generation: outcome.published.generation)
-            let known = deviceNames
-            let waiting = outcome.waiting.map { id in
-                Summary.Device(id: id, name: known[id.uuidString] ?? "Device \(id.uuidString.prefix(8))")
-            }
-            let devices =
+            devices =
                 outcome.devices.map {
                     Summary.Device(id: $0.deviceID, name: $0.deviceName, publishedAt: $0.publishedAt)
-                } + waiting
+                } + outcome.waiting.map(unread)
             deviceNames = Dictionary(
                 devices.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
             summary = Summary(
@@ -384,7 +415,14 @@ final class FolderSyncController {
         case .failure(is CancellationError):
             syncLog(.stopped, "Folder sync cancelled")
             onEvent?(.ended(.stopped, nil))
-        case .failure(let error):
+        case .failure(let failure):
+            if let others { devices = others.map { id in devices.first { $0.id == id } ?? unread(id) } }
+            var error = failure
+            if let forgets, let answer = failure as? NotForgotten {
+                notForgotten = (forgets, answer.problem)
+                // As a sync that forgets nothing says.
+                error = SyncFolderError.damaged("\(forgets.id.uuidString).json")
+            }
             syncLog(.error, "Folder sync failed: \(error)")
             canReplaceRecord = error as? SyncFolderError == .recordDamaged
             if case SyncFolderError.versionNotDownloaded = error {
@@ -395,6 +433,10 @@ final class FolderSyncController {
             self.error = error.localizedDescription
             onEvent?(.ended(.failed, nil))
         }
+    }
+
+    private func unread(_ id: UUID) -> Summary.Device {
+        Summary.Device(id: id, name: deviceNames[id.uuidString] ?? "Device \(id.uuidString.prefix(8))")
     }
 }
 

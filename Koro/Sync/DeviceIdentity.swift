@@ -18,7 +18,7 @@ enum DeviceIdentity {
     }
 
     #if os(macOS)
-        static let id = load()
+        static let id: UUID? = load()
 
         // Never seed this from standard defaults, which can arrive from another Mac.
         private static func load() -> UUID {
@@ -68,22 +68,23 @@ enum DeviceIdentity {
             return id
         }
     #else
-        static var id: UUID {
-            let defaults = UserDefaults.standard
-            let vendorKey = "koro.vendorID"
-            let idKey = "koro.peerUUID"
-            let currentVendorID = UIDevice.current.identifierForVendor?.uuidString ?? ""
-
-            if let stored = defaults.string(forKey: idKey),
-                let uuid = UUID(uuidString: stored),
-                defaults.string(forKey: vendorKey) == currentVendorID
-            {
-                return uuid
-            }
-            let fresh = UUID()
-            defaults.set(fresh.uuidString, forKey: idKey)
-            defaults.set(currentVendorID, forKey: vendorKey)
-            return fresh
+        static var id: UUID? {
+            id(vendor: UIDevice.current.identifierForVendor, in: .standard)
         }
     #endif
+
+    /// The stored ID, or a new one when there is none or it came from another device with a backup, which the vendor's ID
+    /// tells. The system may not know that one, nor give the defaults, before the device is first unlocked after a
+    /// restart: nothing is stored then, and without a stored ID there is none yet.
+    static func id(vendor: UUID?, in defaults: UserDefaults) -> UUID? {
+        let vendorKey = "koro.vendorID"
+        let idKey = "koro.peerUUID"
+        let stored = defaults.string(forKey: idKey).flatMap(UUID.init(uuidString:))
+        guard let vendor else { return stored }
+        if let stored, defaults.string(forKey: vendorKey) == vendor.uuidString { return stored }
+        let fresh = UUID()
+        defaults.set(fresh.uuidString, forKey: idKey)
+        defaults.set(vendor.uuidString, forKey: vendorKey)
+        return fresh
+    }
 }

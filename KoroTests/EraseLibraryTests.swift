@@ -168,7 +168,7 @@ private struct Failure: Error, CustomStringConvertible {
             try? FileManager.default.removeItem(at: folder)
         }
         let access = SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
-        let sync = FolderSyncController(access: access, deviceID: UUID(), defaults: defaults)
+        let sync = FolderSyncController(access: access, deviceID: { [id = UUID()] in id }, defaults: defaults)
         let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false, folderSync: sync)
         guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
         old.mainContext.insert(Folder(name: "Shared"))

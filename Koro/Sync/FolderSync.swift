@@ -75,6 +75,12 @@ struct FolderSync {
         let stamp = await folder.stamp(except: device.deviceID)
         guard let library = try await folder.library() else { throw SyncFolderError.missing("library.json") }
         guard library.libraryID == device.libraryID else { throw SyncFolderError.otherLibrary }
+        if let forgets, try await folder.isUnusable(manifestOf: forgets, libraryID: device.libraryID) {
+            // It would stop this sync, like every other. Nothing of it can be taken, so nothing is waited for.
+            guard forgetsAnyway else { throw NotForgotten(problem: .isUnusable) }
+            try await folder.removeManifest(of: forgets)
+            syncLog(.deleted, "FolderSync: the unusable manifest of device \(forgets) deleted, as the user asked")
+        }
         let manifests = try await folder.manifests(of: device.libraryID, except: device.deviceID)
         var merge = FolderMerge(folder: folder, context: context, books: books)
         merge.fetchesMissingAudio = syncsAudio

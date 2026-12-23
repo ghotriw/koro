@@ -194,6 +194,9 @@ class BackupManager {
                 }
             }
 
+            // The cover its record names, still on its way from another device.
+            if let hash = folder.awaitedCoverHash { item["awaitedCoverHash"] = hash }
+
             manifestItems.append(item)
         }
 
@@ -760,6 +763,14 @@ class BackupManager {
         let manifestItems = listedItems
         let fm = FileManager.default
 
+        // An edit goes on from a record's version, and the other devices refuse one too great for that.
+        for item in manifestItems {
+            for case let version as NSNumber in [item["version"], item["observedVersion"]]
+            where !SyncManifest.plausibleVersions.contains(version.doubleValue) {
+                throw Self.refusal("a record in it has an impossible version.")
+            }
+        }
+
         // A crafted archive is rejected whole, before anything is read from it or changed.
         let namedFiles = [
             ("text_filename", "texts"), ("doc_filename", "documents"), ("tokens_filename", "tokens"),
@@ -941,7 +952,13 @@ class BackupManager {
             let coverImageName = item["coverImageName"] as? String
 
             let applyCover: (Folder, String?) -> Void = { folder, cName in
-                folder.awaitedCoverHash = nil
+                // The backup was made before the cover came: a sync brings it, unless it is here.
+                let awaited = item["awaitedCoverHash"] as? String
+                if let awaited, folder.coverHash == awaited {
+                    folder.awaitedCoverHash = nil
+                    return
+                }
+                folder.awaitedCoverHash = awaited
                 if let oldName = folder.coverImageName, oldName != cName {
                     replacedCovers.append(oldName)
                 }

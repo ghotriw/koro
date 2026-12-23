@@ -477,6 +477,62 @@ private func inMemoryContainer() throws -> ModelContainer {
     #expect(try deleted.fetch(FetchDescriptor<Tombstone>()).isEmpty)
 }
 
+@MainActor
+@Test(arguments: [NSNumber(value: Int64.max), NSNumber(value: Int64(1) << 53), NSNumber(value: -1)])
+func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    let source = try library()
+    let entry = Entry(title: "Entry", body: "text")
+    entry.recordBodyIdentity()
+    entry.version = version.int64Value
+    source.insert(entry)
+    try source.save()
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+    let target = try library()
+    let error = await #expect(throws: NSError.self) {
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: target)
+    }
+    #expect(error?.localizedDescription.contains("impossible version") == true)
+    #expect(try target.fetch(FetchDescriptor<Entry>()).isEmpty)
+}
+
+/// The backup was made while the cover was on its way.
+@MainActor
+@Test func aCoverThatHadNotComeIsStillAwaitedAfterARestore() async throws {
+    func library() throws -> ModelContext {
+        ModelContext(
+            try ModelContainer(
+                for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    }
+    let source = try library()
+    let folder = Folder(name: "Folder", updatedAt: Date(timeIntervalSince1970: 200))
+    folder.awaitedCoverHash = "cover"
+    source.insert(folder)
+    try source.save()
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
+
+    let empty = try library()
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: empty)
+    let restored = try #require(try empty.fetch(FetchDescriptor<Folder>()).first)
+    #expect(restored.awaitedCoverHash == "cover" && restored.coverHash == nil)
+
+    // One that came here meanwhile stays.
+    let older = try library()
+    let local = Folder(id: folder.id, name: "Old", updatedAt: Date(timeIntervalSince1970: 100))
+    (local.coverImageName, local.coverHash) = ("here.jpg", "cover")
+    older.insert(local)
+    try older.save()
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: older)
+    #expect(local.name == "Folder" && local.coverImageName == "here.jpg" && local.coverHash == "cover")
+    #expect(local.awaitedCoverHash == nil)
+}
+
 /// A restore refuses a backup with audio that is not what its record says, so a damaged file must not get into one.
 @MainActor
 @Test func aDamagedAudioFileIsLeftOutOfTheBackupAndTheRestIsRestored() async throws {

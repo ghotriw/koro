@@ -229,6 +229,11 @@ private struct BookAudioContent: View, Equatable {
 
     /// Asks for freed audio back: the next sync fetches it.
     private func fetch(_ chapters: [Entry]) {
+        // Asked for now, it would stop being offered and never come.
+        if let obstacle = FolderSyncController.shared.audioObstacle {
+            notice = "Nothing was asked for. \(obstacle)"
+            return
+        }
         let asked = BookAudioCommands.requestFetch(chapters)
         try? modelContext.save()
         notice =

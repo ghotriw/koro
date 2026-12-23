@@ -1199,7 +1199,7 @@ final class PlaybackSession {
         let progress = queue.work.progress(of: entry.id)
         return WaitingStatus(
             decision: decision, fraction: job?.state == .running ? progress?.fraction ?? 0 : nil,
-            aligning: job?.intent == .align)
+            aligning: job?.intent == .align, syncObstacle: FolderSyncController.shared.audioObstacle)
     }
 
     private func decision(for entry: Entry, job: AudioJob?) -> PlayDecision {

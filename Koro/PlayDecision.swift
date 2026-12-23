@@ -57,6 +57,8 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
     var fraction: Double?
     /// Whether the job generates or aligns.
     var aligning = false
+    /// Why a sync does not bring audio that is missing here; nil when it does.
+    var syncObstacle: String?
 
     /// One line for the mini-player, Now Playing and the reader.
     var text: String {
@@ -69,8 +71,8 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
         case .failed(let message): return "Failed: \(message)"
         case .stream: return "Press Play to listen."
         case .align: return "This chapter has no audio yet."
-        case .missing: return "The audio is not on this device. It comes with the next sync."
-        case .freed: return "The audio was freed on this device."
+        case .missing: return "The audio is not on this device. \(syncObstacle ?? "It comes with the next sync.")"
+        case .freed: return "The audio was freed on this device." + (syncObstacle.map { " \($0)" } ?? "")
         case .chooseFile: return "Choose an audio file for this chapter."
         }
     }
@@ -84,7 +86,7 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
         case .missing(let offer), .freed(let offer):
             // Freed audio can be fetched from a device that has it; missing audio is on its way already.
             var actions: [Action] = []
-            if case .freed = decision { actions.append(.fetch) }
+            if case .freed = decision, syncObstacle == nil { actions.append(.fetch) }
             switch offer {
             case .align: actions.append(.align)
             case .nothing: break
