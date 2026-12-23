@@ -53,7 +53,8 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 | `Koro/Sync/FolderSyncController.swift`, `FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
 | `Koro/Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
 | `Koro/Sync/SyncLog.swift` | The diagnostics log of the sync screen |
-| `Koro/SyncEngine.swift`, `SyncManifest.swift` | The merge itself and what a manifest holds |
+| `Koro/SyncEngine.swift`, `SyncManifest.swift` | One run of the merge, and what a manifest holds |
+| `Koro/Sync/MergeFolders.swift`, `MergeBooks`, `MergeEntries`, `MergeArrivedEntries`, `MergeNotes` | The merge of each kind of record |
 | `Koro/LibraryRecords.swift` | The records of folders, entries and notes, which backups use too |
 | `Koro/Sync/AutomaticSync.swift`, `SyncSchedule.swift` | Automatic syncs, and when the next one is due |
 | `Koro/Sync/OwnSave.swift` | Tells a sync's own saves from changes |

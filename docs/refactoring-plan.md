@@ -27,7 +27,7 @@ one of the restore (step 2) has been reproduced by a test.
 - [x] 2. Safe library writes
 - [ ] 3. Small fixes in sync and import
 - [x] 4. One description of a record for sync and backup
-- [ ] 5. An explicit sync merge session
+- [x] 5. An explicit sync merge session
 - [ ] 6. A smaller `PlaybackSession`
 - [ ] 7. Local cleanups
 - [ ] 8. A library package
