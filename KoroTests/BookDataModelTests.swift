@@ -155,12 +155,15 @@ private func library() throws -> ModelContext {
     let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
     let target = try library()
     let peer = UUID()
-    try SyncEngine.merge(published: manifest, by: peer, context: target)
-    for (kind, data) in [("doc", document), ("tokens", Data("[]".utf8))] {
+    let engine = SyncEngine(context: target)
+    try engine.merge(published: manifest, by: peer)
+    for (resource, data) in [
+        (SyncEngine.Resource.document(entry.id), document), (.timings(entry.id), Data("[]".utf8)),
+    ] {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try data.write(to: url)
-        SyncEngine.handleReceivedResource(
-            name: "\(kind):\(entry.id.uuidString)", at: url, from: peer, context: target)
+        try engine.receive(
+            resource, at: url, from: peer)
     }
 
     let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
@@ -448,7 +451,7 @@ private func twoCopies(of id: UUID) throws -> (
 private func mergeManifest(of remote: ModelContext, into local: ModelContext) throws {
     let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: remote)))
     let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
-    try SyncEngine.merge(published: manifest, by: UUID(), context: local)
+    try SyncEngine(context: local).merge(published: manifest, by: UUID())
 }
 
 @MainActor

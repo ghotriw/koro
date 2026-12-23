@@ -146,8 +146,9 @@ private let wordOffsets = [0, 4, 8, 14]
         let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: source)))
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
         let target = try bookContext()
+        let engine = SyncEngine(context: target)
         let peer = UUID()
-        try SyncEngine.merge(published: manifest, by: peer, context: target)
+        try engine.merge(published: manifest, by: peer)
 
         // The chapters are here but their text has not arrived: the place is not taken apart from them.
         let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
@@ -156,10 +157,10 @@ private let wordOffsets = [0, 4, 8, 14]
         for chapter in [first, second] {
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try Data(chapter.body.utf8).write(to: url)
-            SyncEngine.handleReceivedResource(
-                name: "body:\(chapter.id.uuidString)", at: url, from: peer, context: target)
+            try engine.receive(
+                .text(chapter.id), at: url, from: peer)
         }
-        try SyncEngine.merge(published: manifest, by: peer, context: target)
+        try engine.merge(published: manifest, by: peer)
 
         #expect(received.readingPlace == folder.readingPlace)
         #expect(received.readingPlace?.entryID == second.id)
@@ -187,28 +188,29 @@ private let wordOffsets = [0, 4, 8, 14]
         return (source, folder, chapters)
     }
 
-    private func deliverBodies(of chapters: [Entry], to target: ModelContext, from peer: UUID) throws {
+    private func deliverBodies(of chapters: [Entry], to engine: SyncEngine, from peer: UUID) throws {
         for chapter in chapters {
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try Data(chapter.body.utf8).write(to: url)
-            SyncEngine.handleReceivedResource(
-                name: "body:\(chapter.id.uuidString)", at: url, from: peer, context: target)
+            try engine.receive(
+                .text(chapter.id), at: url, from: peer)
         }
     }
 
-    private func merge(_ source: ModelContext, into target: ModelContext, from peer: UUID) throws {
+    private func merge(_ source: ModelContext, into engine: SyncEngine, from peer: UUID) throws {
         let wire = try JSONEncoder().encode(try #require(SyncManifest.build(from: source)))
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: wire)
-        try SyncEngine.merge(published: manifest, by: peer, context: target)
+        try engine.merge(published: manifest, by: peer)
     }
 
     @Test func aNewBookArrivesWithItsPlaceInTheSameSync() throws {
         let (source, folder, chapters) = try sourceBook(chapters: ["a", "b"], place: 5)
         let target = try bookContext()
+        let engine = SyncEngine(context: target)
         let peer = UUID()
 
-        try merge(source, into: target, from: peer)
-        try deliverBodies(of: chapters, to: target, from: peer)
+        try merge(source, into: engine, from: peer)
+        try deliverBodies(of: chapters, to: engine, from: peer)
 
         let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
         #expect(received.readingPlace == folder.readingPlace)
@@ -218,9 +220,10 @@ private let wordOffsets = [0, 4, 8, 14]
     @Test func aPlaceWaitsForAChapterWhoseTextIdentityChangesInTheSameSync() throws {
         let (source, folder, chapters) = try sourceBook(chapters: ["a", "b"], place: 5)
         let target = try bookContext()
+        let engine = SyncEngine(context: target)
         let peer = UUID()
-        try merge(source, into: target, from: peer)
-        try deliverBodies(of: chapters, to: target, from: peer)
+        try merge(source, into: engine, from: peer)
+        try deliverBodies(of: chapters, to: engine, from: peer)
         let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
         #expect(received.readingPlace == folder.readingPlace)
 
@@ -231,11 +234,11 @@ private let wordOffsets = [0, 4, 8, 14]
         chapters[1].markAsUpdated()
         folder.setReadingPlace(chapter: chapters[1], offset: 7, now: Date(timeIntervalSince1970: 2_000))
         try source.save()
-        try merge(source, into: target, from: peer)
+        try merge(source, into: engine, from: peer)
 
         // The chapter is not applied yet, so the new place is not judged against its old identity.
         #expect(received.readingPlace?.offset == 5)
-        try deliverBodies(of: [chapters[1]], to: target, from: peer)
+        try deliverBodies(of: [chapters[1]], to: engine, from: peer)
 
         #expect(received.readingPlace == folder.readingPlace)
         #expect(received.readingPlace?.offset == 7)
@@ -244,11 +247,12 @@ private let wordOffsets = [0, 4, 8, 14]
     @Test func aPlaceOfAnotherTextIdentityThanTheChapterIsNotTakenInASync() throws {
         let (source, _, chapters) = try sourceBook(chapters: ["a", "b"], place: 5, identity: "somewhere else")
         let target = try bookContext()
+        let engine = SyncEngine(context: target)
         let peer = UUID()
 
-        try merge(source, into: target, from: peer)
-        try deliverBodies(of: chapters, to: target, from: peer)
-        try merge(source, into: target, from: peer)
+        try merge(source, into: engine, from: peer)
+        try deliverBodies(of: chapters, to: engine, from: peer)
+        try merge(source, into: engine, from: peer)
 
         let received = try #require(try target.fetch(FetchDescriptor<Folder>()).first)
         #expect(received.entries.count == 2)

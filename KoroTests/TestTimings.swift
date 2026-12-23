@@ -83,8 +83,21 @@ extension AudioLibrary {
 
 extension SyncEngine {
     /// Hands over a received file with its hash, as `FolderMerge` does.
-    static func handleReceivedResource(name: String, at file: URL, from deviceID: UUID, context: ModelContext) {
-        let hash = (try? FileHashing.sha256(url: file)) ?? ""
-        handleReceivedResource(name: name, at: file, hash: hash, from: deviceID, context: context)
+    func receive(_ resource: Resource, at file: URL, from deviceID: UUID) throws {
+        try receive(resource, at: file, hash: try FileHashing.sha256(url: file), from: deviceID)
+    }
+}
+
+extension SyncEngine.Resource {
+    /// Without what it belongs to.
+    var kind: String { String(description.prefix { $0 != ":" }) }
+}
+
+/// A resource of an entry: its "body", "tokens" or "audio".
+func resource(_ kind: String, of entry: UUID) -> SyncEngine.Resource {
+    switch kind {
+    case "body": .text(entry)
+    case "tokens": .timings(entry)
+    default: .audio(entry)
     }
 }

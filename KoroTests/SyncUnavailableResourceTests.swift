@@ -4,8 +4,7 @@ import Testing
 
 @testable import Koro
 
-/// SyncEngine keeps its pending state in statics, so these run one at a time.
-@Suite(.serialized) struct SyncUnavailableResourceTests {
+@Suite struct SyncUnavailableResourceTests {
     private static func inMemoryContext() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -14,12 +13,12 @@ import Testing
     }
 
     private static func receive(
-        _ name: String, _ data: Data = Data(), from peer: UUID, context: ModelContext
+        _ resource: SyncEngine.Resource, _ data: Data = Data(), from peer: UUID, by engine: SyncEngine
     ) throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try data.write(to: url)
-        SyncEngine.handleReceivedResource(
-            name: name, at: url, from: peer, context: context)
+        try engine.receive(
+            resource, at: url, from: peer)
     }
 
     /// The peer's newer version of `entry`, as a text edit leaves it: new body, and either no audio at all
@@ -74,20 +73,19 @@ import Testing
             .appending(path: "\(UUID().uuidString).m4a")
         try Data("audio".utf8).write(to: audio)
         defer { try? fm.removeItem(at: audio) }
-        // Another suite may have left a transfer unfinished.
-        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let entry = try Self.localEntry(in: context, audioFile: audio)
 
         let peer = UUID()
-        defer { SyncEngine.discard(from: peer) }
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
 
-        try SyncEngine.merge(
-            published: Self.editedRecord(of: entry, audioHash: nil, fileSize: nil), by: peer, context: context)
-        try Self.receive("body:\(entry.id.uuidString)", Data("edited".utf8), from: peer, context: context)
-        try Self.receive("tokens:\(entry.id.uuidString)", from: peer, context: context)
+        try engine.merge(
+            published: Self.editedRecord(of: entry, audioHash: nil, fileSize: nil), by: peer)
+        try Self.receive(.text(entry.id), Data("edited".utf8), from: peer, by: engine)
+        try Self.receive(.timings(entry.id), from: peer, by: engine)
 
-        #expect(SyncEngine.needs(from: peer).isEmpty)
+        #expect(engine.needs(from: peer).isEmpty)
         #expect(entry.title == "Edited")
         #expect(entry.body == "edited")
         #expect(entry.version == 2)
@@ -104,31 +102,30 @@ import Testing
         let audio = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data("audio".utf8).write(to: audio)
         defer { try? FileManager.default.removeItem(at: audio) }
-        // Another suite may have left a transfer unfinished.
-        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let entry = try Self.localEntry(in: context, audioFile: audio)
 
         let peer = UUID()
-        defer { SyncEngine.discard(from: peer) }
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
 
-        try SyncEngine.merge(
+        try engine.merge(
             published: Self.editedRecord(
-                of: entry, audioHash: "remote-audio", fileSize: 123, audioIsShared: true), by: peer, context: context)
-        try Self.receive("body:\(entry.id.uuidString)", Data("edited".utf8), from: peer, context: context)
-        try Self.receive("tokens:\(entry.id.uuidString)", try Self.editedTokens(), from: peer, context: context)
-        #expect(!SyncEngine.needs(from: peer).isEmpty)
+                of: entry, audioHash: "remote-audio", fileSize: 123, audioIsShared: true), by: peer)
+        try Self.receive(.text(entry.id), Data("edited".utf8), from: peer, by: engine)
+        try Self.receive(.timings(entry.id), try Self.editedTokens(), from: peer, by: engine)
+        #expect(!engine.needs(from: peer).isEmpty)
 
         // Not waiting for a cover, so this one is ignored.
-        SyncEngine.resourceUnavailable("cover:\(UUID().uuidString)", from: peer, context: context)
-        #expect(!SyncEngine.needs(from: peer).isEmpty)
+        try engine.goWithout(.cover(UUID()), from: peer)
+        #expect(!engine.needs(from: peer).isEmpty)
 
         // Another peer may lack the audio while this one is sending it.
-        SyncEngine.resourceUnavailable("audio:\(entry.id.uuidString)", from: UUID(), context: context)
-        #expect(!SyncEngine.needs(from: peer).isEmpty)
+        try engine.goWithout(.audio(entry.id), from: UUID())
+        #expect(!engine.needs(from: peer).isEmpty)
 
-        SyncEngine.resourceUnavailable("audio:\(entry.id.uuidString)", from: peer, context: context)
-        #expect(SyncEngine.needs(from: peer).isEmpty)
+        try engine.goWithout(.audio(entry.id), from: peer)
+        #expect(engine.needs(from: peer).isEmpty)
         #expect(entry.title == "Local")
         #expect(entry.body == "local body")
         #expect(entry.audioHash == "local-audio")
@@ -138,27 +135,26 @@ import Testing
     /// The peer has an entry whose audio nobody shared. The entry arrives with its text, its audio missing.
     @MainActor
     @Test func aNewEntryWithoutItsAudioFileArrivesWithItsText() throws {
-        // Another suite may have left a transfer unfinished.
-        SyncEngine.discardAllPending()
         let context = try Self.inMemoryContext()
         let remote = Entry(title: "Remote", body: "edited")
         let peer = UUID()
-        defer { SyncEngine.discard(from: peer) }
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
 
         let manifest = try Self.editedRecord(of: remote, audioHash: "remote-audio", fileSize: 123)
-        try SyncEngine.merge(published: manifest, by: peer, context: context)
+        try engine.merge(published: manifest, by: peer)
         #expect(try context.fetch(FetchDescriptor<Entry>()).isEmpty)
-        try Self.receive("body:\(remote.id.uuidString)", Data("edited".utf8), from: peer, context: context)
-        try Self.receive("tokens:\(remote.id.uuidString)", try Self.editedTokens(), from: peer, context: context)
+        try Self.receive(.text(remote.id), Data("edited".utf8), from: peer, by: engine)
+        try Self.receive(.timings(remote.id), try Self.editedTokens(), from: peer, by: engine)
 
         let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
         #expect(entry.id == remote.id && entry.body == "edited" && entry.version == 2)
         #expect(entry.localAudioState == .missing)
 
-        try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context)
-        #expect(SyncEngine.needs(from: peer).map(\.name) == ["audio:\(remote.id.uuidString)"])
-        SyncEngine.resourceUnavailable("audio:\(remote.id.uuidString)", from: peer, context: context)
-        #expect(SyncEngine.needs(from: peer).isEmpty)
+        try engine.awaitMissingAudio(in: manifest, from: peer)
+        #expect(engine.needs(from: peer).map(\.resource) == [.audio(remote.id)])
+        try engine.goWithout(.audio(remote.id), from: peer)
+        #expect(engine.needs(from: peer).isEmpty)
         #expect(entry.audioHash == "remote-audio" && entry.audioFileURL == nil)
         #expect(entry.localAudioState == .missing)
     }
@@ -176,7 +172,8 @@ import Testing
         try context.save()
 
         let peer = UUID()
-        defer { SyncEngine.discard(from: peer) }
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
 
         let remote = SyncManifest(
             folders: [
@@ -187,12 +184,12 @@ import Testing
                         coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true))
             ],
             entries: [], tombstones: [], notes: [])
-        try SyncEngine.merge(published: remote, by: peer, context: context)
-        #expect(!SyncEngine.needs(from: peer).isEmpty)
+        try engine.merge(published: remote, by: peer)
+        #expect(!engine.needs(from: peer).isEmpty)
         #expect(folder.version == 2)
 
-        SyncEngine.resourceUnavailable("cover:\(folder.id.uuidString)", from: peer, context: context)
-        #expect(SyncEngine.needs(from: peer).isEmpty)
+        try engine.goWithout(.cover(folder.id), from: peer)
+        #expect(engine.needs(from: peer).isEmpty)
         #expect(folder.coverHash == nil)
         // The next sync asks again.
         #expect(folder.awaitedCoverHash == "remote-cover")

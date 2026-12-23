@@ -8,9 +8,8 @@ private let earlier = Date(timeIntervalSince1970: 1_700_000_000)
 private let later = Date(timeIntervalSince1970: 1_800_000_000)
 private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
-/// SyncEngine keeps its pending state in statics, so these run one at a time.
 @MainActor
-@Suite(.serialized) struct DatedFieldsSyncTests {
+@Suite struct DatedFieldsSyncTests {
     @Test func newerRemoteValuesAreTaken() throws {
         let local = try Library(continuous: false, finishedAt: earlier, updatedAt: earlier)
         let remote = try Library(continuous: true, finishedAt: later, updatedAt: later, sharing: local)
@@ -67,13 +66,15 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
     @Test func insertedRecordsCopyValuesAndDates() throws {
         let remote = try Library(continuous: true, finishedAt: earlier, updatedAt: later)
         let context = try emptyContext()
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
         let peer = UUID()
 
-        try SyncEngine.merge(published: remote.manifest(), by: peer, context: context)
+        try engine.merge(published: remote.manifest(), by: peer)
         let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try Data(remote.entry.body.utf8).write(to: body)
-        SyncEngine.handleReceivedResource(
-            name: "body:\(remote.entry.id.uuidString)", at: body, from: peer, context: context)
+        try engine.receive(
+            .text(remote.entry.id), at: body, from: peer)
 
         let folder = try #require(try context.fetch(FetchDescriptor<Folder>()).first)
         let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
@@ -90,19 +91,21 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         try remote.entry.timeAudio(hash: FileHashing.sha256(data: Data((isNamed ? "audio" : "other").utf8)))
         try remote.context.save()
         let context = try emptyContext()
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
         let peer = UUID()
         let manifest = try remote.manifest()
-        try SyncEngine.merge(published: manifest, by: peer, context: context)
+        try engine.merge(published: manifest, by: peer)
 
         let tokens = try #require(remote.entry.tokens)
         for (kind, data) in [
             ("body", Data(remote.entry.body.utf8)), ("tokens", tokens), ("audio", Data("audio".utf8)),
         ] {
-            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
+            if kind == "audio" { try engine.awaitMissingAudio(in: manifest, from: peer) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
-            SyncEngine.handleReceivedResource(
-                name: "\(kind):\(remote.entry.id.uuidString)", at: url, from: peer, context: context)
+            try engine.receive(
+                resource(kind, of: remote.entry.id), at: url, from: peer)
         }
 
         let entry = try #require(try context.fetch(FetchDescriptor<Entry>()).first)
@@ -115,8 +118,10 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
     @Test func entryThatAppearedDuringTheTransferIsNotOverwritten() throws {
         let remote = try Library(continuous: true, finishedAt: earlier, updatedAt: earlier)
         let context = try emptyContext()
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
         let peer = UUID()
-        try SyncEngine.merge(published: remote.manifest(), by: peer, context: context)
+        try engine.merge(published: remote.manifest(), by: peer)
 
         let restored = Entry(id: remote.entry.id, title: "Restored", body: "restored body")
         restored.finishedAt = later
@@ -125,8 +130,8 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
         try context.save()
         let body = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try Data(remote.entry.body.utf8).write(to: body)
-        SyncEngine.handleReceivedResource(
-            name: "body:\(remote.entry.id.uuidString)", at: body, from: peer, context: context)
+        try engine.receive(
+            .text(remote.entry.id), at: body, from: peer)
 
         let entries = try context.fetch(FetchDescriptor<Entry>())
         #expect(entries.map(\.title) == ["Restored"])
@@ -219,7 +224,7 @@ private struct Library {
     }
 
     func merge(_ manifest: SyncManifest) throws {
-        try SyncEngine.merge(published: manifest, by: UUID(), context: context)
+        try SyncEngine(context: context).merge(published: manifest, by: UUID())
     }
 
     func expect(continuous: Bool, finishedAt: Date?, updatedAt: Date?) {

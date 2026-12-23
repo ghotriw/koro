@@ -356,7 +356,9 @@ func runManifest() async throws {
     let decoded = try JSONDecoder().decode(DeviceManifest.self, from: data)
     meter.mark("decode")
     // Another device's side of a sync with nothing to change: the real merge against a library equal to the manifest.
-    try SyncEngine.merge(published: decoded.manifest, by: decoded.header.deviceID, context: context)
+    let engine = SyncEngine(context: context)
+    try engine.merge(published: decoded.manifest, by: decoded.header.deviceID)
+    engine.discardAll()
     meter.mark("merge")
     // `syncLog` hops to the main actor for every line; let those finish and count them.
     // Every line is a task that formats a time stamp, prints and appends to the log the Sync screen shows.

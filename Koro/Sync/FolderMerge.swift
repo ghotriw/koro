@@ -17,6 +17,8 @@ struct FolderMerge {
     /// Where objects are copied until the library takes them. Nothing stays there after a run, however it ends.
     var downloads = FileManager.default.temporaryDirectory
 
+    var hooks = SyncEngine.Hooks()
+
     /// Objects that could not be had, by hash.
     typealias Missing = [String: SyncFolderError]
 
@@ -25,37 +27,36 @@ struct FolderMerge {
     ///   What was applied until then stays.
     @discardableResult
     func run(_ devices: [DeviceManifest]) async throws -> Missing {
-        try await SyncEngine.separately(books: books) { try await merge(devices) }
-    }
-
-    private func merge(_ devices: [DeviceManifest]) async throws -> Missing {
+        // What this run stages is its own: anything else may run while it waits for downloads.
+        let engine = SyncEngine(context: context, books: books, hooks: hooks)
+        defer { engine.discardAll() }
         var missing: Missing = [:]
         for device in devices {
             try Task.checkCancellation()
-            try SyncEngine.merge(published: device.manifest, by: device.header.deviceID, context: context)
-            try await fetch(from: device.header.deviceID, &missing)
+            try engine.merge(published: device.manifest, by: device.header.deviceID)
+            try await fetch(for: engine, from: device.header.deviceID, &missing)
         }
         guard fetchesMissingAudio else { return missing }
         for device in devices {
             try Task.checkCancellation()
             let id = device.header.deviceID
-            try SyncEngine.awaitMissingAudio(in: device.manifest, from: id, context: context)
-            try await fetch(from: id, &missing)
+            try engine.awaitMissingAudio(in: device.manifest, from: id)
+            try await fetch(for: engine, from: id, &missing)
         }
         return missing
     }
 
     /// Everything is asked for at once and taken as it arrives, so one object that does not come holds up nothing else,
     /// and without a network the wait is one timeout.
-    private func fetch(from device: UUID, _ missing: inout Missing) async throws {
-        defer { SyncEngine.discard(from: device) }
+    private func fetch(for engine: SyncEngine, from device: UUID, _ missing: inout Missing) async throws {
+        defer { engine.discard(from: device) }
         var taken: Set<SyncEngine.Need> = []
         var requested: Set<String> = []
         var lastProgress = ContinuousClock.now
         while true {
             try Task.checkCancellation()
             // Worked out again after each: a book's data names its resources, and a dropped entry needs nothing more.
-            let needs = SyncEngine.needs(from: device).filter { !taken.contains($0) }
+            let needs = engine.needs(from: device).filter { !taken.contains($0) }
             guard !needs.isEmpty else { return }
             let new = needs.map(\.hash).filter { requested.insert($0).inserted }
             if !new.isEmpty {
@@ -70,7 +71,7 @@ struct FolderMerge {
             {
                 need = settled
             } else if ContinuousClock.now - lastProgress
-                < (needs.contains(where: \.isAudio) ? audioTimeout : timeout)
+                < (needs.contains(where: \.resource.isAudio) ? audioTimeout : timeout)
             {
                 try await Task.sleep(for: .milliseconds(250))
                 continue
@@ -78,12 +79,14 @@ struct FolderMerge {
                 need = needs[0]
             }
             taken.insert(need)
-            if try await take(need, from: device, &missing) { lastProgress = .now }
+            if try await take(need, for: engine, from: device, &missing) { lastProgress = .now }
         }
     }
 
     /// Gives the object to the merge, or tells it to go on without. Returns whether it was there.
-    private func take(_ need: SyncEngine.Need, from device: UUID, _ missing: inout Missing) async throws -> Bool {
+    private func take(
+        _ need: SyncEngine.Need, for engine: SyncEngine, from device: UUID, _ missing: inout Missing
+    ) async throws -> Bool {
         let file = downloads.appending(path: "sync-\(UUID().uuidString)")
         do {
             if need.hash == FileHashing.emptyHash {
@@ -94,17 +97,14 @@ struct FolderMerge {
                 // Waited for already.
                 try await folder.fetchObject(need.hash, to: file, timeout: .zero)
             }
-            SyncEngine.handleReceivedResource(
-                name: need.name, at: file, hash: need.hash, from: device, context: context)
-            try SyncEngine.throwFailure()
+            try engine.receive(need.resource, at: file, hash: need.hash, from: device)
             return true
         } catch let error as SyncFolderError {
             if error == .accessLost { throw error }
             let isMissing = error == .missing(need.hash)
             // Not counted when nothing is on its way.
             if need.isShared || !isMissing { missing[need.hash] = error }
-            SyncEngine.resourceUnavailable(need.name, from: device, context: context, mayCome: !isMissing)
-            try SyncEngine.throwFailure()
+            try engine.goWithout(need.resource, from: device, mayCome: !isMissing)
             return false
         }
     }

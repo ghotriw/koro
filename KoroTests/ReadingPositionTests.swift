@@ -562,7 +562,7 @@ private struct Device {
     }
 
     func merge(_ manifest: SyncManifest, from peer: UUID = UUID()) throws {
-        try SyncEngine.merge(published: manifest, by: peer, context: context)
+        try SyncEngine(context: context).merge(published: manifest, by: peer)
     }
 
     /// Takes the other device's entry, with everything it asks for.
@@ -572,15 +572,17 @@ private struct Device {
         other.entry.version = max(other.entry.version, entry.version + 1)
         try other.context.save()
         let manifest = try other.manifest()
-        try merge(manifest, from: peer)
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
+        try engine.merge(published: manifest, by: peer)
         var resources = [("body", Data(other.entry.body.utf8)), ("tokens", other.entry.tokens ?? Data())]
         if let url = other.entry.audioFileURL { resources.append(("audio", try Data(contentsOf: url))) }
         for (kind, data) in resources {
-            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
+            if kind == "audio" { try engine.awaitMissingAudio(in: manifest, from: peer) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
-            SyncEngine.handleReceivedResource(
-                name: "\(kind):\(entry.id.uuidString)", at: url, from: peer, context: context)
+            try engine.receive(
+                resource(kind, of: entry.id), at: url, from: peer)
         }
     }
 

@@ -94,23 +94,23 @@ private final class Device {
         let peer = UUID()
         let built = try #require(SyncManifest.build(from: other.context))
         let manifest = try JSONDecoder().decode(SyncManifest.self, from: JSONEncoder().encode(built))
-        try SyncEngine.merge(published: manifest, by: peer, context: context)
+        let engine = SyncEngine(context: context)
+        defer { engine.discardAll() }
+        try engine.merge(published: manifest, by: peer)
         var resources = [("body", Data(other.entry.body.utf8)), ("tokens", other.entry.tokens ?? Data())]
         if let file = AudioLibrary.existingFile(for: other.entry) {
             resources.append(("audio", try Data(contentsOf: file)))
         }
         for (kind, data) in resources where kinds.contains(kind) {
-            if kind == "audio" { try SyncEngine.awaitMissingAudio(in: manifest, from: peer, context: context) }
+            if kind == "audio" { try engine.awaitMissingAudio(in: manifest, from: peer) }
             let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try data.write(to: url)
-            SyncEngine.handleReceivedResource(
-                name: "\(kind):\(other.entry.id.uuidString)", at: url, from: peer, context: context)
+            try engine.receive(
+                resource(kind, of: other.entry.id), at: url, from: peer)
         }
-        SyncEngine.discardAllPending()
     }
 
     func cleanUp() {
-        SyncEngine.discardAllPending()
         for file in files { try? FileManager.default.removeItem(at: file) }
         if let entry, let url = entry.audioFileURL {
             try? FileManager.default.removeItem(at: AudioLibrary.file(of: url))
@@ -315,9 +315,8 @@ private final class Device {
 
 // MARK: - Sync
 
-/// SyncEngine keeps its pending state in statics, so these run one at a time.
 @MainActor
-@Suite(.serialized) struct RecordingSyncTests {
+@Suite struct RecordingSyncTests {
     private func pair(
         recording: Bool = true, otherHasFile: Bool = false
     ) throws -> (owner: Device, other: Device) {

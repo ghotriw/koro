@@ -33,6 +33,7 @@ struct FolderSync {
     var goesWithoutVersions = false
     /// Replaces this device's own manifest if it is damaged. What only that one names is lost: the user decides.
     var replacesDamaged = false
+    var hooks = SyncEngine.Hooks()
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -84,6 +85,7 @@ struct FolderSync {
         let manifests = try await folder.manifests(of: device.libraryID, except: device.deviceID)
         var merge = FolderMerge(folder: folder, context: context, books: books)
         merge.fetchesMissingAudio = syncsAudio
+        merge.hooks = hooks
         if let patience { (merge.timeout, merge.audioTimeout) = (patience, patience) }
         var sources = manifests.devices
         let own = try await folder.manifest(
