@@ -25,7 +25,7 @@ one of the restore (step 2) has been reproduced by a test.
 
 - [x] 1. Tests on every push
 - [x] 2. Safe library writes
-- [ ] 3. Small fixes in sync and import
+- [x] 3. Small fixes in sync and import
 - [x] 4. One description of a record for sync and backup
 - [x] 5. An explicit sync merge session
 - [ ] 6. A smaller `PlaybackSession`
@@ -128,6 +128,10 @@ Add one type for changes to the library. Every command runs these steps on the m
 **Measure, then decide.** With a long book on a Mac, a sync without changes took 134 ms, of which the merge 72 ms and one
 manifest build 39 ms, both on the main actor (`experiments/books/MEASUREMENTS.md`). Measure it on an iPhone before changing
 it, as [the guide](../experiments/books/LongBookBench/IPHONE.md) says.
+
+Decided on 2026-12-23: nothing changes. On an iPhone with 425 entries the merge took 56 ms and the two builds 36 to 46 ms
+each, about 160 ms in a row. That is short enough for work that runs once per sync. It grows with the number of entries,
+so measure again if a library of several long books feels slow.
 
 **Done when** neither unzipping nor hashing audio runs on the main actor, and tests cover a failed read during the apply
 and a folder deleted while its archive is prepared.

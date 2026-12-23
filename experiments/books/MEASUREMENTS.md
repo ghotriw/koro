@@ -233,8 +233,14 @@ median length and its longest length, next to the same chapters without timings.
 **2026-12-23, after peer sync was replaced by the iCloud Drive folder** (same Mac, book and method; the bench has stand-ins
 for the speech engines and the queue now, which no scenario calls): sync with no changes 134 ms in all, 257 KB. Manifest
 build 39, encode 4, decode 3, merge 72, 5 log lines 7: a record in sync is no longer logged. The merge and the build run
-on the main actor, and a sync builds the manifest twice. Not measured on an iPhone. The other scenarios are within about
+on the main actor, and a sync builds the manifest twice. The other scenarios are within about
 10% of the table, and the book text of the whole book is faster: 206 ms.
+
+**The same sync on an iPhone, 2026-12-23** (commit `79840e5`, Release, run in LiveContainer, one other device, 425 entries
+of which 382 are the long book). Four syncs with no changes, from the app's own log: manifest build 39 to 46 ms, merge 56,
+second build 36. They follow each other on the main actor within about 160 ms. The whole sync took 0.36 s three times and
+2.0 s the first time, the rest being files read off the main actor. Importing the book took 0.77 s (prepare 543 ms, save
+227), with a footprint of 77 MB after it and a peak of 89.
 
 ### Findings
 
