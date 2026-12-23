@@ -230,9 +230,7 @@ private struct ReaderScreen: View {
                         }
 
                         if hasAudio {
-                            Button {
-                                if entry.hasRecording { recorded = entry } else { readerSheet = .generation }
-                            } label: {
+                            Button(action: chooseGeneration) {
                                 Label("Regenerate Audio", systemImage: "arrow.clockwise")
                             }
                             .disabled(ttsService.isGenerating)
@@ -604,9 +602,7 @@ private struct ReaderScreen: View {
     }
 
     @ViewBuilder private var addAudioActions: some View {
-        Button {
-            readerSheet = .generation
-        } label: {
+        Button(action: chooseGeneration) {
             Label("Generate Audio…", systemImage: "waveform.badge.plus")
         }
         .disabled(ttsService.isGenerating)
@@ -651,6 +647,11 @@ private struct ReaderScreen: View {
     }
 
     // MARK: - Actions
+
+    /// Asks first when it would delete a recording: also one whose file is only on another device.
+    private func chooseGeneration() {
+        if entry.hasRecording { recorded = entry } else { readerSheet = .generation }
+    }
 
     private func generateAudio(voice: String, speed: Double) {
         errorMessage = nil
