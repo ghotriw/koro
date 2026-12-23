@@ -12,8 +12,8 @@ nonisolated struct SyncSchedule {
         /// After a run that did not bring everything. Doubled each time, up to `longestRetry`.
         var retry: Duration = .seconds(60)
         var longestRetry: Duration = .seconds(900)
-        /// Between looks at the folder, in case the system does not tell of a change.
-        var interval: Duration = .seconds(300)
+        /// Between looks at the folder, since the system does not tell of every change. A look reads no contents.
+        var interval: Duration = .seconds(60)
     }
 
     enum End {

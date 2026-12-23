@@ -139,9 +139,10 @@ each is fetched and checked against its hash.
 - **When.** At launch and when a folder is connected. 15 seconds after the last change here, or 5 minutes after the first
   one when they do not stop: playback saves its place all the time. 5 seconds after another device published. After a run
   that did not bring everything, in 1, 2, 4 and up to 15 minutes.
-- **Another device published** when the dates or sizes of the other manifests differ from those the last run found
-  (`SyncFolder.Stamp`). `NSFilePresenter` also tells of this device's own files and of every step of a transfer, so it is
-  only a reason to look. So are returning to the app and an interval of 5 minutes.
+- **Another device published** when the dates or sizes of the other manifests differ from those the last run found, or one
+  is not current here (`SyncFolder.Stamp`): the Mac can know of a new version and keep the old file, date included, until
+  somebody reads it (seen on 23 December 2026). `NSFilePresenter` also tells of this device's own files and of every step of a transfer, so it is
+  only a reason to look. So are returning to the app and an interval of a minute.
 - **A sync starts no other.** Its own saves are marked (`OwnSave`), and a run that changes nothing publishes nothing.
 - **What a screen shows is not deleted under it** (`ItemsInUse`): a view that reads a deleted model traps. The deletion waits
   for the screen to close, and an edit made meanwhile wins over it. Editors save only what the user changed, over what a sync brought meanwhile.
@@ -155,7 +156,7 @@ each is fetched and checked against its hash.
 The library keeps its own files, so the folder's copies on this device are only on their way through.
 
 - **After a sync that misses nothing** the local copies of all objects are removed with `evictUbiquitousItem`: the objects
-  stay in iCloud. One that is not uploaded yet stays, and is removed at a later look, every 5 minutes. After an incomplete
+  stay in iCloud. One that is not uploaded yet stays, and is removed at a later look, every minute. After an incomplete
   sync nothing is removed: a book that waits for its last file needs the others again.
 - **Once per launch.** If the system brings a copy back, or keeps the folder downloaded, it stays.
 - **Manifests stay downloaded.** They are small and every sync reads them.

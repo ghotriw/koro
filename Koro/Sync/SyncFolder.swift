@@ -205,6 +205,8 @@ nonisolated struct SyncFolder: Sendable {
     }
 
     /// The state of the other devices' manifests: another one means that some device published. Nothing is downloaded.
+    /// The Mac can know of a newer version for minutes and keep the old date and size until somebody reads the file: all
+    /// that tells is that the contents here are not current.
     struct Stamp: Equatable, Sendable {
         fileprivate var files: [String: String] = [:]
 
@@ -219,7 +221,8 @@ nonisolated struct SyncFolder: Sendable {
         for id in ids where id != ownID {
             let values = Self.values(of: deviceFile(id), [.contentModificationDateKey, .fileSizeKey])
             let date = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-            stamp.files[id.uuidString] = "\(date) \(values?.fileSize ?? 0)"
+            let isCurrent = isLocal(deviceFile(id))
+            stamp.files[id.uuidString] = "\(date) \(values?.fileSize ?? 0)\(isCurrent ? "" : " not here")"
         }
         return stamp
     }

@@ -282,6 +282,21 @@ struct SyncFolderTests {
         #expect(try await publish([], basis: .init(header: first)) == 2)
     }
 
+    /// macOS keeps the date and the size of the old version until somebody reads the file.
+    @Test func aManifestThatIsOutOfDateHereIsAChangeAlthoughItsDateIsTheSame() async throws {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        _ = try await test.folder.publish(tombstones([]), libraryID: library, deviceID: UUID(), deviceName: "iPhone")
+        let current = try #require(await test.folder.stamp(except: UUID()))
+        #expect(await test.folder.stamp(except: UUID()) == current)
+        var folder = test.folder
+        folder.isLocal = { _ in false }
+        let outdated = try #require(await folder.stamp(except: UUID()))
+        #expect(outdated != current)
+        // One look after another starts nothing more.
+        #expect(await folder.stamp(except: UUID()) == outdated)
+    }
+
     @Test func aRenamedCopyOfAManifestIsIgnored() async throws {
         let test = try TestFolder()
         let library = try await test.folder.createLibrary().libraryID
