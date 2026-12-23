@@ -175,8 +175,7 @@ audio:
 | Event | Reading place |
 |---|---|
 | A manual scroll stops | the place at the reading line |
-| A contents item with an anchor | the anchor |
-| A contents item without an anchor, a row of the chapter list | the chapter's start |
+| A contents item, a row of the chapter list | unchanged: the chapter opens at its start, which is saved once the user scrolls or plays (decided 2026-12-23) |
 | Previous or next chapter | the chapter's start |
 | A note | the note's start |
 | Resume, opening after a relaunch | unchanged: the book opens at it |

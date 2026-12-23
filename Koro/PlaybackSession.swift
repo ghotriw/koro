@@ -358,13 +358,28 @@ final class PlaybackSession {
         take(place.offset, in: target, named: true)
     }
 
-    private func take(_ offset: Int, in target: Entry, named: Bool) {
+    /// A chapter was opened at its beginning, and nothing else happened yet: the paused audio goes there, and no place is
+    /// written before the user reads or plays. It would be the newest on every device.
+    func openStart(of id: UUID) {
+        cancelReading()
+        guard let target = entry(with: id) else { return }
+        take(0, in: target, named: true, saves: false)
+    }
+
+    private func take(_ offset: Int, in target: Entry, named: Bool, saves: Bool = true) {
         guard !plays(target) else { return }
         cues[target.id] = nil
         let held = entryID
         let moved = textLeads(target) && moveAudio(to: target, offset: offset, named: named)
         if moved { forgetMoves() }
         if hasPlayed, let entryID, entryID != held { noteListened(entryID) }
+        guard saves else {
+            // Nor by a later save that finds the audio moved.
+            guard moved else { return }
+            savedTime = currentTime
+            updateNowPlaying()
+            return
+        }
         if entryID == target.id, liveSpeech != nil || player != nil {
             // One position: the text place is the audio's.
             setBookPlace(chapter: target, offset: audioTextOffset(of: target, at: currentTime))

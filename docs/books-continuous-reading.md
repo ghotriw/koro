@@ -103,7 +103,7 @@ Open (answered by the device check, step 5):
    | Event | Opens at | Saves the reading place |
    |---|---|---|
    | A manual scroll stops | — | yes, the place at the reading line |
-   | A contents item, a row of the chapter list | the chapter's start, also when the item names an anchor (decided 2026-12-21) | yes, the chapter's start |
+   | A contents item, a row of the chapter list | the chapter's start, also when the item names an anchor (decided 2026-12-21) | once the user scrolls or plays (decided 2026-12-23) |
    | A note | the note's start | yes, the note's start |
    | Resume, the book screen, opening after a relaunch | the reading place | no |
    | A font change | the place it shows | no |

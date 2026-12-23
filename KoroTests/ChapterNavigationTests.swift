@@ -100,6 +100,41 @@ import Testing
         #expect(session.currentTime == paused)
     }
 
+    /// A place written by opening alone would be the newest on every device.
+    @Test(arguments: [0, 1]) func openingAChapterFromTheContentsWritesNoPlaceBeforeTheUserReadsOrPlays(
+        opened: Int
+    ) async throws {
+        for plays in [true, false] {
+            let library = try BookLibrary(chapters: [.audio, .audio])
+            defer { library.cleanUp() }
+            let session = library.session
+            session.play(library.entries[0].id)
+            try await library.settle()
+            session.pause()
+            session.seek(to: 0.6)
+            let place = library.folder.readingPlace
+            let positions = library.entries.map(\.position)
+            #expect(place != nil)
+
+            let chapter = library.entries[opened]
+            let playback = openFromContents(chapter, in: library)
+            try await library.settle()
+            #expect(playback.player?.currentTime == 0)
+            // As when the app goes to the background, and when the book is closed.
+            session.savePosition()
+            #expect(library.folder.readingPlace == place && library.entries.map(\.position) == positions)
+
+            if plays {
+                playback.togglePlayback(startingAt: 0)
+                #expect(library.folder.readingPlace?.offset == 0)
+            } else {
+                session.readOn(to: BookPlace(chapter: chapter.id, offset: 3))
+                session.settleReading()
+            }
+            #expect(library.folder.readingPlace != place && library.folder.readingPlace?.entryID == chapter.id)
+        }
+    }
+
     @Test(arguments: [88.0, 100.0, 112.0])
     func grabbingTheThumbPreservesTheOffsetAndOnlySeeksAfterMoving(start: Double) {
         var drag = ScrubPosition(start: start, progress: 0.5, width: 200, thumb: 24)

@@ -66,11 +66,11 @@ final class PlaybackViewModel {
         chooseChapterStart()
     }
 
-    /// The chapter was opened at its beginning, which is a place the user chose: the session goes there when it may.
+    /// The chapter was opened at its beginning: the session goes there when it may, and saves no place yet.
     /// Until it holds the chapter, the display and relative skips start at zero without it.
     private func chooseChapterStart() {
         guard startsAtBeginning, !isPlaying else { return }
-        session?.choosePlace(BookPlace(chapter: entryID, offset: 0))
+        session?.openStart(of: entryID)
         if isActive { clearPendingStart() }
     }
 
