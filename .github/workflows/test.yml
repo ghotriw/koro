@@ -32,6 +32,7 @@ jobs:
             echo "::endgroup::"
           done
 
+      # One at a time: started together, the tests share the main actor, and those that wait time out on this runner.
       - name: Test the app
         run: |
           xcodebuild test \
@@ -39,5 +40,6 @@ jobs:
             -scheme Koro \
             -destination 'platform=macOS' \
             -derivedDataPath ./build \
+            -parallel-testing-enabled NO \
             -disableAutomaticPackageResolution \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
