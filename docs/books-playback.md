@@ -63,7 +63,8 @@ passed through the environment. It takes over what `PlaybackViewModel` does with
 
 - the `AVPlayer`, its time and end observers, rate and seeking;
 - the audio session token and interruption handling (iOS);
-- the `MediaSession` and `ReaderNowPlaying`, so the system controls follow the session, not a screen;
+- the `MediaSession` and `ReaderNowPlaying`, held by its `NowPlayingPublisher`, so the system controls follow the session,
+  not a screen;
 - saving the position;
 - choosing the next entry.
 

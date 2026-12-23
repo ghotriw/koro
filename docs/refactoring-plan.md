@@ -196,7 +196,7 @@ preparing the next one, the audio session and Now Playing.
 
 **Change.** Not a rewrite. Take out, one commit each, the parts with the fewest ties:
 
-1. Now Playing: what is published and when.
+1. Now Playing: what is published and when. Done: `NowPlayingPublisher`.
 2. The audio session, its interruptions and route changes.
 3. The preparation of the next chapter.
 

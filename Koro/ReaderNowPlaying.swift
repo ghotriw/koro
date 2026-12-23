@@ -3,7 +3,7 @@ import NowPlaying
 import Observation
 
 /// What the system's Now Playing surfaces (Lock Screen, Control Center, the Mac menu bar,
-/// headphone buttons) show and control. `PlaybackSession` sets `content` and
+/// headphone buttons) show and control. `NowPlayingPublisher` sets `content` and
 /// `playbackSnapshot` at playback events; a `MediaSession` observes them and keeps the system in sync.
 @Observable
 final class ReaderNowPlaying: @MainActor MediaSessionRepresentable {

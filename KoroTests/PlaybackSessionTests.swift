@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NowPlaying
 import SwiftData
 import Testing
 
@@ -1010,6 +1011,26 @@ import Testing
         #expect(abs(session.currentTime - 4) < Self.positionTolerance)
         #expect(first.lastPosition == 4)
         #expect(session.playWhenReady == playing)
+    }
+
+    @Test func theSystemShowsAnEntryFromItsFirstPlayUntilItIsDismissed() async throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        let surface = session.nowPlaying.surface
+        session.prepare(library.entries[0].id)
+        try await settle(session)
+        #expect(surface.content == nil)
+
+        session.play()
+        #expect(surface.content?.id == library.entries[0].id.uuidString)
+        #expect(surface.playbackSnapshot != nil)
+        session.pause()
+        #expect(surface.content != nil)
+
+        session.dismiss()
+        #expect(surface.content == nil)
+        #expect(surface.playbackSnapshot == nil)
     }
 
     @Test func previousIsOfferedOnceAnEntryWithAudioAppearsBeforeTheFirst() async throws {

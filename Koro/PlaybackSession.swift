@@ -1,7 +1,6 @@
 import AVFoundation
 import BookImport
 import Combine
-import NowPlaying
 import Observation
 import SwiftData
 import SwiftUI
@@ -108,7 +107,6 @@ final class PlaybackSession {
     }
     @ObservationIgnored private var tracksWaitingProgress = false
     @ObservationIgnored private var queueSyncScheduled = false
-    private let publishesNowPlaying: Bool
     @ObservationIgnored private var player: AVPlayer?
     /// The loaded item, to tell one load from the next.
     var currentItem: AVPlayerItem? { player?.currentItem }
@@ -176,20 +174,8 @@ final class PlaybackSession {
         @ObservationIgnored private var resumeAfterInterruption = false
     #endif
 
-    @ObservationIgnored private let nowPlaying = ReaderNowPlaying()
-    /// Publishes `nowPlaying` from the first Play until the session is emptied.
-    @ObservationIgnored private var mediaSession: MediaSession<ReaderNowPlaying>?
-    /// The last published elapsed time, its timestamp and rate, to spot drift from the real player.
-    @ObservationIgnored private var publishedPlayback: (elapsed: TimeInterval, date: Date, rate: Double)?
-    private struct PublishedContent: Equatable {
-        var id: UUID
-        var title: String
-        var authorName: String
-        var duration: TimeInterval?
-        /// The folder's cover image, if it has one; otherwise the artwork is drawn from the title.
-        var coverImageName: String?
-    }
-    @ObservationIgnored private var publishedContent: PublishedContent?
+    /// Published from the first Play until the session is emptied. Tests read it.
+    @ObservationIgnored let nowPlaying: NowPlayingPublisher
 
     init(
         context: ModelContext, publishesNowPlaying: Bool = true, defaults: UserDefaults = .standard,
@@ -198,9 +184,9 @@ final class PlaybackSession {
         self.context = context
         // Only the app supplies a queue configured with a persistent library.
         self.queue = queue ?? AudioQueue(work: SpeechWork())
-        self.publishesNowPlaying = publishesNowPlaying
+        nowPlaying = NowPlayingPublisher(reachesSystem: publishesNowPlaying)
         self.defaults = defaults
-        nowPlaying.owner = self
+        nowPlaying.surface.owner = self
         saveObserver = NotificationCenter.default.addObserver(
             forName: ModelContext.didSave, object: context, queue: nil
         ) { [weak self] _ in
@@ -578,7 +564,7 @@ final class PlaybackSession {
                 return
             }
             playWhenReady = true
-            claimNowPlaying()
+            nowPlaying.claim()
             playSpeech(liveSpeech)
             noteListened(entryID)
             return
@@ -588,7 +574,7 @@ final class PlaybackSession {
             if let entry, hasPlayableFile(entry) {
                 playWhenReady = true
                 noteListened(entryID)
-                claimNowPlaying()
+                nowPlaying.claim()
                 load(entryID)
             } else {
                 waitForAudio()
@@ -609,7 +595,7 @@ final class PlaybackSession {
         #if os(iOS)
             let activation = AudioSessionController.shared.acquire(audioSessionToken)
         #endif
-        claimNowPlaying()
+        nowPlaying.claim()
         player.play()
         player.rate = rate
         #if os(iOS)
@@ -696,9 +682,9 @@ final class PlaybackSession {
     }
 
     /// What the system's Next and Previous commands are offered as; read by tests.
-    var nowPlayingCanSeek: Bool { nowPlaying.canSeek }
-    var nowPlayingCanGoNext: Bool { nowPlaying.canGoNext }
-    var nowPlayingCanGoPrevious: Bool { nowPlaying.canGoPrevious }
+    var nowPlayingCanSeek: Bool { nowPlaying.surface.canSeek }
+    var nowPlayingCanGoNext: Bool { nowPlaying.surface.canGoNext }
+    var nowPlayingCanGoPrevious: Bool { nowPlaying.surface.canGoPrevious }
 
     /// Whether the folder has an entry to play in `direction`: the one Next or Previous would move to. In a book
     /// that includes a chapter without audio, which the session then waits at.
@@ -726,7 +712,7 @@ final class PlaybackSession {
     /// `refreshCommandAvailability` keeps and does not go through the folder.
     func canMove(_ direction: PlaybackDirection, from id: UUID) -> Bool {
         guard id == entryID || id == pendingReading?.place.chapter, id == moveOrigin else { return false }
-        return direction == .forward ? nowPlaying.canGoNext : nowPlaying.canGoPrevious
+        return direction == .forward ? nowPlaying.surface.canGoNext : nowPlaying.surface.canGoPrevious
     }
 
     /// Moves to the next entry. Playing continues and a pause stays; `finishedAt` is not set. Nothing happens on
@@ -1473,7 +1459,7 @@ final class PlaybackSession {
         startWaiting()
         guard playWhenReady else { return }
         noteListened(entryID)
-        claimNowPlaying()
+        nowPlaying.claim()
         updateNowPlaying()
     }
 
@@ -1639,7 +1625,7 @@ final class PlaybackSession {
         state = .failed(failure)
         playWhenReady = false
         releaseAudioSession()
-        resignNowPlaying()
+        nowPlaying.resign()
         refreshCommandAvailability()
     }
 
@@ -1648,7 +1634,7 @@ final class PlaybackSession {
         teardownPlayer()
         playWhenReady = false
         releaseAudioSession()
-        resignNowPlaying()
+        nowPlaying.resign()
     }
 
     private func stop() {
@@ -1947,140 +1933,53 @@ final class PlaybackSession {
 
     // MARK: - Now Playing
 
-    /// Makes the session the app's primary one, so the Lock Screen, Control Center and headphone buttons
-    /// show and drive it. On iOS, also takes the Lock Screen from other apps (the system ignores that while
-    /// the app is in the background).
-    private func claimNowPlaying() {
-        guard publishesNowPlaying else { return }
-        let mediaSession = self.mediaSession ?? MediaSession(nowPlaying)
-        self.mediaSession = mediaSession
-        Task { [weak self] in
-            // Withdrawn in the meantime.
-            guard self?.mediaSession === mediaSession else { return }
-            // Always become the app's primary session: the system-primary request below does nothing
-            // in the background (e.g. resuming after an interruption), so it can't be relied on for it.
-            do {
-                try await mediaSession.requestToBecomeApplicationPrimary()
-            } catch {
-                print("❌ Now Playing: couldn't become application primary: \(error)")
-            }
-            #if os(iOS)
-                do {
-                    try await mediaSession.requestToBecomeSystemPrimary()
-                } catch {
-                    print("❌ Now Playing: couldn't become system primary: \(error)")
-                }
-            #endif
-        }
-    }
-
     #if os(iOS)
-        /// Back in the foreground: if playback lost the Lock Screen while in the background (where the
-        /// system-primary request has no effect), take it back.
+        /// Back in the foreground: a playing session takes back the Lock Screen if it lost it in the background.
         func sceneDidBecomeActive() {
-            guard playWhenReady, let mediaSession, !mediaSession.isSystemPrimary else { return }
-            claimNowPlaying()
+            if playWhenReady { nowPlaying.reclaimIfLost() }
         }
     #endif
 
-    private func resignNowPlaying() {
-        mediaSession = nil
-        publishedPlayback = nil
-        publishedContent = nil
-        nowPlaying.content = nil
-        nowPlaying.playbackSnapshot = nil
-    }
-
-    /// Publishes the entry's metadata and the current playback position, state and rate. The system
-    /// extrapolates the position from the snapshot, so this runs at playback events, not every tick.
+    /// Publishes the entry's metadata and the current playback position, state and rate.
     private func updateNowPlaying() {
         refreshCommandAvailability()
-        guard mediaSession != nil else { return }
-        updateNowPlayingContent()
-        updateNowPlayingSnapshot()
+        guard nowPlaying.isClaimed else { return }
+        if let entry {
+            let author = entry.folder?.name ?? "Koro"
+            let status = preparingSpeech ? "Preparing speech…" : waitingStatus?.text
+            nowPlaying.publish(
+                NowPlayingPublisher.Content(
+                    id: entry.id,
+                    title: entry.title,
+                    authorName: status.map { "\($0) · \(author)" } ?? author,
+                    duration: duration,
+                    coverImageName: entry.folder?.coverImageName
+                ))
+        }
+        nowPlaying.publish(nowPlayingPlayback)
+    }
+
+    /// Reads no `entry` property, so the per-tick drift check can't touch a model that sync has just deleted.
+    private var nowPlayingPlayback: NowPlayingPublisher.Playback {
+        // A waiting session wants to play but has nothing to: the Lock Screen shows it paused.
+        NowPlayingPublisher.Playback(
+            elapsed: currentTime, rate: rate, isPlaying: playWhenReady && state != .waiting && !preparingSpeech)
+    }
+
+    private func correctNowPlayingDrift() {
+        guard seekTarget == nil else { return }
+        nowPlaying.correctDrift(to: nowPlayingPlayback)
     }
 
     /// Whether Next and Previous can do anything: an entry with audio after or before this one, which sync,
     /// generation, import, deletion and reordering change without the session playing or pausing.
     private func refreshCommandAvailability() {
-        let canSeek = liveSpeech == nil && player != nil
-        if nowPlaying.canSeek != canSeek { nowPlaying.canSeek = canSeek }
         let (canGoPrevious, canGoNext) = neighbours
-        // Assigned only on a change: the system is told again of every one.
-        if nowPlaying.canGoNext != canGoNext { nowPlaying.canGoNext = canGoNext }
-        if nowPlaying.canGoPrevious != canGoPrevious { nowPlaying.canGoPrevious = canGoPrevious }
+        nowPlaying.offer(
+            canSeek: liveSpeech == nil && player != nil, canGoPrevious: canGoPrevious, canGoNext: canGoNext)
     }
 
     var preparingSpeech: Bool { liveSpeech != nil && state == .preparing && playWhenReady }
-
-    private func updateNowPlayingContent() {
-        guard let entry else { return }
-        let author = entry.folder?.name ?? "Koro"
-        let status = preparingSpeech ? "Preparing speech…" : waitingStatus?.text
-        let content = PublishedContent(
-            id: entry.id,
-            title: entry.title,
-            authorName: status.map { "\($0) · \(author)" } ?? author,
-            duration: duration,
-            coverImageName: entry.folder?.coverImageName
-        )
-        // Reassigning unchanged content would make the session resend it.
-        if content != publishedContent || nowPlaying.content == nil {
-            publishedContent = content
-            nowPlaying.content = BookContent(
-                id: content.id.uuidString,
-                title: content.title,
-                authorName: content.authorName,
-                duration: content.duration.map(MediaDuration.finite),
-                artwork: Self.artwork(title: content.title, coverImageName: content.coverImageName)
-            )
-        }
-    }
-
-    /// The cover the library shows: the folder's image, or the title's gradient and initial. Takes
-    /// plain values rather than the entry, since the system may ask for it after the entry is gone.
-    private static func artwork(title: String, coverImageName: String?) -> Artwork {
-        // A new id makes the system ask again, so it must change whenever the picture does.
-        Artwork(id: "\(coverImageName ?? "generated")|\(title)") { size in
-            let image = await MainActor.run {
-                let side = max(size.width, size.height, 1)
-                let renderer = ImageRenderer(
-                    content: CoverArtwork(
-                        title: title, imageName: coverImageName, size: side, isFolder: false, iconName: nil
-                    )
-                )
-                // Render the requested size as is; if it turns out to be in points, raise this to the display scale.
-                renderer.scale = 1
-                return renderer.cgImage
-            }
-            guard let image else { throw ArtworkRepresentation.ArtworkRepresentationError.noRepresentationAvailable }
-            return try ArtworkRepresentation(cgImage: image)
-        }
-    }
-
-    /// Publishes the playback position, state and rate. Reads no `entry` property, so the per-tick
-    /// drift check can't touch a model that sync has just deleted.
-    private func updateNowPlayingSnapshot() {
-        let now = Date.now
-        // A waiting session wants to play but has nothing to: the Lock Screen shows it paused.
-        let playing = playWhenReady && state != .waiting && !preparingSpeech
-        publishedPlayback = (currentTime, now, playing ? Double(rate) : 0)
-        nowPlaying.playbackSnapshot = MediaPlaybackSnapshot(
-            state: playing ? .playing(rate: rate) : .paused,
-            elapsedTime: currentTime,
-            timestamp: now
-        )
-    }
-
-    /// Republishes the position if the player strayed from where the system extrapolates it
-    /// (a stall, or a seek that landed elsewhere).
-    private func correctNowPlayingDrift() {
-        guard let published = publishedPlayback, seekTarget == nil else { return }
-        let expected = published.elapsed + Date.now.timeIntervalSince(published.date) * published.rate
-        if abs(expected - currentTime) > 0.5 {
-            updateNowPlayingSnapshot()
-        }
-    }
 }
 
 // MARK: - Support
