@@ -14,6 +14,8 @@ struct FolderMerge {
     var audioTimeout: Duration = .seconds(120)
     /// Whether audio missing here is fetched. Audio that replaces other audio is part of its entry and always is.
     var fetchesMissingAudio = true
+    /// Where objects are copied until the library takes them. Nothing stays there after a run, however it ends.
+    var downloads = FileManager.default.temporaryDirectory
 
     /// Objects that could not be had, by hash.
     typealias Missing = [String: SyncFolderError]
@@ -82,7 +84,7 @@ struct FolderMerge {
 
     /// Gives the object to the merge, or tells it to go on without. Returns whether it was there.
     private func take(_ need: SyncEngine.Need, from device: UUID, _ missing: inout Missing) async throws -> Bool {
-        let file = FileManager.default.temporaryDirectory.appending(path: "sync-\(UUID().uuidString)")
+        let file = downloads.appending(path: "sync-\(UUID().uuidString)")
         do {
             if need.hash == FileHashing.emptyHash {
                 try Data().write(to: file)

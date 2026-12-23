@@ -1401,8 +1401,11 @@ private func isBookData(_ name: String) -> Bool {
 
     private final class Shared {
         let root = URL.temporaryDirectory.appending(path: "Merge-\(UUID().uuidString)", directoryHint: .isDirectory)
+        /// What runs download, until the library takes it.
+        var downloads: URL { root.appending(path: "downloads", directoryHint: .isDirectory) }
         var folder: SyncFolder { SyncFolder(root: root) }
-        init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+        init() throws { try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true) }
+        func leftovers() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: downloads.path) }
         deinit { try? FileManager.default.removeItem(at: root) }
 
         func put(_ published: Published, where included: (String) -> Bool = { _ in true }) async throws {
@@ -1453,6 +1456,9 @@ private func isBookData(_ name: String) -> Bool {
     ) async throws -> FolderMerge.Missing {
         var merge = FolderMerge(folder: shared.folder, context: device.context, books: device.storage)
         merge.fetchesMissingAudio = fetchesAudio
+        merge.downloads = shared.downloads
+        // However a run ends.
+        defer { #expect((try? shared.leftovers()) == []) }
         return try await merge.run([published.device])
     }
 
@@ -1979,6 +1985,96 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try await run(b, shared, published).isEmpty)
         #expect(try b.entries().count == 2)
     }
+
+    // MARK: What an error stops
+
+    /// The object is the one the record names, and still not what the record needs.
+    @Test(arguments: [
+        ("text", Data([0xFF, 0xFE, 0xFF])), ("timings", Data("[]".utf8)), ("book data", Data("{}".utf8)),
+    ])
+    func whatDoesNotFitHoldsBackItsOwnRecordOnly(kind: String, contents: Data) async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let fine = try addEntry(to: a)
+        let bad: Set<UUID> =
+            switch kind {
+            case "text": [try addEntry(to: a).id]
+            case "timings": [try addEntry(to: a, audio: "speech").id]
+            default: Set(try await a.importBook().entries.map(\.id))
+            }
+        let good = try publish(a)
+        let hash = FileHashing.sha256(data: contents)
+        let file = a.track(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try contents.write(to: file)
+        var manifest = good.device.manifest
+        for index in manifest.entries.indices where bad.contains(manifest.entries[index].id) {
+            if kind == "text" { manifest.entries[index].bodyHash = hash }
+            if kind == "timings" { manifest.entries[index].tokensHash = hash }
+        }
+        if kind == "book data" {
+            for index in manifest.folders.indices { manifest.folders[index].bookDataHash = hash }
+        }
+        var published = good
+        published.device = DeviceManifest(header: good.device.header, manifest: manifest)
+        published.objects[hash] = file
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.entries().map(\.id) == [fine.id] && b.folders().isEmpty)
+
+        // Nothing remembers the bad copy: the next sync takes a good one.
+        #expect(try await run(b, shared, good).isEmpty)
+        #expect(Set(try b.entries().map(\.id)) == bad.union([fine.id]))
+    }
+
+    /// The object in the folder is not what its name says.
+    @Test(arguments: [false, true]) func aDamagedObjectHoldsBackItsOwnRecordOnly(isInBook: Bool) async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        let fine = try addEntry(to: a)
+        let hash: String
+        if isInBook {
+            hash = try #require(try await a.importBook().entries.first?.documentHash)
+        } else {
+            let bad = try addEntry(to: a)
+            bad.replaceBody("damaged on the way")
+            try a.context.save()
+            hash = try #require(bad.bodyHash)
+        }
+        let published = try publish(a)
+        try await shared.put(published)
+        let object = shared.root.appending(path: "objects/\(hash.prefix(2))/\(hash)")
+        try Data("cut".utf8).write(to: object)
+        #expect(try await run(b, shared, published) == [hash: .damaged(hash)])
+        #expect(try b.entries().map(\.id) == [fine.id] && b.folders().isEmpty)
+
+        try await shared.put(published)
+        #expect(try await run(b, shared, published).isEmpty)
+        #expect(try b.entries().count == a.entries().count)
+    }
+
+    /// A book waits for its last document when the user stops the sync.
+    @Test func aRunStoppedWhileItWaitsRemovesWhatItDownloaded() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [a, b] { device.cleanUp() } }
+        try await a.importBook()
+        let published = try publish(a)
+        try await shared.put(published)
+        let late = try #require(try a.entries().compactMap(\.documentHash).last)
+        var folder = shared.folder
+        folder.isLocal = { $0.lastPathComponent != late }
+        let merge = FolderMerge(
+            folder: folder, context: b.context, books: b.storage, downloads: shared.downloads)
+        let running = Task { try await merge.run([published.device]) }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while try shared.leftovers().isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try !shared.leftovers().isEmpty)
+        running.cancel()
+        await #expect(throws: CancellationError.self) { try await running.value }
+        #expect(try shared.leftovers().isEmpty)
+        #expect(try b.folders().isEmpty && !b.context.hasChanges)
+    }
 }
 
 // MARK: - Whole syncs through a folder
@@ -2073,6 +2169,27 @@ private func isBookData(_ name: String) -> Bool {
             + device.entries().map {
                 "\($0.id) \($0.title) \($0.bodyHash ?? "-") \($0.documentHash ?? "-") \($0.audioHash ?? "-") v\($0.version)"
             }.sorted()
+    }
+
+    @Test func aSyncThatCannotReadTheLibraryPublishesNothing() async throws {
+        let group = try await Group(2)
+        defer { group.cleanUp() }
+        try addEntry("Theirs", to: group.devices[0])
+        try await group.sync(0)
+        try addEntry("Mine", to: group.devices[1])
+        // The first read of the merge, and one when its entry has come.
+        for failing in [1, 9] {
+            var reads = 0
+            await #expect(throws: Failure.self) {
+                try await SyncEngine.$willRead.withValue({
+                    reads += 1
+                    if reads == failing { throw Failure() }
+                }) { _ = try await group.sync(1) }
+            }
+            #expect(try await group.manifest(of: 1) == nil)
+        }
+        try await group.sync(1)
+        #expect(try await group.manifest(of: 1)?.manifest.entries.count == 2)
     }
 
     // MARK: A library that was lost
