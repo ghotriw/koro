@@ -366,7 +366,8 @@ import Testing
             library.cleanUp()
         }
         library.entries[1].recordReadingPlace(offset: 11)
-        session.rate = 0.1
+        // The chapter lasts 25 s: it must not end while other tests hold the main actor.
+        session.rate = 0.04
         session.play(library.entries[0].id)
         try await library.wait { session.preparedSpeech?.buffer.continuation != nil }
         let prepared = try #require(session.preparedSpeech)
@@ -567,7 +568,8 @@ extension BookSpeechPlaybackTests {
         }
         let target = library.entries[2]
         target.recordReadingPlace(offset: 11)
-        session.rate = 0.1
+        // The chapter lasts 25 s: it must not end while other tests hold the main actor.
+        session.rate = 0.04
         session.play(library.entries[0].id)
         try await library.wait { session.preparedSpeech?.buffer.continuation != nil }
         let prepared = try #require(session.preparedSpeech)
@@ -663,6 +665,90 @@ extension BookSpeechPlaybackTests {
         session.next()
         #expect(session.entryID == next.id)
         #expect(session.currentItem != nil)
+    }
+
+    /// A book whose second chapter is being prepared and whose synthesis does not end until `release` is called.
+    private func preparingLibrary() async throws -> (
+        library: BookLibrary, speech: LiveSpeech, release: () -> Void
+    ) {
+        let library = try BookLibrary(chapters: [.silent, .silent, .silent], speech: true)
+        let session = library.session
+        let normal = session.synthesize
+        let (held, release) = AsyncStream<Void>.makeStream()
+        var calls = 0
+        session.synthesize = { text, start, settings, stream in
+            calls += 1
+            if calls == 2 {
+                // Like an engine that does not notice the cancellation: its result comes late.
+                await Task { for await _ in held {} }.value
+            }
+            return try await normal(text, start, settings, stream)
+        }
+        session.rate = 1
+        session.play(library.entries[0].id)
+        try await library.wait { calls == 2 }
+        return (library, try #require(session.preparedSpeech), { release.finish() })
+    }
+
+    @Test func movingToAnotherChapterDropsTheOneBeingPrepared() async throws {
+        let (library, dropped, release) = try await preparingLibrary()
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.play(library.entries[2].id)
+        #expect(session.preparedSpeech == nil)
+        release()
+
+        try await library.wait { session.state == .ready }
+        #expect(session.entryID == library.entries[2].id)
+        #expect(session.liveSpeech !== dropped)
+        #expect(dropped.buffer.available.isEmpty)
+        #expect(!dropped.player.playing)
+    }
+
+    @Test func dismissingThePlayerDropsTheChapterBeingPrepared() async throws {
+        let (library, dropped, release) = try await preparingLibrary()
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        session.dismiss()
+        #expect(session.preparedSpeech == nil)
+        release()
+
+        try await library.wait { session.queue.work.isIdle }
+        #expect(session.state == .idle)
+        #expect(session.liveSpeech == nil)
+        #expect(dropped.buffer.available.isEmpty)
+        #expect(!dropped.player.playing)
+    }
+
+    @Test func theNextChapterPlaysTheAudioThatReplacedThePreparedOne() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], speech: true)
+        let session = library.session
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let next = library.entries[1]
+        // As above, the chapter must not end by itself.
+        session.rate = 0.04
+        session.play(library.entries[0].id)
+        try await library.wait { session.preparedFile != nil }
+        let replaced = try #require(session.preparedFile)
+        try library.installAudio(in: next)
+        #expect(session.preparedFile !== replaced)
+
+        try await library.endCurrentItem()
+
+        #expect(session.entryID == next.id)
+        #expect(session.currentItem !== replaced.currentItem)
+        let playing = try #require(session.currentItem?.asset as? AVURLAsset)
+        #expect(playing.url == AudioLibrary.existingFile(for: next))
+        #expect(session.playWhenReady)
     }
 
     @Test func failedPreparationDoesNotStopPlaybackAndTheNextChapterRetries() async throws {

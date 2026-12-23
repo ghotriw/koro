@@ -198,7 +198,7 @@ preparing the next one, the audio session and Now Playing.
 
 1. Now Playing: what is published and when. Done: `NowPlayingPublisher`.
 2. The audio session, its interruptions and route changes. Done: `PlaybackAudioSession`.
-3. The preparation of the next chapter.
+3. The preparation of the next chapter. Done: `NextChapterPreparation`.
 
 The preparation has one owner, which cancels it. A result is applied only if the session still wants that chapter with that
 audio. Before moving it, find which of these `BookSpeechPlaybackTests` does not cover yet, and add them: moving to another
