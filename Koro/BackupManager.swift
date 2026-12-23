@@ -39,7 +39,7 @@ class BackupManager {
     /// A staged archive: audio and covers already snapshotted into `stagingDir`, the rest still in memory.
     nonisolated struct PreparedBackup: Sendable {
         let stagingDir: URL
-        fileprivate let manifest: Data
+        fileprivate let manifest: BackupManifest
         fileprivate let files: [ArchiveFile]
         fileprivate let audio: [ArchivedAudio]
         fileprivate let name: String
@@ -92,46 +92,13 @@ class BackupManager {
         let entryDescriptor = FetchDescriptor<Entry>()
         let entries = try modelContext.fetch(entryDescriptor)
 
-        var manifestItems: [[String: Any]] = []
+        var manifest = BackupManifest()
 
         let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
         for folder in folders {
-            var item: [String: Any] = [
-                "type": "folder",
-                "id": folder.id.uuidString,
-                "name": folder.name,
-                "createdAt": folder.createdAt.timeIntervalSince1970,
-                "updatedAt": folder.updatedAt.timeIntervalSince1970,
-                "sortOrder": folder.sortOrder,
-                "iconName": folder.iconName,
-                "version": folder.version,
-                "observedVersion": folder.observedVersion,
-            ]
-            item["continuousPlayback"] = folder.continuousPlayback
-            if let continuousAt = folder.continuousPlaybackUpdatedAt {
-                item["continuousPlaybackUpdatedAt"] = continuousAt.timeIntervalSince1970
-            }
-            item["kind"] = folder.kind.rawValue
-            if let speech = folder.speechSettings {
-                item["speech"] = [
-                    "voice": speech.voice, "speed": speech.speed, "updatedAt": speech.updatedAt.timeIntervalSince1970,
-                ]
-            }
-            item["credits"] = folder.credits.map { ["name": $0.name, "role": $0.role] }
-            if let language = folder.language { item["language"] = language }
-            if let description = folder.folderDescription { item["folderDescription"] = description }
-            if let lastEntryID = folder.lastEntryID { item["lastEntryID"] = lastEntryID.uuidString }
-            if let lastEntryAt = folder.lastEntryUpdatedAt {
-                item["lastEntryUpdatedAt"] = lastEntryAt.timeIntervalSince1970
-            }
-            if let place = folder.readingPlace {
-                item["readingPlace"] = [
-                    "entryID": place.entryID.uuidString, "offset": place.offset,
-                    "projectionVersion": place.projectionVersion, "textHash": place.textHash,
-                    "updatedAt": place.updatedAt.timeIntervalSince1970,
-                ]
-            }
+            var item = BackupManifest.FolderItem(
+                record: FolderRecord(folder), awaitsCover: folder.awaitedCoverHash != nil)
 
             // A book is saved whole: its data, every resource and, when this device has it, the source file.
             if folder.hasImportedBook {
@@ -156,7 +123,6 @@ class BackupManager {
                 try fm.createDirectory(
                     at: tempDir.appendingPathComponent("\(directory)/resources"), withIntermediateDirectories: true)
                 files.append(ArchiveFile(data: data, path: "\(directory)/data.json"))
-                item["bookDataHash"] = hash
                 var saved: Set<String> = []
                 for resource in payload.resources where saved.insert(resource.hash).inserted {
                     // A resource this device lacks stays out; restore then refuses the book rather than half of it.
@@ -179,7 +145,7 @@ class BackupManager {
                 if let name = folder.bookManifest?.sourceFileName, let url = books.file(named: name, of: folder.id),
                     addSnapshot(of: url, at: "\(directory)/source")
                 {
-                    item["bookSourceSaved"] = true
+                    item.hasBookSource = true
                 }
             }
 
@@ -189,55 +155,16 @@ class BackupManager {
                     let ext = coverURL.pathExtension
                     let newName = "\(folder.id.uuidString).\(ext)"
                     if addSnapshot(of: coverURL, at: "covers/\(newName)") {
-                        item["coverImageName"] = newName
+                        item.coverFile = newName
                     }
                 }
             }
 
-            // The cover its record names, still on its way from another device.
-            if let hash = folder.awaitedCoverHash { item["awaitedCoverHash"] = hash }
-
-            manifestItems.append(item)
+            manifest.folders.append(item)
         }
 
         for entry in entries {
-            var item: [String: Any] = [
-                "type": "entry",
-                "id": entry.id.uuidString,
-                "title": entry.title,
-                "createdAt": entry.createdAt.timeIntervalSince1970,
-                "updatedAt": entry.updatedAt.timeIntervalSince1970,
-                "sortOrder": entry.sortOrder,
-                "folderId": entry.folder?.id.uuidString ?? "",
-                "version": entry.version,
-                "observedVersion": entry.observedVersion,
-            ]
-            // Seconds of other audio than the entry's would be read as its own.
-            if entry.lastPosition == nil || entry.position.secondsBelong(to: entry.audioHash) {
-                if let lastPos = entry.lastPosition {
-                    item["lastPosition"] = lastPos
-                }
-                if let lastPosAt = entry.lastPositionUpdatedAt {
-                    item["lastPositionUpdatedAt"] = lastPosAt.timeIntervalSince1970
-                }
-            }
-            if let textOffset = entry.textOffset, let textOffsetAt = entry.textOffsetUpdatedAt {
-                item["textOffset"] = textOffset
-                item["textOffsetUpdatedAt"] = textOffsetAt.timeIntervalSince1970
-                if let value = entry.textOffsetProjectionVersion { item["textOffsetProjectionVersion"] = value }
-                if let value = entry.textOffsetTextHash { item["textOffsetTextHash"] = value }
-                // The text the offset is in.
-                item["bodyHash"] = FileHashing.sha256(string: entry.body)
-            }
-            if let finishedAt = entry.finishedAt {
-                item["finishedAt"] = finishedAt.timeIntervalSince1970
-            }
-            if let finishedUpdatedAt = entry.finishedUpdatedAt {
-                item["finishedUpdatedAt"] = finishedUpdatedAt.timeIntervalSince1970
-            }
-            // The audio the position belongs to.
-            item["audioHash"] = Self.audioIdentity(of: entry) ?? Self.unknownAudio
-            Self.writeContentFields(of: entry, to: &item)
+            var item = BackupManifest.EntryItem(record: EntryRecord(entry))
 
             if entry.contentKind == .document {
                 // The document, verified against `documentHash` on restore. An entry without one is not a chapter.
@@ -251,89 +178,47 @@ class BackupManager {
                 }
                 let documentName = "\(entry.id.uuidString).json"
                 files.append(ArchiveFile(data: document, path: "documents/\(documentName)"))
-                item["doc_filename"] = documentName
+                item.documentFile = documentName
             } else {
                 let textName = "\(entry.id.uuidString).txt"
                 files.append(ArchiveFile(data: Data(entry.body.utf8), path: "texts/\(textName)"))
-                item["text_filename"] = textName
-            }
-
-            if !entry.deletedRecordings.isEmpty { item["deletedRecordings"] = entry.deletedRecordings }
-            item["audioSource"] = entry.audioSource.rawValue
-            if let sourceAt = entry.audioSourceUpdatedAt {
-                item["audioSourceUpdatedAt"] = sourceAt.timeIntervalSince1970
+                item.textFile = textName
             }
 
             if let tokens = entry.tokens {
                 let tokenName = "\(entry.id.uuidString)_tokens.json"
                 files.append(ArchiveFile(data: tokens, path: "tokens/\(tokenName)"))
-                item["tokens_filename"] = tokenName
-                if let value = entry.tokensProjectionVersion { item["tokensProjectionVersion"] = value }
-                if let value = entry.tokensTextHash { item["tokensTextHash"] = value }
-                if let value = entry.tokensAudioHash { item["tokensAudioHash"] = value }
+                item.tokensFile = tokenName
             }
 
-            // The identity of the audio goes with the chapter even when its file does not (freed, or not here), so a
-            // restore can tell a chapter that had audio from one that never did.
-            if let hash = entry.audioHash {
-                // `audioHash` above names the audio the position's seconds belong to; this is the entry's own.
-                item["entryAudioHash"] = hash
-                if let size = entry.fileSize { item["fileSize"] = size }
-                if let origin = entry.audioOrigin?.jsonObject { item["audio_origin"] = origin }
-            }
+            // The record names the audio even when its file does not come along (freed, or not here), so a restore can tell
+            // a chapter that had audio from one that never did.
             if let audioURL = entry.audioFileURL {
                 let currentAudioURL = documentsURL.appendingPathComponent(audioURL.lastPathComponent)
                 if fm.fileExists(atPath: currentAudioURL.path) {
                     let ext = currentAudioURL.pathExtension
                     let newName = "\(entry.id.uuidString).\(ext)"
                     if addSnapshot(of: currentAudioURL, at: "audio/\(newName)") {
-                        item["audio_filename"] = newName
+                        item.audioFile = newName
                         if let hash = entry.audioHash {
                             audio.append(
                                 ArchivedAudio(
                                     entryID: entry.id, title: entry.title, path: "audio/\(newName)", hash: hash))
                         }
-                        if let origin = entry.audioOrigin?.jsonObject { item["audio_origin"] = origin }
                     }
                 }
             }
 
-            manifestItems.append(item)
+            manifest.entries.append(item)
         }
 
-        let notes = try modelContext.fetch(FetchDescriptor<Note>())
-        for note in notes {
-            var item: [String: Any] = [
-                "type": "note",
-                "id": note.id.uuidString,
-                "entryId": note.entryId.uuidString,
-                "quote": note.quote,
-                "comment": note.comment,
-                "rangeLocation": note.rangeLocation,
-                "rangeLength": note.rangeLength,
-                "createdAt": note.createdAt.timeIntervalSince1970,
-                "updatedAt": note.updatedAt.timeIntervalSince1970,
-                "version": note.version,
-                "observedVersion": note.observedVersion,
-            ]
-            // The text identity the range was made in.
-            if let projectionVersion = note.projectionVersion { item["projectionVersion"] = projectionVersion }
-            if let renderedTextHash = note.renderedTextHash { item["renderedTextHash"] = renderedTextHash }
-            manifestItems.append(item)
-        }
-
-        // The header declares every format the archive depends on; restore checks all of them before it changes
-        // anything.
-        var manifest = Self.header
-        manifest["items"] = manifestItems
-
-        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted)
+        manifest.notes = try modelContext.fetch(FetchDescriptor<Note>()).map { NoteRecord($0) }
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm"
         let dateString = formatter.string(from: Date())
         return PreparedBackup(
-            stagingDir: tempDir, manifest: manifestData, files: files, audio: audio,
+            stagingDir: tempDir, manifest: manifest, files: files, audio: audio,
             name: "KoroBackup_\(dateString).korobackup")
     }
 
@@ -347,8 +232,13 @@ class BackupManager {
             (try? FileHashing.sha256(url: tempDir.appendingPathComponent($0.path))) != $0.hash
         }
         for audio in damaged { try fm.removeItem(at: tempDir.appendingPathComponent(audio.path)) }
-        try manifest(backup.manifest, without: Set(damaged.map(\.entryID.uuidString)))
-            .write(to: tempDir.appendingPathComponent("manifest.json"))
+        // Their hashes stay.
+        var manifest = backup.manifest
+        let damagedIDs = Set(damaged.map(\.entryID))
+        for index in manifest.entries.indices where damagedIDs.contains(manifest.entries[index].id) {
+            manifest.entries[index].audioFile = nil
+        }
+        try manifest.encoded().write(to: tempDir.appendingPathComponent("manifest.json"))
         // Restore refuses an archive with a file missing, so one that cannot be written fails the backup.
         for file in backup.files {
             try file.data.write(to: tempDir.appendingPathComponent(file.path))
@@ -378,20 +268,6 @@ class BackupManager {
         }
 
         return (finalResult, damaged.map(\.title))
-    }
-
-    /// The manifest with the audio files of these entries left out; their hashes stay.
-    private nonisolated static func manifest(_ data: Data, without entries: Set<String>) throws -> Data {
-        guard !entries.isEmpty, var manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let items = manifest["items"] as? [[String: Any]]
-        else { return data }
-        manifest["items"] = items.map { item in
-            guard item["type"] as? String == "entry", entries.contains(item["id"] as? String ?? "") else { return item }
-            var item = item
-            item["audio_filename"] = nil
-            return item
-        }
-        return try JSONSerialization.data(withJSONObject: manifest, options: .prettyPrinted)
     }
 
     /// An unzipped archive and its manifest.
@@ -596,28 +472,25 @@ class BackupManager {
     /// Applies the backup's position where it is newer than the local one, as sync does: by the position's own
     /// date, whether or not the entry itself is restored. The text offset applies to the same text. Seconds
     /// apply only to the audio they were measured in: `restoredHash` says the entry's audio comes from this
-    /// backup; otherwise the backup's audio hash must match the local one. A position cleared by an earlier
-    /// version of the app (a date without seconds) carries its date to an entry without a position.
-    /// Backups made before positions carried a date count theirs as of the entry's date, and only when the
-    /// entry itself is newer than the local one, as restores did before; they carry no audio hash either.
+    /// backup; otherwise the backup's audio hash must match the local one. A position cleared here or there
+    /// (a date without seconds) carries its date to an entry without a position.
+    /// Seconds without a date count as of the entry's date, and only when the entry itself is newer than the local one.
     private static func mergeRestoredPosition(
-        from item: [String: Any], recordUpdatedAt: Date, recordIsNewer: Bool, restoredHash: String?,
-        into entry: Entry
+        from record: EntryRecord, recordIsNewer: Bool, restoredHash: String?, into entry: Entry
     ) {
         var saved = ReadingPosition(
-            textOffset: item["textOffset"] as? Int, textOffsetUpdatedAt: date(item["textOffsetUpdatedAt"]),
-            textProjectionVersion: item["textOffsetProjectionVersion"] as? Int,
-            textHash: item["textOffsetTextHash"] as? String)
+            textOffset: record.textOffset, textOffsetUpdatedAt: record.textOffsetUpdatedAt,
+            textProjectionVersion: record.textOffsetProjectionVersion, textHash: record.textOffsetTextHash)
         // The offset applies to the text identity it was made in.
         let takesText = saved.fits(entry.textIdentity)
+        let hasSameAudio = record.audioHash == entry.audioHash
 
-        if restoredHash != nil || sameAudio(item, entry) {
-            let savedDate = date(item["lastPositionUpdatedAt"])
-            if let seconds = item["lastPosition"] as? TimeInterval {
+        if restoredHash != nil || hasSameAudio {
+            if let seconds = record.lastPosition {
                 saved.seconds = seconds
-                saved.secondsUpdatedAt = savedDate ?? (recordIsNewer ? recordUpdatedAt : nil)
+                saved.secondsUpdatedAt = record.lastPositionUpdatedAt ?? (recordIsNewer ? record.updatedAt : nil)
                 saved.audioHash = restoredHash ?? entry.audioHash
-            } else if let savedDate, entry.lastPosition == nil,
+            } else if let savedDate = record.lastPositionUpdatedAt, entry.lastPosition == nil,
                 savedDate > (entry.lastPositionUpdatedAt ?? .distantPast)
             {
                 entry.lastPositionUpdatedAt = savedDate
@@ -626,58 +499,16 @@ class BackupManager {
         // The hash of the audio about to be installed, when the backup brings it.
         entry.position.merge(saved, takesText: takesText, audioHash: restoredHash ?? entry.audioHash)
         // Without audio from the backup, the entry's own audio and timings are in place to read the seconds.
-        if restoredHash == nil, sameAudio(item, entry) { entry.keepPlaceAsText() }
+        if restoredHash == nil, hasSameAudio { entry.keepPlaceAsText() }
     }
 
-    /// The entry's content kind, progress length and text identity fields.
-    private static func writeContentFields(of entry: Entry, to item: inout [String: Any]) {
-        item["contentKind"] = entry.contentKind.rawValue
-        item["isPrimary"] = entry.isPrimary
-        if let documentHash = entry.documentHash { item["documentHash"] = documentHash }
-        if let length = entry.renderedTextLength { item["renderedTextLength"] = length }
-        if let value = entry.projectionVersion { item["projectionVersion"] = value }
-        if let value = entry.renderedTextHash { item["renderedTextHash"] = value }
-        // The identities of the position and of the timings are written next to what they describe.
-    }
-
-    private static func readContentFields(from item: [String: Any], into entry: Entry) {
-        entry.contentKind = (item["contentKind"] as? String).flatMap(EntryContentKind.init) ?? .markdown
-        entry.isPrimary = item["isPrimary"] as? Bool ?? true
-        entry.documentHash = item["documentHash"] as? String
-        entry.renderedTextLength = item["renderedTextLength"] as? Int
-        // A Markdown entry's identity is that of its text, set where the body is set; a document takes the
-        // backup's.
-        if entry.contentKind != .markdown {
-            entry.projectionVersion = item["projectionVersion"] as? Int
-            entry.renderedTextHash = item["renderedTextHash"] as? String
+    /// Reads and checks the manifest: the versions first, before anything else in it is read.
+    private nonisolated static func manifest(from data: Data) throws -> BackupManifest {
+        func invalid() -> NSError {
+            NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
         }
-    }
-
-    private static func readBookMetadata(from item: [String: Any], into folder: Folder) {
-        folder.kind = (item["kind"] as? String).flatMap(FolderKind.init) ?? .collection
-        folder.credits = (item["credits"] as? [[String: String]] ?? []).compactMap { credit in
-            guard let name = credit["name"], let role = credit["role"] else { return nil }
-            return Credit(name: name, role: role)
-        }
-        folder.language = item["language"] as? String
-        folder.folderDescription = item["folderDescription"] as? String
-    }
-
-    /// The formats a backup made by this build declares.
-    nonisolated static var header: [String: Any] {
-        [
-            "version": FormatVersions.backupFormat,
-            "documentSchemaVersion": FormatVersions.documentSchema,
-            "projectionVersion": FormatVersions.projection,
-        ]
-    }
-
-    /// Refuses a backup whose header names a format of another version, before anything is read from it.
-    nonisolated static func checkHeader(_ manifest: [String: Any]) throws {
-        if let mismatch = FormatVersions.backupMismatch(
-            format: manifest["version"] as? Int, documentSchema: manifest["documentSchemaVersion"] as? Int,
-            projection: manifest["projectionVersion"] as? Int)
-        {
+        guard let header = try? BackupManifest.header(of: data) else { throw invalid() }
+        if let mismatch = header.versionMismatch {
             throw NSError(
                 domain: "Backup", code: 4,
                 userInfo: [
@@ -685,48 +516,10 @@ class BackupManager {
                         "This backup cannot be restored. \(mismatch.localizedDescription) Nothing was changed."
                 ])
         }
-    }
-
-    private static func speechSettings(from data: [String: Any]?) -> BookSpeechSettings? {
-        guard let data, let voice = data["voice"] as? String, let speed = data["speed"] as? Double,
-            let updatedAt = date(data["updatedAt"])
-        else { return nil }
-        return BookSpeechSettings(voice: voice, speed: speed, updatedAt: updatedAt)
-    }
-
-    private static func readingPlace(from data: [String: Any]) -> BookReadingPlace? {
-        guard let entryID = (data["entryID"] as? String).flatMap(UUID.init(uuidString:)),
-            let offset = data["offset"] as? Int, let version = data["projectionVersion"] as? Int,
-            let hash = data["textHash"] as? String, let date = date(data["updatedAt"])
-        else { return nil }
-        return BookReadingPlace(
-            entryID: entryID, offset: offset, projectionVersion: version, textHash: hash, updatedAt: date)
-    }
-
-    /// Whether a record saved with this date is newer than the one here. Compared as it is saved: that rounds a date, so
-    /// one made from it again can be later than the date it was saved from.
-    private static func isLater(_ saved: TimeInterval, than date: Date) -> Bool { saved > date.timeIntervalSince1970 }
-
-    private static func date(_ value: Any?) -> Date? {
-        (value as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
-    }
-
-    /// Saved in a backup for an entry whose audio file has no hash yet.
-    private static let unknownAudio = "unknown"
-
-    /// The audio an entry's position belongs to: its hash, an empty string without audio, or nil when the
-    /// entry has an audio file whose hash is not known yet.
-    private static func audioIdentity(of entry: Entry) -> String? {
-        if let hash = entry.audioHash { return hash }
-        return entry.audioFileURL == nil ? "" : nil
-    }
-
-    /// Whether the backup's position was measured in the entry's audio. Backups made before audio identity was
-    /// saved count as the same audio, as restores did before; an unknown identity on either side does not.
-    private static func sameAudio(_ item: [String: Any], _ entry: Entry) -> Bool {
-        guard let saved = item["audioHash"] as? String else { return true }
-        guard saved != unknownAudio, let local = audioIdentity(of: entry) else { return false }
-        return saved == local
+        guard let manifest = try? JSONDecoder().decode(BackupManifest.self, from: data) else { throw invalid() }
+        guard manifest.hasPlausibleVersions else { throw refusal("a record in it has an impossible version.") }
+        guard manifest.hasUniqueIDs else { throw refusal("it names a record twice.") }
+        return manifest
     }
 
     @concurrent
@@ -757,48 +550,18 @@ class BackupManager {
         }
         let contentDir = backup.contentDir
 
-        let manifest = try JSONSerialization.jsonObject(with: backup.manifest) as? [String: Any]
-        try Self.checkHeader(manifest ?? [:])
-        guard let listedItems = manifest?["items"] as? [[String: Any]] else {
-            throw NSError(domain: "Backup", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid manifest format"])
-        }
-        let manifestItems = listedItems
+        let manifest = try Self.manifest(from: backup.manifest)
         let fm = FileManager.default
 
-        // An edit goes on from a record's version, and the other devices refuse one too great for that.
-        for item in manifestItems {
-            for case let version as NSNumber in [item["version"], item["observedVersion"]]
-            where !SyncManifest.plausibleVersions.contains(version.doubleValue) {
-                throw Self.refusal("a record in it has an impossible version.")
-            }
-        }
-
         // A crafted archive is rejected whole, before anything is read from it or changed.
-        let namedFiles = [
-            ("text_filename", "texts"), ("doc_filename", "documents"), ("tokens_filename", "tokens"),
-            ("audio_filename", "audio"), ("coverImageName", "covers"),
-        ]
-        for item in manifestItems {
-            for (key, folder) in namedFiles {
-                guard let name = item[key] as? String else { continue }
-                _ = try ImportArchive.file(name, in: contentDir, folder: folder)
-            }
-        }
+        for file in manifest.files { _ = try ImportArchive.file(file.name, in: contentDir, folder: file.directory) }
 
         // Every document and resource is checked against its hash before anything changes.
-        var bookChecks: [BookCheck] = []
-        var chapterChecks: [ChapterCheck] = []
-        for item in manifestItems {
-            let id = (item["id"] as? String).flatMap(UUID.init(uuidString:))
-            if item["type"] as? String == "folder", let id, let hash = item["bookDataHash"] as? String {
-                bookChecks.append(BookCheck(folderID: id, dataHash: hash))
-            } else if item["type"] as? String == "entry", item["contentKind"] as? String == "document" {
-                guard let id else { throw Self.refusal("a chapter has no valid ID.") }
-                chapterChecks.append(
-                    ChapterCheck(
-                        id: id, folderID: (item["folderId"] as? String).flatMap(UUID.init(uuidString:)),
-                        file: item["doc_filename"] as? String, hash: item["documentHash"] as? String))
-            }
+        let bookChecks = manifest.folders.compactMap { item in
+            item.bookDataHash.map { BookCheck(folderID: item.id, dataHash: $0) }
+        }
+        let chapterChecks = manifest.entries.filter { $0.contentKind == .document }.map {
+            ChapterCheck(id: $0.id, folderID: $0.folderId, file: $0.documentFile, hash: $0.documentHash)
         }
         let verifiedBooks = try await Self.verifyBooks(bookChecks, chapters: chapterChecks, in: contentDir)
 
@@ -810,9 +573,9 @@ class BackupManager {
             uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Folder>()).map {
                 ($0.id, $0.bookManifest?.sourceFileName)
             })
-        for item in manifestItems where item["type"] as? String == "folder" {
-            guard let id = (item["id"] as? String).flatMap(UUID.init(uuidString:)), let payload = verifiedBooks[id]
-            else { continue }
+        for item in manifest.folders {
+            let id = item.id
+            guard let payload = verifiedBooks[id] else { continue }
             let directory = contentDir.appendingPathComponent("books/\(id.uuidString)")
             var files: [String: URL] = [:]
             for hash in Set(payload.resources.map(\.hash)) {
@@ -820,7 +583,7 @@ class BackupManager {
             }
             let source = directory.appendingPathComponent("source")
             let localSource = localManifests[id].flatMap { $0 }
-            if item["bookSourceSaved"] as? Bool == true, fm.fileExists(atPath: source.path),
+            if item.hasBookSource, fm.fileExists(atPath: source.path),
                 localSource.flatMap({ books.file(named: $0, of: id) }) == nil
             {
                 files[BookImportService.sourceFileName] = source
@@ -835,55 +598,28 @@ class BackupManager {
         }
 
         // Load only what the backup will update: entries missing here, or older here than in the backup.
-        // A hand-edited archive may list an entry twice: only its newest record is restored, with its own files.
-        var newestRecord: [UUID: (index: Int, updatedAt: TimeInterval)] = [:]
-        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                item["title"] is String, item["text_filename"] is String || item["doc_filename"] is String,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval
-            else { continue }
-            if let newest = newestRecord[id], newest.updatedAt >= updatedAtTime { continue }
-            newestRecord[id] = (index, updatedAtTime)
-        }
-        func isNewestRecord(_ index: Int, of id: UUID) -> Bool { newestRecord[id]?.index == index }
-
         var archived: [UUID: ArchivedAssets] = [:]
         let localUpdatedAt = Dictionary(
             uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Entry>()).map { ($0.id, $0.updatedAt) })
-        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                isNewestRecord(index, of: id),
-                let updatedAtTime = item["updatedAt"] as? TimeInterval,
-                item["text_filename"] is String || item["doc_filename"] is String
-            else { continue }
-            if let local = localUpdatedAt[id], !Self.isLater(updatedAtTime, than: local) { continue }
-            let audio = (item["audio_filename"] as? String).map {
-                contentDir.appendingPathComponent("audio").appendingPathComponent($0)
+        for item in manifest.entries {
+            if let local = localUpdatedAt[item.id], item.updatedAt <= local { continue }
+            func file(_ name: String?, in directory: String) -> URL? {
+                name.map { contentDir.appendingPathComponent(directory).appendingPathComponent($0) }
             }
-            archived[id] = ArchivedAssets(
-                text: (item["text_filename"] as? String).map {
-                    contentDir.appendingPathComponent("texts").appendingPathComponent($0)
-                },
-                document: (item["doc_filename"] as? String).map {
-                    contentDir.appendingPathComponent("documents").appendingPathComponent($0)
-                },
-                tokens: (item["tokens_filename"] as? String).map {
-                    contentDir.appendingPathComponent("tokens").appendingPathComponent($0)
-                },
-                audio: audio.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil })
+            archived[item.id] = ArchivedAssets(
+                text: file(item.textFile, in: "texts"), document: file(item.documentFile, in: "documents"),
+                tokens: file(item.tokensFile, in: "tokens"),
+                audio: file(item.audioFile, in: "audio").flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil })
         }
         loadedAssets = try await Self.loadAssets(archived)
-        var timingsChecks: [TimingsCheck] = []
-        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
-            guard let id = (item["id"] as? String).flatMap(UUID.init(uuidString:)), isNewestRecord(index, of: id),
-                let assets = loadedAssets[id], let hash = assets.audio?.hash ?? item["entryAudioHash"] as? String
-            else { continue }
-            timingsChecks.append(
-                TimingsCheck(
-                    title: item["title"] as? String ?? "", body: assets.body, document: assets.document,
-                    tokens: assets.tokens, audioHash: hash, tokensAudioHash: item["tokensAudioHash"] as? String,
-                    identity: TextIdentity(
-                        version: item["tokensProjectionVersion"] as? Int, hash: item["tokensTextHash"] as? String)))
+        let timingsChecks = manifest.entries.compactMap { item -> TimingsCheck? in
+            guard let assets = loadedAssets[item.id], let hash = assets.audio?.hash ?? item.audioHash else {
+                return nil
+            }
+            return TimingsCheck(
+                title: item.title, body: assets.body, document: assets.document, tokens: assets.tokens, audioHash: hash,
+                tokensAudioHash: item.tokensAudioHash,
+                identity: TextIdentity(version: item.tokensProjectionVersion, hash: item.tokensTextHash))
         }
         try await Self.verifyTimings(timingsChecks)
 
@@ -891,8 +627,8 @@ class BackupManager {
         try Task.checkCancellation()
         try LibraryTransaction.run(in: modelContext, changingAudioOf: Array(loadedAssets.keys), save: save) {
             try merge(
-                manifestItems, newestRecords: newestRecord.mapValues(\.index), from: contentDir, books: verifiedBooks,
-                restoredSources: restoredSources, assets: &loadedAssets, unusedAudio: &unusedAudio,
+                manifest, from: contentDir, books: verifiedBooks, restoredSources: restoredSources,
+                assets: &loadedAssets, unusedAudio: &unusedAudio,
                 into: modelContext, $0)
         }
         committed = true
@@ -901,17 +637,15 @@ class BackupManager {
 
     /// Merges the backup's records into the library, as a part of `transaction`.
     /// - Parameters:
-    ///   - newestRecords: the index in `manifestItems` of the record to take for each entry.
     ///   - loadedAssets: the texts and audio of the entries to update; what is left was not needed.
     ///   - unusedAudio: gets the audio that was loaded and not taken.
     private func merge(
-        _ manifestItems: [[String: Any]], newestRecords: [UUID: Int], from contentDir: URL,
+        _ manifest: BackupManifest, from contentDir: URL,
         books verifiedBooks: [UUID: BookDataPayload], restoredSources: Set<UUID>,
         assets loadedAssets: inout [UUID: LoadedAssets], unusedAudio: inout [URL], into modelContext: ModelContext,
         _ transaction: LibraryTransaction
     ) throws {
         let fm = FileManager.default
-        func isNewestRecord(_ index: Int, of id: UUID) -> Bool { newestRecords[id] == index }
 
         let folderDescriptor = FetchDescriptor<Folder>()
         let existingFolders = try modelContext.fetch(folderDescriptor)
@@ -922,50 +656,31 @@ class BackupManager {
         var entryMap = Dictionary(uniqueKeysWithValues: existingEntries.map { ($0.id, $0) })
         let tombstones = Dictionary(
             uniqueKeysWithValues: try modelContext.fetch(FetchDescriptor<Tombstone>()).map { ($0.id, $0) })
-        func versions(_ item: [String: Any]) -> (version: Int64, observed: Int64) {
-            (
-                (item["version"] as? NSNumber)?.int64Value ?? 0,
-                (item["observedVersion"] as? NSNumber)?.int64Value ?? 0
-            )
-        }
         /// A record that was not here keeps the backup's version, so that sync compares it with what was published
         /// before. Restoring what was deleted here is deliberate: its tombstone goes, and the version outranks it, so
         /// that it comes back on the other devices too.
-        func takeVersion<Record: Versionable & Orderable>(of item: [String: Any], as new: Record) {
-            let saved = versions(item)
+        func takeVersion(of saved: some LibraryRecord, as new: some Versionable) {
             new.version = saved.version
-            new.observedVersion = saved.observed
-            guard let tombstone = tombstones[new.id] else { return }
+            new.observedVersion = saved.observedVersion
+            guard let tombstone = tombstones[saved.id] else { return }
             modelContext.delete(tombstone)
             new.version = max(saved.version, tombstone.version) + 1
         }
         /// A record here that took the backup's contents: a local change, which outranks both copies.
-        func outrank(_ item: [String: Any], in existing: some Versionable) {
-            let saved = versions(item)
+        func outrank(_ saved: some LibraryRecord, in existing: some Versionable) {
             // Also a deletion made elsewhere that waits here, which `observedVersion` holds (`SyncEngine`).
-            existing.version = max(existing.version, existing.observedVersion, saved.version, saved.observed) + 1
+            existing.version = max(existing.version, existing.observedVersion, saved.version, saved.observedVersion) + 1
             existing.observedVersion = existing.version
         }
         /// Entries whose notes may not match their body (body replaced, or notes imported) — re-anchored at the end.
         var entriesToReanchor: Set<UUID> = []
 
         // 1. Process Folders
-        for item in manifestItems where item["type"] as? String == "folder" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                let name = item["name"] as? String,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval,
-                let continuousPlayback = item["continuousPlayback"] as? Bool
-            else { continue }
-
-            let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
-            let createdAt = Date(timeIntervalSince1970: item["createdAt"] as? TimeInterval ?? updatedAtTime)
-            let sortOrder = item["sortOrder"] as? Int ?? 0
-            let iconName = item["iconName"] as? String ?? "folder.fill"
-            let coverImageName = item["coverImageName"] as? String
-
+        for item in manifest.folders {
+            let id = item.id
             let applyCover: (Folder, String?) throws -> Void = { folder, cName in
                 // The backup was made before the cover came: a sync brings it, unless it is here.
-                let awaited = item["awaitedCoverHash"] as? String
+                let awaited = item.awaitsCover ? item.coverHash : nil
                 if let awaited, folder.coverHash == awaited {
                     folder.awaitedCoverHash = nil
                     return
@@ -1000,21 +715,21 @@ class BackupManager {
             }
 
             if let existing = folderMap[id] {
-                if Self.isLater(updatedAtTime, than: existing.updatedAt) {
-                    existing.name = name
-                    existing.updatedAt = updatedAt
-                    existing.sortOrder = sortOrder
-                    existing.iconName = iconName
+                if item.updatedAt > existing.updatedAt {
+                    existing.name = item.name
+                    existing.updatedAt = item.updatedAt
+                    existing.sortOrder = item.sortOrder
+                    existing.iconName = item.iconName
                     outrank(item, in: existing)
-                    Self.readBookMetadata(from: item, into: existing)
-                    try applyCover(existing, coverImageName)
+                    existing.takeBookMetadata(of: item.record)
+                    try applyCover(existing, item.coverFile)
                 }
             } else {
                 let newFolder = Folder(
-                    id: id, name: name, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder,
-                    iconName: iconName)
-                Self.readBookMetadata(from: item, into: newFolder)
-                try applyCover(newFolder, coverImageName)
+                    id: id, name: item.name, createdAt: item.createdAt, updatedAt: item.updatedAt,
+                    sortOrder: item.sortOrder, iconName: item.iconName)
+                newFolder.takeBookMetadata(of: item.record)
+                try applyCover(newFolder, item.coverFile)
                 takeVersion(of: item, as: newFolder)
                 modelContext.insert(newFolder)
                 folderMap[id] = newFolder
@@ -1025,70 +740,55 @@ class BackupManager {
                     manifest.sourceFileName = restoredSources.contains(id) ? BookImportService.sourceFileName : nil
                     modelContext.insert(manifest)
                     folder.bookManifest = manifest
-                    folder.bookDataHash = item["bookDataHash"] as? String
+                    folder.bookDataHash = item.bookDataHash
                 } else if restoredSources.contains(id), let manifest = folder.bookManifest {
                     // The device had no source file: the backup's is the one it keeps now.
                     manifest.sourceFileName = BookImportService.sourceFileName
                 }
             }
             folderMap[id]?.mergeContinuousPlayback(
-                continuousPlayback, updatedAt: Self.date(item["continuousPlaybackUpdatedAt"]))
-            folderMap[id]?.mergeLastEntry(
-                (item["lastEntryID"] as? String).flatMap(UUID.init), updatedAt: Self.date(item["lastEntryUpdatedAt"]))
-            folderMap[id]?.mergeSpeechSettings(Self.speechSettings(from: item["speech"] as? [String: Any]))
+                item.continuousPlayback, updatedAt: item.continuousPlaybackUpdatedAt)
+            folderMap[id]?.mergeLastEntry(item.lastEntryID, updatedAt: item.lastEntryUpdatedAt)
+            folderMap[id]?.mergeSpeechSettings(item.speechSettings)
         }
 
         // 2. Process Entries
-        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                isNewestRecord(index, of: id),
-                let title = item["title"] as? String,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval
-            else { continue }
-
-            let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
-
+        for item in manifest.entries {
+            let id = item.id
             // Loaded only for entries the backup updates. One that was newer here when they were loaded
             // stays as it is, even if a sync deleted it meanwhile; its text was not read. Its position
             // still merges, because positions have their own date.
             guard let assets = loadedAssets.removeValue(forKey: id) else {
                 if let existing = entryMap[id] {
                     Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, restoredHash: nil,
+                        from: item.record, recordIsNewer: false, restoredHash: nil,
                         into: existing)
                 }
                 continue
             }
             let body = assets.body
 
-            let createdAt = Date(timeIntervalSince1970: item["createdAt"] as? TimeInterval ?? updatedAtTime)
-            let folderIdString = item["folderId"] as? String ?? ""
-            let folderId = UUID(uuidString: folderIdString)
-            let sortOrder = item["sortOrder"] as? Int ?? 0
-
-            let targetFolder = folderId.flatMap { folderMap[$0] }
-
-            let deletedRecordings = item["deletedRecordings"] as? [String] ?? []
+            let targetFolder = item.folderId.flatMap { folderMap[$0] }
             var keepsRecording = false
 
             /// Runs `update` and gives the entry the backup's tokens and audio.
             /// - Parameter audio: the backup's audio, nil when it has none or a recording here stays.
             func applyAssets(to entry: Entry, audio: ImportedAudio?, update: (Entry) -> Void) throws {
-                let hasTimings = item["tokens_filename"] is String
+                let hasTimings = item.tokensFile != nil
                 let tokens = hasTimings ? assets.tokens : entry.tokens
                 let timingsIdentity = TextIdentity(
-                    version: item["tokensProjectionVersion"] as? Int, hash: item["tokensTextHash"] as? String)
+                    version: item.tokensProjectionVersion, hash: item.tokensTextHash)
                 // The timings' identity comes only with the timings; kept timings keep their own.
                 func takeTimings(_ entry: Entry) {
                     guard hasTimings else { return }
                     entry.setTimings(
-                        tokens, projectionVersion: item["tokensProjectionVersion"] as? Int,
-                        textHash: item["tokensTextHash"] as? String, audioHash: item["tokensAudioHash"] as? String)
+                        tokens, projectionVersion: item.tokensProjectionVersion,
+                        textHash: item.tokensTextHash, audioHash: item.tokensAudioHash)
                 }
                 // Installed even when the stored hashes match: they don't prove what the local file holds.
                 guard let audio, let tokens, let identity = timingsIdentity else {
                     let previousTokens = entry.tokens
-                    let backupHash = item["entryAudioHash"] as? String
+                    let backupHash = item.audioHash
                     // Audio the backup does not have here follows the backup's text as it follows an edit.
                     if entry.audioHash != nil, entry.audioHash != backupHash {
                         if entry.hasRecording, !keepsRecording {
@@ -1104,11 +804,11 @@ class BackupManager {
                     // is missing here.
                     if entry.audioHash == nil, let backupHash {
                         entry.audioHash = backupHash
-                        entry.fileSize = item["fileSize"] as? Int64
-                        entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
+                        entry.fileSize = item.fileSize
+                        entry.audioOrigin = item.audioOrigin
                         entry.localAudioState = .missing
                     }
-                    if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
+                    if item.audioHash == entry.audioHash { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
                 }
                 try AudioLibrary.install(
@@ -1116,7 +816,7 @@ class BackupManager {
                     text: AudioLibrary.TimedText(identity: identity, length: .max), hash: audio.hash,
                     within: transaction
                 ) { entry in
-                    entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
+                    entry.audioOrigin = item.audioOrigin
                     update(entry)
                 }
             }
@@ -1125,16 +825,16 @@ class BackupManager {
                 // Imported content is immutable: a chapter with another document keeps its own, and its audio.
                 let hasOtherDocument =
                     assets.document != nil && existing.documentHash != nil
-                    && existing.documentHash != item["documentHash"] as? String
-                let isNewer = Self.isLater(updatedAtTime, than: existing.updatedAt)
+                    && existing.documentHash != item.documentHash
+                let isNewer = item.updatedAt > existing.updatedAt
                 var blocked = false
                 switch AudioLibrary.fateOfRecording(
                     of: existing,
                     text: assets.document == nil ? MarkdownProjection.make(body: body) : existing.projection,
-                    audioHash: assets.audio?.hash ?? item["entryAudioHash"] as? String,
+                    audioHash: assets.audio?.hash ?? item.audioHash,
                     audioIsRecording: assets.audio != nil
-                        && AudioOrigin(jsonObject: item["audio_origin"])?.generated == nil,
-                    deleted: deletedRecordings)
+                        && item.audioOrigin?.generated == nil,
+                    deleted: item.deletedRecordings)
                 {
                 case .givesWay: break
                 case .stays: keepsRecording = true
@@ -1147,23 +847,23 @@ class BackupManager {
                     let documentChanges = assets.document != nil && existing.documentHash == nil
                     if documentChanges { entriesToReanchor.insert(existing.id) }
                     try applyAssets(to: existing, audio: audio) { existing in
-                        existing.title = title
-                        existing.mergeDeletedRecordings(deletedRecordings)
+                        existing.title = item.title
+                        existing.mergeDeletedRecordings(item.deletedRecordings)
                         if let document = assets.document {
                             if documentChanges { existing.setDocument(document) }
                         } else {
                             existing.replaceBody(body)
                         }
-                        Self.readContentFields(from: item, into: existing)
-                        existing.updatedAt = updatedAt
+                        existing.takeContentFields(of: item.record)
+                        existing.updatedAt = item.updatedAt
                         outrank(item, in: existing)
                         existing.folder = targetFolder
-                        existing.sortOrder = sortOrder
+                        existing.sortOrder = item.sortOrder
                         if let hash = audio?.hash {
                             existing.position.dropSecondsThatCannotFollow(to: hash)
                         }
                         Self.mergeRestoredPosition(
-                            from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
+                            from: item.record, recordIsNewer: true,
                             restoredHash: audio?.hash, into: existing)
                     }
                 } else {
@@ -1171,24 +871,27 @@ class BackupManager {
                     // copy would cost a recording that may be the only one.
                     if let audio = assets.audio { unusedAudio.append(audio.url) }
                     Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: false, restoredHash: nil,
+                        from: item.record, recordIsNewer: false, restoredHash: nil,
                         into: existing)
                 }
             } else {
                 let newEntry = Entry(
-                    id: id, title: title, body: body, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
+                    id: id, title: item.title, body: body, createdAt: item.createdAt, updatedAt: item.updatedAt,
+                    sortOrder: item.sortOrder)
                 try applyAssets(to: newEntry, audio: assets.audio) { newEntry in
                     takeVersion(of: item, as: newEntry)
-                    newEntry.deletedRecordings = deletedRecordings
+                    newEntry.deletedRecordings = item.deletedRecordings
                     newEntry.folder = targetFolder
                     if let document = assets.document {
                         newEntry.setDocument(document)
-                        newEntry.sourceRefs = folderId.flatMap { verifiedBooks[$0]?.sourceRefs[idString] }
+                        newEntry.sourceRefs = item.folderId.flatMap {
+                            verifiedBooks[$0]?.sourceRefs[id.uuidString]
+                        }
                     }
-                    Self.readContentFields(from: item, into: newEntry)
+                    newEntry.takeContentFields(of: item.record)
                     if newEntry.contentKind == .markdown { newEntry.recordBodyIdentity() }
                     Self.mergeRestoredPosition(
-                        from: item, recordUpdatedAt: updatedAt, recordIsNewer: true,
+                        from: item.record, recordIsNewer: true,
                         restoredHash: assets.audio?.hash, into: newEntry)
                     modelContext.insert(newEntry)
                 }
@@ -1197,80 +900,32 @@ class BackupManager {
         }
 
         // Dated fields merge by their own date, whether or not the entry itself was restored.
-        for (index, item) in manifestItems.enumerated() where item["type"] as? String == "entry" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                isNewestRecord(index, of: id)
-            else { continue }
-            entryMap[id]?.mergeFinished(
-                at: Self.date(item["finishedAt"]), updatedAt: Self.date(item["finishedUpdatedAt"]))
-            entryMap[id]?.mergeAudioSource(
-                (item["audioSource"] as? String).flatMap(AudioSource.init) ?? .book,
-                updatedAt: Self.date(item["audioSourceUpdatedAt"]))
+        for item in manifest.entries {
+            entryMap[item.id]?.mergeFinished(at: item.finishedAt, updatedAt: item.finishedUpdatedAt)
+            entryMap[item.id]?.mergeAudioSource(item.audioSource, updatedAt: item.audioSourceUpdatedAt)
         }
 
         // The reading place of a book needs its chapter and the chapter's text, so it merges once the entries are in.
-        for item in manifestItems where item["type"] as? String == "folder" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                let data = item["readingPlace"] as? [String: Any]
-            else { continue }
-            folderMap[id]?.mergeReadingPlace(Self.readingPlace(from: data))
-        }
+        for item in manifest.folders { folderMap[item.id]?.mergeReadingPlace(item.readingPlace) }
 
         // 3. Process Notes
         let existingNotes = try modelContext.fetch(FetchDescriptor<Note>())
-        var noteMap = Dictionary(uniqueKeysWithValues: existingNotes.map { ($0.id, $0) })
-        let noteTombstones = try modelContext.fetch(
-            FetchDescriptor<Tombstone>(predicate: #Predicate { $0.entityType == "note" }))
-        let noteTombstoneMap = Dictionary(uniqueKeysWithValues: noteTombstones.map { ($0.id, $0) })
-        for item in manifestItems where item["type"] as? String == "note" {
-            guard let idString = item["id"] as? String, let id = UUID(uuidString: idString),
-                let entryIdString = item["entryId"] as? String, let entryId = UUID(uuidString: entryIdString),
-                let quote = item["quote"] as? String,
-                let rangeLocation = item["rangeLocation"] as? Int,
-                let rangeLength = item["rangeLength"] as? Int,
-                let updatedAtTime = item["updatedAt"] as? TimeInterval
-            else { continue }
-
-            let updatedAt = Date(timeIntervalSince1970: updatedAtTime)
-            let createdAt = Date(timeIntervalSince1970: item["createdAt"] as? TimeInterval ?? updatedAtTime)
+        let noteMap = Dictionary(uniqueKeysWithValues: existingNotes.map { ($0.id, $0) })
+        for record in manifest.notes {
             // Skip notes whose entry wasn't restored and isn't local (e.g. its text file is missing).
-            guard entryMap[entryId] != nil else { continue }
-
-            let comment = item["comment"] as? String ?? ""
-            let (version, observedVersion) = versions(item)
-
-            if let existing = noteMap[id] {
-                if Self.isLater(updatedAtTime, than: existing.updatedAt) {
-                    existing.entryId = entryId
-                    existing.quote = quote
-                    existing.comment = comment
-                    existing.rangeLocation = rangeLocation
-                    existing.rangeLength = rangeLength
-                    existing.projectionVersion = item["projectionVersion"] as? Int
-                    existing.renderedTextHash = item["renderedTextHash"] as? String
-                    existing.updatedAt = updatedAt
-                    outrank(item, in: existing)
-                    entriesToReanchor.insert(entryId)
-                }
+            guard entryMap[record.entryId] != nil else { continue }
+            if let existing = noteMap[record.id] {
+                guard record.updatedAt > existing.updatedAt else { continue }
+                existing.takeContents(of: record)
+                existing.updatedAt = record.updatedAt
+                outrank(record, in: existing)
             } else {
-                entriesToReanchor.insert(entryId)
-                let note = Note(
-                    id: id, entryId: entryId, quote: quote, comment: comment,
-                    range: NSRange(location: rangeLocation, length: rangeLength),
-                    createdAt: createdAt, updatedAt: updatedAt)
-                note.projectionVersion = item["projectionVersion"] as? Int
-                note.renderedTextHash = item["renderedTextHash"] as? String
-                note.version = version
-                note.observedVersion = observedVersion
-                if let tombstone = noteTombstoneMap[id] {
-                    // The note was deleted here; restoring it from a backup is deliberate. Drop the
-                    // tombstone and outrank it, so the note comes back on peers too.
-                    note.version = max(version, tombstone.version) + 1
-                    modelContext.delete(tombstone)
-                }
+                let note = Note(record)
+                // Restoring what was deleted here is deliberate: see `takeVersion`.
+                takeVersion(of: record, as: note)
                 modelContext.insert(note)
-                noteMap[id] = note
             }
+            entriesToReanchor.insert(record.entryId)
         }
 
         // Imported notes carry ranges from the backed-up body, which may differ from the local one

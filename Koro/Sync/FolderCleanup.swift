@@ -89,9 +89,11 @@ nonisolated struct FolderCleanup: Sendable {
     }
 }
 
-nonisolated extension SyncManifest.EntryRecord {
+nonisolated extension SyncManifest.EntryItem {
     /// The objects the record names.
-    var objects: [String] { [bodyHash, documentHash, tokensHash, audioHash].compactMap { $0 } }
+    var objects: [String] {
+        [record.bodyHash, record.documentHash, record.tokensHash, record.audioHash].compactMap { $0 }
+    }
 }
 
 /// Why a device was not forgotten.

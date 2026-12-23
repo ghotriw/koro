@@ -370,9 +370,10 @@ struct SyncFolderTests {
             var manifest = live
             manifest.folders = [
                 .init(
-                    id: id, name: name, createdAt: .distantPast, version: version, observedVersion: 0,
-                    updatedAt: Date(timeIntervalSinceReferenceDate: time), iconName: "", coverImageName: nil,
-                    coverHash: nil, sortOrder: 0, continuousPlayback: true)
+                    record: FolderRecord(
+                        id: id, name: name, createdAt: .distantPast, version: version, observedVersion: 0,
+                        updatedAt: Date(timeIntervalSinceReferenceDate: time), iconName: "",
+                        coverHash: nil, sortOrder: 0, continuousPlayback: true))
             ]
             return manifest
         }

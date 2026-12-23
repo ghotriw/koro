@@ -62,34 +62,11 @@ nonisolated struct DeviceManifest: Codable {
     }
 }
 
-/// A record that a merge takes or leaves whole.
-nonisolated protocol SyncRecord {
-    var id: UUID { get }
-    var version: Int64 { get }
-    var updatedAt: Date { get }
-    /// What decides between records of the same version and date, in the order `SyncEngine.winner` compares it.
-    var compared: [String] { get }
-}
-
-nonisolated extension SyncManifest.FolderRecord: SyncRecord {
-    var compared: [String] {
-        [name, iconName, "\(sortOrder)", kind.rawValue, language ?? "", folderDescription ?? ""]
-    }
-}
-
-nonisolated extension SyncManifest.EntryRecord: SyncRecord {
-    var compared: [String] { [title, "\(sortOrder)", folderId?.uuidString ?? "", bodyHash ?? ""] }
-}
-
-nonisolated extension SyncManifest.NoteRecord: SyncRecord {
-    var compared: [String] { [entryId.uuidString, quote, comment] }
-}
-
 nonisolated extension SyncManifest {
     /// The records and deletions of this one that a merge into `other` would take, by the merge's own rules.
     func news(for other: SyncManifest) -> SyncManifest {
         let deleted = Dictionary(other.tombstones.map { ($0.id, $0.version) }, uniquingKeysWith: max)
-        func news<Record: SyncRecord>(_ records: [Record], _ known: [Record]) -> [Record] {
+        func news<Record: LibraryRecord>(_ records: [Record], _ known: [Record]) -> [Record] {
             let known = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return records.filter { record in
                 guard let mine = known[record.id] else { return deleted[record.id].map { record.version > $0 } ?? true }
@@ -135,13 +112,13 @@ nonisolated extension SyncManifest {
         func isLater(_ mine: [Date?], _ theirs: [Date?]) -> Bool {
             zip(mine, theirs).contains { ($0 ?? .distantPast) > ($1 ?? .distantPast) }
         }
-        func dates(_ record: FolderRecord) -> [Date?] {
+        func dates(_ record: FolderItem) -> [Date?] {
             [
                 record.continuousPlaybackUpdatedAt, record.lastEntryUpdatedAt, record.readingPlace?.updatedAt,
                 record.speechSettings?.updatedAt,
             ]
         }
-        func dates(_ record: EntryRecord) -> [Date?] {
+        func dates(_ record: EntryItem) -> [Date?] {
             [
                 record.audioSourceUpdatedAt, record.lastPositionUpdatedAt, record.textOffsetUpdatedAt,
                 record.finishedUpdatedAt,
@@ -157,7 +134,7 @@ nonisolated extension SyncManifest {
     /// files have not come, and deletions of what a screen shows. No other manifest may say it. Returns how much that is.
     mutating func keep(_ previous: SyncManifest, notTakenBy library: SyncManifest) -> Int {
         let news = previous.news(for: library)
-        func taking<Record: SyncRecord>(_ news: [Record], into records: [Record]) -> [Record] {
+        func taking<Record: LibraryRecord>(_ news: [Record], into records: [Record]) -> [Record] {
             let ids = Set(news.map(\.id))
             return records.filter { !ids.contains($0.id) } + news
         }

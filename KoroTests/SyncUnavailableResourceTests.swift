@@ -32,14 +32,15 @@ import Testing
         return SyncManifest(
             folders: [],
             entries: [
-                SyncManifest.EntryRecord(
-                    id: entry.id, folderId: nil, title: "Edited", createdAt: entry.createdAt, version: 2,
-                    observedVersion: 2, updatedAt: Date(timeIntervalSince1970: 200), sortOrder: 0,
-                    fileSize: fileSize, audioHash: audioHash, tokensHash: FileHashing.sha256(data: tokens),
-                    audioOrigin: nil, audioIsShared: audioIsShared, bodyHash: FileHashing.sha256(string: "edited"),
-                    lastPosition: nil,
-                    lastPositionUpdatedAt: nil, tokensProjectionVersion: text.version, tokensTextHash: text.hash,
-                    tokensAudioHash: audioHash)
+                SyncManifest.EntryItem(
+                    record: EntryRecord(
+                        id: entry.id, folderId: nil, title: "Edited", createdAt: entry.createdAt, version: 2,
+                        observedVersion: 2, updatedAt: Date(timeIntervalSince1970: 200), sortOrder: 0,
+                        fileSize: fileSize, audioHash: audioHash, tokensHash: FileHashing.sha256(data: tokens),
+                        audioOrigin: nil, bodyHash: FileHashing.sha256(string: "edited"),
+                        lastPosition: nil,
+                        lastPositionUpdatedAt: nil, tokensProjectionVersion: text.version, tokensTextHash: text.hash,
+                        tokensAudioHash: audioHash), audioIsShared: audioIsShared)
             ],
             tombstones: [], notes: [])
     }
@@ -179,10 +180,11 @@ import Testing
 
         let remote = SyncManifest(
             folders: [
-                SyncManifest.FolderRecord(
-                    id: folder.id, name: "Renamed", createdAt: folder.createdAt, version: 2, observedVersion: 2,
-                    updatedAt: Date(timeIntervalSince1970: 200), iconName: "folder.fill", coverImageName: "c.jpg",
-                    coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true)
+                SyncManifest.FolderItem(
+                    record: FolderRecord(
+                        id: folder.id, name: "Renamed", createdAt: folder.createdAt, version: 2, observedVersion: 2,
+                        updatedAt: Date(timeIntervalSince1970: 200), iconName: "folder.fill",
+                        coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true))
             ],
             entries: [], tombstones: [], notes: [])
         try SyncEngine.merge(published: remote, by: peer, context: context)

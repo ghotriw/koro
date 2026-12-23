@@ -92,40 +92,37 @@ import Testing
     #expect(entry.audioFileURL == nil)
 }
 
-/// A hand-edited archive may list an entry twice; the newest record is restored with its own text.
+/// What cannot be read whole is refused whole: a record Koro would not write says the file was changed or damaged.
 @MainActor
-@Test func duplicateEntryRecordsRestoreTheNewestWithItsOwnText() async throws {
+@Test(arguments: ["an entry twice", "no title", "no JSON"])
+func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
     let fm = FileManager.default
-    let dir = URL.temporaryDirectory.appending(path: "dup-\(UUID().uuidString)")
+    let dir = URL.temporaryDirectory.appending(path: "bad-\(UUID().uuidString)")
     try fm.createDirectory(at: dir.appending(path: "texts"), withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
-    try Data("new body".utf8).write(to: dir.appending(path: "texts/new.txt"))
-    try Data("old body".utf8).write(to: dir.appending(path: "texts/old.txt"))
-    let id = UUID().uuidString
-    let manifest: [String: Any] = BackupManager.header.merging([
-        "items": [
-            ["type": "entry", "id": id, "title": "New", "updatedAt": 200.0, "text_filename": "new.txt"],
-            ["type": "entry", "id": id, "title": "Old", "updatedAt": 100.0, "text_filename": "old.txt"],
-        ]
-    ]) { $1 }
-    try JSONSerialization.data(withJSONObject: manifest).write(to: dir.appending(path: "manifest.json"))
-
-    let archive = URL.temporaryDirectory.appending(path: "dup-\(UUID().uuidString).korobackup")
-    defer { try? fm.removeItem(at: archive) }
-    var coordinatorError: NSError?
-    var zipError: Error?
-    NSFileCoordinator().coordinate(readingItemAt: dir, options: .forUploading, error: &coordinatorError) {
-        do { try fm.copyItem(at: $0, to: archive) } catch { zipError = error }
+    try Data("body".utf8).write(to: dir.appending(path: "texts/body.txt"))
+    let item = BackupManifest.EntryItem(
+        record: EntryRecord(Entry(title: "Title", body: "body")), textFile: "body.txt")
+    let whole = BackupManifest(
+        folders: [.init(record: FolderRecord(Folder(name: "Folder")))],
+        entries: fault == "an entry twice" ? [item, item] : [item])
+    var data = try whole.encoded()
+    if fault == "no title" {
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains(#""title""#))
+        data = Data(text.replacing(#""title""#, with: #""other""#).utf8)
+    } else if fault == "no JSON" {
+        data = data.dropLast(10)
     }
-    if let error = coordinatorError ?? zipError { throw error }
+    try data.write(to: dir.appending(path: "manifest.json"))
+    let archive = try zipArchive(of: dir)
+    defer { try? fm.removeItem(at: archive) }
 
     let context = try ModelContext(inMemoryContainer())
-    try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
-
-    let entries = try context.fetch(FetchDescriptor<Entry>())
-    #expect(entries.count == 1)
-    #expect(entries.first?.title == "New")
-    #expect(entries.first?.body == "new body")
+    await #expect(throws: NSError.self) {
+        try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
+    }
+    #expect(try context.fetch(FetchDescriptor<Entry>()).isEmpty && context.fetch(FetchDescriptor<Folder>()).isEmpty)
 }
 
 /// A position carries its own date through a backup, so the next sync compares it fairly.
@@ -200,46 +197,32 @@ import Testing
     #expect(entry.lastPosition == 10)
 }
 
-/// Backups made before positions had a date: the position counts as of the entry's date, and only
-/// when the entry itself is restored.
+/// A position without a date counts as of the entry's date, and only when the entry itself is restored.
 @MainActor
-@Test func legacyBackupPositionTakesTheEntryDate() async throws {
-    let fm = FileManager.default
-    let dir = URL.temporaryDirectory.appending(path: "legacy-\(UUID().uuidString)")
-    try fm.createDirectory(at: dir.appending(path: "texts"), withIntermediateDirectories: true)
-    defer { try? fm.removeItem(at: dir) }
-    try Data("restored".utf8).write(to: dir.appending(path: "texts/restored.txt"))
-    try Data("kept".utf8).write(to: dir.appending(path: "texts/kept.txt"))
-    let restoredID = UUID()
-    let keptID = UUID()
-    let manifest: [String: Any] = BackupManager.header.merging([
-        "items": [
-            [
-                "type": "entry", "id": restoredID.uuidString, "title": "Restored", "updatedAt": 1000.0,
-                "text_filename": "restored.txt", "lastPosition": 30.0,
-            ],
-            [
-                "type": "entry", "id": keptID.uuidString, "title": "Kept", "updatedAt": 1000.0,
-                "text_filename": "kept.txt", "lastPosition": 30.0,
-            ],
-        ]
-    ]) { $1 }
-    try JSONSerialization.data(withJSONObject: manifest).write(to: dir.appending(path: "manifest.json"))
-    let archive = try zipArchive(of: dir)
-    defer { try? fm.removeItem(at: archive) }
+@Test func anUndatedBackupPositionTakesTheEntryDate() async throws {
+    let source = try ModelContext(inMemoryContainer())
+    let ids = [UUID(), UUID()]
+    for id in ids {
+        let entry = Entry(id: id, title: "Entry", body: "body", updatedAt: Date(timeIntervalSince1970: 1000))
+        entry.lastPosition = 30
+        source.insert(entry)
+    }
+    try source.save()
+    let archive = try await BackupManager.shared.createBackup(modelContext: source)
+    defer { try? FileManager.default.removeItem(at: archive) }
 
     let context = try ModelContext(inMemoryContainer())
-    let kept = Entry(id: keptID, title: "Kept", body: "local", updatedAt: Date(timeIntervalSince1970: 2000))
+    let kept = Entry(id: ids[1], title: "Kept", body: "local", updatedAt: Date(timeIntervalSince1970: 2000))
     kept.lastPosition = 5
     context.insert(kept)
     try context.save()
     try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
 
     let entries = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<Entry>()).map { ($0.id, $0) })
-    let restored = try #require(entries[restoredID])
+    let restored = try #require(entries[ids[0]])
     #expect(restored.lastPosition == 30)
     #expect(restored.lastPositionUpdatedAt == Date(timeIntervalSince1970: 1000))
-    #expect(entries[keptID]?.lastPosition == 5)
+    #expect(kept.lastPosition == 5)
 }
 
 /// Seconds measured in other audio never move to this entry's audio.
@@ -501,13 +484,13 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     #expect(try target.fetch(FetchDescriptor<Entry>()).isEmpty)
 }
 
-/// Dates are rounded in a backup, which must not make its records newer than those they were saved from.
+/// Dates must come back exactly: a record later than the one it was saved from would be taken as newer.
 @MainActor
 @Test func restoringOverTheSameLibraryChangesNothing() async throws {
     let context = ModelContext(
         try ModelContainer(
             for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
-    // About one of four such dates comes back later.
+    // Saved as seconds since 1970, about one of four such dates would come back later.
     for index in 0..<40 {
         let date = Date(timeIntervalSinceReferenceDate: 820_000_000 + Double(index) * 1_234.567_890_123)
         let folder = Folder(name: "Folder", updatedAt: date)

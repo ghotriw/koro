@@ -121,19 +121,6 @@ nonisolated enum AudioOrigin: Codable, Equatable, Sendable {
         if case .generated(let generated) = self { return generated }
         return nil
     }
-
-    /// For the backup, which holds JSON objects.
-    var jsonObject: Any? {
-        (try? JSONEncoder().encode(self)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-    }
-
-    init?(jsonObject: Any?) {
-        guard let jsonObject, JSONSerialization.isValidJSONObject(jsonObject),
-            let data = try? JSONSerialization.data(withJSONObject: jsonObject),
-            let origin = try? JSONDecoder().decode(AudioOrigin.self, from: data)
-        else { return nil }
-        self = origin
-    }
 }
 
 /// Everything that decides whether generated audio is current, hashed in one place. The text enters by its

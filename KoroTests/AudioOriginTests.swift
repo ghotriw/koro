@@ -127,19 +127,16 @@ import Testing
         #expect(generated?.modelVersion == "rev1")
     }
 
-    @Test func originSurvivesTheManifestAndTheBackupJSON() throws {
+    @Test func originSurvivesTheManifest() throws {
         let origins: [AudioOrigin] = [
             SpeechInput.origin(
                 textIdentity: TextIdentity(version: 1, hash: "t"), voice: "af_heart", speed: 1.1, modelVersion: "r"),
             .userFile(name: "Глава 1.mp3"),
         ]
         for origin in origins {
-            #expect(AudioOrigin(jsonObject: origin.jsonObject) == origin)
             let data = try JSONEncoder().encode(origin)
             #expect(try JSONDecoder().decode(AudioOrigin.self, from: data) == origin)
         }
-        #expect(AudioOrigin(jsonObject: nil) == nil)
-        #expect(AudioOrigin(jsonObject: ["unknown": 1]) == nil)
     }
 
     // MARK: Outdated is decided by the hash

@@ -38,7 +38,7 @@ format changes it in place (see [Compatibility before release](#compatibility-be
 | Version | Covers | Carried by | On mismatch |
 |---|---|---|---|
 | Sync protocol | The sync folder: its layout and the devices' manifests | Every device's manifest (`DeviceManifest.Header`) | Sync refused |
-| Backup format | Backup layout and item keys | The backup header (today its `version`) | Restore refused |
+| Backup format | Backup layout and its records | The backup header (`BackupManifest.Header`) | Restore refused |
 | Document schema | Node kinds and fields of a chapter document | Every document; declared in a device's manifest and the backup header | Sync or restore refused |
 | Projection | Rules that turn content into text and ranges | Every stored text identity; declared in a device's manifest and the backup header | Sync or restore refused |
 | Importer | Conversion from a source format to documents | The source descriptor of each book | None: informational |
@@ -671,8 +671,11 @@ re-conversion, which is the first feature that needs them on every device.
   audio, generated or the user's, is saved whenever the device has its file.
   Projections and other derived data are never saved.
 
-Markdown entries keep the Phase 1 backup rule (`bodyHash` with `textOffset`)
-until `renderedTextHash` is stored; then both kinds use the text identity.
+Sync and backup describe folders, entries and notes with the same records
+(`LibraryRecords.swift`); each adds only what it needs itself. A test lists every
+stored field and says how it travels (`CarriedFieldTests`), so a new field cannot
+be forgotten. A manifest that does not decode, or names a record twice, refuses
+the restore.
 
 Dropping older peers does not remove conflicts between two current devices.
 Positions and notes still merge, and a deletion stays distinguishable from a

@@ -84,6 +84,10 @@ private final class Device {
         case "doc":
             let entry = try #require(try entries().first { $0.id.uuidString == parts[1] })
             data = try #require(entry.content?.document)
+        case "cover":
+            let folder = try #require(try folders().first { $0.id.uuidString == parts[1] })
+            guard let url = CoverImageManager.shared.getURL(for: folder.coverImageName) else { throw Skipped() }
+            return try copy(url)
         default:
             throw Skipped()
         }
@@ -2760,5 +2764,274 @@ private func isBookData(_ name: String) -> Bool {
         #expect(try group.devices[1].entries().map(\.title) == ["Mine"])
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: group.root.appending(path: "devices").path).count == 1)
+    }
+}
+
+// MARK: - What sync and backup carry
+
+/// Every stored field, by model: a new one belongs here, and says how it travels. One that does is compared after a sync
+/// and after a restore.
+@MainActor
+@Suite(.serialized) struct CarriedFieldTests {
+    private struct Field<Model> {
+        let name: String
+        let syncs: Bool
+        let backsUp: Bool
+        /// Nil for a field that stays on the device, or that every device makes for itself.
+        let value: ((Model) -> String)?
+    }
+
+    private func carried<Model, Value>(
+        _ name: String, _ path: KeyPath<Model, Value>, syncs: Bool = true, backsUp: Bool = true
+    ) -> Field<Model> {
+        Field(name: name, syncs: syncs, backsUp: backsUp) { Self.text($0[keyPath: path]) }
+    }
+
+    private func carried<Model>(_ name: String, _ value: @escaping (Model) -> String) -> Field<Model> {
+        Field(name: name, syncs: true, backsUp: true, value: value)
+    }
+
+    private func local<Model>(_ name: String) -> Field<Model> {
+        Field(name: name, syncs: false, backsUp: false, value: nil)
+    }
+
+    /// Descriptions of dates and data leave out what may differ.
+    private static func text(_ value: Any) -> String {
+        switch value {
+        case let date as Date: "\(date.timeIntervalSinceReferenceDate)"
+        case let data as Data: FileHashing.sha256(data: data)
+        default: "\(value)"
+        }
+    }
+
+    private var folderFields: [Field<Folder>] {
+        [
+            carried("id", \.id), carried("name", \.name), carried("createdAt", \.createdAt),
+            carried("updatedAt", \.updatedAt), carried("sortOrder", \.sortOrder), carried("iconName", \.iconName),
+            carried("version", \.version), carried("observedVersion", \.observedVersion),
+            // The file has a name of its own on every device. A restore stores the picture anew, with another hash.
+            local("coverImageName"), carried("coverHash", \.coverHash, backsUp: false),
+            carried("awaitedCoverHash", \.awaitedCoverHash),
+            carried("continuousPlayback", \.continuousPlayback),
+            carried("continuousPlaybackUpdatedAt", \.continuousPlaybackUpdatedAt),
+            carried("kind", \.kind), carried("credits", \.credits), carried("language", \.language),
+            carried("folderDescription", \.folderDescription), carried("lastEntryID", \.lastEntryID),
+            carried("lastEntryUpdatedAt", \.lastEntryUpdatedAt), carried("speechVoice", \.speechVoice),
+            carried("speechSpeed", \.speechSpeed), carried("speechUpdatedAt", \.speechUpdatedAt),
+            carried("bookDataHash", \.bookDataHash), carried("readingEntryID", \.readingEntryID),
+            carried("readingOffset", \.readingOffset),
+            carried("readingProjectionVersion", \.readingProjectionVersion),
+            carried("readingTextHash", \.readingTextHash), carried("readingUpdatedAt", \.readingUpdatedAt),
+            // Carried from the other side: `Entry.folder` and `BookManifest`.
+            local("entries"), local("bookManifest"),
+        ]
+    }
+
+    private var entryFields: [Field<Koro.Entry>] {
+        [
+            carried("id", \.id), carried("title", \.title), carried("body", \.body), carried("createdAt", \.createdAt),
+            carried("updatedAt", \.updatedAt), carried("sortOrder", \.sortOrder),
+            carried("lastPosition", \.lastPosition), carried("lastPositionUpdatedAt", \.lastPositionUpdatedAt),
+            carried("lastPositionAudioHash", \.lastPositionAudioHash), carried("textOffset", \.textOffset),
+            carried("textOffsetUpdatedAt", \.textOffsetUpdatedAt),
+            carried("textOffsetProjectionVersion", \.textOffsetProjectionVersion),
+            carried("textOffsetTextHash", \.textOffsetTextHash),
+            // About the file on this device.
+            local("audioFileURL"), local("localAudioState"),
+            carried("audioHash", \.audioHash), carried("fileSize", \.fileSize),
+            carried("audioOriginData", { Self.text($0.audioOrigin as Any) }),
+            carried("audioSource", \.audioSource), carried("audioSourceUpdatedAt", \.audioSourceUpdatedAt),
+            carried("version", \.version), carried("observedVersion", \.observedVersion),
+            carried("bodyHash", \.bodyHash), carried("finishedAt", \.finishedAt),
+            carried("finishedUpdatedAt", \.finishedUpdatedAt), carried("contentKind", \.contentKind),
+            carried("documentHash", \.documentHash), carried("sourceRefs", \.sourceRefs),
+            carried("renderedTextLength", \.renderedTextLength), carried("isPrimary", \.isPrimary),
+            carried("projectionVersion", \.projectionVersion), carried("renderedTextHash", \.renderedTextHash),
+            carried("tokensHash", \.tokensHash), carried("tokensProjectionVersion", \.tokensProjectionVersion),
+            carried("tokensTextHash", \.tokensTextHash), carried("tokensAudioHash", \.tokensAudioHash),
+            carried("deletedRecordings", \.deletedRecordings), carried("folder", \.folder?.id),
+            // Carried as `EntryContent`.
+            local("content"),
+        ]
+    }
+
+    private var noteFields: [Field<Note>] {
+        [
+            carried("id", \.id), carried("entryId", \.entryId), carried("quote", \.quote),
+            carried("comment", \.comment), carried("rangeLocation", \.rangeLocation),
+            carried("rangeLength", \.rangeLength), carried("createdAt", \.createdAt),
+            carried("updatedAt", \.updatedAt), carried("projectionVersion", \.projectionVersion),
+            carried("renderedTextHash", \.renderedTextHash), carried("version", \.version),
+            carried("observedVersion", \.observedVersion),
+        ]
+    }
+
+    /// A backup holds what is in the library. Deletions are no part of it.
+    private var tombstoneFields: [Field<Tombstone>] {
+        [
+            carried("id", \.id, backsUp: false), carried("entityType", \.entityType, backsUp: false),
+            carried("deletedAt", \.deletedAt, backsUp: false), carried("version", \.version, backsUp: false),
+        ]
+    }
+
+    private var contentFields: [Field<EntryContent>] {
+        [carried("document", \.document), carried("tokens", \.tokens), local("entry")]
+    }
+
+    private var bookFields: [Field<BookManifest>] {
+        func decoded<Value: Decodable>(_ type: Value.Type, _ data: Data?) -> String {
+            Self.text(data.flatMap { try? JSONDecoder().decode(type, from: $0) } as Any)
+        }
+        return [
+            carried("contents") { decoded([BookContentsItem].self, $0.contents) },
+            carried("resources") { decoded([BookResourceRef].self, $0.resources) },
+            carried("sourceFormat", \.sourceFormat), carried("sourceHash", \.sourceHash),
+            carried("importerVersion", \.importerVersion),
+            // The original stays where it was imported, and in backups made there.
+            carried("sourceFileName", \.sourceFileName, syncs: false), local("folder"),
+        ]
+    }
+
+    @Test func everyStoredFieldSaysHowItTravels() {
+        let listed: [String: [String]] = [
+            "Folder": folderFields.map(\.name), "Entry": entryFields.map(\.name), "Note": noteFields.map(\.name),
+            "Tombstone": tombstoneFields.map(\.name), "EntryContent": contentFields.map(\.name),
+            "BookManifest": bookFields.map(\.name),
+        ]
+        // The work of this device: nothing of it travels.
+        let localModels: Set = ["AudioJob", "ChosenAudioFile"]
+        let entities = Schema(LibrarySchema.models).entities
+        #expect(Set(entities.map(\.name)) == localModels.union(listed.keys))
+        for entity in entities where !localModels.contains(entity.name) {
+            let stored = entity.storedProperties.map(\.name)
+            #expect(listed[entity.name]?.sorted() == stored.sorted(), "\(entity.name)")
+        }
+    }
+
+    /// A library in which every field that travels has a value of its own somewhere.
+    private func filledLibrary() async throws -> Device {
+        func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_790_000_000 + seconds) }
+        func setVersion(_ record: some Versionable) { (record.version, record.observedVersion) = (3, 5) }
+        let device = try Device()
+        let book = try await device.importBook()
+        let chapters = try device.entries()
+        chapters[1].isPrimary = false
+        book.credits = [Credit(name: "Ada", role: "author")]
+        book.language = "de"
+        book.folderDescription = "About"
+        book.setSpeechSettings(voice: "bf_emma", speed: 1.25, now: date(1))
+        book.setLastEntry(chapters[0].id, now: date(2))
+        book.setReadingPlace(chapter: chapters[0], offset: 3, now: date(3))
+
+        let covers = URL.documentsDirectory.appending(path: "Covers")
+        try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+        let cover = device.track(covers.appending(path: "\(UUID().uuidString).jpg"))
+        try Data("cover".utf8).write(to: cover)
+        let folder = Folder(
+            name: "Folder", createdAt: date(4), updatedAt: date(5), sortOrder: 7,
+            coverImageName: cover.lastPathComponent, iconName: "star")
+        folder.coverHash = FileHashing.sha256(string: "cover")
+        folder.setContinuousPlayback(false, now: date(6))
+        let waiting = Folder(name: "Waiting")
+        waiting.awaitedCoverHash = FileHashing.sha256(string: "on its way")
+        for folder in [folder, waiting] {
+            setVersion(folder)
+            device.context.insert(folder)
+        }
+
+        let entry = Entry(
+            title: "Entry", body: "alpha *beta* gamma", createdAt: date(7), updatedAt: date(8), sortOrder: 9,
+            folder: folder)
+        let audio = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+        try Data("audio".utf8).write(to: audio)
+        entry.audioFileURL = audio
+        entry.fileSize = 5
+        let hash = FileHashing.sha256(string: "audio")
+        try entry.timeAudio(duration: 30, hash: hash)
+        entry.audioOrigin = .userFile(name: "a.mp3")
+        entry.mergeAudioSource(.userFile, updatedAt: date(10))
+        entry.position = ReadingPosition(
+            textOffset: 6, textOffsetUpdatedAt: date(11), seconds: 12, secondsUpdatedAt: date(11), audioHash: hash,
+            textProjectionVersion: entry.textIdentity.version, textHash: entry.textIdentity.hash)
+        entry.mergeFinished(at: date(12), updatedAt: date(13))
+        entry.deletedRecordings = ["earlier"]
+        setVersion(entry)
+        device.context.insert(entry)
+
+        let note = Note(
+            entryId: entry.id, quote: "beta", comment: "Comment", range: NSRange(location: 6, length: 4),
+            createdAt: date(14), updatedAt: date(15))
+        (note.projectionVersion, note.renderedTextHash) = (entry.textIdentity.version, entry.textIdentity.hash)
+        setVersion(note)
+        device.context.insert(note)
+        device.context.insert(Tombstone(id: UUID(), entityType: "note", deletedAt: date(16), version: 4))
+        try device.context.save()
+        return device
+    }
+
+    /// Compares the fields that `travels` names, record by record, and requires that they were set at all.
+    private func compare<Model>(
+        _ source: [Model], _ copy: [Model], blank: Model, _ fields: [Field<Model>], id: (Model) -> UUID?,
+        _ travels: (Field<Model>) -> Bool
+    ) throws {
+        let copies = Dictionary(copy.map { (id($0), $0) }, uniquingKeysWith: { first, _ in first })
+        for field in fields where travels(field) {
+            let value = try #require(field.value)
+            #expect(source.contains { value($0) != value(blank) }, "\(Model.self).\(field.name) is not tested")
+            for record in source {
+                let copy = try #require(copies[id(record)], "\(Model.self) did not come")
+                #expect(value(copy) == value(record), "\(Model.self).\(field.name)")
+            }
+        }
+    }
+
+    private func compare(_ source: Device, _ copy: Device, isBackup: Bool) throws {
+        func fetch<Model: PersistentModel>(_ device: Device, _: Model.Type) throws -> [Model] {
+            try device.context.fetch(FetchDescriptor<Model>())
+        }
+        func travels<Model>(_ field: Field<Model>) -> Bool { isBackup ? field.backsUp : field.syncs }
+        try compare(
+            source.folders(), copy.folders(), blank: Folder(name: ""), folderFields, id: \.id, travels)
+        try compare(
+            source.entries(), copy.entries(), blank: Entry(title: "", body: ""), entryFields, id: \.id, travels)
+        try compare(
+            source.notes(), copy.notes(), blank: Note(entryId: UUID(), quote: "", range: NSRange()), noteFields,
+            id: \.id, travels)
+        try compare(
+            source.tombstones(), copy.tombstones(), blank: Tombstone(id: UUID(), entityType: "", version: 0),
+            tombstoneFields, id: \.id, travels)
+        try compare(
+            fetch(source, EntryContent.self), fetch(copy, EntryContent.self), blank: EntryContent(), contentFields,
+            id: { $0.entry?.id }, travels)
+        try compare(
+            fetch(source, BookManifest.self), fetch(copy, BookManifest.self), blank: BookManifest(importerVersion: 0),
+            bookFields, id: { $0.folder?.id }, travels)
+    }
+
+    private func removeFiles(of device: Device) throws {
+        for entry in try device.entries() { AudioLibrary.removeAudio(from: entry) }
+        for folder in try device.folders() {
+            if let name = folder.coverImageName { CoverImageManager.shared.deleteImage(named: name) }
+        }
+        device.cleanUp()
+    }
+
+    @Test func aSyncBringsEveryFieldThatTravels() async throws {
+        let (source, copy) = (try await filledLibrary(), try Device())
+        try sync(from: source, to: copy)
+        try compare(source, copy, isBackup: false)
+        try removeFiles(of: copy)
+        source.cleanUp()
+    }
+
+    @Test func aRestoreBringsEveryFieldThatIsBackedUp() async throws {
+        let (source, copy) = (try await filledLibrary(), try Device())
+        let archive = source.track(
+            try await BackupManager.shared.createBackup(modelContext: source.context, books: source.storage))
+        try await BackupManager.shared.restoreBackup(
+            from: archive, modelContext: copy.context, books: copy.storage)
+        try compare(source, copy, isBackup: true)
+        try removeFiles(of: copy)
+        source.cleanUp()
     }
 }

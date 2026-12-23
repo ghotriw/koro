@@ -227,22 +227,19 @@ private func header(
 
 @MainActor
 @Test(arguments: [
-    ("version", "backup format"),
-    ("documentSchemaVersion", "chapter document schema"),
-    ("projectionVersion", "text projection"),
+    (BackupManifest.Header(backupFormat: 99), "backup format"),
+    (BackupManifest.Header(documentSchema: 99), "chapter document schema"),
+    (BackupManifest.Header(projection: 99), "text projection"),
 ])
-func backupIsRefusedWholeForEachMismatchedVersion(key: String, format: String) async throws {
+func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header, format: String) async throws {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
     try fm.createDirectory(at: dir.appending(path: "texts"), withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
     try Data("body".utf8).write(to: dir.appending(path: "texts/e.txt"))
-    var header = BackupManager.header
-    header[key] = 99
-    header["items"] = [
-        ["type": "entry", "id": UUID().uuidString, "title": "T", "updatedAt": 10.0, "text_filename": "e.txt"]
-    ]
-    try JSONSerialization.data(withJSONObject: header).write(to: dir.appending(path: "manifest.json"))
+    let manifest = BackupManifest(
+        header: header, entries: [.init(record: EntryRecord(Entry(title: "T", body: "body")), textFile: "e.txt")])
+    try manifest.encoded().write(to: dir.appending(path: "manifest.json"))
     let archive = try zipArchive(of: dir)
     defer { try? fm.removeItem(at: archive) }
 
@@ -278,11 +275,11 @@ func backupIsRefusedWholeForEachMismatchedVersion(key: String, format: String) a
     #expect(error?.localizedDescription.contains("backup format") == true)
 }
 
-@Test func backupDeclaresEveryFormatItDependsOn() {
-    let header = BackupManager.header
-    #expect(header["version"] as? Int == FormatVersions.backupFormat)
-    #expect(header["documentSchemaVersion"] as? Int == FormatVersions.documentSchema)
-    #expect(header["projectionVersion"] as? Int == FormatVersions.projection)
+@Test func backupDeclaresEveryFormatItDependsOn() throws {
+    let header = try BackupManifest.header(of: BackupManifest().encoded())
+    #expect(header.backupFormat == FormatVersions.backupFormat)
+    #expect(header.documentSchema == FormatVersions.documentSchema)
+    #expect(header.projection == FormatVersions.projection)
     #expect(FormatVersions.backupFormat >= 2)
 }
 

@@ -76,7 +76,7 @@ enum SyncEngine {
     static var willSave: (() throws -> Void)?
 
     fileprivate struct PendingEntry {
-        let record: SyncManifest.EntryRecord
+        let record: SyncManifest.EntryItem
         /// The peer whose manifest staged it, and who sends its resources.
         let deviceID: UUID
         let isInsert: Bool  // true → create new Entry; false → update existing
@@ -111,7 +111,7 @@ enum SyncEngine {
         var tokensData: Data?
         /// Remote notes of this entry, applied together with it in flushIfComplete: their ranges
         /// point into the incoming body, and they must not appear if the entry never arrives.
-        var notes: [SyncManifest.NoteRecord] = []
+        var notes: [NoteRecord] = []
 
         var isComplete: Bool {
             (!needsBody || bodyReceived) && (!needsDocument || documentReceived) && (!needsAudio || audioReceived)
@@ -121,14 +121,14 @@ enum SyncEngine {
 
     /// A book that has not arrived yet. Staged files stay outside the library until the whole book is complete.
     fileprivate struct PendingBook {
-        let record: SyncManifest.FolderRecord
+        let record: SyncManifest.FolderItem
         let deviceID: UUID
         /// The book's chapters as the peer's manifest lists them.
-        let chapters: [SyncManifest.EntryRecord]
+        let chapters: [SyncManifest.EntryItem]
         /// Chapters that still wait for audio or word timings: they come in with an older version, so the next
         /// sync asks for what did not arrive.
         let chaptersWithMedia: Set<UUID>
-        var notes: [SyncManifest.NoteRecord] = []
+        var notes: [NoteRecord] = []
         var payload: BookDataPayload?
         /// Staged documents and resources, each verified, by chapter and by hash.
         var documents: [UUID: URL] = [:]
@@ -548,7 +548,7 @@ enum SyncEngine {
     /// Registers a book that is not here. Its chapters and their documents are the peer's; nothing enters the
     /// library until `applyBook`.
     private static func stageBook(
-        _ r: SyncManifest.FolderRecord, in remote: SyncManifest, localCoverByHash: [String: String], deviceID: UUID
+        _ r: SyncManifest.FolderItem, in remote: SyncManifest, localCoverByHash: [String: String], deviceID: UUID
     ) {
         let chapters = remote.entries.filter { $0.folderId == r.id }.sorted { $0.sortOrder < $1.sortOrder }
         // A book is made of chapter documents. Anything else is not a book this device can hold whole.
@@ -801,7 +801,7 @@ enum SyncEngine {
     /// A chapter of a book that arrives: its document and everything the peer's record says about it except the
     /// audio and the word timings, which are applied as an update once they have arrived.
     private static func makeChapter(
-        _ r: SyncManifest.EntryRecord, document: Data, sourceRefs: Data?, waitsForMedia: Bool, in folder: Folder
+        _ r: SyncManifest.EntryItem, document: Data, sourceRefs: Data?, waitsForMedia: Bool, in folder: Folder
     ) -> Entry {
         let entry = Entry(
             id: r.id, title: r.title, body: "", createdAt: r.createdAt,
@@ -821,7 +821,7 @@ enum SyncEngine {
         entry.bodyHash = r.bodyHash
         entry.finishedAt = r.finishedAt
         entry.finishedUpdatedAt = r.finishedUpdatedAt
-        applyContentFields(r, to: entry)
+        entry.takeContentFields(of: r.record)
         entry.sourceRefs = sourceRefs
         var peerPosition = position(of: r)
         if !peerPosition.fits(entry.textIdentity) { peerPosition.clearText() }
@@ -868,9 +868,9 @@ enum SyncEngine {
 
     // Only what the user sets and a merge takes whole is compared. What a device may keep or still wait for at the same
     // version (a cover, audio, a chapter's document, a re-anchored range) would make one side win at every sync. The
-    // records' side is `SyncRecord.compared`.
+    // records' side is `LibraryRecord.compared`.
 
-    private static func winner(_ r: SyncManifest.FolderRecord, _ l: Folder) -> Winner {
+    private static func winner(_ r: SyncManifest.FolderItem, _ l: Folder) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
             (
                 r.compared,
@@ -879,7 +879,7 @@ enum SyncEngine {
         }
     }
 
-    private static func winner(_ r: SyncManifest.EntryRecord, _ l: Entry) -> Winner {
+    private static func winner(_ r: SyncManifest.EntryItem, _ l: Entry) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
             (
                 r.compared,
@@ -888,7 +888,7 @@ enum SyncEngine {
         }
     }
 
-    private static func winner(_ r: SyncManifest.NoteRecord, _ l: Note) -> Winner {
+    private static func winner(_ r: NoteRecord, _ l: Note) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
             (r.compared, [l.entryId.uuidString, l.quote, l.comment])
         }
@@ -897,7 +897,7 @@ enum SyncEngine {
     // MARK: - Folder diff
 
     private static func processFolderDiff(
-        id: UUID, local: Folder?, remote: SyncManifest.FolderRecord?, remoteManifest: SyncManifest,
+        id: UUID, local: Folder?, remote: SyncManifest.FolderItem?, remoteManifest: SyncManifest,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         context: ModelContext,
         notes: [UUID: [UUID]],
@@ -997,12 +997,12 @@ enum SyncEngine {
     }
 
     private static func applyFolderRecord(
-        _ r: SyncManifest.FolderRecord, to l: Folder, localCoverByHash: [String: String]
+        _ r: SyncManifest.FolderItem, to l: Folder, localCoverByHash: [String: String]
     ) {
         l.name = r.name
         l.iconName = r.iconName
         l.sortOrder = r.sortOrder
-        applyBookMetadata(r, to: l)
+        l.takeBookMetadata(of: r.record)
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
         l.updatedAt = r.updatedAt
@@ -1033,16 +1033,8 @@ enum SyncEngine {
         pendingFolderCovers[folder.id] = PendingCover(deviceID: deviceID, hash: hash)
     }
 
-    /// The folder's descriptive fields, which follow the folder's version like its name.
-    private static func applyBookMetadata(_ r: SyncManifest.FolderRecord, to f: Folder) {
-        f.kind = r.kind
-        f.credits = r.credits
-        f.language = r.language
-        f.folderDescription = r.folderDescription
-    }
-
     private static func insertFolder(
-        _ r: SyncManifest.FolderRecord, context: ModelContext,
+        _ r: SyncManifest.FolderItem, context: ModelContext,
         localFolderMap: inout [UUID: Folder],
         localCoverByHash: [String: String]
     ) -> Folder {
@@ -1059,7 +1051,7 @@ enum SyncEngine {
         f.observedVersion = max(r.observedVersion, r.version)
         f.continuousPlayback = r.continuousPlayback
         f.continuousPlaybackUpdatedAt = r.continuousPlaybackUpdatedAt
-        applyBookMetadata(r, to: f)
+        f.takeBookMetadata(of: r.record)
         f.lastEntryID = r.lastEntryID
         f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
         f.mergeSpeechSettings(r.speechSettings)
@@ -1098,7 +1090,7 @@ enum SyncEngine {
     // MARK: - Entry diff
 
     private static func processEntryDiff(
-        id: UUID, local: Entry?, remote: SyncManifest.EntryRecord?,
+        id: UUID, local: Entry?, remote: SyncManifest.EntryItem?,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         context: ModelContext,
         notes: [UUID: [UUID]],
@@ -1186,7 +1178,7 @@ enum SyncEngine {
     /// The file of this entry's audio is missing here and the peer's record names the same audio: ask for it by
     /// expecting it, which is what lets it be accepted. Freed audio is not asked for until the user asks (its state
     /// is then missing). A peer that wants the file itself cannot have it to give.
-    private static func requestMissingAudio(_ r: SyncManifest.EntryRecord, for l: Entry, deviceID: UUID) {
+    private static func requestMissingAudio(_ r: SyncManifest.EntryItem, for l: Entry, deviceID: UUID) {
         guard l.localAudioState == .missing, let hash = l.audioHash, r.audioHash == hash,
             pendingEntryResources[l.id] == nil
         else { return }
@@ -1214,7 +1206,7 @@ enum SyncEngine {
     }
 
     private static func stageOrApplyUpdate(
-        _ r: SyncManifest.EntryRecord, existing l: Entry, localFolderMap: [UUID: Folder], deviceID: UUID
+        _ r: SyncManifest.EntryItem, existing l: Entry, localFolderMap: [UUID: Folder], deviceID: UUID
     ) {
         // A document entry has no body to send. A chapter whose document differs gets the peer's.
         // Imported content is immutable and travels by hash: a chapter with a document of another hash keeps its own.
@@ -1271,7 +1263,7 @@ enum SyncEngine {
     /// The same timings bytes under another identity: the peer re-named them (a text edit that kept their words) and
     /// nothing else about them changed, so no transfer is needed. The identity describes the bytes, so it is taken
     /// whole, together with the text it names: until that has arrived the timings stay those of the text here.
-    private static func adoptTimingsIdentity(of r: SyncManifest.EntryRecord, in l: Entry) {
+    private static func adoptTimingsIdentity(of r: SyncManifest.EntryItem, in l: Entry) {
         guard let hash = r.tokensHash, hash == l.tokensHash, hash != FileHashing.emptyHash,
             let version = r.tokensProjectionVersion, let text = r.tokensTextHash,
             let audio = r.tokensAudioHash, audio == r.audioHash,
@@ -1286,7 +1278,7 @@ enum SyncEngine {
 
     /// The entry comes with its audio missing: audio can arrive much later than the text, and is then asked for by
     /// `awaitMissingAudio`.
-    private static func stageInsert(_ r: SyncManifest.EntryRecord, deviceID: UUID) {
+    private static func stageInsert(_ r: SyncManifest.EntryItem, deviceID: UUID) {
         setPending(
             PendingEntry(
                 record: r,
@@ -1301,7 +1293,7 @@ enum SyncEngine {
 
     /// - Parameter keepsAudio: a recording here stays: the record's audio is not taken.
     private static func applyEntryMetadata(
-        _ r: SyncManifest.EntryRecord, to l: Entry, folder: Folder?, keepsAudio: Bool = false
+        _ r: SyncManifest.EntryItem, to l: Entry, folder: Folder?, keepsAudio: Bool = false
     ) {
         l.title = r.title
         l.sortOrder = r.sortOrder
@@ -1320,31 +1312,13 @@ enum SyncEngine {
         l.bodyHash = r.bodyHash
         // A chapter keeps the document it has, and the fields that describe it.
         if !(l.contentKind == .document && l.documentHash != nil && r.documentHash != l.documentHash) {
-            applyContentFields(r, to: l)
+            l.takeContentFields(of: r.record)
         }
         l.folder = folder
     }
 
-    /// The content kind, the progress length and the text identity fields of the record. The document and the word
-    /// timings arrive as resources.
-    private static func applyContentFields(_ r: SyncManifest.EntryRecord, to l: Entry) {
-        l.contentKind = r.contentKind
-        l.documentHash = r.documentHash
-        l.renderedTextLength = r.renderedTextLength
-        l.isPrimary = r.isPrimary
-        // A Markdown entry's identity is that of the text this device holds: `replaceBody` and
-        // `recordBodyIdentity` set it. Only a document, which this device does not project itself, takes the
-        // peer's.
-        if r.contentKind != .markdown {
-            l.projectionVersion = r.projectionVersion
-            l.renderedTextHash = r.renderedTextHash
-        }
-        // The identities of the position and of the timings are not here: each is taken with the value it
-        // describes (`position(of:)` and `Entry.setTimings`), which merge on their own terms.
-    }
-
     /// The peer's position.
-    private static func position(of r: SyncManifest.EntryRecord) -> ReadingPosition {
+    private static func position(of r: SyncManifest.EntryItem) -> ReadingPosition {
         ReadingPosition(
             textOffset: r.textOffset, textOffsetUpdatedAt: r.textOffsetUpdatedAt, seconds: r.lastPosition,
             secondsUpdatedAt: r.lastPositionUpdatedAt,
@@ -1354,7 +1328,7 @@ enum SyncEngine {
             textProjectionVersion: r.textOffsetProjectionVersion, textHash: r.textOffsetTextHash)
     }
 
-    private static func mergePosition(remote: SyncManifest.EntryRecord, local: Entry) {
+    private static func mergePosition(remote: SyncManifest.EntryItem, local: Entry) {
         let before = local.position
         // The peer's offset applies only to the text identity it was made in.
         let remotePosition = position(of: remote)
@@ -1370,7 +1344,7 @@ enum SyncEngine {
     /// When the local copy is newer nothing is sent — the peer applies it from our manifest.
     /// Returns the note's entry id when a remote record was applied or inserted.
     private static func processNoteDiff(
-        id: UUID, local: Note?, remote: SyncManifest.NoteRecord?,
+        id: UUID, local: Note?, remote: NoteRecord?,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         localEntryMap: [UUID: Entry], context: ModelContext
     ) -> UUID? {
@@ -1419,7 +1393,7 @@ enum SyncEngine {
 
     /// The same note, placed by the peer in the very text this device has now, while the place here was made in another:
     /// the peer's is exact. The place has no version of its own (`NoteAnchoring`).
-    private static func takePlace(of r: SyncManifest.NoteRecord, for l: Note, in entry: Entry?) {
+    private static func takePlace(of r: NoteRecord, for l: Note, in entry: Entry?) {
         guard winner(r, l) == .neither,
             let identity = TextIdentity(version: r.projectionVersion, hash: r.renderedTextHash),
             identity != l.textIdentity, entry?.textIdentity == identity
@@ -1434,7 +1408,7 @@ enum SyncEngine {
     /// are deferred (`PendingEntry.notes`); anything else would be an orphan (entry deleted here,
     /// or its tombstone already vacuumed). An entry deleted earlier in this same merge counts as gone.
     private static func insertNote(
-        _ r: SyncManifest.NoteRecord, entry: Entry?, context: ModelContext
+        _ r: NoteRecord, entry: Entry?, context: ModelContext
     ) -> Bool {
         guard let entry, !entry.isDeleted else {
             syncLog(.skipped, "Note \(r.id): SKIPPED — its entry \(r.entryId) doesn't exist locally")
@@ -1444,29 +1418,21 @@ enum SyncEngine {
         return true
     }
 
-    private static func makeNote(_ r: SyncManifest.NoteRecord) -> Note {
+    private static func makeNote(_ r: NoteRecord) -> Note {
         syncLog(.note, "Note \(r.id): new remote → insert")
-        let note = Note(
-            id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
-            range: NSRange(location: r.rangeLocation, length: r.rangeLength),
-            createdAt: r.createdAt, updatedAt: r.updatedAt)
-        note.projectionVersion = r.projectionVersion
-        note.renderedTextHash = r.renderedTextHash
-        note.version = r.version
-        note.observedVersion = max(r.observedVersion, r.version)
-        return note
+        return Note(r)
     }
 
     /// Notes deferred until their entry is applied, with what the library has of them. Read before anything changes, so
     /// that a failed read changes nothing.
     private struct DeferredNotes {
-        let records: [SyncManifest.NoteRecord]
+        let records: [NoteRecord]
         let notes: [UUID: Note]
         let tombstones: [UUID: Tombstone]
     }
 
     private static func deferredNotes(
-        _ records: [SyncManifest.NoteRecord], context: ModelContext
+        _ records: [NoteRecord], context: ModelContext
     ) throws -> DeferredNotes {
         guard !records.isEmpty else { return DeferredNotes(records: [], notes: [:], tombstones: [:]) }
         let ids = records.map(\.id)
@@ -1495,14 +1461,8 @@ enum SyncEngine {
         }
     }
 
-    private static func applyNoteRecord(_ r: SyncManifest.NoteRecord, to l: Note) {
-        l.entryId = r.entryId
-        l.quote = r.quote
-        l.comment = r.comment
-        l.rangeLocation = r.rangeLocation
-        l.rangeLength = r.rangeLength
-        l.projectionVersion = r.projectionVersion
-        l.renderedTextHash = r.renderedTextHash
+    private static func applyNoteRecord(_ r: NoteRecord, to l: Note) {
+        l.takeContents(of: r)
         l.updatedAt = r.updatedAt
         l.version = r.version
         l.observedVersion = max(r.observedVersion, r.version)
@@ -1872,7 +1832,7 @@ enum SyncEngine {
                 entry.fileSize = r.fileSize
                 entry.finishedAt = r.finishedAt
                 entry.finishedUpdatedAt = r.finishedUpdatedAt
-                applyContentFields(r, to: entry)
+                entry.takeContentFields(of: r.record)
                 if let documentData { entry.setDocument(documentData) }
                 if entry.contentKind == .markdown { entry.recordBodyIdentity() }
                 // An offset made in another text means nothing here.

@@ -195,14 +195,15 @@ import Testing
 
     // MARK: Sync
 
-    private func record(of entry: Entry, hash: String, version: Int64) -> SyncManifest.EntryRecord {
-        SyncManifest.EntryRecord(
-            id: entry.id, folderId: nil, title: entry.title, createdAt: entry.createdAt, version: version,
-            observedVersion: version, updatedAt: Date(timeIntervalSince1970: 500), sortOrder: 0, fileSize: 77,
-            audioHash: hash, tokensHash: entry.tokensHash,
-            audioOrigin: SpeechInput.origin(
-                textIdentity: entry.textIdentity, voice: "bf_emma", speed: 1, modelVersion: "r"),
-            bodyHash: entry.bodyHash, lastPosition: nil, lastPositionUpdatedAt: nil)
+    private func record(of entry: Entry, hash: String, version: Int64) -> SyncManifest.EntryItem {
+        SyncManifest.EntryItem(
+            record: EntryRecord(
+                id: entry.id, folderId: nil, title: entry.title, createdAt: entry.createdAt, version: version,
+                observedVersion: version, updatedAt: Date(timeIntervalSince1970: 500), sortOrder: 0, fileSize: 77,
+                audioHash: hash, tokensHash: entry.tokensHash,
+                audioOrigin: SpeechInput.origin(
+                    textIdentity: entry.textIdentity, voice: "bf_emma", speed: 1, modelVersion: "r"),
+                bodyHash: entry.bodyHash, lastPosition: nil, lastPositionUpdatedAt: nil))
     }
 
     /// An update never fetches freed audio, also when the peer's hash changed: the state stays freed.

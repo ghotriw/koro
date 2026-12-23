@@ -23,7 +23,7 @@ one of the restore (step 2) has been reproduced by a test.
 
 ## Progress
 
-- [ ] 1. Tests on every push
+- [x] 1. Tests on every push
 - [x] 2. Safe library writes
 - [ ] 3. Small fixes in sync and import
 - [ ] 4. One description of a record for sync and backup
@@ -148,8 +148,8 @@ error: it is lost in a sync or a restore. Shared types alone do not cure that: a
 - **Merge rules stay separate.** Sync compares versions; a restore is the user's deliberate act and compares dates.
 - **The checks stay**: the versions, before anything changes; hashes, timings, file names and plausible record versions. A
   manifest that decodes is not yet a valid one.
-- Dates are rounded in a backup. Keep the comparison that allows for it: a backup is not newer than the records it was made
-  from.
+- A backup is not newer than the records it was made from. Dates were rounded in a backup; the shared records keep them
+  exactly, so the comparison that allowed for it is gone.
 - Split `restoreBackup` into reading, checking, staging and merging.
 
 **Done when** all of these hold:
