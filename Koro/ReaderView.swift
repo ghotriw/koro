@@ -162,6 +162,8 @@ private struct ReaderScreen: View {
     }
 
     @State private var readerSheet: ReaderSheet?
+    /// Set while the user is asked whether generating may delete the entry's recording.
+    @State private var recorded: Entry?
     /// The text of the note reference the reader tapped, shown read-only.
     @State private var noteSheet: NoteSheetContent?
 
@@ -229,7 +231,7 @@ private struct ReaderScreen: View {
 
                         if hasAudio {
                             Button {
-                                readerSheet = .generation
+                                if entry.hasRecording { recorded = entry } else { readerSheet = .generation }
                             } label: {
                                 Label("Regenerate Audio", systemImage: "arrow.clockwise")
                             }
@@ -277,6 +279,7 @@ private struct ReaderScreen: View {
                 activeFont = available ? requested : .standard
                 unavailableFont = available ? nil : requested
             }
+            .deletesRecording(of: $recorded) { _ in readerSheet = .generation }
             .sheet(item: $readerSheet) { sheet in
                 Group {
                     switch sheet {

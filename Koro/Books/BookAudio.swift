@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 
 // Phase 4a, step 5 (docs/books-speech.md, decisions 12 and 22): what the book's audio screen shows for each
 // chapter, and which chapters its generate commands choose. Plain values and functions, so they are tested without
@@ -144,9 +145,11 @@ extension AudioQueue {
     }
 
     /// "Generate Again": the chapter's audio is made anew, whatever it is. Only for a source *book*.
+    /// - Parameter deletingRecording: the user agreed to lose the recording it has, which may be the only copy: it goes on
+    ///   the other devices too. Without that a chapter with a recording is left alone.
     @discardableResult
-    func regenerate(_ chapter: Entry) -> Bool {
-        guard chapter.audioSource == .book else { return false }
+    func regenerate(_ chapter: Entry, deletingRecording: Bool = false) -> Bool {
+        guard chapter.audioSource == .book, deletingRecording || !chapter.hasRecording else { return false }
         return enqueue(chapter, intent: .regenerate, priority: .batch) != nil
     }
 
@@ -173,5 +176,23 @@ extension AudioQueue {
         }
         invalidate(chapter.id)
         try? context?.save()
+    }
+}
+
+extension View {
+    /// Asks before audio is generated in place of the entry's recording.
+    func deletesRecording(of entry: Binding<Entry?>, _ generate: @escaping (Entry) -> Void) -> some View {
+        alert(
+            "Delete the Recording?",
+            isPresented: Binding(get: { entry.wrappedValue != nil }, set: { if !$0 { entry.wrappedValue = nil } }),
+            presenting: entry.wrappedValue
+        ) { entry in
+            Button("Generate and Delete Recording", role: .destructive) { generate(entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(
+                "The audio of this text is your own recording. Generated audio replaces it, and it is deleted on your other "
+                    + "devices too when they sync.")
+        }
     }
 }

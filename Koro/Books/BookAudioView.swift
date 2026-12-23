@@ -36,6 +36,8 @@ private struct BookAudioContent: View, Equatable {
     @State private var selection: Set<UUID> = []
     @State private var confirmation: Confirmation?
     @State private var notice: String?
+    /// The chapter whose recording generating again would delete, until the user answers.
+    @State private var recorded: Entry?
     /// The chapter a file is being chosen for, and whether the picker shows.
     @State private var fileChoice = ChapterFileChoice()
 
@@ -101,6 +103,7 @@ private struct BookAudioContent: View, Equatable {
                 "\(confirmation.plan.replace.count) existing audio files made with other settings will be replaced when their chapters are generated."
             )
         }
+        .deletesRecording(of: $recorded) { queue.regenerate($0, deletingRecording: true) }
         .alert(
             "Audio", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } }),
             presenting: notice
@@ -129,7 +132,7 @@ private struct BookAudioContent: View, Equatable {
         case .retry: queue.retry(id)
         case .cancelJob: queue.cancel(id)
         case .generate: start([chapter], in: chapters)
-        case .generateAgain: queue.regenerate(chapter)
+        case .generateAgain: if chapter.hasRecording { recorded = chapter } else { queue.regenerate(chapter) }
         case .generateFromHere: start(BookAudioCommands.chapters(from: id, in: chapters), in: chapters)
         case .fetch: fetch([chapter])
         case .free: free([chapter])

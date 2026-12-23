@@ -177,6 +177,13 @@ import Testing
         #expect(!queue.regenerate(file))
         #expect(queue.job(for: file.id) == nil)
         queue.cancel(current.id)
+
+        // The user's own recording, of a chapter that went back to the book's voice.
+        current.audioOrigin = nil
+        #expect(current.hasRecording && !queue.regenerate(current))
+        #expect(queue.job(for: current.id) == nil)
+        #expect(queue.regenerate(current, deletingRecording: true))
+        queue.cancel(current.id)
     }
 
     @Test func cancellingQueuedJobsLeavesTheRunningOne() async throws {
