@@ -92,7 +92,8 @@ struct FolderMerge {
                 // Waited for already.
                 try await folder.fetchObject(need.hash, to: file, timeout: .zero)
             }
-            SyncEngine.handleReceivedResource(name: need.name, at: file, from: device, context: context)
+            SyncEngine.handleReceivedResource(
+                name: need.name, at: file, hash: need.hash, from: device, context: context)
             try SyncEngine.throwFailure()
             return true
         } catch let error as SyncFolderError {

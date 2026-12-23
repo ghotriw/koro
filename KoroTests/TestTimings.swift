@@ -80,3 +80,11 @@ extension AudioLibrary {
         return context
     }
 }
+
+extension SyncEngine {
+    /// Hands over a received file with its hash, as `FolderMerge` does.
+    static func handleReceivedResource(name: String, at file: URL, from deviceID: UUID, context: ModelContext) {
+        let hash = (try? FileHashing.sha256(url: file)) ?? ""
+        handleReceivedResource(name: name, at: file, hash: hash, from: deviceID, context: context)
+    }
+}

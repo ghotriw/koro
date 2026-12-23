@@ -74,7 +74,9 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
   made in the very text a device has is taken as it is.
 - **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.
 - **Files a merge replaces or deletes** go only after the library is saved: until then the store names them.
-- **A failed read stops the merge** before anything changes. It must not look like an empty library.
+- **A failed read stops the merge** before anything changes. It must not look like an empty library. A read that fails
+  later, when a record or a book is applied, leaves that one for the next run, and the run fails. Books deleted elsewhere
+  go first, each saved together with its tombstones, so such a deletion holds whatever fails after it.
 - **Restoring a backup** of what was deleted here removes the tombstone and outranks it. Folders, entries and notes keep
   their versions in a backup, so an edit that exists only there wins over what was published before it.
 - **Recordings** are the exception: two devices with different recordings of one entry each keep their own, since either

@@ -1,7 +1,6 @@
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
-import ZIPFoundation
 
 struct FolderView: View {
     @Environment(\.modelContext) private var modelContext
@@ -422,38 +421,15 @@ struct FolderView: View {
     private func importZip(from url: URL) {
         guard !folder.protectsStructure else { return }
         isImporting = true
-
-        Task {
+        // The folder may be deleted while the archive is unpacked: only its ID outlives that.
+        let id = folder.id
+        LibraryActivity.shared.run {
+            defer { isImporting = false }
             do {
-                // 1. Gain access to the file
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-
-                let fm = FileManager.default
-                let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
-                defer { try? fm.removeItem(at: tempDir) }
-
-                // 2. Unzip
-                try fm.unzipItem(at: url, to: tempDir)
-
-                // 3. The ZIP might have a top-level folder (from our export) or files directly
-                var contentDir = tempDir
-                let items = try fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
-                if items.count == 1, items[0].hasDirectoryPath {
-                    contentDir = items[0]
-                }
-                try ChapterArchive.read(from: contentDir, into: folder, context: modelContext)
-
-                await MainActor.run {
-                    isImporting = false
-                }
-
+                try await ChapterArchive.add(url, toFolder: id, context: modelContext)
+            } catch is CancellationError {
             } catch {
-                await MainActor.run {
-                    isImporting = false
-                    importError = error.localizedDescription
-                }
+                importError = error.localizedDescription
             }
         }
     }

@@ -2,8 +2,12 @@ import BookImport
 import Foundation
 import SwiftData
 import Testing
+import ZIPFoundation
 
 @testable import Koro
+
+/// ZIPFoundation has one too.
+private typealias Entry = Koro.Entry
 
 /// Installed audio always has word timings of its text, and a recording of the user is never lost without consent.
 
@@ -724,7 +728,11 @@ private final class Device {
         let folder = Folder(name: "F")
         device.context.insert(folder)
         return (
-            device, folder, Result { try ChapterArchive.read(from: directory, into: folder, context: device.context) }
+            device, folder,
+            Result {
+                try ChapterArchive.add(
+                    ChapterArchive.read(from: directory), to: folder, context: device.context)
+            }
         )
     }
 
@@ -750,6 +758,71 @@ private final class Device {
         #expect(throws: ChapterArchive.Failure.self) { try result.get() }
         #expect(folder.entries.isEmpty)
         #expect(try device.context.fetch(FetchDescriptor<Entry>()).count == 1)
+    }
+
+    /// Adds a recorded entry from a ZIP to a folder of its library, with `meanwhile` run once the archive is checked.
+    private func addFromZIP(meanwhile: (Device, Folder) throws -> Void) async throws -> (
+        device: Device, folderID: UUID, result: Result<Void, any Error>
+    ) {
+        let device = try Device()
+        try device.addEntry(recording: true)
+        let folder = Folder(name: "F")
+        device.context.insert(folder)
+        try device.context.save()
+        let fm = FileManager.default
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let files = root.appending(path: "Entry")
+        try fm.createDirectory(at: files, withIntermediateDirectories: true)
+        try ChapterArchive.write(device.entry, named: "Entry", to: files)
+        let archive = root.appending(path: "Entry.zip")
+        try fm.zipItem(at: files, to: archive)
+        let id = folder.id
+        var unpacked: URL?
+        let result: Result<Void, any Error>
+        do {
+            try await ChapterArchive.add(archive, toFolder: id, context: device.context) {
+                unpacked = $1
+                let contents = try await ChapterArchive.unpack($0, into: $1)
+                try meanwhile(device, folder)
+                return contents
+            }
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        let directory = try #require(unpacked)
+        #expect(!fm.fileExists(atPath: directory.path))
+        return (device, id, result)
+    }
+
+    @Test func aChapterIsAddedFromItsZIP() async throws {
+        let (device, folderID, result) = try await addFromZIP { _, _ in }
+        defer { device.cleanUp() }
+        try result.get()
+        let entries = try device.context.fetch(FetchDescriptor<Entry>())
+        let added = try #require(entries.first { $0.folder?.id == folderID })
+        defer { AudioLibrary.removeAudio(from: added) }
+        #expect(entries.count == 2 && added.body == device.entry.body)
+        #expect(AudioLibrary.existingFile(for: added) != nil && added.timingsAreCurrent)
+    }
+
+    @Test func aFolderDeletedWhileItsArchiveIsPreparedGetsNothing() async throws {
+        let (device, _, result) = try await addFromZIP { try DeletionService.delete($1, in: $0.context) }
+        defer { device.cleanUp() }
+        #expect(throws: ChapterArchive.Failure.self) { try result.get() }
+        #expect(try device.context.fetch(FetchDescriptor<Folder>()).isEmpty)
+        #expect(try device.context.fetch(FetchDescriptor<Entry>()).map(\.id) == [device.entry.id])
+    }
+
+    @Test func anImportCancelledWhileItsArchiveIsPreparedAddsNothing() async throws {
+        let task = Task {
+            try await addFromZIP { _, _ in withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let (device, _, result) = try await task.value
+        defer { device.cleanUp() }
+        #expect(throws: CancellationError.self) { try result.get() }
+        #expect(try device.context.fetch(FetchDescriptor<Entry>()).map(\.id) == [device.entry.id])
     }
 
     /// Timings of other audio can fit the text in every range and still be wrong.
@@ -792,7 +865,8 @@ private final class Device {
         #expect(try String(contentsOf: directory.appending(path: "Entry.txt"), encoding: .utf8) == text)
         let folder = Folder(name: "F")
         device.context.insert(folder)
-        let added = try ChapterArchive.read(from: directory, into: folder, context: device.context)
+        let added = try ChapterArchive.add(
+            ChapterArchive.read(from: directory), to: folder, context: device.context)
         #expect(added.projection.text == text)
     }
 
@@ -807,7 +881,8 @@ private final class Device {
         try ChapterArchive.write(entry, named: "Entry", to: directory)
         let folder = Folder(name: "F")
         device.context.insert(folder)
-        let added = try ChapterArchive.read(from: directory, into: folder, context: device.context)
+        let added = try ChapterArchive.add(
+            ChapterArchive.read(from: directory), to: folder, context: device.context)
         #expect(added.body == entry.body && added.audioHash == nil)
     }
 }

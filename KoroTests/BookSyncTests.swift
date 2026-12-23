@@ -414,7 +414,7 @@ private func isBookData(_ name: String) -> Bool {
         var saves = 0
         #expect(throws: Failure.self) {
             try DeletionService.delete(
-                book, in: a.context, books: a.storage, tombstones: false,
+                book, in: a.context, books: a.storage, tombstones: [],
                 save: { context in
                     saves += 1
                     if saves > 1 { throw Failure() }
@@ -1310,7 +1310,6 @@ private func isBookData(_ name: String) -> Bool {
         let ids = Library()
         let (device, peer) = (try Device(), try Device())
         defer {
-            SyncEngine.willRead = nil
             device.cleanUp()
             peer.cleanUp()
         }
@@ -1319,10 +1318,12 @@ private func isBookData(_ name: String) -> Bool {
         try DeletionService.delete(try entry(ids.one, on: peer), in: peer.context)
         try peer.context.save()
         let before = try state(of: device)
-        SyncEngine.willRead = { throw Failure() }
-        #expect(throws: Failure.self) { try device.merge(peer.manifest(), from: UUID()) }
+        #expect(throws: Failure.self) {
+            try SyncEngine.$willRead.withValue({ throw Failure() }) {
+                try device.merge(peer.manifest(), from: UUID())
+            }
+        }
         #expect(try state(of: device) == before)
-        SyncEngine.willRead = nil
         try device.merge(peer.manifest(), from: UUID())
         #expect(try device.entries().map(\.id) == [ids.two])
     }
@@ -1331,7 +1332,6 @@ private func isBookData(_ name: String) -> Bool {
         let ids = Library()
         let (device, first, second) = (try Device(), try Device(), try Device())
         defer {
-            SyncEngine.willRead = nil
             SyncEngine.discardAll()
             for device in [device, first, second] { device.cleanUp() }
         }
@@ -1339,9 +1339,11 @@ private func isBookData(_ name: String) -> Bool {
         try fill(second, Library())
         let peer = UUID()
         try device.merge(first.manifest(), from: peer)
-        SyncEngine.willRead = { throw Failure() }
-        #expect(throws: Failure.self) { try device.merge(second.manifest(), from: UUID()) }
-        SyncEngine.willRead = nil
+        #expect(throws: Failure.self) {
+            try SyncEngine.$willRead.withValue({ throw Failure() }) {
+                try device.merge(second.manifest(), from: UUID())
+            }
+        }
         try device.receive([ids.one, ids.two].map { "body:\($0.uuidString)" }, from: first, peerID: peer)
         #expect(try device.entries().map(\.id) == [ids.one, ids.two])
     }
@@ -1829,6 +1831,133 @@ private func isBookData(_ name: String) -> Bool {
                 name: need.name, at: try a.resource(named: need.name), from: peer, context: b.context)
         }
         #expect(ours.title == "Mine" && ours.body == "alpha beta gamma" && ours.version == 3)
+    }
+
+    /// Fails the reads of a run one after another, each on a library of its own: `prepare` fills it, `check` looks at it
+    /// after the failure and after the run that follows. Returns how many reads a run makes.
+    private func failEachRead(
+        of published: Published, in shared: Shared, prepare: (Device) throws -> Void = { _ in },
+        afterFailure: (Device) throws -> Void, afterRetry: (Device) throws -> Void
+    ) async throws -> Int {
+        var failing = 0
+        while true {
+            failing += 1
+            let device = try Device()
+            defer { device.cleanUp() }
+            try prepare(device)
+            try device.context.save()
+            var reads = 0
+            do {
+                try await SyncEngine.$willRead.withValue({
+                    reads += 1
+                    if reads == failing { throw Failure() }
+                }) { _ = try await run(device, shared, published) }
+                #expect(reads < failing, "read \(failing) failed and the run did not")
+                return reads
+            } catch is Failure {}
+            try afterFailure(device)
+            #expect(try await run(device, shared, published).isEmpty)
+            try afterRetry(device)
+        }
+    }
+
+    @Test(arguments: [false, true]) func anEntryWaitsForTheNextSyncWhenAReadFails(isHere: Bool) async throws {
+        let (a, shared) = (try Device(), try Shared())
+        defer { a.cleanUp() }
+        let theirs = try addEntry(to: a)
+        let folder = Folder(name: "Folder")
+        a.context.insert(folder)
+        theirs.folder = folder
+        theirs.replaceBody("beta, then alpha")
+        theirs.bodyHash = FileHashing.sha256(string: theirs.body)
+        theirs.markAsUpdated()
+        a.context.insert(
+            Note(entryId: theirs.id, quote: "alpha", comment: "Theirs", range: NSRange(location: 11, length: 5)))
+        try a.context.save()
+        let published = try publish(a)
+        try await shared.put(published)
+        let reads = try await failEachRead(of: published, in: shared) {
+            if isHere { try addEntry(to: $0, id: theirs.id) }
+        } afterFailure: {
+            let (bodies, notes) = (try $0.entries().map(\.body), try $0.notes())
+            #expect(bodies == (isHere ? ["alpha beta gamma"] : []))
+            #expect(notes.isEmpty)
+        } afterRetry: {
+            let (entries, notes) = (try $0.entries(), try $0.notes())
+            let entry = try #require(entries.first)
+            #expect(entries.count == 1 && entry.body == theirs.body && entry.version == theirs.version)
+            #expect(entry.folder?.id == folder.id)
+            #expect(notes.map(\.rangeLocation) == [11])
+        }
+        // The merge's own, then those of the entry.
+        #expect(reads > 1)
+    }
+
+    /// One entry is deleted by the merge, and a note comes to another.
+    @Test func aMergeWhoseReadFailsLeavesNothingPending() async throws {
+        let (a, shared) = (try Device(), try Shared())
+        defer { a.cleanUp() }
+        let (deleted, kept) = (try addEntry(to: a), try addEntry(to: a))
+        let (deletedID, keptID) = (deleted.id, kept.id)
+        a.context.insert(
+            Note(entryId: kept.id, quote: "beta", comment: "Theirs", range: NSRange(location: 6, length: 4)))
+        try DeletionService.delete(deleted, in: a.context)
+        let published = try publish(a)
+        try await shared.put(published)
+        let reads = try await failEachRead(of: published, in: shared) {
+            for id in [deletedID, keptID] { try addEntry(to: $0, id: id) }
+        } afterFailure: {
+            let count = try $0.entries().count
+            #expect(!$0.context.hasChanges && count == 2)
+        } afterRetry: {
+            let (entries, notes, tombstones) = (try $0.entries(), try $0.notes(), try $0.tombstones())
+            #expect(entries.map(\.id) == [keptID] && notes.count == 1)
+            #expect(tombstones.map(\.id) == [deletedID])
+        }
+        #expect(reads > 1)
+    }
+
+    @Test func aBookWaitsForTheNextSyncWhenAReadFails() async throws {
+        let (a, shared) = (try Device(), try Shared())
+        defer { a.cleanUp() }
+        try await a.importBook()
+        let published = try publish(a)
+        try await shared.put(published)
+        let reads = try await failEachRead(of: published, in: shared) {
+            // Whole or not at all: only the last read comes after the book is saved.
+            let (books, chapters) = (try $0.folders().count, try $0.entries().count)
+            #expect(chapters == books * 2)
+        } afterRetry: {
+            let (books, chapters) = (try $0.folders().count, try $0.entries().count)
+            #expect(books == 1 && chapters == 2)
+        }
+        #expect(reads > 1)
+    }
+
+    /// Without its tombstones, an old manifest of a third device would bring the book back.
+    @Test func aBookDeletedByAMergeWhoseReadFailsKeepsItsTombstones() async throws {
+        let (source, a, shared) = (try Device(), try Device(), try Shared())
+        defer { for device in [source, a] { device.cleanUp() } }
+        let book = try await source.importBook()
+        let ids = Set([book.id] + book.entries.map(\.id))
+        try sync(from: source, to: a)
+        try DeletionService.delete(try #require(try a.folders().first), in: a.context, books: a.storage)
+        let published = try publish(a)
+        let expected = Dictionary(uniqueKeysWithValues: try a.tombstones().map { ($0.id, $0.version) })
+        #expect(Set(expected.keys) == ids)
+        var failuresAfterDeletion = 0
+        _ = try await failEachRead(of: published, in: shared) {
+            try sync(from: source, to: $0)
+        } afterFailure: {
+            let (books, tombstones) = (try $0.folders(), try $0.tombstones())
+            if books.isEmpty { failuresAfterDeletion += 1 }
+            let stored = Dictionary(uniqueKeysWithValues: tombstones.map { ($0.id, $0.version) })
+            #expect(stored == (books.isEmpty ? expected : [:]))
+        } afterRetry: {
+            let (books, tombstones) = (try $0.folders(), try $0.tombstones())
+            #expect(books.isEmpty && Set(tombstones.map(\.id)) == ids)
+        }
+        #expect(failuresAfterDeletion > 0)
     }
 
     @Test func aRunThatIsCancelledLeavesNothingBehind() async throws {

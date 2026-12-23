@@ -1,11 +1,12 @@
 import BookImport
 import Foundation
 import SwiftData
+import ZIPFoundation
 
 /// A chapter shared as a ZIP: its text and, when it has audio, the file with the word timings. The manifest names the
 /// text, the audio and the timings by their hashes, so audio never comes in without the timings of its text.
 enum ChapterArchive {
-    struct Failure: LocalizedError {
+    nonisolated struct Failure: LocalizedError {
         var message: String
         var errorDescription: String? { message }
     }
@@ -54,7 +55,7 @@ enum ChapterArchive {
     }
 
     /// A Markdown body shown as exactly `text`: `text` itself when nothing in it is read as Markdown.
-    static func markdown(showing text: String) -> String {
+    nonisolated static func markdown(showing text: String) -> String {
         if MarkdownProjection.make(body: text).text == text { return text }
         // An address is made a link without any marks, and a link keeps backslashes as they are: ":", "@" and "www." are
         // escaped so that none is recognized.
@@ -66,10 +67,57 @@ enum ChapterArchive {
 
     // MARK: - Reading
 
-    /// Adds the chapter of an unpacked archive to `folder`. Everything is checked first: an archive whose audio lacks
-    /// timings of its text is refused and adds nothing.
-    @discardableResult
-    static func read(from directory: URL, into folder: Folder, context: ModelContext) throws -> Entry {
+    /// The chapter of an archive, checked and ready to be added.
+    nonisolated struct Contents: Sendable {
+        var title: String
+        var body: String
+        var audio: Audio?
+
+        struct Audio: Sendable {
+            /// In the unpacked archive.
+            var file: URL
+            var tokens: Data
+            var hash: String
+        }
+    }
+
+    /// Unpacks and checks the ZIP off the main actor and adds its chapter to the folder. Nothing is added when the task is
+    /// cancelled or the folder is deleted meanwhile.
+    /// - Parameter unpack: tests change the library while it runs.
+    static func add(
+        _ archive: URL, toFolder id: UUID, context: ModelContext,
+        unpack: (_ archive: URL, _ directory: URL) async throws -> Contents = unpack
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let contents = try await unpack(archive, directory)
+        try Task.checkCancellation()
+        let folders = try context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id }))
+        guard let folder = folders.first(where: { !$0.isDeleted }) else {
+            throw Failure(message: "The folder was deleted, so nothing was added.")
+        }
+        guard !folder.protectsStructure else {
+            throw Failure(message: "An imported book keeps its chapters as they are, so nothing was added.")
+        }
+        try add(contents, to: folder, context: context)
+    }
+
+    /// Unpacks `archive` into `directory`, which it makes, and checks the chapter.
+    @concurrent
+    nonisolated static func unpack(_ archive: URL, into directory: URL) async throws -> Contents {
+        let scoped = archive.startAccessingSecurityScopedResource()
+        defer { if scoped { archive.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fm.unzipItem(at: archive, to: directory)
+        // The ZIP may have a top-level folder, as those made by Koro do, or the files directly.
+        let items = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        return try read(from: items.count == 1 && items[0].hasDirectoryPath ? items[0] : directory)
+    }
+
+    /// Reads the chapter of an unpacked archive and checks everything: one whose audio lacks timings of its text is
+    /// refused.
+    nonisolated static func read(from directory: URL) throws -> Contents {
         let manifestURL = directory.appending(path: "manifest.json")
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw Failure(message: "Manifest not found in archive")
@@ -80,15 +128,22 @@ enum ChapterArchive {
         let content = try String(
             contentsOf: ImportArchive.file(manifest.textFilename, in: directory), encoding: .utf8)
         let body = manifest.textIsPlain ? markdown(showing: content) : content
-        let audio = try manifest.audio.map { try checked($0, body: body, in: directory) }
+        return Contents(
+            title: manifest.title, body: body,
+            audio: try manifest.audio.map { try checked($0, body: body, in: directory) })
+    }
 
-        return try LibraryTransaction.run(in: context) { transaction in
+    /// Adds the chapter to `folder`, stored whole or not at all. Its audio is moved out of the unpacked archive.
+    @discardableResult
+    static func add(_ contents: Contents, to folder: Folder, context: ModelContext) throws -> Entry {
+        try LibraryTransaction.run(in: context) { transaction in
             let entry = Entry(
-                title: manifest.title, body: body, sortOrder: (folder.entries.map(\.sortOrder).max() ?? -1) + 1)
+                title: contents.title, body: contents.body,
+                sortOrder: (folder.entries.map(\.sortOrder).max() ?? -1) + 1)
             entry.recordBodyIdentity()
             context.insert(entry)
             entry.folder = folder
-            if let audio {
+            if let audio = contents.audio {
                 let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                     .appending(path: "\(UUID().uuidString).\(audio.file.pathExtension)")
                 try AudioLibrary.install(
@@ -100,8 +155,8 @@ enum ChapterArchive {
         }
     }
 
-    private static func checked(_ audio: Manifest.Audio, body: String, in directory: URL) throws
-        -> (file: URL, tokens: Data, hash: String)
+    private nonisolated static func checked(_ audio: Manifest.Audio, body: String, in directory: URL) throws
+        -> Contents.Audio
     {
         let file = try ImportArchive.file(audio.filename, in: directory)
         let tokensFile = try ImportArchive.file(audio.tokensFilename, in: directory)
@@ -112,7 +167,7 @@ enum ChapterArchive {
             try AudioLibrary.requireUsable(
                 tokens, identity: TextIdentity(version: audio.projectionVersion, hash: audio.textHash),
                 for: AudioLibrary.TimedText(MarkdownProjection.make(body: body)))
-            return (file, tokens, audio.hash)
+            return Contents.Audio(file: file, tokens: tokens, hash: audio.hash)
         } catch {
             throw Failure(
                 message: "The audio in this archive has no word timings that fit its text, so nothing was added. "

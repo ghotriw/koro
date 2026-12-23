@@ -10,10 +10,10 @@ enum DeletionService {
 
     /// Deletes a folder with everything in it, stored whole or not at all. The files, those of a book included, go only
     /// after the save: a save that fails, or a kill before it, leaves the folder with its files.
-    /// - Parameter tombstones: false when the deletion comes from another device: the sync takes its tombstones as they
-    ///   are. One written here would be of a higher version and win over an edit the deletion must lose to.
+    /// - Parameter tombstones: those of another device, when the deletion comes from it: they are stored with the deletion
+    ///   as they are. One written here would be of a higher version and win over an edit the deletion must lose to.
     static func delete(
-        _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: Bool = true,
+        _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: [Tombstone]? = nil,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         let id = folder.id
@@ -22,8 +22,9 @@ enum DeletionService {
             _ = folder.bookManifest?.contents
             for entry in folder.entries { load(entry) }
             remove(
-                folder, in: context, tombstones: tombstones, discard: transaction.discards,
+                folder, in: context, tombstones: tombstones == nil, discard: transaction.discards,
                 release: { id in transaction.afterStoring { release(id) } })
+            for tombstone in tombstones ?? [] { context.insert(tombstone) }
             if isBook { transaction.afterStoring { books.removeFiles(of: id) } }
         }
     }

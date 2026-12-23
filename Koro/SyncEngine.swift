@@ -70,8 +70,8 @@ enum SyncEngine {
         let hash: String
     }
 
-    /// Called before a merge reads the library; tests make it throw.
-    static var willRead: (() throws -> Void)?
+    /// Called before the library is read; tests make it throw, each for its own task.
+    @TaskLocal static var willRead: (@MainActor () throws -> Void)?
     /// Called before a merge saves the library; tests make it throw.
     static var willSave: (() throws -> Void)?
 
@@ -106,6 +106,8 @@ enum SyncEngine {
         var bodyText: String = ""
         /// Received audio, staged OUTSIDE Documents until the entry is complete (audio + tokens must swap together).
         var audioLocalURL: URL?
+        /// The hash of that file.
+        var receivedAudioHash: String?
         var tokensData: Data?
         /// Remote notes of this entry, applied together with it in flushIfComplete: their ranges
         /// point into the incoming body, and they must not appear if the entry never arrives.
@@ -131,7 +133,7 @@ enum SyncEngine {
         /// Staged documents and resources, each verified, by chapter and by hash.
         var documents: [UUID: URL] = [:]
         var resources: [String: URL] = [:]
-        var coverFile: URL?
+        var coverFile: (url: URL, hash: String)?
 
         var requiredResources: Set<String> { Set(payload?.resources.map(\.hash) ?? []) }
 
@@ -141,7 +143,7 @@ enum SyncEngine {
 
         /// Everything staged, to be removed when the book is applied or dropped.
         var stagedFiles: [URL] {
-            Array(documents.values) + Array(resources.values) + [coverFile].compactMap { $0 }
+            Array(documents.values) + Array(resources.values) + [coverFile?.url].compactMap { $0 }
         }
     }
 
@@ -172,6 +174,26 @@ enum SyncEngine {
     private static func noteFailure(_ error: any Error) {
         if error is BookSyncError || error is DecodingError || error is AudioLibrary.UnusableTimings { return }
         if session.failure == nil { session.failure = error }
+    }
+
+    /// A failed read is never taken for "no such record": what depends on it is held back, for the next sync.
+    private static func read<T>(_ descriptor: FetchDescriptor<T>, _ context: ModelContext) throws -> [T] {
+        try willRead?()
+        return try context.fetch(descriptor)
+    }
+
+    private static func entry(_ id: UUID, _ context: ModelContext) throws -> Entry? {
+        try read(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == id }), context).first { !$0.isDeleted }
+    }
+
+    private static func folder(_ id: UUID, _ context: ModelContext) throws -> Folder? {
+        try read(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id }), context).first { !$0.isDeleted }
+    }
+
+    /// Keeps a failure to read what `id` is applied to for `throwFailure`.
+    private static func noteFailedRead(_ error: any Error, of id: UUID) {
+        syncLog(.error, "SyncEngine: The library could not be read for \(id): \(error) — left for the next sync")
+        noteFailure(error)
     }
 
     private static func save(_ context: ModelContext) throws {
@@ -260,20 +282,22 @@ enum SyncEngine {
         }
     }
 
-    /// - Throws: when the library cannot be read, before anything changes, or cannot be saved. A library that cannot be
-    ///   read must never be taken for an empty one.
+    /// - Throws: when the library cannot be read, before anything changes but the books deleted first, or cannot be saved.
+    ///   A library that cannot be read must never be taken for an empty one.
     private static func mergeManifest(
         _ remote: SyncManifest, from deviceID: UUID, context: ModelContext
     ) throws {
-        try willRead?()
-        _ = try context.fetch(FetchDescriptor<Note>())
-        _ = try context.fetch(FetchDescriptor<Entry>())
-        _ = try context.fetch(FetchDescriptor<Tombstone>())
+        let notes = noteIDs(try read(FetchDescriptor<Note>(), context))
+        _ = try read(FetchDescriptor<Entry>(), context)
+        _ = try read(FetchDescriptor<Tombstone>(), context)
         // A book the peer deleted goes first, with nothing else pending in the context (see `DeletionService`).
-        let keptBooks = try deleteBooksDeleted(by: remote, context: context)
-        let localFolders = try context.fetch(FetchDescriptor<Folder>())
-        let localEntries = try context.fetch(FetchDescriptor<Entry>())
-        let localTombstones = try context.fetch(FetchDescriptor<Tombstone>())
+        let keptBooks = try deleteBooksDeleted(by: remote, notes: notes, context: context)
+        // Every read of the merge is here: one that failed later would leave a part of the merge in the context.
+        let localFolders = try read(FetchDescriptor<Folder>(), context)
+        let localEntries = try read(FetchDescriptor<Entry>(), context)
+        let localTombstones = try read(FetchDescriptor<Tombstone>(), context)
+        let allNotes = try read(FetchDescriptor<Note>(), context)
+        let localNoteIDs = noteIDs(allNotes)
 
         let remoteFolderTombs = remote.tombstones.filter { $0.entityType == "folder" }.count
         let remoteEntryTombs = remote.tombstones.filter { $0.entityType == "entry" }.count
@@ -320,11 +344,12 @@ enum SyncEngine {
         // Folders deleted elsewhere that are open here: what is in them waits too.
         var heldFolders: Set<UUID> = []
         for id in allFolderIDs {
-            try processFolderDiff(
+            processFolderDiff(
                 id: id,
                 local: localFolderMap[id], remote: remoteFolderMap[id], remoteManifest: remote,
                 localTomb: localTombstoneMap[id], remoteTomb: remoteTombstoneMap[id],
                 context: context,
+                notes: localNoteIDs,
                 localFolderMap: &localFolderMap,
                 localCoverByHash: localCoverByHash,
                 heldFolders: &heldFolders,
@@ -360,6 +385,7 @@ enum SyncEngine {
                 local: localEntryMap[id], remote: remoteEntryMap[id],
                 localTomb: localTombstoneMap[id], remoteTomb: remoteTombstoneMap[id],
                 context: context,
+                notes: localNoteIDs,
                 localFolderMap: localFolderMap,
                 from: deviceID
             )
@@ -379,7 +405,8 @@ enum SyncEngine {
 
         // Notes — after entries, so entry deletions (and the notes they take along) have happened
         // and resurrected entries are already staged in pendingEntryResources.
-        let localNotes = try context.fetch(FetchDescriptor<Note>()).filter { !$0.isDeleted }
+        context.processPendingChanges()
+        let localNotes = allNotes.filter { !$0.isDeleted }
         let localNoteMap = Dictionary(uniqueKeysWithValues: localNotes.map { ($0.id, $0) })
         let remoteNoteMap = Dictionary(uniqueKeysWithValues: (remote.notes ?? []).map { ($0.id, $0) })
         let allNoteIDs = Set(localNoteMap.keys)
@@ -404,21 +431,23 @@ enum SyncEngine {
                 id: id,
                 local: localNoteMap[id], remote: remoteNoteMap[id],
                 localTomb: localTombstoneMap[id], remoteTomb: remoteTombstoneMap[id],
-                context: context
+                localEntryMap: localEntryMap, context: context
             ) {
                 entriesWithAppliedNotes.insert(entryId)
             }
         }
         // Applied notes carry ranges into the peer's body; anchor them to ours (equal bodies → no-op).
         NoteAnchoring.reanchorNotes(ofEntries: entriesWithAppliedNotes, in: context)
+        // With what was inserted above: notes that came, and tombstones written with a deleted folder.
+        let inserted = context.insertedModelsArray
+        let notesNow = localNotes + inserted.compactMap { $0 as? Note }
         let liveIDs = Set(
-            try context.fetch(FetchDescriptor<Note>()).filter { !$0.isDeleted }.map(\.id)
-                + context.fetch(FetchDescriptor<Entry>()).filter { !$0.isDeleted }.map(\.id)
-                + context.fetch(FetchDescriptor<Folder>()).filter { !$0.isDeleted }.map(\.id))
+            notesNow.filter { !$0.isDeleted }.map(\.id) + localEntries.filter { !$0.isDeleted }.map(\.id)
+                + localFolderMap.values.filter { !$0.isDeleted }.map(\.id))
 
-        // Tombstone sync. Read again: deleting a folder above can have written some, and what came back dropped its own.
+        // Tombstone sync. What came back dropped its own.
         let tombstones = Dictionary(
-            try context.fetch(FetchDescriptor<Tombstone>()).filter { !$0.isDeleted }.map { ($0.id, $0) },
+            (localTombstones + inserted.compactMap { $0 as? Tombstone }).filter { !$0.isDeleted }.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first })
         for rt in remote.tombstones {
             if let lt = tombstones[rt.id] {
@@ -454,17 +483,19 @@ enum SyncEngine {
     /// Deletes the books the peer deleted, before anything else in the merge changes the context: a failed save
     /// of a deletion rolls the context back, which must not take other changes with it. Returns the ids of the
     /// books that stay (a failed deletion) and of their chapters, so nothing else of the merge touches them.
-    private static func deleteBooksDeleted(by remote: SyncManifest, context: ModelContext) throws -> Set<UUID> {
+    private static func deleteBooksDeleted(
+        by remote: SyncManifest, notes: [UUID: [UUID]], context: ModelContext
+    ) throws -> Set<UUID> {
         let tombstones = Dictionary(
             remote.tombstones.filter { $0.entityType == "folder" }.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         let remoteFolders = Set(remote.folders.map(\.id))
         var kept: Set<UUID> = []
-        for folder in try context.fetch(FetchDescriptor<Folder>()) where folder.hasImportedBook {
+        for folder in try read(FetchDescriptor<Folder>(), context) where folder.hasImportedBook {
             guard let tombstone = tombstones[folder.id], !remoteFolders.contains(folder.id),
                 tombstone.version >= folder.version
             else { continue }
             let chapters = folder.entries.map(\.id)
-            if try isInUse(folder, context) {
+            if isInUse(folder, notes: notes) {
                 let versions = Dictionary(
                     remote.tombstones.map { ($0.id, $0.version) }, uniquingKeysWith: { max($0, $1) })
                 folder.outranksWhenEdited(tombstone.version)
@@ -474,8 +505,14 @@ enum SyncEngine {
                 continue
             }
             syncLog(.deleted, "Book \(folder.id) [\(folder.name)]: deleted on the peer → delete with its files")
+            // Stored with the deletion: the rest of the merge can still fail, and an old manifest of another device would
+            // then bring the book back.
+            let deleted = Set([folder.id] + chapters)
+            let theirs = remote.tombstones.filter { deleted.contains($0.id) }.map {
+                Tombstone(id: $0.id, entityType: $0.entityType, deletedAt: $0.deletedAt, version: $0.version)
+            }
             do {
-                try DeletionService.delete(folder, in: context, books: bookStorage, tombstones: false)
+                try DeletionService.delete(folder, in: context, books: bookStorage, tombstones: theirs)
             } catch {
                 syncLog(.error, "SyncEngine: could not delete book \(folder.id): \(error) — kept")
                 noteFailure(error)
@@ -487,18 +524,23 @@ enum SyncEngine {
     }
 
     /// Whether a screen shows the folder or something in it: its deletion then waits (`ItemsInUse`).
-    private static func isInUse(_ folder: Folder, _ context: ModelContext) throws -> Bool {
+    /// - Parameter notes: the ids of the library's notes, by entry.
+    private static func isInUse(_ folder: Folder, notes: [UUID: [UUID]]) -> Bool {
         let entries = folder.entries.map(\.id)
-        let notes = try context.fetch(FetchDescriptor<Note>(predicate: #Predicate { entries.contains($0.entryId) }))
-        guard ItemsInUse.shared.holdBack([folder.id] + entries + notes.map(\.id)) else { return false }
+        guard ItemsInUse.shared.holdBack([folder.id] + entries + entries.flatMap { notes[$0] ?? [] }) else {
+            return false
+        }
         syncLog(.waiting, "Folder \(folder.id) [\(folder.name)]: deleted elsewhere, open here — left for later")
         return true
     }
 
-    private static func isInUse(_ entry: Entry, _ context: ModelContext) -> Bool {
+    private static func noteIDs(_ notes: [Note]) -> [UUID: [UUID]] {
+        Dictionary(grouping: notes, by: \.entryId).mapValues { $0.map(\.id) }
+    }
+
+    private static func isInUse(_ entry: Entry, notes: [UUID: [UUID]]) -> Bool {
         let id = entry.id
-        let notes = (try? context.fetch(FetchDescriptor<Note>(predicate: #Predicate { $0.entryId == id }))) ?? []
-        guard ItemsInUse.shared.holdBack([id] + notes.map(\.id)) else { return false }
+        guard ItemsInUse.shared.holdBack([id] + (notes[id] ?? [])) else { return false }
         syncLog(.waiting, "Entry \(id) [\(entry.title)]: deleted elsewhere, open here — left for later")
         return true
     }
@@ -555,7 +597,7 @@ enum SyncEngine {
     /// Takes a staged file of a book: the payload, a document or a resource, each checked against its hash.
     /// A file that does not match drops the whole book.
     private static func receiveBookFile(
-        type: String, id: String, at tempURL: URL, from deviceID: UUID, context: ModelContext
+        type: String, id: String, at tempURL: URL, hash: String, from deviceID: UUID, context: ModelContext
     ) {
         let fm = FileManager.default
         func reject(_ bookID: UUID, _ why: String) {
@@ -584,7 +626,7 @@ enum SyncEngine {
             guard parts.count == 2, let bookID = UUID(uuidString: parts[0]), let book = pendingBooks[bookID],
                 book.deviceID == deviceID, book.requiredResources.contains(parts[1]), book.resources[parts[1]] == nil
             else { return discardUnrequested(tempURL, type, id) }
-            guard (try? FileHashing.sha256(url: tempURL)) == parts[1] else {
+            guard hash == parts[1] else {
                 return reject(bookID, "a resource does not match its hash")
             }
             pendingBooks[bookID]?.resources[parts[1]] = tempURL
@@ -632,14 +674,14 @@ enum SyncEngine {
 
     /// A chapter document: a chapter of a book arriving, or an entry that asked for one.
     private static func receiveDocument(
-        entryId: UUID, at tempURL: URL, from deviceID: UUID, context: ModelContext
+        entryId: UUID, at tempURL: URL, hash: String, from deviceID: UUID, context: ModelContext
     ) {
         let fm = FileManager.default
         if let bookID = pendingBooks.first(where: { $0.value.chapters.contains { $0.id == entryId } })?.key,
             let book = pendingBooks[bookID], book.deviceID == deviceID, book.documents[entryId] == nil,
             let chapter = book.chapters.first(where: { $0.id == entryId })
         {
-            guard (try? FileHashing.sha256(url: tempURL)) == chapter.documentHash else {
+            guard hash == chapter.documentHash else {
                 syncLog(.rejected, "SyncEngine: book \(bookID): the document of \(entryId) does not match its hash")
                 try? fm.removeItem(at: tempURL)
                 discardPendingBook(bookID)
@@ -652,7 +694,7 @@ enum SyncEngine {
         guard let pending = pendingEntryResources[entryId], pending.needsDocument, pending.deviceID == deviceID,
             !pending.documentReceived
         else { return discardUnrequested(tempURL, "doc", entryId.uuidString) }
-        guard (try? FileHashing.sha256(url: tempURL)) == pending.record.documentHash else {
+        guard hash == pending.record.documentHash else {
             syncLog(.rejected, "SyncEngine: the document of \(entryId) does not match its hash — entry left as it is")
             try? fm.removeItem(at: tempURL)
             discardPending(entryId: entryId)
@@ -675,8 +717,14 @@ enum SyncEngine {
         let r = book.record
 
         // It appeared meanwhile (a backup restore): the next merge compares the two as usual.
-        let existing = (try? context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id }))) ?? []
-        guard existing.isEmpty else {
+        do {
+            guard try folder(id, context) == nil else {
+                discardPendingBook(id)
+                return
+            }
+        } catch {
+            // Apart from the failures below: a book that is here can still have its files in staging.
+            noteFailedRead(error, of: id)
             discardPendingBook(id)
             return
         }
@@ -689,7 +737,7 @@ enum SyncEngine {
         do {
             try storage.stage(book.resources, of: id)
             let localCovers = Dictionary(
-                ((try? work.fetch(FetchDescriptor<Folder>())) ?? []).compactMap { f -> (String, String)? in
+                try read(FetchDescriptor<Folder>(), work).compactMap { f -> (String, String)? in
                     guard let hash = f.coverHash, let name = f.coverImageName else { return nil }
                     return (hash, name)
                 }, uniquingKeysWith: { first, _ in first })
@@ -702,7 +750,7 @@ enum SyncEngine {
             folder.bookManifest = manifest
 
             let tombstoneIDs = Set(book.chapters.map(\.id) + [id])
-            for tombstone in (try? work.fetch(FetchDescriptor<Tombstone>())) ?? []
+            for tombstone in try read(FetchDescriptor<Tombstone>(), work)
             where tombstoneIDs.contains(tombstone.id) {
                 work.delete(tombstone)
             }
@@ -716,7 +764,7 @@ enum SyncEngine {
                 work.insert(entry)
                 inserted.append(entry)
             }
-            applyDeferredNotes(book.notes, context: work)
+            apply(try deferredNotes(book.notes, context: work), to: inserted, context: work)
             NoteAnchoring.reanchorNotes(ofEntries: Set(inserted.map(\.id)), in: work)
             try save(work)
         } catch {
@@ -729,16 +777,20 @@ enum SyncEngine {
         storage.finish(id)
 
         // The book is in. Its place needs the chapters, and the cover may have arrived first.
-        if let folder = (try? context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id })))?.first {
-            takeReadingPlace(of: folder, r.readingPlace)
-            saveOrNote(context)
+        do {
+            if let folder = try folder(id, context) {
+                takeReadingPlace(of: folder, r.readingPlace)
+                saveOrNote(context)
+            }
+        } catch {
+            noteFailedRead(error, of: id)
         }
         let coverFile = book.coverFile
         let chapters = book.chapters.map(\.id)
         pendingBooks.removeValue(forKey: id)
-        for url in book.stagedFiles where url != coverFile { try? FileManager.default.removeItem(at: url) }
+        for url in book.stagedFiles where url != coverFile?.url { try? FileManager.default.removeItem(at: url) }
         if let coverFile {
-            applyCover(folderId: id, tempURL: coverFile, context: context)
+            applyCover(folderId: id, tempURL: coverFile.url, hash: coverFile.hash, context: context)
         }
         // Chapters whose audio or timings arrived before the book can be applied now.
         for chapterID in chapters where pendingEntryResources[chapterID]?.bookID == id {
@@ -848,11 +900,12 @@ enum SyncEngine {
         id: UUID, local: Folder?, remote: SyncManifest.FolderRecord?, remoteManifest: SyncManifest,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         context: ModelContext,
+        notes: [UUID: [UUID]],
         localFolderMap: inout [UUID: Folder],
         localCoverByHash: [String: String],
         heldFolders: inout Set<UUID>,
         from deviceID: UUID
-    ) throws {
+    ) {
         switch (local, remote, localTomb, remoteTomb) {
 
         case (let l?, let r?, _, _):
@@ -882,7 +935,7 @@ enum SyncEngine {
                 // A book was deleted before the merge (`deleteBooksDeleted`), or kept when that failed. This
                 // folder is an ordinary one: it is only marked in the context here.
                 if !l.hasImportedBook {
-                    if try isInUse(l, context) {
+                    if isInUse(l, notes: notes) {
                         l.outranksWhenEdited(rt.version)
                         heldFolders.insert(id)
                     } else {
@@ -1048,6 +1101,7 @@ enum SyncEngine {
         id: UUID, local: Entry?, remote: SyncManifest.EntryRecord?,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
         context: ModelContext,
+        notes: [UUID: [UUID]],
         localFolderMap: [UUID: Folder],
         from deviceID: UUID
     ) {
@@ -1086,7 +1140,7 @@ enum SyncEngine {
                 syncLog(
                     .deleted, "Entry \(id) [\(l.title)]: remote tombstone v\(rt.version) ≥ local v\(l.version) → delete"
                 )
-                if isInUse(l, context) {
+                if isInUse(l, notes: notes) {
                     l.outranksWhenEdited(rt.version)
                 } else {
                     DeletionService.remove(l, in: context, tombstone: false, discard: discardAfterSave)
@@ -1190,9 +1244,9 @@ enum SyncEngine {
             case .givesWay:
                 if removesAudio { AudioLibrary.removeAudio(from: l, discard: discardAfterSave) }
                 adoptTimingsIdentity(of: r, in: l)
-                applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
+                applyEntryMetadata(r, to: l, folder: r.folderId.flatMap { localFolderMap[$0] })
             case .stays:
-                applyEntryMetadata(r, to: l, localFolderMap: localFolderMap, keepsAudio: true)
+                applyEntryMetadata(r, to: l, folder: r.folderId.flatMap { localFolderMap[$0] }, keepsAudio: true)
                 l.markAsUpdated()
             case .blocks:
                 syncLog(
@@ -1247,7 +1301,7 @@ enum SyncEngine {
 
     /// - Parameter keepsAudio: a recording here stays: the record's audio is not taken.
     private static func applyEntryMetadata(
-        _ r: SyncManifest.EntryRecord, to l: Entry, localFolderMap: [UUID: Folder], keepsAudio: Bool = false
+        _ r: SyncManifest.EntryRecord, to l: Entry, folder: Folder?, keepsAudio: Bool = false
     ) {
         l.title = r.title
         l.sortOrder = r.sortOrder
@@ -1268,7 +1322,7 @@ enum SyncEngine {
         if !(l.contentKind == .document && l.documentHash != nil && r.documentHash != l.documentHash) {
             applyContentFields(r, to: l)
         }
-        l.folder = r.folderId.flatMap { localFolderMap[$0] }
+        l.folder = folder
     }
 
     /// The content kind, the progress length and the text identity fields of the record. The document and the word
@@ -1318,7 +1372,7 @@ enum SyncEngine {
     private static func processNoteDiff(
         id: UUID, local: Note?, remote: SyncManifest.NoteRecord?,
         localTomb: Tombstone?, remoteTomb: SyncManifest.TombstoneRecord?,
-        context: ModelContext
+        localEntryMap: [UUID: Entry], context: ModelContext
     ) -> UUID? {
         switch (local, remote, localTomb, remoteTomb) {
 
@@ -1328,7 +1382,7 @@ enum SyncEngine {
                 applyNoteRecord(r, to: l)
                 return r.entryId
             }
-            takePlace(of: r, for: l, context: context)
+            takePlace(of: r, for: l, in: localEntryMap[l.entryId])
 
         case (let l?, nil, _, let rt?):
             if rt.version >= l.version {
@@ -1344,7 +1398,7 @@ enum SyncEngine {
             if r.version > lt.version {
                 syncLog(.note, "Note \(id): remote v\(r.version) > local tombstone v\(lt.version) → insert (resurrect)")
                 // Drop the tombstone only if the note really comes back; otherwise the deletion is kept.
-                if insertNote(r, context: context) {
+                if insertNote(r, entry: localEntryMap[r.entryId], context: context) {
                     context.delete(lt)
                     return r.entryId
                 }
@@ -1353,7 +1407,7 @@ enum SyncEngine {
             }
 
         case (nil, let r?, nil, _):
-            if insertNote(r, context: context) {
+            if insertNote(r, entry: localEntryMap[r.entryId], context: context) {
                 return r.entryId
             }
 
@@ -1365,14 +1419,11 @@ enum SyncEngine {
 
     /// The same note, placed by the peer in the very text this device has now, while the place here was made in another:
     /// the peer's is exact. The place has no version of its own (`NoteAnchoring`).
-    private static func takePlace(of r: SyncManifest.NoteRecord, for l: Note, context: ModelContext) {
+    private static func takePlace(of r: SyncManifest.NoteRecord, for l: Note, in entry: Entry?) {
         guard winner(r, l) == .neither,
             let identity = TextIdentity(version: r.projectionVersion, hash: r.renderedTextHash),
-            identity != l.textIdentity
+            identity != l.textIdentity, entry?.textIdentity == identity
         else { return }
-        let entryId = l.entryId
-        let entry = try? context.fetch(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })).first
-        guard entry?.textIdentity == identity else { return }
         l.rangeLocation = r.rangeLocation
         l.rangeLength = r.rangeLength
         l.projectionVersion = r.projectionVersion
@@ -1381,16 +1432,19 @@ enum SyncEngine {
 
     /// Inserts a remote note only if its entry exists locally. Notes of entries arriving in this sync
     /// are deferred (`PendingEntry.notes`); anything else would be an orphan (entry deleted here,
-    /// or its tombstone already vacuumed). Checks the context, so entries deleted earlier in this
-    /// same merge count as gone.
-    @discardableResult
-    private static func insertNote(_ r: SyncManifest.NoteRecord, context: ModelContext) -> Bool {
-        let entryId = r.entryId
-        let entryDesc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
-        guard ((try? context.fetch(entryDesc)) ?? []).contains(where: { !$0.isDeleted }) else {
-            syncLog(.skipped, "Note \(r.id): SKIPPED — its entry \(entryId) doesn't exist locally")
+    /// or its tombstone already vacuumed). An entry deleted earlier in this same merge counts as gone.
+    private static func insertNote(
+        _ r: SyncManifest.NoteRecord, entry: Entry?, context: ModelContext
+    ) -> Bool {
+        guard let entry, !entry.isDeleted else {
+            syncLog(.skipped, "Note \(r.id): SKIPPED — its entry \(r.entryId) doesn't exist locally")
             return false
         }
+        context.insert(makeNote(r))
+        return true
+    }
+
+    private static func makeNote(_ r: SyncManifest.NoteRecord) -> Note {
         syncLog(.note, "Note \(r.id): new remote → insert")
         let note = Note(
             id: r.id, entryId: r.entryId, quote: r.quote, comment: r.comment,
@@ -1400,32 +1454,43 @@ enum SyncEngine {
         note.renderedTextHash = r.renderedTextHash
         note.version = r.version
         note.observedVersion = max(r.observedVersion, r.version)
-        context.insert(note)
-        return true
+        return note
     }
 
-    /// Applies notes deferred until their entry was flushed, with the same rules as processNoteDiff
-    /// against the current local state.
-    private static func applyDeferredNotes(_ records: [SyncManifest.NoteRecord], context: ModelContext) {
-        for r in records {
-            let noteId = r.id
-            let noteDesc = FetchDescriptor<Note>(predicate: #Predicate { $0.id == noteId })
-            if let l = ((try? context.fetch(noteDesc)) ?? []).first(where: { !$0.isDeleted }) {
-                if winner(r, l) == .remote {
-                    applyNoteRecord(r, to: l)
-                }
-                takePlace(of: r, for: l, context: context)
-                continue
-            }
-            let tombDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == noteId })
-            if let lt = try? context.fetch(tombDesc).first {
-                guard r.version > lt.version else {
-                    syncLog(.skipped, "Note \(noteId): SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
-                    continue
-                }
-                if insertNote(r, context: context) { context.delete(lt) }
+    /// Notes deferred until their entry is applied, with what the library has of them. Read before anything changes, so
+    /// that a failed read changes nothing.
+    private struct DeferredNotes {
+        let records: [SyncManifest.NoteRecord]
+        let notes: [UUID: Note]
+        let tombstones: [UUID: Tombstone]
+    }
+
+    private static func deferredNotes(
+        _ records: [SyncManifest.NoteRecord], context: ModelContext
+    ) throws -> DeferredNotes {
+        guard !records.isEmpty else { return DeferredNotes(records: [], notes: [:], tombstones: [:]) }
+        let ids = records.map(\.id)
+        let notes = try read(FetchDescriptor<Note>(predicate: #Predicate { ids.contains($0.id) }), context)
+        let tombstones = try read(FetchDescriptor<Tombstone>(predicate: #Predicate { ids.contains($0.id) }), context)
+        return DeferredNotes(
+            records: records,
+            notes: Dictionary(
+                notes.filter { !$0.isDeleted }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            tombstones: Dictionary(tombstones.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// Applies deferred notes, with the same rules as `processNoteDiff`. Their entries are in the context now.
+    private static func apply(_ deferred: DeferredNotes, to entries: [Entry], context: ModelContext) {
+        let entries = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for r in deferred.records {
+            if let l = deferred.notes[r.id] {
+                if winner(r, l) == .remote { applyNoteRecord(r, to: l) }
+                takePlace(of: r, for: l, in: entries[l.entryId])
+            } else if let lt = deferred.tombstones[r.id], r.version <= lt.version {
+                syncLog(.skipped, "Note \(r.id): SKIPPED — local tombstone v\(lt.version) ≥ remote v\(r.version)")
             } else {
-                insertNote(r, context: context)
+                if let lt = deferred.tombstones[r.id] { context.delete(lt) }
+                context.insert(makeNote(r))
             }
         }
     }
@@ -1445,9 +1510,12 @@ enum SyncEngine {
 
     // MARK: - Receive resources
 
+    /// - Parameter hash: the SHA-256 of the file, worked out by who received it, off the main actor. Here it is only
+    ///   compared with the one the record names.
     static func handleReceivedResource(
         name: String,
         at tempURL: URL,
+        hash: String,
         from deviceID: UUID,
         context: ModelContext
     ) {
@@ -1461,12 +1529,12 @@ enum SyncEngine {
         switch type {
         case "body":
             guard let entryId = UUID(uuidString: idStr) else { return }
-            let data = (try? Data(contentsOf: tempURL)) ?? Data()
+            let data = try? Data(contentsOf: tempURL)
             try? fm.removeItem(at: tempURL)
             guard let pending = pendingEntryResources[entryId], pending.needsBody else { return }
             // The peer's text can change after it sent its manifest: this is then not the text the record describes.
-            guard let text = String(data: data, encoding: .utf8),
-                pending.record.bodyHash.map({ $0 == FileHashing.sha256(data: data) }) ?? true
+            guard let text = data.flatMap({ String(data: $0, encoding: .utf8) }),
+                pending.record.bodyHash.map({ $0 == hash }) ?? true
             else {
                 syncLog(.rejected, "SyncEngine: text of \(entryId) is not the one its record names — discarded")
                 discardPending(entryId: entryId)
@@ -1493,6 +1561,7 @@ enum SyncEngine {
             }
             pendingEntryResources[entryId]?.audioReceived = true
             pendingEntryResources[entryId]?.audioLocalURL = tempURL
+            pendingEntryResources[entryId]?.receivedAudioHash = hash
             flushIfComplete(entryId: entryId, context: context)
 
         case "tokens":
@@ -1500,7 +1569,7 @@ enum SyncEngine {
             defer { try? fm.removeItem(at: tempURL) }
             guard let pending = pendingEntryResources[entryId], pending.needsTokens else { return }
             guard let tokensData = try? Data(contentsOf: tempURL),
-                pending.record.tokensHash.map({ $0 == FileHashing.sha256(data: tokensData) }) ?? true
+                pending.record.tokensHash.map({ $0 == hash }) ?? true
             else {
                 discardPending(entryId: entryId)
                 return
@@ -1514,16 +1583,16 @@ enum SyncEngine {
                 try? fm.removeItem(at: tempURL)
                 return
             }
-            receiveDocument(entryId: entryId, at: tempURL, from: deviceID, context: context)
+            receiveDocument(entryId: entryId, at: tempURL, hash: hash, from: deviceID, context: context)
 
         case "bookdata", "bookres":
             receiveBookFile(
-                type: type, id: idStr, at: tempURL, from: deviceID, context: context)
+                type: type, id: idStr, at: tempURL, hash: hash, from: deviceID, context: context)
 
         case "cover":
             guard let folderId = UUID(uuidString: idStr) else { return }
             applyCover(
-                folderId: folderId, tempURL: tempURL, context: context)
+                folderId: folderId, tempURL: tempURL, hash: hash, context: context)
 
         default:
             try? fm.removeItem(at: tempURL)
@@ -1622,7 +1691,7 @@ enum SyncEngine {
         guard let entry, entry.localAudioState == .missing, let hash = entry.audioHash,
             hash == pending.record.audioHash, let file = pending.audioLocalURL,
             let tokens = entry.tokens, entry.timingsAreCurrent,
-            (try? FileHashing.sha256(url: file)) == hash
+            pending.receivedAudioHash == hash
         else {
             syncLog(.rejected, "SyncEngine: fetched audio for \(pending.record.id) is not the audio wanted — discarded")
             return
@@ -1675,8 +1744,21 @@ enum SyncEngine {
         // before any file is installed (otherwise the destination file would be left orphaned).
         // An insert whose entry appeared meanwhile (a backup restore) would overwrite it; the next merge
         // compares the two as usual.
-        let desc = FetchDescriptor<Entry>(predicate: #Predicate { $0.id == entryId })
-        let existingEntry = try? context.fetch(desc).first
+        // Everything the entry is applied to is read here, before anything changes.
+        let existingEntry: Entry?
+        let folder: Folder?
+        let tombstones: [Tombstone]
+        let notes: DeferredNotes
+        do {
+            existingEntry = try self.entry(entryId, context)
+            folder = try r.folderId.flatMap { try self.folder($0, context) }
+            tombstones = try read(FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == entryId }), context)
+            notes = try deferredNotes(pending.notes, context: context)
+        } catch {
+            noteFailedRead(error, of: entryId)
+            discardPending(entryId: entryId)
+            return
+        }
         guard pending.isInsert == (existingEntry == nil) else {
             discardPending(entryId: entryId)
             return
@@ -1732,7 +1814,7 @@ enum SyncEngine {
                 return
             }
             // The peer's audio can change after it sent its manifest: its timings would then belong to other audio.
-            guard let hash = r.audioHash, (try? FileHashing.sha256(url: file)) == hash else {
+            guard let hash = r.audioHash, pending.receivedAudioHash == hash else {
                 syncLog(.rejected, "SyncEngine: audio of \(entryId) is not the one its record names — discarded")
                 discardPending(entryId: entryId)
                 return
@@ -1775,15 +1857,9 @@ enum SyncEngine {
             )
             apply = { entry in
                 // Resurrection: delete any local tombstone for this id
-                let tDesc = FetchDescriptor<Tombstone>(predicate: #Predicate { $0.id == entryId })
-                if let t = try? context.fetch(tDesc).first {
-                    context.delete(t)
-                }
+                for tombstone in tombstones { context.delete(tombstone) }
 
-                entry.folder = r.folderId.flatMap { fid in
-                    let fDesc = FetchDescriptor<Folder>(predicate: #Predicate { $0.id == fid })
-                    return try? context.fetch(fDesc).first
-                }
+                entry.folder = folder
                 entry.version = r.version
                 entry.observedVersion = max(r.observedVersion, r.version)
                 entry.audioHash = r.audioHash
@@ -1807,16 +1883,13 @@ enum SyncEngine {
                     pending.tokensData, projectionVersion: r.tokensProjectionVersion, textHash: r.tokensTextHash,
                     audioHash: r.tokensAudioHash)
                 context.insert(entry)
-                applyDeferredNotes(pending.notes, context: context)
+                Self.apply(notes, to: [entry], context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)
             }
         } else {
             guard let existingEntry else { return }
             entry = existingEntry
             apply = { entry in
-                // Resolve folder map fresh
-                let folders = (try? context.fetch(FetchDescriptor<Folder>())) ?? []
-                let folderMap = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
                 // First, while the entry still describes the audio being removed.
                 if keptTimings != nil {
                     syncLog(.entry, "SyncEngine: Entry \(entryId): the recording here stays, with the peer's text")
@@ -1827,7 +1900,7 @@ enum SyncEngine {
                         "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
                     AudioLibrary.removeAudio(from: entry, discard: discardAfterSave)
                 }
-                applyEntryMetadata(r, to: entry, localFolderMap: folderMap, keepsAudio: keptTimings != nil)
+                applyEntryMetadata(r, to: entry, folder: folder, keepsAudio: keptTimings != nil)
                 if let documentData { entry.setDocument(documentData) }
 
                 if pending.needsBody {
@@ -1853,7 +1926,7 @@ enum SyncEngine {
                     adoptTimingsIdentity(of: r, in: entry)
                 }
                 // Peer notes point into the new body; notes created only here still point into the old one.
-                applyDeferredNotes(pending.notes, context: context)
+                Self.apply(notes, to: [entry], context: context)
                 NoteAnchoring.reanchorNotes(of: entry, in: context)
                 if pending.needsAudio, let hash = staged?.hash {
                     entry.position.dropSecondsThatCannotFollow(to: hash)
@@ -1898,21 +1971,30 @@ enum SyncEngine {
     }
 
     private static func applyCover(
-        folderId: UUID, tempURL: URL, context: ModelContext
+        folderId: UUID, tempURL: URL, hash: String, context: ModelContext
     ) {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let coversDir = docs.appendingPathComponent("Covers")
         try? fm.createDirectory(at: coversDir, withIntermediateDirectories: true)
 
-        let desc = FetchDescriptor<Folder>(predicate: #Predicate { $0.id == folderId })
-        guard let folder = try? context.fetch(desc).first else {
+        let found: Folder?
+        do {
+            found = try self.folder(folderId, context)
+        } catch {
+            // The folder remembers which cover it lacks, so the next sync asks again.
+            noteFailedRead(error, of: folderId)
+            try? fm.removeItem(at: tempURL)
+            pendingFolderCovers.removeValue(forKey: folderId)
+            return
+        }
+        guard let folder = found else {
             // The cover of a book arriving whole may come before the book: keep it for when the book is in.
             if pendingBooks[folderId] != nil {
-                if let previous = pendingBooks[folderId]?.coverFile, previous != tempURL {
-                    try? fm.removeItem(at: previous)
+                if let previous = pendingBooks[folderId]?.coverFile, previous.url != tempURL {
+                    try? fm.removeItem(at: previous.url)
                 }
-                pendingBooks[folderId]?.coverFile = tempURL
+                pendingBooks[folderId]?.coverFile = (tempURL, hash)
                 return
             }
             try? fm.removeItem(at: tempURL)
@@ -1925,7 +2007,7 @@ enum SyncEngine {
             pendingFolderCovers.removeValue(forKey: folderId)
         }
         // The folder can have taken another cover since: the user's, or a later record's.
-        guard let hash = folder.awaitedCoverHash, (try? FileHashing.sha256(url: tempURL)) == hash else {
+        guard folder.awaitedCoverHash == hash else {
             syncLog(.rejected, "SyncEngine: the cover of folder \(folderId) is not the one awaited — discarded")
             return
         }
