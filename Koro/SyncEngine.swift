@@ -373,7 +373,7 @@ enum SyncEngine {
                 pendingReadingPlaces[folder.id] = place
             } else {
                 pendingReadingPlaces.removeValue(forKey: folder.id)
-                folder.mergeReadingPlace(record.readingPlace)
+                takeReadingPlace(of: folder, record.readingPlace)
             }
         }
 
@@ -730,7 +730,7 @@ enum SyncEngine {
 
         // The book is in. Its place needs the chapters, and the cover may have arrived first.
         if let folder = (try? context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == id })))?.first {
-            folder.mergeReadingPlace(r.readingPlace)
+            takeReadingPlace(of: folder, r.readingPlace)
             saveOrNote(context)
         }
         let coverFile = book.coverFile
@@ -776,6 +776,25 @@ enum SyncEngine {
         entry.position = peerPosition
         entry.content = EntryContent(document: document)
         return entry
+    }
+
+    /// Takes the peer's reading place if it is newer, and tells whose place stays: nothing else in the log does.
+    @discardableResult
+    private static func takeReadingPlace(of folder: Folder, _ theirs: BookReadingPlace?) -> Bool {
+        let mine = folder.readingPlace
+        let isTaken = folder.mergeReadingPlace(theirs)
+        if let theirs, theirs != mine {
+            func text(_ place: BookReadingPlace?) -> String {
+                guard let place else { return "none" }
+                let chapter = folder.entries.first { $0.id == place.entryID }?.title ?? "\(place.entryID)"
+                return "[\(chapter)] at \(place.offset), \(place.updatedAt.formatted(date: .omitted, time: .standard))"
+            }
+            syncLog(
+                .position,
+                "Reading place [\(folder.name)]: \(isTaken ? "taken" : "ours stays") — theirs \(text(theirs)); ours was \(text(mine))"
+            )
+        }
+        return isTaken
     }
 
     // MARK: - Which record wins
@@ -1842,7 +1861,7 @@ enum SyncEngine {
         // The chapter is applied, so the place that waited for it can be judged against its text identity.
         if let folder = entry.folder, let place = pendingReadingPlaces[folder.id], place.entryID == entryId {
             pendingReadingPlaces.removeValue(forKey: folder.id)
-            if folder.mergeReadingPlace(place) { saveOrNote(context) }
+            if takeReadingPlace(of: folder, place) { saveOrNote(context) }
         }
         discardPending(entryId: entryId)
     }
