@@ -755,8 +755,6 @@ class BackupManager {
             let leftovers = unusedAudio + loadedAssets.values.compactMap(\.audio?.url) + [backup.tempDir]
             Task { await Self.removeItems(leftovers) }
         }
-        /// Audio the backup replaced or removed; deleted only once the save succeeds.
-        var replacedAudio: [URL] = []
         let contentDir = backup.contentDir
 
         let manifest = try JSONSerialization.jsonObject(with: backup.manifest) as? [String: Any]
@@ -891,19 +889,29 @@ class BackupManager {
 
         // Nothing is changed yet, and from here on the merge does not suspend. Erasing the library cancels a restore.
         try Task.checkCancellation()
-        try save(modelContext)
-        /// Files the merge brought in, removed when it fails.
-        var installedAudio: [URL] = []
-        var newCovers: [String] = []
-        /// Covers the backup replaced or removed; deleted only once the save succeeds.
-        var replacedCovers: [String] = []
-        defer {
-            if !committed {
-                modelContext.rollback()
-                unusedAudio += installedAudio
-                for name in newCovers { CoverImageManager.shared.deleteImage(named: name) }
-            }
+        try LibraryTransaction.run(in: modelContext, changingAudioOf: Array(loadedAssets.keys), save: save) {
+            try merge(
+                manifestItems, newestRecords: newestRecord.mapValues(\.index), from: contentDir, books: verifiedBooks,
+                restoredSources: restoredSources, assets: &loadedAssets, unusedAudio: &unusedAudio,
+                into: modelContext, $0)
         }
+        committed = true
+        for id in staged.keys { books.finish(id) }
+    }
+
+    /// Merges the backup's records into the library, as a part of `transaction`.
+    /// - Parameters:
+    ///   - newestRecords: the index in `manifestItems` of the record to take for each entry.
+    ///   - loadedAssets: the texts and audio of the entries to update; what is left was not needed.
+    ///   - unusedAudio: gets the audio that was loaded and not taken.
+    private func merge(
+        _ manifestItems: [[String: Any]], newestRecords: [UUID: Int], from contentDir: URL,
+        books verifiedBooks: [UUID: BookDataPayload], restoredSources: Set<UUID>,
+        assets loadedAssets: inout [UUID: LoadedAssets], unusedAudio: inout [URL], into modelContext: ModelContext,
+        _ transaction: LibraryTransaction
+    ) throws {
+        let fm = FileManager.default
+        func isNewestRecord(_ index: Int, of id: UUID) -> Bool { newestRecords[id] == index }
 
         let folderDescriptor = FetchDescriptor<Folder>()
         let existingFolders = try modelContext.fetch(folderDescriptor)
@@ -963,8 +971,10 @@ class BackupManager {
                     return
                 }
                 folder.awaitedCoverHash = awaited
-                if let oldName = folder.coverImageName, oldName != cName {
-                    replacedCovers.append(oldName)
+                if let oldName = folder.coverImageName, oldName != cName,
+                    let old = CoverImageManager.shared.getURL(for: oldName)
+                {
+                    transaction.discards(old)
                 }
                 if let cName {
                     let coverURL = contentDir.appendingPathComponent("covers").appendingPathComponent(cName)
@@ -974,7 +984,7 @@ class BackupManager {
                         if let newName = folder.coverImageName,
                             let savedURL = CoverImageManager.shared.getURL(for: newName)
                         {
-                            newCovers.append(newName)
+                            transaction.adds(savedURL)
                             folder.coverHash = try? FileHashing.sha256(url: savedURL)
                         } else {
                             folder.coverHash = nil
@@ -1082,9 +1092,9 @@ class BackupManager {
                     // Audio the backup does not have here follows the backup's text as it follows an edit.
                     if entry.audioHash != nil, entry.audioHash != backupHash {
                         if entry.hasRecording, !keepsRecording {
-                            AudioLibrary.removeAudio(from: entry, discard: { replacedAudio.append($0) })
+                            AudioLibrary.removeAudio(from: entry, within: transaction)
                         } else if entry.contentKind == .markdown {
-                            try AudioLibrary.changeText(of: entry, to: body, discard: { replacedAudio.append($0) })
+                            try AudioLibrary.changeText(of: entry, to: body, within: transaction)
                         }
                     }
                     let keepsAudio = entry.audioHash != nil && entry.audioHash != backupHash
@@ -1101,11 +1111,10 @@ class BackupManager {
                     if Self.sameAudio(item, entry) { entry.keepPlaceAsText(previousTimings: previousTokens) }
                     return
                 }
-                installedAudio.append(audio.url)
                 try AudioLibrary.install(
                     audio.url, as: audio.url, in: entry, tokens: tokens, timingsIdentity: identity,
                     text: AudioLibrary.TimedText(identity: identity, length: .max), hash: audio.hash,
-                    discard: { replacedAudio.append($0) }
+                    within: transaction
                 ) { entry in
                     entry.audioOrigin = AudioOrigin(jsonObject: item["audio_origin"])
                     update(entry)
@@ -1267,11 +1276,5 @@ class BackupManager {
         // Imported notes carry ranges from the backed-up body, which may differ from the local one
         // (local body newer); local notes may point into a body the backup just replaced.
         NoteAnchoring.reanchorNotes(ofEntries: entriesToReanchor, in: modelContext)
-
-        try save(modelContext)
-        committed = true
-        for id in staged.keys { books.finish(id) }
-        for name in replacedCovers { CoverImageManager.shared.deleteImage(named: name) }
-        unusedAudio += replacedAudio
     }
 }

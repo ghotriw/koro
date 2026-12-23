@@ -150,6 +150,7 @@ final class LibraryLauncher {
             playback.restoreLastEntry()
             AudioQueue.shared.configure(context: container.mainContext)
             AudioQueue.shared.sweepOrphanedCopies()
+            SyncEngine.sweepUnnamedAudio(in: container.mainContext, directory: store.files.documents)
             AudioQueue.shared.resume()
             automaticSync?.start(container.mainContext)
             state = .ready(container, playback)

@@ -153,6 +153,8 @@ final class PlaybackSession {
     /// The dates of the entry's position as the session last read or wrote it. Another date means the position
     /// arrived from elsewhere, by sync or a restore.
     @ObservationIgnored private var knownStamp = PositionStamp()
+    /// A save changed the held entry's audio, and `audioDidChange` has not come yet.
+    @ObservationIgnored private var postponedSave = false
     /// When the position was last considered for saving while playing.
     @ObservationIgnored private var lastSaveDate = Date()
     /// Decoded word timings and text of the loaded entry, so saving does not decode them every time.
@@ -1682,6 +1684,11 @@ final class PlaybackSession {
             validatePreparation()
         }
         guard let entryID else { return }
+        if AudioLibrary.entriesBeingStored.contains(entryID) {
+            // The held audio is not the entry's any more: `audioDidChange` is next, and looks at the save after it.
+            postponedSave = true
+            return
+        }
         guard let loaded = self.entry(with: entryID) else {
             if defaults.string(forKey: Self.lastEntryKey) == entryID.uuidString { forgetLastEntry() }
             stop()
@@ -1811,6 +1818,23 @@ final class PlaybackSession {
             refreshCommandAvailability()
             validatePreparation()
         }
+        if postponedSave, change.entryID == entryID {
+            postponedSave = false
+            // The text can have changed with the audio: the new timings find the chosen place only in the new text.
+            if let entry { carryChosenOffset(of: entry) }
+            // Loading the audio takes the book's place for known. One that came with the same save is still to be taken.
+            let known = knownBookPlace
+            defer {
+                knownBookPlace = known
+                contextDidSave()
+            }
+            takeChange(change)
+        } else {
+            takeChange(change)
+        }
+    }
+
+    private func takeChange(_ change: AudioLibrary.Change) {
         // A place in the previous audio.
         cues[change.entryID] = nil
         guard change.entryID == entryID else {
@@ -1824,8 +1848,13 @@ final class PlaybackSession {
             // the chapter had none: then it starts there, by the new timings.
             var time: TimeInterval?
             if let liveSpeech, let entry {
+                let text = timings.text(of: entry).text
+                let isSameText = text.utf16.elementsEqual(liveSpeech.text.utf16)
+                let offset =
+                    isSameText
+                    ? liveSpeech.offset : LiveSpeech.offset(liveSpeech.offset, in: liveSpeech.text, movedTo: text)
                 time = ReadingPosition.resumeTime(
-                    of: liveSpeech.offset, in: timings.words(of: entry), includeLeadIn: !liveSpeech.tappedWord)
+                    of: offset, in: timings.words(of: entry), includeLeadIn: !liveSpeech.tappedWord)
             } else if let chosen = chosenOffset, chosen.entryID == change.entryID, state == .waiting, let entry {
                 time = ReadingPosition.resumeTime(
                     of: chosen.offset, in: timings.words(of: entry), includeLeadIn: !chosen.tappedWord)

@@ -18,10 +18,11 @@ import Testing
     /// The launch backfill may still be hashing audio that has just been replaced.
     @Test func backfillDropsTheHashOfReplacedAudio() async throws {
         let entry = Entry(title: "Entry", body: "body")
+        let old = documents.appending(path: "\(UUID().uuidString).m4a")
         let destination = documents.appending(path: "\(UUID().uuidString).m4a")
-        defer { try? FileManager.default.removeItem(at: destination) }
-        try Data(String(repeating: "a", count: 4_000_000).utf8).write(to: destination)
-        entry.audioFileURL = destination
+        defer { [old, destination].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try Data(String(repeating: "a", count: 4_000_000).utf8).write(to: old)
+        entry.audioFileURL = old
 
         FileHashing.backfillHashes(entries: [entry], folders: [])
         try AudioLibrary.installTimed(staged("b"), as: destination, in: entry, hash: "new") { _ in }
@@ -81,29 +82,24 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: old.path))
     }
 
-    /// Generated audio is named by entry and hash: regenerating different audio never writes to the current file,
-    /// so a failed commit leaves the previous audio playable and the entry intact.
-    @Test func regeneratedAudioHasAnotherNameAndAFailedCommitKeepsThePreviousFileAndEntry() throws {
+    /// The store names the file at the destination until the change is saved, so its bytes must stay.
+    @Test func audioIsNeverInstalledOverAnotherFile() throws {
         let entry = Entry(title: "Entry", body: "body")
-        let id = entry.id
-        let oldName = TTSService.audioFileName(entryID: id, audioHash: "aaaaaaaa11")
-        let newName = TTSService.audioFileName(entryID: id, audioHash: "bbbbbbbb22")
-        #expect(oldName == TTSService.audioFileName(entryID: id, audioHash: "aaaaaaaa11"))
-        #expect(oldName != newName)
-        let old = documents.appending(path: oldName)
-        let new = documents.appending(path: newName)
-        defer { [old, new].forEach { try? FileManager.default.removeItem(at: $0) } }
-        try AudioLibrary.installTimed(staged("old"), as: old, in: entry, hash: "aaaaaaaa11") { _ in
+        let file = documents.appending(path: "\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try AudioLibrary.installTimed(staged("old"), as: file, in: entry, hash: "old") { _ in }
+
+        #expect(throws: (any Error).self) {
+            try AudioLibrary.installTimed(staged("new"), as: file, in: entry, hash: "new") { _ in }
         }
 
-        #expect(throws: CocoaError.self) {
-            try AudioLibrary.installTimed(
-                staged("new"), as: new, in: entry, hash: "bbbbbbbb22", update: { _ in },
-                commit: { throw CocoaError(.fileWriteUnknown) })
-        }
-        #expect(try String(contentsOf: old, encoding: .utf8) == "old")
-        #expect(entry.audioHash == "aaaaaaaa11" || entry.audioHash == "bbbbbbbb22")
-        #expect(FileManager.default.fileExists(atPath: old.path))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "old")
+        #expect(entry.audioHash == "old")
+    }
+
+    @Test func generatedAudioGetsANewNameEveryTime() {
+        let id = UUID()
+        #expect(TTSService.newAudioFileName(entryID: id) != TTSService.newAudioFileName(entryID: id))
     }
 
     @Test(arguments: ["../outside.m4a", "audio/../../outside.m4a", "link.m4a", ""])

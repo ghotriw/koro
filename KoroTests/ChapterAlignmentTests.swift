@@ -152,7 +152,8 @@ private struct Chapter {
             entry, markdown: "", chapter: entry.projection, audio: before, in: chapter.context)
 
         // Realigned, regenerated or synced meanwhile: the result would overwrite newer audio.
-        try chapter.install("b", hash: "B", at: destination)
+        try chapter.install(
+            "b", hash: "B", at: URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
         #expect(throws: AlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: before, in: chapter.context)
@@ -234,7 +235,37 @@ private struct Chapter {
     defer { try? FileManager.default.removeItem(at: file) }
     for (header, ext) in [("caff", "caf"), ("\0\0\0 ftyp", "m4a")] {
         try Data(header.utf8).write(to: file)
-        let destination = try SyncEngine.audioDestination(for: file, id: id, in: directory)
-        #expect(destination.lastPathComponent == "\(id.uuidString).\(ext)")
+        let destination = try SyncEngine.audioDestination(for: file, id: id, hash: "h", in: directory)
+        #expect(destination.lastPathComponent == "\(id.uuidString)-h.\(ext)")
     }
+}
+
+/// Audio of a sync that was never saved is swept at launch; everything else in the folder may be the user's.
+@MainActor
+@Test func onlyReceivedAudioThatNoEntryNamesIsSwept() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let context = ModelContext(
+        try ModelContainer(
+            for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    let entry = Entry(title: "Entry", body: "body")
+    let source = directory.appending(path: "source")
+    try Data("audio".utf8).write(to: source)
+    func received(_ audio: String) throws -> URL {
+        try SyncEngine.audioDestination(
+            for: source, id: entry.id, hash: FileHashing.sha256(string: audio), in: directory)
+    }
+    let (named, left) = (try received("named"), try received("left"))
+    let others = ["\(UUID().uuidString).m4a", TTSService.newAudioFileName(entryID: entry.id), "My notes.m4a"]
+        .map { directory.appending(path: $0) }
+    for file in [named, left] + others { try Data("audio".utf8).write(to: file) }
+    entry.audioFileURL = named
+    context.insert(entry)
+    try context.save()
+
+    SyncEngine.sweepUnnamedAudio(in: context, directory: directory)
+
+    #expect(!FileManager.default.fileExists(atPath: left.path))
+    for file in [named, source] + others { #expect(FileManager.default.fileExists(atPath: file.path)) }
 }

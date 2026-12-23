@@ -7,8 +7,8 @@
 3. Merge `refactoring` into `main`.
 
 The plan comes from an architecture review of `main` at `3612631` (23 December 2026). The review read the code; it did not
-run the tests or a profiler. The plan was then reviewed and corrected; the bugs named here were found by reading and are
-not reproduced yet.
+run the tests or a profiler. The plan was then reviewed and corrected. The bugs named here were found by reading; only the
+one of the restore (step 2) has been reproduced by a test.
 
 ## Rules
 
@@ -88,9 +88,13 @@ Add one type for changes to the library. Every command runs these steps on the m
 
 ### Order of work
 
-1. Write a failing test for the restore, then make `WillChange` and `Change` follow the transaction, and move restore to it.
-2. Move the actions in the table. Screens only call a command and show its error; success messages come after the save.
-3. Handle a cover whose hash cannot be computed as an error. `try?` hides it now.
+- [x] Write a failing test for the restore, then make `WillChange` and `Change` follow the transaction, and move restore to
+      it. Done: `LibraryTransaction`; a new name for generated audio every time; the whole hash in the name of received
+      audio, so that a sync takes over the file an unsaved one left. The other callers of `AudioLibrary` still use
+      `discard` and `commit`. A sync keeps them until step 5: it saves record by record and rolls nothing back.
+- [ ] Move the actions in the table, generation and alignment. Screens only call a command and show its error; success
+      messages come after the save.
+- [ ] Handle a cover whose hash cannot be computed as an error. `try?` hides it now.
 
 **Take care.** A rollback of objects that were not loaded traps in SwiftData: load what the deletion cascades to first, as
 `DeletionService` does for books.

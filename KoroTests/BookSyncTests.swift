@@ -1750,6 +1750,10 @@ private func isBookData(_ name: String) -> Bool {
         if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
         #expect(bytes(of: entry) == "new" && entry.version == 3)
         #expect(!FileManager.default.fileExists(atPath: old.path))
+        // Nor is the file of the run that was not saved left over: nothing would ever name it.
+        let files = try FileManager.default.contentsOfDirectory(atPath: URL.documentsDirectory.path)
+            .filter { $0.contains(entry.id.uuidString) }
+        #expect(files == [entry.audioFileURL?.lastPathComponent])
     }
 
     @Test func aChosenFileOfADeletedEntryGoesOnlyOnceTheLibraryIsSaved() async throws {

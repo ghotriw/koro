@@ -489,7 +489,7 @@ import Testing
         let previous = try #require(session.currentItem)
 
         try AudioLibrary.installTimed(
-            library.silence(), as: try #require(entry.audioFileURL), in: entry, hash: "new"
+            library.silence(), as: library.newFile(), in: entry, hash: "new"
         ) { _ in }
 
         #expect(session.currentItem !== previous)

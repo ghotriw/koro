@@ -507,7 +507,6 @@ private func pair() throws -> (Device, Device) {
 private struct Device {
     let context: ModelContext
     let entry: Entry
-    private let audio: URL
 
     init(sharing other: Device? = nil) throws {
         context = ModelContext(
@@ -518,7 +517,7 @@ private struct Device {
             id: other?.entry.id ?? UUID(), title: "Entry", body: "one two three", createdAt: earlier,
             updatedAt: earlier)
         entry.bodyHash = FileHashing.sha256(string: entry.body)
-        audio = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let audio = Self.newFile()
         try Data("A".utf8).write(to: audio)
         entry.audioFileURL = audio
         entry.localAudioState = .available
@@ -530,6 +529,8 @@ private struct Device {
         context.insert(entry)
         try context.save()
     }
+
+    private static func newFile() -> URL { .documentsDirectory.appending(path: "\(UUID().uuidString).m4a") }
 
     func listen(to seconds: TimeInterval, at date: Date) {
         entry.recordPosition(seconds: seconds, duration: nil, at: date)
@@ -543,7 +544,7 @@ private struct Device {
         let staged = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data(name.utf8).write(to: staged)
         try AudioLibrary.install(
-            staged, as: audio, in: entry, tokens: try JSONEncoder().encode(words),
+            staged, as: Self.newFile(), in: entry, tokens: try JSONEncoder().encode(words),
             timingsIdentity: entry.projection.identity, hash: sha(name)
         ) { _ in }
         try context.save()
@@ -584,9 +585,6 @@ private struct Device {
     }
 
     func cleanUp() {
-        try? FileManager.default.removeItem(at: audio)
-        // Sync names installed audio after the entry.
-        try? FileManager.default.removeItem(
-            at: URL.documentsDirectory.appending(path: "\(entry.id.uuidString).m4a"))
+        if let audio = entry.audioFileURL { try? FileManager.default.removeItem(at: audio) }
     }
 }

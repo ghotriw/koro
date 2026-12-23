@@ -553,15 +553,11 @@ final class TTSService: ObservableObject {
         _ staged: StagedSpeech, in entry: Entry, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        // Named by the entry and the audio, so the name is stable but other audio never lands on the current file:
-        // if the save fails, the old audio is still there.
-        let finalAudioURL = documentsURL.appendingPathComponent(
-            Self.audioFileName(entryID: entry.id, audioHash: staged.audioHash))
+        let finalAudioURL = documentsURL.appendingPathComponent(Self.newAudioFileName(entryID: entry.id))
         // A new entry is in no library yet: its caller inserts and saves it.
         let context = entry.modelContext
         // Keep unrelated pending changes safe if saving the audio fails.
         try context?.save()
-        let previousName = entry.audioFileURL?.lastPathComponent
         do {
             try AudioLibrary.install(
                 staged.audioURL, as: finalAudioURL, in: entry, tokens: staged.tokens,
@@ -574,20 +570,17 @@ final class TTSService: ObservableObject {
                 commit: { if let context { try save(context) } })
         } catch {
             context?.rollback()
-            // The same audio made again has the name of the current file, which the entry still uses.
-            if previousName != finalAudioURL.lastPathComponent {
-                try? FileManager.default.removeItem(at: finalAudioURL)
-            }
+            try? FileManager.default.removeItem(at: finalAudioURL)
             throw error
         }
         staged.discard()
         progress = 1.0
     }
 
-    /// `tts-<entry id>-<first 8 hex of the audio's hash>.m4a`. The entry's id is stable across launches (unlike
-    /// `persistentModelID.hashValue`, which is seeded per run) and the hash tells different audio apart.
-    nonisolated static func audioFileName(entryID: UUID, audioHash: String) -> String {
-        "tts-\(entryID.uuidString)-\(audioHash.prefix(8)).m4a"
+    /// `tts-<entry id>-<new id>.m4a`: another name every time, so that new audio never lands on the current file. If the
+    /// save fails, the old audio is still there.
+    nonisolated static func newAudioFileName(entryID: UUID) -> String {
+        "tts-\(entryID.uuidString)-\(UUID().uuidString).m4a"
     }
 
     /// A fill returns at a native boundary. Call again with .resume(end) when the

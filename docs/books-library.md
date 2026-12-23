@@ -566,7 +566,7 @@ IPA build pass; nothing checked on a device).**
 - **Audio file names (found first).** `TTSService` named generated audio after `persistentModelID.hashValue`, which
   differs between launches (Swift seeds hashing per process). Regenerating after a relaunch made a new file name and
   discarded the old file, so nothing was orphaned; the names were only unstable. It is now
-  `tts-<entry id>-<first 8 hex of the audio hash>.m4a`: stable, but new audio never lands on the current file, so a
+  `tts-<entry id>-<new id>.m4a`: new audio never lands on the current file, so a
   failed save keeps the previous audio playable.
 
 Tests (`KoroTests/BookSyncTests.swift`; the others updated): a book arrives whole with documents, resources and without

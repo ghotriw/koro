@@ -1574,12 +1574,44 @@ enum SyncEngine {
         return true
     }
 
-    // Resource names carry the entry ID only. Identify the container from its header.
-    static func audioDestination(for file: URL, id: UUID, in directory: URL) throws -> URL {
+    /// Named by the entry and the whole hash, so that received audio never lands on other audio. Resource names carry the
+    /// entry ID only, so the container is told from the file's header.
+    static func audioDestination(for file: URL, id: UUID, hash: String, in directory: URL) throws -> URL {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         let isCAF = try handle.read(upToCount: 4) == Data("caff".utf8)
-        return directory.appendingPathComponent(id.uuidString).appendingPathExtension(isCAF ? "caf" : "m4a")
+        return directory.appending(path: "\(id.uuidString)-\(hash).\(isCAF ? "caf" : "m4a")")
+    }
+
+    /// Moves received audio, already checked against its hash, into the library. A file that is there has the same name and
+    /// so the same contents: a run whose save failed left it, and this one takes it over.
+    private static func keepReceived(_ file: URL, as destination: URL) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: file)
+        } else {
+            try fm.moveItem(at: file, to: destination)
+        }
+        session.replacedFiles.removeAll { $0.lastPathComponent == destination.lastPathComponent }
+    }
+
+    /// At launch, before any sync: removes received audio that no entry names, left by a run whose save failed before the
+    /// app ended. Only files with the names `audioDestination` gives. Nothing is removed when the library cannot be read.
+    static func sweepUnnamedAudio(in context: ModelContext, directory: URL = .documentsDirectory) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let received = files.filter {
+            $0.lastPathComponent.wholeMatch(of: /[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}-[0-9a-f]{64}\.(m4a|caf)/)
+                != nil
+        }
+        guard !received.isEmpty else { return }
+        var descriptor = FetchDescriptor<Entry>()
+        descriptor.propertiesToFetch = [\.audioFileURL]
+        guard let entries = try? context.fetch(descriptor) else { return }
+        let named = Set(entries.compactMap { $0.audioFileURL?.lastPathComponent })
+        for file in received where !named.contains(file.lastPathComponent) {
+            syncLog(.deleted, "SyncEngine: removing \(file.lastPathComponent), which no entry names")
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     // MARK: - Atomic apply for entries
@@ -1597,8 +1629,11 @@ enum SyncEngine {
         }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         do {
+            try AudioLibrary.requireUsable(tokens, identity: entry.textIdentity, for: .init(entry.projection))
+            let destination = try audioDestination(for: file, id: entry.id, hash: hash, in: docs)
+            try keepReceived(file, as: destination)
             try AudioLibrary.install(
-                file, as: try audioDestination(for: file, id: entry.id, in: docs), in: entry, tokens: tokens,
+                destination, as: destination, in: entry, tokens: tokens,
                 timingsIdentity: entry.textIdentity, hash: hash, update: { _ in }, commit: { try save(context) })
         } catch {
             syncLog(.error, "SyncEngine: Failed to install fetched audio for \(entry.id): \(error)")
@@ -1702,14 +1737,7 @@ enum SyncEngine {
                 return
             }
             do {
-                var destination = try audioDestination(for: file, id: entryId, in: docs)
-                if existingEntry?.audioFileURL?.lastPathComponent == destination.lastPathComponent {
-                    // Beside the file it replaces, which stays until the library is saved.
-                    destination = docs.appending(
-                        path: "\(entryId.uuidString)-\(hash.prefix(16)).\(destination.pathExtension)")
-                }
-                session.replacedFiles.removeAll { $0.lastPathComponent == destination.lastPathComponent }
-                staged = (file, destination, hash)
+                staged = (file, try audioDestination(for: file, id: entryId, hash: hash, in: docs), hash)
             } catch {
                 syncLog(.error, "SyncEngine: Cannot read received audio: \(error)")
                 discardPending(entryId: entryId)
@@ -1837,8 +1865,10 @@ enum SyncEngine {
         let previousTokens = entry.tokens
         if let staged, let tokens, let timingsIdentity {
             do {
+                try keepReceived(staged.file, as: staged.destination)
                 try AudioLibrary.install(
-                    staged.file, as: staged.destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity,
+                    staged.destination, as: staged.destination, in: entry, tokens: tokens,
+                    timingsIdentity: timingsIdentity,
                     text: text, hash: staged.hash, discard: discardAfterSave, update: apply)
             } catch {
                 syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")

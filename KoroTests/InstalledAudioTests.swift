@@ -180,6 +180,10 @@ private final class Device {
         let hash = entry.audioHash
         let version = entry.version
 
+        func audioFiles() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: URL.documentsDirectory.path)
+                .filter { $0.contains(entry.id.uuidString) }
+        }
         let next = try staged(sameAudio ? "old" : "new")
         defer { next.discard() }
         #expect(throws: DiskFull.self) { try service.install(next, in: entry) { _ in throw DiskFull() } }
@@ -187,17 +191,14 @@ private final class Device {
         #expect(entry.audioHash == hash && entry.version == version && entry.timingsAreCurrent)
         #expect(AudioLibrary.existingFile(for: entry) == old)
         #expect(try Data(contentsOf: old) == Data("old".utf8))
-        let name = TTSService.audioFileName(entryID: entry.id, audioHash: next.audioHash)
-        #expect(FileManager.default.fileExists(atPath: URL.documentsDirectory.appending(path: name).path) == sameAudio)
+        #expect(try audioFiles() == [old.lastPathComponent])
 
-        // Saved, the new audio replaces the old file.
-        if !sameAudio {
-            try service.install(try staged("new"), in: entry)
-            let new = try #require(AudioLibrary.existingFile(for: entry))
-            defer { try? FileManager.default.removeItem(at: new) }
-            #expect(!context.hasChanges && entry.audioHash == next.audioHash)
-            #expect(!FileManager.default.fileExists(atPath: old.path))
-        }
+        // Saved, the new audio replaces the old file, also when it is the same.
+        try service.install(try staged(sameAudio ? "old" : "new"), in: entry)
+        let new = try #require(AudioLibrary.existingFile(for: entry))
+        defer { try? FileManager.default.removeItem(at: new) }
+        #expect(!context.hasChanges && entry.audioHash == next.audioHash)
+        #expect(try audioFiles() == [new.lastPathComponent] && new != old)
     }
 
     @Test func speechOfATextEditedMeanwhileIsNotInstalled() throws {
@@ -524,7 +525,7 @@ private final class Device {
                 let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
                 try Data("B".utf8).write(to: url)
                 return url
-            }(), as: try #require(other.entry.audioFileURL), in: other.entry, duration: 2,
+            }(), as: .documentsDirectory.appending(path: "\(UUID().uuidString).m4a"), in: other.entry, duration: 2,
             hash: FileHashing.sha256(data: Data((fault == "file" ? "C" : "B").utf8)))
         if fault == "timings" { other.entry.tokensTextHash = "another text" }
         other.entry.markAsUpdated()

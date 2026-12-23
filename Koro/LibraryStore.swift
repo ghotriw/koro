@@ -77,7 +77,7 @@ nonisolated struct LibraryFiles {
 }
 
 nonisolated extension LibraryFiles {
-    /// Audio is saved as `<UUID>.<extension>` (generation, alignment, restore, sync) or `tts-<entry ID>-<hash>.m4a`.
+    /// Audio is saved as `<UUID>.<extension>` (alignment, restore, import), `<entry ID>-<hash>.<extension>` (sync) or `tts-<entry ID>-<new ID>.m4a`.
     fileprivate static func isNamedByLibrary(_ name: String) -> Bool {
         name.hasPrefix("tts-") || UUID(uuidString: String(name.prefix(36))) != nil
     }
