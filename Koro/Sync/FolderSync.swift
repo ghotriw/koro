@@ -29,6 +29,8 @@ struct FolderSync {
     var forgets: UUID?
     /// Also when something of it is not.
     var forgetsAnyway = false
+    /// Goes on without versions of this device's own manifest that cannot be read, which holds up every sync otherwise.
+    var goesWithoutVersions = false
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -64,17 +66,21 @@ struct FolderSync {
         merge.fetchesMissingAudio = syncsAudio
         if let patience { (merge.timeout, merge.audioTimeout) = (patience, patience) }
         var sources = manifests.devices
-        if let own = try await folder.manifest(of: device.deviceID, libraryID: device.libraryID),
-            let library = SyncManifest.build(from: context), own.manifest.isAhead(of: library)
+        let own = try await folder.manifest(
+            of: device.deviceID, libraryID: device.libraryID, lastGeneration: device.generation,
+            goesWithout: goesWithoutVersions)
+        if let own, let library = SyncManifest.build(from: context),
+            try own.manifest.isAhead(of: library) || own.manifest.hasLaterFields(than: library)
+                || isMissingFiles(of: own.manifest)
         {
             // The library here was erased, or replaced by an older one, since this device published. Its manifest can be
-            // the only one that names those records, and publishing now would replace it.
+            // the only one that names those records. What does not come now stays in it (`FolderPublisher.previous`).
             syncLog(.merge, "FolderSync: this device published records the library here lacks — taking them back")
             sources.append(own)
         }
         let missing = try await merge.run(sources)
         let published = try await FolderPublisher(
-            folder: folder, context: context, books: books, putsAudio: syncsAudio,
+            folder: folder, context: context, books: books, previous: own?.manifest, putsAudio: syncsAudio,
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)
@@ -98,6 +104,22 @@ struct FolderSync {
             }
         }
         return outcome
+    }
+
+    /// Whether a file the library here lacks is one this device put in the folder. No other device may name it.
+    private func isMissingFiles(of own: SyncManifest) throws -> Bool {
+        let covers = Dictionary(own.folders.map { ($0.id, $0.coverHash) }, uniquingKeysWith: { first, _ in first })
+        for folder in try context.fetch(FetchDescriptor<Folder>()) {
+            guard let hash = folder.awaitedCoverHash, covers[folder.id] == hash else { continue }
+            if try self.folder.hasObject(hash) { return true }
+        }
+        guard syncsAudio else { return false }
+        let audio = Dictionary(
+            own.entries.filter(\.audioIsShared).map { ($0.id, $0.audioHash) }, uniquingKeysWith: { first, _ in first })
+        guard !audio.isEmpty else { return false }
+        return try context.fetch(FetchDescriptor<Entry>()).contains {
+            $0.localAudioState == .missing && $0.audioHash != nil && audio[$0.id] == $0.audioHash
+        }
     }
 
     /// Takes the device out of the library, unless something it shared is not here and the user did not agree to lose it.

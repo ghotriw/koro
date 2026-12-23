@@ -453,6 +453,12 @@ private func inMemoryContainer() throws -> ModelContainer {
     let older = try library()
     try fill(older, ids, version: 20, date: Date(timeIntervalSince1970: 100))
     try await BackupManager.shared.restoreBackup(from: archive, modelContext: older)
+    // Deleted elsewhere while a screen shows them: the deletion waits.
+    let held = try library()
+    try fill(held, ids, version: 20, date: Date(timeIntervalSince1970: 100))
+    for folder in try held.fetch(FetchDescriptor<Folder>()) { folder.observedVersion = 30 }
+    for entry in try held.fetch(FetchDescriptor<Entry>()) { entry.observedVersion = 30 }
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: held)
     let deleted = try library()
     for (id, type) in zip(ids, ["folder", "entry"]) {
         deleted.insert(Tombstone(id: id, entityType: type, version: 5))
@@ -460,7 +466,7 @@ private func inMemoryContainer() throws -> ModelContainer {
     try deleted.save()
     try await BackupManager.shared.restoreBackup(from: archive, modelContext: deleted)
 
-    for (context, version, observed) in [(empty, 11, 12), (older, 21, 21), (deleted, 12, 12)]
+    for (context, version, observed) in [(empty, 11, 12), (older, 22, 22), (held, 31, 31), (deleted, 12, 12)]
         as [(ModelContext, Int64, Int64)]
     {
         let folder = try #require(try context.fetch(FetchDescriptor<Folder>()).first)

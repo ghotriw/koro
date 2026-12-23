@@ -26,6 +26,8 @@ enum SyncEngine {
         var bookStorage = BookStorage()
         /// The first failure to write into the library, until `throwFailure` takes it.
         var failure: (any Error)?
+        /// Files the library names no more, deleted once that is saved: until then the store still has the old names.
+        var replacedFiles: [URL] = []
     }
 
     @TaskLocal fileprivate static var session = Session()
@@ -175,6 +177,14 @@ enum SyncEngine {
     private static func save(_ context: ModelContext) throws {
         try willSave?()
         try OwnSave.perform { try context.save() }
+        for file in session.replacedFiles { try? FileManager.default.removeItem(at: file) }
+        session.replacedFiles = []
+    }
+
+    private static func discardAfterSave(_ file: URL) { session.replacedFiles.append(file) }
+
+    private static func discardCoverAfterSave(_ name: String?) {
+        if let file = CoverImageManager.shared.getURL(for: name) { discardAfterSave(file) }
     }
 
     /// For changes already made in the context: a failure is logged and kept for `throwFailure`.
@@ -770,11 +780,11 @@ enum SyncEngine {
 
     // MARK: - Which record wins
 
-    private enum Winner { case remote, local, neither }
+    nonisolated enum Winner { case remote, local, neither }
 
     /// The same answer on every device, whichever merges first: the higher version, then the later date, then the
     /// greater contents. A tombstone of the same version or a higher one wins over any live record.
-    private static func winner(
+    nonisolated static func winner(
         remote: (version: Int64, updatedAt: Date), local: (version: Int64, updatedAt: Date),
         contents: () -> (remote: [String], local: [String])
     ) -> Winner {
@@ -786,12 +796,13 @@ enum SyncEngine {
     }
 
     // Only what the user sets and a merge takes whole is compared. What a device may keep or still wait for at the same
-    // version (a cover, audio, a chapter's document, a re-anchored range) would make one side win at every sync.
+    // version (a cover, audio, a chapter's document, a re-anchored range) would make one side win at every sync. The
+    // records' side is `SyncRecord.compared`.
 
     private static func winner(_ r: SyncManifest.FolderRecord, _ l: Folder) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
             (
-                [r.name, r.iconName, "\(r.sortOrder)", r.kind.rawValue, r.language ?? "", r.folderDescription ?? ""],
+                r.compared,
                 [l.name, l.iconName, "\(l.sortOrder)", l.kind.rawValue, l.language ?? "", l.folderDescription ?? ""]
             )
         }
@@ -800,7 +811,7 @@ enum SyncEngine {
     private static func winner(_ r: SyncManifest.EntryRecord, _ l: Entry) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
             (
-                [r.title, "\(r.sortOrder)", r.folderId?.uuidString ?? "", r.bodyHash ?? ""],
+                r.compared,
                 [l.title, "\(l.sortOrder)", l.folder?.id.uuidString ?? "", l.bodyHash ?? ""]
             )
         }
@@ -808,7 +819,7 @@ enum SyncEngine {
 
     private static func winner(_ r: SyncManifest.NoteRecord, _ l: Note) -> Winner {
         winner(remote: (r.version, r.updatedAt), local: (l.version, l.updatedAt)) {
-            ([r.entryId.uuidString, r.quote, r.comment], [l.entryId.uuidString, l.quote, l.comment])
+            (r.compared, [l.entryId.uuidString, l.quote, l.comment])
         }
     }
 
@@ -910,7 +921,7 @@ enum SyncEngine {
         for entry in folder.entries where deleted[entry.id].map({ $0 < entry.version }) ?? true {
             context.insert(Tombstone(id: entry.id, entityType: "entry", version: entry.version))
         }
-        try? DeletionService.delete(folder, in: context, tombstones: false)
+        try? DeletionService.delete(folder, in: context, tombstones: false, discard: discardAfterSave)
     }
 
     private static func applyFolderRecord(
@@ -929,7 +940,7 @@ enum SyncEngine {
             if l.coverHash != peerHash {
                 if let copy = localCoverByHash[peerHash].flatMap(copyOfCover) {
                     // Dedup: reuse a local file with matching hash. Plan §4 step 3.
-                    if let oldName = l.coverImageName { CoverImageManager.shared.deleteImage(named: oldName) }
+                    discardCoverAfterSave(l.coverImageName)
                     l.coverImageName = copy
                     l.coverHash = peerHash
                 } else {
@@ -939,9 +950,7 @@ enum SyncEngine {
             }
         } else {
             // Peer dropped the cover
-            if let oldName = l.coverImageName {
-                CoverImageManager.shared.deleteImage(named: oldName)
-            }
+            discardCoverAfterSave(l.coverImageName)
             l.coverImageName = nil
             l.coverHash = nil
         }
@@ -1061,7 +1070,7 @@ enum SyncEngine {
                 if isInUse(l, context) {
                     l.outranksWhenEdited(rt.version)
                 } else {
-                    DeletionService.delete(l, in: context, tombstone: false)
+                    DeletionService.delete(l, in: context, tombstone: false, discard: discardAfterSave)
                 }
             } else {
                 syncLog(
@@ -1160,7 +1169,7 @@ enum SyncEngine {
                 audioIsRecording: r.audioHash != nil && r.audioOrigin?.generated == nil, deleted: r.deletedRecordings)
             {
             case .givesWay:
-                if removesAudio { AudioLibrary.removeAudio(from: l) }
+                if removesAudio { AudioLibrary.removeAudio(from: l, discard: discardAfterSave) }
                 adoptTimingsIdentity(of: r, in: l)
                 applyEntryMetadata(r, to: l, localFolderMap: localFolderMap)
             case .stays:
@@ -1674,7 +1683,14 @@ enum SyncEngine {
                 return
             }
             do {
-                staged = (file, try audioDestination(for: file, id: entryId, in: docs), hash)
+                var destination = try audioDestination(for: file, id: entryId, in: docs)
+                if existingEntry?.audioFileURL?.lastPathComponent == destination.lastPathComponent {
+                    // Beside the file it replaces, which stays until the library is saved.
+                    destination = docs.appending(
+                        path: "\(entryId.uuidString)-\(hash.prefix(16)).\(destination.pathExtension)")
+                }
+                session.replacedFiles.removeAll { $0.lastPathComponent == destination.lastPathComponent }
+                staged = (file, destination, hash)
             } catch {
                 syncLog(.error, "SyncEngine: Cannot read received audio: \(error)")
                 discardPending(entryId: entryId)
@@ -1761,7 +1777,7 @@ enum SyncEngine {
                     syncLog(
                         .audioDropped,
                         "SyncEngine: Entry \(entryId): peer's text edit dropped its audio — removing ours")
-                    AudioLibrary.removeAudio(from: entry)
+                    AudioLibrary.removeAudio(from: entry, discard: discardAfterSave)
                 }
                 applyEntryMetadata(r, to: entry, localFolderMap: folderMap, keepsAudio: keptTimings != nil)
                 if let documentData { entry.setDocument(documentData) }
@@ -1804,7 +1820,7 @@ enum SyncEngine {
             do {
                 try AudioLibrary.install(
                     staged.file, as: staged.destination, in: entry, tokens: tokens, timingsIdentity: timingsIdentity,
-                    text: text, hash: staged.hash, update: apply)
+                    text: text, hash: staged.hash, discard: discardAfterSave, update: apply)
             } catch {
                 syncLog(.error, "SyncEngine: Failed to install audio for \(entryId): \(error)")
                 noteFailure(error)

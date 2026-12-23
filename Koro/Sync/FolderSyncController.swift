@@ -20,7 +20,7 @@ final class FolderSyncController {
 
     struct Summary: Equatable {
         var date: Date
-        /// The other devices, with the date each published.
+        /// The other devices, with the date each published. Those whose manifest is on its way are last.
         var devices: [Device]
         /// Devices whose manifest is still on its way.
         var waiting: Int
@@ -34,7 +34,8 @@ final class FolderSyncController {
         struct Device: Equatable, Identifiable {
             var id: UUID
             var name: String
-            var publishedAt: Date
+            /// Nil when its manifest is still on its way.
+            var publishedAt: Date?
         }
     }
 
@@ -80,6 +81,47 @@ final class FolderSyncController {
         set {
             guard newValue != unneeded else { return }
             defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.unneededKey)
+        }
+    }
+
+    private static let namesKey = "koro.syncFolder.deviceNames"
+    private static let unreadKey = "koro.syncFolder.unreadVersion"
+
+    /// The names the other devices had last: one whose manifest is not here can still be told and forgotten.
+    private var deviceNames: [String: String] {
+        get { defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:] }
+        set { if newValue != deviceNames { defaults.set(newValue, forKey: Self.namesKey) } }
+    }
+
+    /// Syncs that a version of this device's own manifest held up, because it could not be read. It can name records of a
+    /// library that was lost, so it is waited for, but not for ever.
+    struct UnreadVersion: Codable, Equatable {
+        static let enoughRuns = 3
+        static let longEnough: TimeInterval = 24 * 3600
+
+        private(set) var since: Date
+        private(set) var runs = 0
+
+        init(now: Date = .now) { since = now }
+
+        mutating func add(now: Date = .now) {
+            runs += 1
+            // A clock set back must not make it wait longer.
+            since = min(since, now)
+        }
+
+        func isGivenUp(now: Date = .now) -> Bool {
+            runs >= Self.enoughRuns && now.timeIntervalSince(since) >= Self.longEnough
+        }
+    }
+
+    private var unreadVersion: UnreadVersion? {
+        get {
+            defaults.data(forKey: Self.unreadKey).flatMap { try? JSONDecoder().decode(UnreadVersion.self, from: $0) }
+        }
+        set {
+            guard newValue != unreadVersion else { return }
+            defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.unreadKey)
         }
     }
 
@@ -203,7 +245,7 @@ final class FolderSyncController {
         notForgotten = nil
         freeing?.cancel()
         (usage, hasCopiesToFree, freed) = (nil, false, [])
-        defaults.removeObject(forKey: Self.unneededKey)
+        for key in [Self.unneededKey, Self.namesKey, Self.unreadKey] { defaults.removeObject(forKey: key) }
         onEvent?(.disconnected)
     }
 
@@ -254,6 +296,7 @@ final class FolderSyncController {
                 generation: connection.generation),
             books: books, syncsAudio: syncsAudio, patience: patience, unneeded: unneeded,
             cleansUpNow: cleansUpNow, forgets: forgets?.id, forgetsAnyway: forgetsAnyway,
+            goesWithoutVersions: patience == nil && unreadVersion?.isGivenUp() == true,
             didPut: { [weak self] in self?.progress = ($0, $1) })
         syncLog(.started, "Folder sync started — own ID: \(deviceID)")
         let freeing = freeing
@@ -305,12 +348,20 @@ final class FolderSyncController {
                     + "needs. Try again later."
             }
             if let cleanup = outcome.cleanup { unneeded = cleanup.unneeded }
+            unreadVersion = nil
             access.published(generation: outcome.published.generation)
+            let known = deviceNames
+            let waiting = outcome.waiting.map { id in
+                Summary.Device(id: id, name: known[id.uuidString] ?? "Device \(id.uuidString.prefix(8))")
+            }
+            let devices =
+                outcome.devices.map {
+                    Summary.Device(id: $0.deviceID, name: $0.deviceName, publishedAt: $0.publishedAt)
+                } + waiting
+            deviceNames = Dictionary(
+                devices.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
             summary = Summary(
-                date: .now,
-                devices: outcome.devices.map {
-                    .init(id: $0.deviceID, name: $0.deviceName, publishedAt: $0.publishedAt)
-                },
+                date: .now, devices: devices,
                 waiting: outcome.waiting.count, missing: outcome.missing.count,
                 unneeded: outcome.cleanup?.remaining, omitted: outcome.published.omitted.count)
             for (hash, reason) in outcome.missing {
@@ -328,6 +379,11 @@ final class FolderSyncController {
             onEvent?(.ended(.stopped, nil))
         case .failure(let error):
             syncLog(.error, "Folder sync failed: \(error)")
+            if case SyncFolderError.versionNotDownloaded = error {
+                var unread = unreadVersion ?? UnreadVersion()
+                unread.add()
+                unreadVersion = unread
+            }
             self.error = error.localizedDescription
             onEvent?(.ended(.failed, nil))
         }

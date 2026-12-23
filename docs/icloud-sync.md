@@ -16,7 +16,10 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 ```
 
 - **One writer per manifest.** A device writes only its own, and only when the library's contents changed. `generation`
-  then grows by one. Of versions in conflict, the highest generation is read.
+  then grows by one. Of versions in conflict, the highest generation is read. While one
+  of them cannot be read, the manifest counts as one that is not here yet: it can be the newest. A device's own is an
+  exception when what it read is the last generation it published. For its own it waits three syncs and a day at least,
+  and then goes on with what it can read: nothing would be synced otherwise.
 - **Objects are immutable** and named by their hash. They are staged outside the folder and moved in whole, and checked
   against their name before use. A manifest is published after the objects it names, but can arrive before them: an
   object that is not here yet is waited for, not an error of the sync.
@@ -30,6 +33,7 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 - **Versions are checked first.** Every manifest that can be read declares the versions in
   [the data model](books-data-model.md#versions). One mismatch refuses the whole sync before the store changes. A
   manifest that is not downloaded yet is checked at the sync that reads it.
+- **A manifest that names a record twice** is damaged and refused, like one that cannot be decoded.
 
 ## Code
 
@@ -64,6 +68,7 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
 - **A note's place** follows from the text and moves no version, so it never wins over a comment edited elsewhere. A place
   made in the very text a device has is taken as it is.
 - **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.
+- **Files a merge replaces or deletes** go only after the library is saved: until then the store names them.
 - **A failed read stops the merge** before anything changes. It must not look like an empty library.
 - **Restoring a backup** of what was deleted here removes the tombstone and outranks it. Folders, entries and notes keep
   their versions in a backup, so an edit that exists only there wins over what was published before it.
@@ -108,8 +113,10 @@ each is fetched and checked against its hash.
 
 - **A picked folder changes nothing** until the user creates a library in it or joins the one there. Access that was lost
   is restored by picking the same folder again.
-- **A library that was erased or lost** takes back what this device published itself, when its manifest names records the
-  library lacks. It can be the only one that names them, and publishing would replace it. So a library started over after
+- **A library that was erased or lost**, or replaced by an old backup, takes back what this device published itself: records
+  the merge would take, later fields with a date of their own, and files that are missing here. Its manifest can be the
+  only one that names them. A record that cannot be taken yet, because a file of it has not come, stays in the manifest
+  as it was published, and the next sync asks again. So does a deletion that waits for a screen. So a library started over after
   a failure stays connected and is filled again by the next sync.
 - **Sync Audio** off, this device puts no audio in the folder and fetches none that is missing. Audio that replaces a
   file here still comes with its record. Audio nobody has shared is not reported as on its way.

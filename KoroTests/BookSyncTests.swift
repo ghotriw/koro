@@ -1714,6 +1714,44 @@ private func isBookData(_ name: String) -> Bool {
         #expect(!b.context.hasChanges)
     }
 
+    /// The store still names the old file when a save fails, and the app may end then.
+    @Test func replacedAudioIsDeletedOnlyOnceTheLibraryIsSaved() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer {
+            SyncEngine.willSave = nil
+            for device in [a, b] { device.cleanUp() }
+        }
+        let theirs = try addEntry(to: a, audio: "new")
+        theirs.version = 3
+        try a.context.save()
+        let mine = try addEntry(to: b, id: theirs.id, audio: "old")
+        // The name audio from the folder gets.
+        let old = b.track(URL.documentsDirectory.appending(path: "\(theirs.id.uuidString).m4a"))
+        try Data("old".utf8).write(to: old)
+        mine.audioFileURL = old
+        try b.context.save()
+        let published = try publish(a)
+        try await shared.put(published)
+        let ownTest = Test.current?.id
+        var saves = 0
+        SyncEngine.willSave = {
+            guard Test.current?.id == ownTest else { return }
+            saves += 1
+            if saves == 2 { throw Failure() }
+        }
+        await #expect(throws: Failure.self) { try await run(b, shared, published) }
+        SyncEngine.willSave = nil
+        #expect(try String(contentsOf: old, encoding: .utf8) == "old")
+
+        // The library as the store has it.
+        b.context.rollback()
+        #expect(try await run(b, shared, published).isEmpty)
+        let entry = try #require(try b.entries().first)
+        if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+        #expect(bytes(of: entry) == "new" && entry.version == 3)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+    }
+
     @Test func aBookThatCannotBeSavedFailsTheRunAndLeavesNothing() async throws {
         let (a, b, shared) = (try Device(), try Device(), try Shared())
         defer {
@@ -1784,7 +1822,7 @@ private func isBookData(_ name: String) -> Bool {
     /// Devices that share one folder. Each remembers the generation it published, as the app does.
     private final class Group {
         let root = URL.temporaryDirectory.appending(path: "Sync-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let devices: [Device]
+        private(set) var devices: [Device]
         let library: SyncLibrary
         private(set) var identities: [SyncDevice]
         private var unneeded: [Int: FolderCleanup.Unneeded] = [:]
@@ -1820,6 +1858,12 @@ private func isBookData(_ name: String) -> Bool {
                 if let url = entry.audioFileURL { _ = device.track(AudioLibrary.file(of: url)) }
             }
             return outcome
+        }
+
+        /// The device's library is lost, and what it knows of the folder stays.
+        func eraseLibrary(of index: Int) throws {
+            devices[index].cleanUp()
+            devices[index] = try Device()
         }
 
         func manifest(of index: Int) async throws -> DeviceManifest? {
@@ -1863,6 +1907,147 @@ private func isBookData(_ name: String) -> Bool {
             + device.entries().map {
                 "\($0.id) \($0.title) \($0.bodyHash ?? "-") \($0.documentHash ?? "-") \($0.audioHash ?? "-") v\($0.version)"
             }.sorted()
+    }
+
+    // MARK: A library that was lost
+
+    @Test func whatALostLibraryCannotTakeBackYetStaysPublished() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let book = try await group.devices[0].importBook()
+        let sound = try addEntry("Sound", to: group.devices[0], audio: "speech")
+        let text = try addEntry("Text", to: group.devices[0])
+        text.body = "other words"
+        text.recordBodyIdentity()
+        text.version = 2
+        let note = Note(entryId: text.id, quote: "other", comment: "Mine", range: NSRange(location: 0, length: 5))
+        group.devices[0].context.insert(note)
+        let deleted = try addEntry("Deleted", to: group.devices[0])
+        try await group.sync(0)
+        DeletionService.delete(deleted, in: group.devices[0].context)
+        try group.devices[0].context.save()
+        try await group.sync(0)
+        let before = try summary(group.devices[0])
+        let published = try #require(try await group.manifest(of: 0)?.manifest)
+        let late = try [#require(book.bookDataHash), #require(text.bodyHash), #require(sound.audioHash)]
+        let aside = group.root.appending(path: "aside", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)
+        for hash in late {
+            try FileManager.default.moveItem(at: object(hash, in: group), to: aside.appending(path: hash))
+        }
+
+        try group.eraseLibrary(of: 0)
+        for _ in 0..<2 {
+            let outcome = try await group.sync(0, cleansUpNow: true)
+            #expect(outcome.isIncomplete)
+            #expect(try group.devices[0].entries().map(\.title) == ["Sound"])
+            let now = try #require(try await group.manifest(of: 0)?.manifest)
+            #expect(Set(now.entries.map(\.id)) == Set(published.entries.map(\.id)))
+            #expect(now.folders.map(\.id) == published.folders.map(\.id))
+            #expect(now.folders.first?.bookResources == published.folders.first?.bookResources)
+            #expect(now.notes?.map(\.id) == published.notes?.map(\.id))
+            #expect(outcome.cleanup?.deleted == 0 && outcome.cleanup?.remaining == 0)
+        }
+
+        for hash in late {
+            try FileManager.default.moveItem(at: aside.appending(path: hash), to: object(hash, in: group))
+        }
+        try await group.sync(0)
+        #expect(try summary(group.devices[0]) == before)
+        #expect(try group.devices[0].context.fetch(FetchDescriptor<Note>()).map(\.comment) == ["Mine"])
+        #expect(try await group.sync(0).isIncomplete == false)
+    }
+
+    @Test func audioThatALostLibraryTookBackWithoutComesLater() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let hash = try #require(try addEntry("Sound", to: group.devices[0], audio: "speech").audioHash)
+        try await group.sync(0)
+        try group.eraseLibrary(of: 0)
+        // Not whole yet, as far as this device can tell.
+        let object = object(hash, in: group)
+        try Data("spe".utf8).write(to: object)
+        try await group.sync(0)
+        #expect(try group.devices[0].entries().map(\.localAudioState) == [.missing])
+        try Data("speech".utf8).write(to: object)
+        try await group.sync(0)
+        #expect(try group.devices[0].entries().map(\.localAudioState) == [.available])
+    }
+
+    /// Restored from an old backup: the versions are the same, and the dated fields are not.
+    @Test func laterFieldsThisDevicePublishedAreNotReplacedByOlderOnes() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let entry = try addEntry(to: group.devices[0])
+        let (id, updatedAt) = (entry.id, entry.updatedAt)
+        entry.mergeFinished(at: .now, updatedAt: .now)
+        try group.devices[0].context.save()
+        try await group.sync(0)
+
+        try group.eraseLibrary(of: 0)
+        let restored = Entry(id: id, title: "Entry", body: "alpha beta gamma")
+        restored.recordBodyIdentity()
+        (restored.version, restored.updatedAt) = (1, updatedAt)
+        group.devices[0].context.insert(restored)
+        try group.devices[0].context.save()
+        try await group.sync(0)
+        #expect(restored.finishedAt != nil)
+        #expect(try await group.manifest(of: 0)?.manifest.entries.first?.finishedAt != nil)
+    }
+
+    @Test func aDeletionThatWaitsForAScreenStaysPublished() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let entry = try addEntry(to: group.devices[0])
+        let id = entry.id
+        try await group.sync(0)
+        DeletionService.delete(entry, in: group.devices[0].context)
+        try group.devices[0].context.save()
+        try await group.sync(0)
+
+        // Lost, and brought back by an old backup.
+        try group.eraseLibrary(of: 0)
+        let restored = Entry(id: id, title: "Entry", body: "alpha beta gamma")
+        restored.recordBodyIdentity()
+        restored.version = 1
+        group.devices[0].context.insert(restored)
+        try group.devices[0].context.save()
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        for _ in 0..<2 {
+            try await group.sync(0)
+            let manifest = try #require(try await group.manifest(of: 0)?.manifest)
+            #expect(manifest.entries.isEmpty && manifest.tombstones.map(\.id) == [id])
+            #expect(try group.devices[0].entries().count == 1 && hold != nil)
+        }
+        hold = nil
+        try await group.sync(0)
+        #expect(try group.devices[0].entries().isEmpty)
+    }
+
+    @Test func aReadingPlaceWaitsWithItsChapter() async throws {
+        let group = try await Group(1)
+        defer { group.cleanUp() }
+        let device = group.devices[0]
+        let book = try await device.importBook()
+        let primary = book.entries.first { $0.isPrimary }
+        let chapter = try #require(primary)
+        chapter.version = 2
+        book.setReadingPlace(chapter: chapter, offset: 3)
+        try device.context.save()
+        try await group.sync(0)
+        let previous = try #require(try await group.manifest(of: 0)?.manifest)
+
+        // As an old backup leaves them, with the chapter's record not taken yet.
+        chapter.version = 1
+        book.readingOffset = 1
+        book.readingUpdatedAt = Date(timeIntervalSince1970: 1)
+        try device.context.save()
+        var publisher = FolderPublisher(folder: group.folder, context: device.context, books: device.storage)
+        publisher.previous = previous
+        _ = try await publisher.publish(as: group.identities[0])
+        let now = try #require(try await group.manifest(of: 0)?.manifest)
+        #expect(now.folders.first?.readingPlace?.offset == 3)
+        #expect(now.entries.first { $0.id == chapter.id }?.version == 2)
     }
 
     // MARK: Cleaning up

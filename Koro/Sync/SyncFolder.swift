@@ -14,6 +14,8 @@ nonisolated enum SyncFolderError: LocalizedError, Equatable {
     case otherLibrary
     /// Kept in iCloud and not downloaded in time.
     case notDownloaded(String)
+    /// The file is here, and a version in conflict with it cannot be read now.
+    case versionNotDownloaded(String)
     /// Another process kept the file for longer than the wait allows.
     case busy(String)
     case missing(String)
@@ -33,6 +35,7 @@ nonisolated enum SyncFolderError: LocalizedError, Equatable {
             "Two devices created a library in this folder at the same time. Keep one “library.json” in it."
         case .otherLibrary: "This folder holds another Koro library than the one this device syncs with."
         case .notDownloaded(let name): "“\(name)” has not been downloaded from iCloud yet."
+        case .versionNotDownloaded(let name): "Another version of “\(name)” has not been downloaded from iCloud yet."
         case .busy(let name): "“\(name)” is in use. Try again later."
         case .missing(let name): "“\(name)” is not in the sync folder."
         case .damaged(let name): "“\(name)” in the sync folder is damaged."
@@ -64,6 +67,18 @@ nonisolated struct SyncFolder: Sendable {
 
     /// Removes a file's local copy. Tests replace it.
     var evict: @Sendable (URL) -> Eviction = { Self.evict($0) }
+
+    /// The versions of a file that conflict with the current one. Tests replace it.
+    var conflicts: @Sendable (URL) -> [Version] = {
+        (NSFileVersion.unresolvedConflictVersionsOfItem(at: $0) ?? [])
+            .map { Version(url: $0.url, isLocal: $0.hasLocalContents) }
+    }
+
+    struct Version: Sendable {
+        let url: URL
+        /// One that is not may be read only in a coordinated read, which downloads it.
+        let isLocal: Bool
+    }
 
     private var libraryFile: URL { root.appending(path: "library.json", directoryHint: .notDirectory) }
     private var devices: URL { root.appending(path: "devices", directoryHint: .isDirectory) }
@@ -124,7 +139,7 @@ nonisolated struct SyncFolder: Sendable {
 
     struct Manifests {
         var devices: [DeviceManifest] = []
-        /// Devices whose manifest is in iCloud and could not be downloaded now.
+        /// Devices whose manifest, or a version in conflict with it, is in iCloud and could not be downloaded now.
         var waiting: [UUID] = []
     }
 
@@ -136,7 +151,11 @@ nonisolated struct SyncFolder: Sendable {
         var found: [(name: String, header: DeviceManifest.Header, data: Data)] = []
         for id in try deviceIDs() where id != ownID {
             do {
-                let data = try await newestManifest(of: id)
+                let (data, isWhole) = try await newestManifest(of: id)
+                guard isWhole else {
+                    result.waiting.append(id)
+                    continue
+                }
                 found.append(("\(id.uuidString).json", try header(of: data, device: id, libraryID: libraryID), data))
             } catch let error as SyncFolderError {
                 switch error {
@@ -149,11 +168,10 @@ nonisolated struct SyncFolder: Sendable {
             if let mismatch = item.header.versionMismatch { throw mismatch }
         }
         for item in found {
-            do {
-                result.devices.append(try JSONDecoder().decode(DeviceManifest.self, from: item.data))
-            } catch {
+            guard let manifest = DeviceManifest.decoded(from: item.data) else {
                 throw SyncFolderError.damaged(item.name)
             }
+            result.devices.append(manifest)
         }
         return result
     }
@@ -179,16 +197,27 @@ nonisolated struct SyncFolder: Sendable {
     }
 
     /// What this device published last, or nil when it has published nothing it can read.
-    /// - Throws: also when the file is there and cannot be read now: it must not be taken for none.
+    /// - Parameter lastGeneration: the last one this device knows it published, 0 when it does not know.
+    /// - Parameter goesWithout: takes what can be read when a version in conflict cannot.
+    /// - Throws: also when the file is there and cannot be read now: it must not be taken for none. The same for a version
+    ///   in conflict (`versionNotDownloaded`), unless what was read is the last one published.
     @concurrent
-    func manifest(of deviceID: UUID, libraryID: UUID) async throws -> DeviceManifest? {
+    func manifest(
+        of deviceID: UUID, libraryID: UUID, lastGeneration: UInt64 = 0, goesWithout: Bool = false
+    ) async throws -> DeviceManifest? {
         guard try deviceIDs().contains(deviceID) else { return nil }
-        let data = try await newestManifest(of: deviceID)
+        let (data, isWhole) = try await newestManifest(of: deviceID)
+        if !isWhole, !goesWithout {
+            let generation = (try? DeviceManifest.header(of: data))?.generation ?? 0
+            guard lastGeneration > 0, generation >= lastGeneration else {
+                throw SyncFolderError.versionNotDownloaded("\(deviceID.uuidString).json")
+            }
+        }
         // Damaged, or of a version before an update of the app, it is this device's to replace.
         guard let header = try? DeviceManifest.header(of: data), header.libraryID == libraryID,
             header.versionMismatch == nil
         else { return nil }
-        return try? JSONDecoder().decode(DeviceManifest.self, from: data)
+        return DeviceManifest.decoded(from: data)
     }
 
     /// Publishes this device's manifest unless the folder already has one that says the same, and returns the
@@ -205,16 +234,16 @@ nonisolated struct SyncFolder: Sendable {
         let file = deviceFile(deviceID)
         var generation = lastGeneration
         if try deviceIDs().contains(deviceID) {
-            let data = try await newestManifest(of: deviceID)
+            let data = try await newestManifest(of: deviceID).data
             // One that cannot be read, or of a version before an update of the app, is this device's to replace.
             if let header = try? DeviceManifest.header(of: data) {
                 generation = max(generation, header.generation)
                 // Written again although it says the same: over versions in conflict, since other devices may have only the
                 // older one, and over a file iCloud rolled back, so that no generation is used twice.
                 if header.generation >= lastGeneration,
-                    NSFileVersion.unresolvedConflictVersionsOfItem(at: file)?.isEmpty ?? true,
-                    header.versionMismatch == nil, header.libraryID == libraryID, header.deviceName == deviceName,
-                    let published = try? JSONDecoder().decode(DeviceManifest.self, from: data),
+                    conflicts(file).isEmpty, header.versionMismatch == nil, header.libraryID == libraryID,
+                    header.deviceName == deviceName,
+                    let published = DeviceManifest.decoded(from: data),
                     published.damagedObjects == damagedObjects.sorted(),
                     try published.manifest.hasSameContent(as: manifest)
                 {
@@ -261,13 +290,29 @@ nonisolated struct SyncFolder: Sendable {
         }.sorted { $0.uuidString < $1.uuidString }
     }
 
-    /// The manifest's bytes; of conflicting versions, those of the highest generation.
-    private func newestManifest(of id: UUID) async throws -> Data {
+    /// The manifest's bytes; of conflicting versions, those of the highest generation. Not whole when one of the versions
+    /// cannot be read now: it can be a newer one.
+    private func newestManifest(of id: UUID) async throws -> (data: Data, isWhole: Bool) {
         let file = deviceFile(id)
-        let current = try await read(file)
-        let others = (NSFileVersion.unresolvedConflictVersionsOfItem(at: file) ?? []).filter(\.hasLocalContents)
-            .compactMap { try? Data(contentsOf: $0.url) }
-        return Self.newest(of: [current] + others)
+        var versions = [try await read(file)]
+        var isWhole = true
+        for version in conflicts(file) {
+            if version.isLocal, let data = try? Data(contentsOf: version.url) {
+                versions.append(data)
+                continue
+            }
+            var folder = self
+            folder.accessTimeout = downloadTimeout
+            do {
+                versions.append(
+                    try await folder.coordinate(.readingIntent(with: version.url)) { try Data(contentsOf: $0) })
+            } catch {
+                try Task.checkCancellation()
+                syncLog(.warning, "SyncFolder: a version of \(id)'s manifest cannot be read now: \(error)")
+                isWhole = false
+            }
+        }
+        return (Self.newest(of: versions), isWhole)
     }
 
     /// The first of `versions` unless another one is of a higher generation.

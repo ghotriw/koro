@@ -80,13 +80,38 @@ struct FolderSyncSection: View {
         } message: {
             Text(cleaningExplanation)
         }
+        // Here and not beside the devices: that section can go with the answer.
+        .confirmationDialog(
+            "“\(controller.notForgotten?.device.name ?? "")” was not forgotten",
+            isPresented: Binding(
+                get: { controller.notForgotten != nil }, set: { if !$0 { controller.notForgotten = nil } }),
+            titleVisibility: .visible, presenting: controller.notForgotten
+        ) { answer in
+            Button("Forget Anyway", role: .destructive) {
+                controller.sync(modelContext, forgets: answer.device, forgetsAnyway: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { answer in
+            Text(
+                answer.problem == .hasMore
+                    ? "It shared something this device does not have: files that have not arrived, or its own recording "
+                        + "of an entry. If you forget it anyway, that is lost."
+                    : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
+                        + "lost.")
+        }
 
         if let summary = controller.summary, !summary.devices.isEmpty {
             Section("Other Devices") {
                 ForEach(summary.devices) { device in
                     LabeledContent(device.name) {
-                        Text(device.publishedAt, format: .dateTime.day().month().hour().minute())
-                            .foregroundStyle(.secondary)
+                        Group {
+                            if let date = device.publishedAt {
+                                Text(date, format: .dateTime.day().month().hour().minute())
+                            } else {
+                                Text("On its way")
+                            }
+                        }
+                        .foregroundStyle(.secondary)
                         Button("Forget…") { forgetting = device }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.tint)
@@ -108,24 +133,6 @@ struct FolderSyncSection: View {
                 Text(
                     "For a device you no longer use. What it shared stays in your library. Changes it did not share are not "
                         + "known here. If it syncs again, it comes back.")
-            }
-            .confirmationDialog(
-                "“\(controller.notForgotten?.device.name ?? "")” was not forgotten",
-                isPresented: Binding(
-                    get: { controller.notForgotten != nil }, set: { if !$0 { controller.notForgotten = nil } }),
-                titleVisibility: .visible, presenting: controller.notForgotten
-            ) { answer in
-                Button("Forget Anyway", role: .destructive) {
-                    controller.sync(modelContext, forgets: answer.device, forgetsAnyway: true)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { answer in
-                Text(
-                    answer.problem == .hasMore
-                        ? "It shared something this device does not have: files that have not arrived, or its own recording "
-                            + "of an entry. If you forget it anyway, that is lost."
-                        : "Its latest changes have not arrived from iCloud. Try again later. If you forget it anyway, they are "
-                            + "lost.")
             }
         }
     }

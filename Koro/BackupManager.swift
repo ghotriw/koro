@@ -919,8 +919,9 @@ class BackupManager {
         /// A record here that took the backup's contents: a local change, which outranks both copies.
         func outrank(_ item: [String: Any], in existing: some Versionable) {
             let saved = versions(item)
-            existing.version = max(existing.version, saved.version) + 1
-            existing.observedVersion = max(existing.observedVersion, saved.observed)
+            // Also a deletion made elsewhere that waits here, which `observedVersion` holds (`SyncEngine`).
+            existing.version = max(existing.version, existing.observedVersion, saved.version, saved.observed) + 1
+            existing.observedVersion = existing.version
         }
         /// Entries whose notes may not match their body (body replaced, or notes imported) — re-anchored at the end.
         var entriesToReanchor: Set<UUID> = []

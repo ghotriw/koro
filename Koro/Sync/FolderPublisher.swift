@@ -8,6 +8,9 @@ struct FolderPublisher {
     let folder: SyncFolder
     let context: ModelContext
     var books = BookStorage()
+    /// What this device published last. What the library here has not taken of it stays published: no other manifest
+    /// may name them.
+    var previous: SyncManifest?
     var putsAudio = true
     /// Objects this device needs and found damaged, for the others to put again.
     var damaged: Set<String> = []
@@ -59,6 +62,7 @@ struct FolderPublisher {
         // Only what is saved is published: other devices must not have changes this one could lose.
         try OwnSave.perform { try context.save() }
         guard var manifest = SyncManifest.build(from: context) else { throw LibraryUnreadable() }
+        let library = manifest
         var omitted: Set<UUID> = []
         let named = objects(of: manifest, omitted: &omitted)
         // Every book here is checked for all of it, also one whose data is in the folder: iCloud brings files in any
@@ -109,6 +113,13 @@ struct FolderPublisher {
         for index in manifest.folders.indices {
             manifest.folders[index].bookResources = resources[manifest.folders[index].id].map {
                 Set($0.map(\.hash)).sorted()
+            }
+        }
+        if let previous {
+            let count = manifest.keep(previous, notTakenBy: library)
+            if count > 0 {
+                syncLog(
+                    .warning, "FolderPublisher: \(count) changes published before are not taken yet — kept published")
             }
         }
         let generation = try await folder.publish(

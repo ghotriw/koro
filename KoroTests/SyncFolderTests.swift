@@ -217,6 +217,71 @@ struct SyncFolderTests {
         #expect(SyncFolder.newest(of: [Data("junk".utf8), versions[0]]) == versions[0])
     }
 
+    @Test func aManifestThatNamesARecordTwiceIsDamaged() async throws {
+        let test = try TestFolder()
+        let (library, device, id) = (try await test.folder.createLibrary().libraryID, UUID(), UUID())
+        _ = try await test.folder.publish(
+            tombstones([id, id]), libraryID: library, deviceID: device, deviceName: "Mac")
+        await #expect(throws: SyncFolderError.damaged("\(device.uuidString).json")) {
+            try await test.folder.manifests(of: library, except: UUID())
+        }
+        #expect(try await test.folder.manifest(of: device, libraryID: library) == nil)
+    }
+
+    @Test func aVersionInConflictThatCannotBeReadMakesTheManifestIncomplete() async throws {
+        let test = try TestFolder()
+        let (library, device) = (try await test.folder.createLibrary().libraryID, UUID())
+        for ids in [[UUID()], [UUID()]] {
+            _ = try await test.folder.publish(
+                tombstones(ids), libraryID: library, deviceID: device, deviceName: "Mac")
+        }
+        var folder = test.folder
+        folder.downloadTimeout = .seconds(1)
+        let version = test.path("version")
+        folder.conflicts = { _ in [.init(url: version, isLocal: false)] }
+        let found = try await folder.manifests(of: library, except: UUID())
+        #expect(found.devices.isEmpty && found.waiting == [device])
+        // Nothing newer than the last one it published can be in its own.
+        #expect(try await folder.manifest(of: device, libraryID: library, lastGeneration: 2) != nil)
+        for last in [UInt64(0), 3] {
+            await #expect(throws: SyncFolderError.versionNotDownloaded("\(device.uuidString).json")) {
+                try await folder.manifest(of: device, libraryID: library, lastGeneration: last)
+            }
+            #expect(
+                try await folder.manifest(
+                    of: device, libraryID: library, lastGeneration: last, goesWithout: true)?.header.generation == 2)
+        }
+
+        let newer = DeviceManifest(
+            header: .init(
+                libraryID: library, deviceID: device, deviceName: "Mac", generation: 3, publishedAt: .now),
+            manifest: tombstones([UUID()]))
+        try newer.encoded().write(to: version)
+        #expect(try await folder.manifests(of: library, except: UUID()).devices.map(\.header.generation) == [3])
+    }
+
+    @Test func theSameRulesTellWhatIsNewAsTheMerge() {
+        let (live, id) = (tombstones([]), UUID())
+        func folder(_ name: String, at time: Double, version: Int64 = 1) -> SyncManifest {
+            var manifest = live
+            manifest.folders = [
+                .init(
+                    id: id, name: name, createdAt: .distantPast, version: version, observedVersion: 0,
+                    updatedAt: Date(timeIntervalSinceReferenceDate: time), iconName: "", coverImageName: nil,
+                    coverHash: nil, sortOrder: 0, continuousPlayback: true)
+            ]
+            return manifest
+        }
+        let old = folder("a", at: 1)
+        #expect(!old.isAhead(of: old))
+        #expect(folder("a", at: 2).isAhead(of: old) && !old.isAhead(of: folder("a", at: 2)))
+        #expect(folder("b", at: 1).isAhead(of: old) && !old.isAhead(of: folder("b", at: 1)))
+        #expect(folder("a", at: 0, version: 2).isAhead(of: old))
+        // A deletion of the same version wins.
+        #expect(tombstones([id]).isAhead(of: old) && !old.isAhead(of: tombstones([id])))
+        #expect(!tombstones([id]).isAhead(of: folder("a", at: 1, version: 2)))
+    }
+
     // MARK: Objects
 
     @Test func anObjectIsPublishedOnceAndFetchedWhole() async throws {

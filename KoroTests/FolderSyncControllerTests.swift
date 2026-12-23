@@ -73,6 +73,41 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path).count == 1)
     }
 
+    @Test func aDeviceWhoseManifestIsNotHereIsListedAndCanBeForgotten() async throws {
+        let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await mac.controller.choose(folder)
+        await mac.controller.createLibrary()
+        await phone.controller.choose(folder)
+        phone.controller.join()
+        await phone.controller.sync(phone.context)?.value
+        await mac.controller.sync(mac.context)?.value
+        let known = try #require(mac.controller.summary?.devices.first)
+        #expect(known.publishedAt != nil)
+
+        // It is listed and its contents cannot be read.
+        let file = folder.appending(path: "devices/\(known.id.uuidString).json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        await mac.controller.sync(mac.context, forgets: known)?.value
+        #expect(mac.controller.notForgotten?.problem == .isArriving)
+        let waiting = try #require(mac.controller.summary?.devices.first)
+        #expect(waiting.id == known.id && waiting.name == known.name && waiting.publishedAt == nil)
+
+        await mac.controller.sync(mac.context, forgets: waiting, forgetsAnyway: true)?.value
+        #expect(mac.controller.summary?.devices.isEmpty == true && mac.controller.error == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aVersionThatNeverComesIsWaitedForOnlySoLong() {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let day = FolderSyncController.UnreadVersion.longEnough
+        var unread = FolderSyncController.UnreadVersion(now: start)
+        for _ in 0..<2 { unread.add(now: start) }
+        #expect(!unread.isGivenUp(now: start + 2 * day))
+        unread.add(now: start)
+        #expect(!unread.isGivenUp(now: start + day - 1) && unread.isGivenUp(now: start + day))
+    }
+
     @Test func twoDevicesShareAFolderOneCreatedAndTheOtherJoined() async throws {
         let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
         defer { try? FileManager.default.removeItem(at: folder) }

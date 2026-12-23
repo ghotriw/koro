@@ -17,22 +17,22 @@ enum DeletionService {
     /// unsaved changes (a sync's merge holds tombstones and records pending).
     /// - Parameter tombstones: false when the deletion comes from another device: the sync takes its tombstones as they
     ///   are. One written here would be of a higher version and win over an edit the deletion must lose to.
+    /// - Parameter discard: gets the files of a folder that is not a book, which go before the caller saves.
     static func delete(
         _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: Bool = true,
+        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) },
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         guard folder.hasImportedBook else {
             // Write tombstones for all child entries first (cascade won't do it for us)
             for entry in folder.entries {
                 if tombstones { writeEntryTombstone(entry, in: context) }
-                removeEntryFiles(entry)
+                removeEntryFiles(entry, discard)
                 deleteNotes(ofEntry: entry.id, in: context)
                 AudioQueue.forget(entryID: entry.id, in: context)
             }
             if tombstones { writeFolderTombstone(folder, in: context) }
-            if let imageName = folder.coverImageName {
-                CoverImageManager.shared.deleteImage(named: imageName)
-            }
+            if let cover = CoverImageManager.shared.getURL(for: folder.coverImageName) { discard(cover) }
             context.delete(folder)
             return
         }
@@ -68,9 +68,12 @@ enum DeletionService {
     }
 
     /// - Parameter tombstone: as `tombstones` for a folder.
-    static func delete(_ entry: Entry, in context: ModelContext, tombstone: Bool = true) {
+    static func delete(
+        _ entry: Entry, in context: ModelContext, tombstone: Bool = true,
+        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
+    ) {
         if tombstone { writeEntryTombstone(entry, in: context) }
-        removeEntryFiles(entry)
+        removeEntryFiles(entry, discard)
         deleteNotes(ofEntry: entry.id, in: context)
         AudioQueue.forget(entryID: entry.id, in: context)
         context.delete(entry)
@@ -123,8 +126,9 @@ enum DeletionService {
         context.insert(tombstone)
     }
 
-    private static func removeEntryFiles(_ entry: Entry) {
-        entryFileRemoval(entry)()
+    private static func removeEntryFiles(_ entry: Entry, _ discard: (URL) -> Void) {
+        AudioLibrary.supersede(entry.id)
+        if let url = entry.audioFileURL { discard(AudioLibrary.file(of: url)) }
     }
 
     /// What removing the entry's audio does, captured now so it can run after the entry is gone.
