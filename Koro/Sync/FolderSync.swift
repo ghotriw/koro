@@ -59,6 +59,15 @@ struct FolderSync {
     ///   accessible; later when the library cannot be read or saved, or the task is cancelled. A run that throws
     ///   publishes nothing.
     func run() async throws -> Outcome {
+        let interval = BooksPerf.begin("sync")
+        var result = "stopped"
+        defer { interval.end(result) }
+        let outcome = try await runUntilPublished()
+        result = outcome.isIncomplete ? "incomplete" : "complete"
+        return outcome
+    }
+
+    private func runUntilPublished() async throws -> Outcome {
         for _ in 0..<2 {
             do {
                 return try await attempt()
@@ -101,6 +110,7 @@ struct FolderSync {
             sources.append(own)
         }
         let missing = try await merge.run(sources)
+        let publishing = BooksPerf.begin("sync.publish")
         let published = try await FolderPublisher(
             folder: folder, context: context, books: books, previous: own?.manifest,
             replacesDamaged: replacesDamaged,
@@ -108,6 +118,7 @@ struct FolderSync {
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)
+        publishing.end()
         var outcome = Outcome(
             devices: manifests.devices.map(\.header), waiting: manifests.waiting, missing: missing,
             published: published, stamp: stamp)

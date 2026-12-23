@@ -127,7 +127,7 @@ Add one type for changes to the library. Every command runs these steps on the m
 
 **Measure, then decide.** With a long book on a Mac, a sync without changes took 134 ms, of which the merge 72 ms and one
 manifest build 39 ms, both on the main actor (`experiments/books/MEASUREMENTS.md`). Measure it on an iPhone before changing
-it.
+it, as [the guide](../experiments/books/LongBookBench/IPHONE.md) says.
 
 **Done when** neither unzipping nor hashing audio runs on the main actor, and tests cover a failed read during the apply
 and a folder deleted while its archive is prepared.

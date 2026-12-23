@@ -52,6 +52,8 @@ final class SyncEngine {
 
     /// Merges the manifest another device published in the sync folder.
     func merge(published remote: SyncManifest, by deviceID: UUID) throws {
+        let interval = BooksPerf.begin("sync.merge")
+        defer { interval.end("\(remote.entries.count) entries") }
         do {
             syncLog(.merge, "SyncEngine: Starting merge with device \(deviceID)")
             try mergeManifest(remote, from: deviceID)
