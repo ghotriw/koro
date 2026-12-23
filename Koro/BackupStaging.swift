@@ -106,7 +106,7 @@ final class BackupStaging {
                         ? try archive.text(of: entry).map { try String(contentsOf: $0, encoding: .utf8) } ?? "" : "",
                     document: document, tokens: try archive.timings(of: entry).map { try Data(contentsOf: $0) })
                 if let source = archive.audio(of: entry) {
-                    let copy = URL.documentsDirectory.appending(path: "\(UUID().uuidString).\(source.pathExtension)")
+                    let copy = LibraryFiles.app.audio.appending(path: "\(UUID().uuidString).\(source.pathExtension)")
                     copied.append(copy)
                     try fm.copyItem(at: source, to: copy)
                     contents.audio = Contents.Audio(url: copy, hash: try FileHashing.sha256(url: copy))

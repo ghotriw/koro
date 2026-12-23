@@ -374,7 +374,7 @@ final class TTSService: ObservableObject {
         @MainActor
         func install(in entry: Entry, within transaction: LibraryTransaction) throws {
             // Another name every time, so that new audio never lands on the current file.
-            let file = URL.documentsDirectory.appending(
+            let file = LibraryFiles.app.audio.appending(
                 path: "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a")
             try AudioLibrary.install(
                 audioURL, as: file, in: entry, tokens: tokens, timingsIdentity: textIdentity, hash: audioHash,

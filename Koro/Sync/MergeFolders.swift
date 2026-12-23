@@ -229,7 +229,7 @@ extension SyncEngine {
             syncLog(.rejected, "SyncEngine: the cover of folder \(folderId) is not the one awaited — discarded")
             return
         }
-        let covers = URL.documentsDirectory.appending(path: "Covers")
+        let covers = LibraryFiles.app.covers
         try? fm.createDirectory(at: covers, withIntermediateDirectories: true)
         // A new name: views show the image by its name and would keep the old one.
         let name = "\(UUID().uuidString).jpg"

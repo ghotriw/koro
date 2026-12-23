@@ -92,7 +92,9 @@ final class SpeechWork {
 
     /// Free bytes for important data on the volume that holds the audio. Replaced in tests.
     @ObservationIgnored var availableSpace: () -> Int64 = {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        var url = LibraryFiles.app.audio
+        // The URL lives as long as the app, and would keep the space it first saw.
+        url.removeAllCachedResourceValues()
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage ?? Int64.max
     }

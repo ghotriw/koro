@@ -47,13 +47,22 @@ nonisolated enum StoreLayout: Equatable {
     case unreadable
 }
 
-/// The files of the library outside the store: audio, covers and the books' directories. Models and settings are
-/// not among them.
+/// The files of the library outside the store: audio, covers and the books' directories. The only place that knows
+/// where they are. Models and settings are not among them.
 nonisolated struct LibraryFiles {
+    /// Those of the app's library.
+    static let app = LibraryFiles()
+
     var documents: URL = .documentsDirectory
     var books: URL = .applicationSupportDirectory.appending(path: "Books")
+    /// The entries' audio, directly in Documents.
+    var audio: URL { documents }
+    var covers: URL { documents.appending(path: Self.coversName, directoryHint: .isDirectory) }
     /// The copies of the files chosen for chapters, next to the books' directory.
-    var audioJobs: URL { books.deletingLastPathComponent().appending(path: "AudioJobs") }
+    var audioJobs: URL {
+        books.deletingLastPathComponent().appending(path: "AudioJobs", directoryHint: .isDirectory)
+    }
+    private static let coversName = "Covers"
 
     /// Removes the library's audio (any audio file directly in Documents, and any file named like the library names
     /// its own: by an entry's UUID, or `tts-…`), the covers and the books' directory, leaving other files, the
@@ -68,7 +77,9 @@ nonisolated struct LibraryFiles {
         for url in contents {
             let name = url.lastPathComponent
             let type = UTType(filenameExtension: url.pathExtension)
-            if name == "Covers" || type?.conforms(to: .audio) == true || Self.isNamedByLibrary(name) { remove(url) }
+            if name == Self.coversName || type?.conforms(to: .audio) == true || Self.isNamedByLibrary(name) {
+                remove(url)
+            }
         }
         if fm.fileExists(atPath: books.path) { remove(books) }
         if fm.fileExists(atPath: audioJobs.path) { remove(audioJobs) }
@@ -90,7 +101,7 @@ nonisolated struct LibraryStore {
     let format: Int
     let files: LibraryFiles
 
-    init(url: URL = Self.defaultURL, format: Int = FormatVersions.store, files: LibraryFiles = LibraryFiles()) {
+    init(url: URL = Self.defaultURL, format: Int = FormatVersions.store, files: LibraryFiles = .app) {
         self.url = url
         self.format = format
         self.files = files

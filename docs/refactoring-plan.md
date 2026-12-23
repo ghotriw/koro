@@ -223,8 +223,8 @@ Independent of each other; any can go earlier when its code is touched anyway.
 
 - `TTSService`: separate loading the engines, making audio and installing it.
 - `ReaderView` and `BookReaderView`: share adding a note and exporting a chapter.
-- Paths: take the audio, covers and books directories from one place, such as `LibraryFiles`, instead of working out
-  Documents in each file.
+- Done: the audio, covers, books and chosen files' directories come from `LibraryFiles`; no other file works out
+  Documents.
 - `Entry.audioFileURL`: store the file's name. The full URL is stored now, but only its last part is used, since the
   container moves.
 - `FileHashing.backfillHashes`: remove it, after a check that every path that sets audio, a cover or a text also sets its

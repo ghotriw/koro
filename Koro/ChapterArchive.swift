@@ -144,8 +144,8 @@ enum ChapterArchive {
             context.insert(entry)
             entry.folder = folder
             if let audio = contents.audio {
-                let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                    .appending(path: "\(UUID().uuidString).\(audio.file.pathExtension)")
+                let destination = LibraryFiles.app.audio.appending(
+                    path: "\(UUID().uuidString).\(audio.file.pathExtension)")
                 try AudioLibrary.install(
                     audio.file, as: destination, in: entry, tokens: audio.tokens, timingsIdentity: entry.textIdentity,
                     hash: audio.hash, within: transaction

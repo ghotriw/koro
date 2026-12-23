@@ -79,8 +79,8 @@
             let fm = FileManager.default
             let staged = fm.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
             try fm.copyItem(at: source, to: staged)
-            let destination = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appending(path: "\(UUID().uuidString).m4a")
+            let destination = LibraryFiles.app.audio.appending(
+                path: "\(UUID().uuidString).m4a")
             let projection = entry.projection
             let tokens = try JSONEncoder().encode(evenTimings(of: projection.text, duration: duration))
             guard let context = entry.modelContext else { throw Failure.notImported }

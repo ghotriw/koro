@@ -317,7 +317,6 @@ final class AudioLibrary {
 
     /// Where a saved audio URL points now: the container's path changes between launches.
     static func file(of url: URL) -> URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(url.lastPathComponent)
+        LibraryFiles.app.audio.appending(path: url.lastPathComponent)
     }
 }

@@ -86,8 +86,6 @@ class BackupManager {
 
         var manifest = BackupManifest()
 
-        let documentsURL = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-
         for folder in folders {
             var item = BackupManifest.FolderItem(
                 record: FolderRecord(folder), awaitsCover: folder.awaitedCoverHash != nil)
@@ -186,7 +184,7 @@ class BackupManager {
             // The record names the audio even when its file does not come along (freed, or not here), so a restore can tell
             // a chapter that had audio from one that never did.
             if let audioURL = entry.audioFileURL {
-                let currentAudioURL = documentsURL.appendingPathComponent(audioURL.lastPathComponent)
+                let currentAudioURL = AudioLibrary.file(of: audioURL)
                 if fm.fileExists(atPath: currentAudioURL.path) {
                     let ext = currentAudioURL.pathExtension
                     let newName = "\(entry.id.uuidString).\(ext)"

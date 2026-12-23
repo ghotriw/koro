@@ -7,11 +7,8 @@
 struct CoverImageManager {
     static let shared = CoverImageManager()
 
-    private let coversDirectoryName = "Covers"
-
     private var coversDirectoryURL: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let url = docs.appendingPathComponent(coversDirectoryName)
+        let url = LibraryFiles.app.covers
         if !FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }

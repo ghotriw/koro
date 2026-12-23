@@ -28,9 +28,7 @@ struct KoroApp: App {
             AudioSessionController.shared.configure()
         #endif
         // Print the documents directory path for easier debugging on Mac/Simulator
-        if let docsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path {
-            print("📂 DATA PATH: \(docsPath)")
-        }
+        print("📂 DATA PATH: \(LibraryFiles.app.documents.path)")
         if let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .path
         {
@@ -155,7 +153,7 @@ final class LibraryLauncher {
             playback.restoreLastEntry()
             AudioQueue.shared.configure(context: container.mainContext)
             AudioQueue.shared.sweepOrphanedCopies()
-            SyncEngine.sweepUnnamedAudio(in: container.mainContext, directory: store.files.documents)
+            SyncEngine.sweepUnnamedAudio(in: container.mainContext, directory: store.files.audio)
             AudioQueue.shared.resume()
             automaticSync?.start(container.mainContext)
             state = .ready(container, playback)

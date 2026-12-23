@@ -41,8 +41,6 @@ enum FileHashing {
     @MainActor
     static func backfillHashes(entries: [Entry], folders: [Folder]) {
         let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let coversDir = docs.appendingPathComponent("Covers")
 
         // Snapshot only the Sendable data we need; keep ObjectIdentifier to match back
         struct EntrySnapshot {
@@ -63,7 +61,7 @@ enum FileHashing {
 
         let entrySnapshots: [EntrySnapshot] = entries.compactMap { e in
             guard e.audioHash == nil, let url = e.audioFileURL else { return nil }
-            let resolved = docs.appendingPathComponent(url.lastPathComponent)
+            let resolved = AudioLibrary.file(of: url)
             guard fm.fileExists(atPath: resolved.path) else { return nil }
             return EntrySnapshot(
                 objectID: ObjectIdentifier(e), resolvedURL: resolved, entryID: e.id,
@@ -72,7 +70,7 @@ enum FileHashing {
 
         let folderSnapshots: [FolderSnapshot] = folders.compactMap { f in
             guard f.coverHash == nil, let name = f.coverImageName else { return nil }
-            let coverURL = coversDir.appendingPathComponent(name)
+            let coverURL = LibraryFiles.app.covers.appending(path: name)
             guard fm.fileExists(atPath: coverURL.path) else { return nil }
             return FolderSnapshot(objectID: ObjectIdentifier(f), coverURL: coverURL)
         }
