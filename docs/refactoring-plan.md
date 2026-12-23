@@ -1,0 +1,237 @@
+# Refactoring plan
+
+**This file is temporary.** It lives only on the `refactoring` branch. When every step below is done:
+
+1. Move the rules that must outlast the refactoring to `AGENTS.md` or the permanent documents in `docs/`.
+2. Delete this file.
+3. Merge `refactoring` into `main`.
+
+The plan comes from an architecture review of `main` at `3612631` (23 December 2026). The review read the code; it did not
+run the tests or a profiler. The plan was then reviewed and corrected; the bugs named here were found by reading and are
+not reproduced yet.
+
+## Rules
+
+- Steps go in order, unless a step says otherwise. Each leaves the app working and can be reviewed on its own.
+- A step that moves code does not change behavior. A behavior change is a separate commit, with a test.
+- Playback changes are minimal: no new controls or rules on the way.
+- Formats can change directly until the first public release with books: no version bumps, migrations or fallbacks (see
+  `AGENTS.md`).
+- Before a step is ticked, the app tests and the tests of the packages it touched pass. Device checks that were not made
+  are written down under the step.
+- What turns out wrong in this plan is corrected here, in the same commit as the code.
+
+## Progress
+
+- [ ] 1. Tests on every push
+- [ ] 2. Safe library writes
+- [ ] 3. Small fixes in sync and import
+- [ ] 4. One description of a record for sync and backup
+- [ ] 5. An explicit sync merge session
+- [ ] 6. A smaller `PlaybackSession`
+- [ ] 7. Local cleanups
+- [ ] 8. A library package
+
+## 1. Tests on every push
+
+First, so that it guards the steps after it.
+
+**Problem.** The only workflow, `release.yml`, runs for a version tag or by hand. A regression shows at the release.
+
+**Change.** Move the test job to a reusable workflow, called by `release.yml` and by a new one for pushes and pull
+requests. First check what the `xcode-27` runner is: if it is self-hosted, pull requests from forks must not run on it.
+
+**Done when** a push to a branch runs the package tests and the app tests, and a release still depends on them.
+
+## 2. Safe library writes
+
+**Problem.** Sync and generation save the store first and delete replaced files after. Screens do not:
+
+| Action | Where | Now |
+| --- | --- | --- |
+| Delete an entry | `FolderView.deleteEntry` | file deleted at once, no explicit save |
+| Delete an ordinary folder | `DeletionService.delete(_: Folder)` | files deleted at once, no explicit save |
+| Change or remove a cover | `LibraryView`, the folder editor's callback | old image deleted at once, no explicit save |
+| Edit a text | `EntryView.save` | audio can be deleted before `try? save()` |
+| Create an entry | `BookCreationView.startCreation` | the view inserts, saves, and cleans up after a failure itself |
+| Add, edit or delete a note | `ReaderView`, `BookReaderView`, `NotesView` | no explicit save |
+| Create a folder, import a chapter archive | `LibraryView.addFolder`, `FolderView.importZip` | no explicit save |
+| Reorder, mark unfinished, set the book's voice, free or fetch audio | `LibraryView`, `FolderView`, `BookAudioView`, `BookAudio` | `try? save()` |
+
+A crash or a failed save can leave a record that names a deleted file, or lose a change the user was told was made.
+
+**Restore has a hole too.** `restoreBackup` changes many records and then saves once. When it reaches the entry that plays,
+`AudioLibrary` posts `WillChange`, and `PlaybackSession.savePosition` saves the shared context: a half-restored library is
+stored. If the restore then fails, its rollback cannot undo that, and it deletes audio files the stored records name.
+`Change` is also posted before the last save, so the player can load a file that a rollback removes.
+
+### The transaction
+
+Add one type for changes to the library. Every command runs these steps on the main actor, without an `await` between them:
+
+1. **The player stores its place**, while the old audio and timings are still there.
+2. **Save what was pending.** If this fails, stop and throw. No rollback: it would discard changes that are not the command's.
+3. **Change the records**, and put new files beside the old ones. Nothing else may save the context until step 4.
+4. **Save.** If this or step 3 fails, roll back, remove the files the command brought in, and throw.
+5. **Delete the replaced files**, and only then post `Change`.
+
+### Files
+
+- Until step 4 has succeeded, the bytes of the old file stay where the store says they are. Deferring the deletion is not
+  enough when a new file takes the old one's path.
+- So a new file always gets a unique name, and `AudioLibrary.install` refuses a destination that exists instead of calling
+  `replaceItemAt`. A name made from a part of the hash is not unique: `TTSService.audioFileName` uses 8 hex digits.
+  `LibraryFiles` must still recognize the names when the library is erased.
+- The defaults of `discard` that delete at once go away, so that a caller cannot forget. `AudioLibrary.free` also deletes its
+  file only after the save.
+
+### Order of work
+
+1. Write a failing test for the restore, then make `WillChange` and `Change` follow the transaction, and move restore to it.
+2. Move the actions in the table. Screens only call a command and show its error; success messages come after the save.
+3. Handle a cover whose hash cannot be computed as an error. `try?` hides it now.
+
+**Take care.** A rollback of objects that were not loaded traps in SwiftData: load what the deletion cascades to first, as
+`DeletionService` does for books.
+
+**Done when** no view calls `modelContext.save()`, `insert` or `delete`, and tests show:
+
+- When the first save fails, changes pending from elsewhere are still in the context.
+- When the second fails, the records are as before, the old file has the same contents, and no new file is left. This holds
+  for deletion, covers, text edits, notes and new entries.
+- When it fails for the entry the player holds, by an edit or by freeing its audio, the player keeps its place and state and
+  hears of no change.
+- A restore that fails while an entry plays leaves the library and its files as they were.
+
+## 3. Small fixes in sync and import
+
+**Problem and change.**
+
+- `SyncEngine.flushIfComplete` reads the entry with `try? fetch`, so a failed read counts as "no such entry" and an insert
+  goes on. Make a failed read hold the record back and reach `throwFailure`. Check the other `try? fetch` calls of
+  `SyncEngine` for the same mistake.
+- `FolderView.importZip` unzips on the main actor. Unzip and check the archive off it; only the change to the library
+  stays there. Run it through `LibraryActivity`, since it then suspends and erasing the library must wait for it.
+  The folder can be deleted meanwhile (`keepsInLibrary` holds off a sync only while its screen is open), so the work gets
+  the folder's id. Back on the main actor, fetch the folder again, check that it still takes imports and that the task is
+  not cancelled, and only then run the command of step 2.
+- `SyncEngine` hashes received audio on the main actor, though `SyncFolder.fetchObject` has just checked the same file.
+  Check it once, off the main actor, and keep the check that the hash is the one the record names.
+
+**Measure, then decide.** With a long book on a Mac, a sync without changes took 134 ms, of which the merge 72 ms and one
+manifest build 39 ms, both on the main actor (`experiments/books/MEASUREMENTS.md`). Measure it on an iPhone before changing
+it.
+
+**Done when** neither unzipping nor hashing audio runs on the main actor, and tests cover a failed read during the apply
+and a folder deleted while its archive is prepared.
+
+## 4. One description of a record for sync and backup
+
+**Problem.** Sync describes folders, entries and notes with the `Codable` types of `SyncManifest`. Backup writes the same
+fields by hand into `[String: Any]`. A new field of `Entry` touches 5 to 7 files, and a forgotten one is not a compile
+error: it is lost in a sync or a restore. Shared types alone do not cure that: a field can be missing from them too.
+
+**Change.**
+
+- Make shared `Codable` records for a folder, an entry and a note, each with one mapping from the model.
+- Sync and backup wrap them and add only their own fields, such as `audioIsShared` or the names of files in the archive.
+- Restore decodes the types and refuses a manifest that cannot be decoded, before anything changes.
+- **A test classifies every field.** It goes through the attributes of the SwiftData schema and fails for one that is not
+  listed as synced, backed up, both, or local to the device. It comes first, against the code as it is now.
+- **Merge rules stay separate.** Sync compares versions; a restore is the user's deliberate act and compares dates.
+- **The checks stay**: the versions, before anything changes; hashes, timings, file names and plausible record versions. A
+  manifest that decodes is not yet a valid one.
+- Dates are rounded in a backup. Keep the comparison that allows for it: a backup is not newer than the records it was made
+  from.
+- Split `restoreBackup` into reading, checking, staging and merging.
+
+**Done when** all of these hold:
+
+- `BackupManager` has no `[String: Any]`.
+- The field test passes, and a round trip of every classified field through sync and backup keeps its value.
+- Restore is tested for an entry whose audio is not in the backup, for the user's own recordings, and for records deleted
+  here.
+
+## 5. An explicit sync merge session
+
+**Problem.** `SyncEngine` is a static `enum` whose state is in a `@TaskLocal` session. Resources are strings such as
+`audio:<id>`, and a failure to save is left aside for `throwFailure`. `flushIfComplete` is about 240 lines long.
+
+**First, tests for what an error stops.** With ordinary `throws` it is easy to make one bad record fail the whole sync:
+
+| Error | Effect |
+| --- | --- |
+| What arrived for a record is damaged or does not fit | that record, or its whole book, is left as it is; the sync goes on |
+| A resource is not available now | the sync goes on without it, and the next one asks again |
+| The library here cannot be read or saved | the sync fails and publishes nothing |
+
+Some of this is tested already; fill the gaps. Test also that an error or a cancellation removes the staged files, and that
+the list of replaced files is then **dropped, not carried out**: the store can still name them.
+
+**Change.**
+
+- Turn the session into an object made by `FolderMerge` for one run, with the context and `BookStorage` it works on.
+- Replace the names with an `enum` of resources, and `throwFailure` with ordinary `throws`.
+- Split `flushIfComplete`: decide what to apply, prepare the files, apply.
+- Put books, entries, notes and covers in files of their own.
+
+**Done when** `SyncEngine` has no static state, including the test hooks, and the sync tests pass with the same
+expectations.
+
+## 6. A smaller `PlaybackSession`
+
+**Problem.** One type of about 2100 lines holds the player, live speech, the reading position, moving between chapters,
+preparing the next one, the audio session and Now Playing.
+
+**Change.** Not a rewrite. Take out, one commit each, the parts with the fewest ties:
+
+1. Now Playing: what is published and when.
+2. The audio session, its interruptions and route changes.
+3. The preparation of the next chapter.
+
+The preparation has one owner, which cancels it. A result is applied only if the session still wants that chapter with that
+audio. Before moving it, find which of these `BookSpeechPlaybackTests` does not cover yet, and add them: moving to another
+chapter, replaced audio, and stopping, each while the next chapter is being prepared.
+
+The session stays the only owner of the state and the position. Pass in the sync obstacle and the synthesizer instead of
+reaching for `FolderSyncController.shared` and `TTSService.shared`. Then look again whether more is worth taking out.
+
+**Done when** the three parts are types of their own and the existing playback tests pass unchanged. On a device: seeking, word
+highlighting, an interruption, the lock screen controls and the move to the next chapter.
+
+## 7. Local cleanups
+
+Independent of each other; any can go earlier when its code is touched anyway.
+
+- `TTSService`: separate loading the engines, making audio and installing it.
+- `ReaderView` and `BookReaderView`: share adding a note and exporting a chapter.
+- Paths: take the audio, covers and books directories from one place, such as `LibraryFiles`, instead of working out
+  Documents in each file.
+- `Entry.audioFileURL`: store the file's name. The full URL is stored now, but only its last part is used, since the
+  container moves.
+- `FileHashing.backfillHashes`: remove it, after a check that every path that sets audio, a cover or a text also sets its
+  hash.
+
+**Done when** each item is done or struck out here with the reason.
+
+## 8. A library package
+
+**Problem.** Models, sync, playback and screens are one target. Nothing stops a wrong dependency, services are reached
+through `shared` where nobody sees it, and `test/Reader` and the benchmarks take the sources through symbolic links.
+
+The number of `shared` objects is not the measure. The aim is that dependencies are visible and the library can be tested
+without the app.
+
+**Change.** Make `Packages/KoroLibrary` with the models, files, library commands, sync and backup. Each part below builds
+and passes the tests on its own. Only the order is set now: steps 4 to 6 move the boundaries, so write the details here
+when they are done.
+
+- [ ] Set the boundary and the direction of the dependencies.
+- [ ] Free the library code of screens, playback, speech engines and global services; `KoroApp` makes and passes them.
+- [ ] Move the models and the file operations.
+- [ ] Move the library commands.
+- [ ] Move sync and backup.
+- [ ] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. The links of
+      `test/Reader` are to the text views: decide then whether they are worth a package of their own.
+
+**Done when** the package builds and tests on its own and in CI, and the app target has no model, sync or backup code.
