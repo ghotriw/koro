@@ -343,8 +343,12 @@ final class AudioQueue {
                 // the job was invalidated, and it starts over.
                 if Task.isCancelled || self.job(for: entryID) == nil { return }
             } catch {
-                if let job = self.job(for: entryID) { fail(job, error) }
-                return
+                // As above: the error may be of a run whose job was cancelled and queued again since.
+                guard let job = self.job(for: entryID) else { return }
+                if job.token == token {
+                    fail(job, error)
+                    return
+                }
             }
         }
     }

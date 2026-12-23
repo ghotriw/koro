@@ -531,6 +531,26 @@ import Testing
         #expect(s.chapters[0].audioHash == nil)
     }
 
+    @Test func anErrorOfACancelledJobDoesNotFailTheOneQueuedAfterIt() async throws {
+        let s = try setup(chapters: 1)
+        let chapter = s.chapters[0]
+        chapter.renderedTextLength = 10_000_000
+        // The space is asked for while the first job starts: the user cancels it there and queues the chapter again.
+        var asked = 0
+        s.work.availableSpace = {
+            asked += 1
+            guard asked == 1 else { return Int64.max }
+            s.queue.cancel(chapter.id)
+            s.queue.enqueue(chapter, intent: .create, priority: .batch)
+            return 10
+        }
+        s.queue.enqueue(chapter, intent: .create, priority: .batch)
+        await settle { s.fake.installed == [chapter.id] || s.queue.job(for: chapter.id)?.state == .failed }
+        #expect(s.fake.installed == [chapter.id])
+        await idle(s)
+        #expect(s.queue.jobs().isEmpty)
+    }
+
     @Test func deletingAChapterRemovesItsJobAndChosenFile() async throws {
         let s = try setup(chapters: 2, held: true)
         let chapter = s.chapters[0]
