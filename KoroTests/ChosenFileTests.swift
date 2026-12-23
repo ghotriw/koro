@@ -373,4 +373,13 @@ import Testing
         s.queue.sweepOrphanedCopies()
         #expect(copies(in: s) == ["\(chosen.fileID.uuidString).mp3"])
     }
+
+    @Test func noCopyIsSweptWhenTheChoicesCannotBeRead() async throws {
+        let s = try setup(chapters: 1)
+        defer { finish(s) }
+        let chosen = try await s.queue.chooseFile(for: s.chapters[0], from: try file())
+        s.queue.willRead = { throw CocoaError(.fileReadUnknown) }
+        s.queue.sweepOrphanedCopies()
+        #expect(copies(in: s) == ["\(chosen.fileID.uuidString).mp3"])
+    }
 }

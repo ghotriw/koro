@@ -73,6 +73,8 @@ final class AudioQueue {
     @ObservationIgnored var copiesDirectory = ChosenAudioFile.directory
     /// Copies of replaced choices that a running job may still read, removed once it ends.
     @ObservationIgnored private var retiredCopies: [UUID: [URL]] = [:]
+    /// Called before the reads whose failure must not pass for "gone"; tests make it throw.
+    @ObservationIgnored var willRead: (() throws -> Void)?
     let work: SpeechWork
     private(set) var context: ModelContext?
 
@@ -101,7 +103,8 @@ final class AudioQueue {
         guard let context else { return }
         suspended = false
         for job in jobs() {
-            guard entry(job.entryID) != nil else {
+            // A chapter that cannot be read now is not gone: its job stays.
+            if case .success(nil) = Result(catching: { try storedEntry(job.entryID) }) {
                 context.delete(job)
                 continue
             }
@@ -302,13 +305,13 @@ final class AudioQueue {
             flushRetiredCopies(of: entryID)
             guard let job = job(for: entryID), job.state != .failed else { return }
             let token = job.token
-            guard let entry = entry(entryID) else {
-                context?.delete(job)
-                save()
-                return
-            }
             let request: SpeechWork.Request
             do {
+                guard let entry = try storedEntry(entryID) else {
+                    context?.delete(job)
+                    save()
+                    return
+                }
                 request = try makeRequest(for: job, entry: entry)
             } catch {
                 fail(job, error)
@@ -329,7 +332,14 @@ final class AudioQueue {
                     if current?.token == token { finish(entryID, deletingChosenFile: fileID) }
                     return
                 case .generated(let staged, let basis):
-                    guard let entry = self.entry(entryID), let job = current, job.token == token else {
+                    let entry: Entry?
+                    do {
+                        entry = try storedEntry(entryID)
+                    } catch {
+                        staged.discard()
+                        throw error
+                    }
+                    guard let entry, let job = current, job.token == token else {
                         staged.discard()
                         return
                     }
@@ -399,9 +409,13 @@ final class AudioQueue {
     private func attempt(
         _ entryID: UUID, token: UUID, report: @escaping @MainActor (WorkProgress) -> Void
     ) async throws -> Attempt {
-        guard let job = job(for: entryID), job.token == token else { return .notNeeded }
-        let entry = entry(entryID)
-        let chosen = job.intent == .align ? chosenFile(for: entryID) : nil
+        // A failed read fails the job: taken for "not needed", it would delete it.
+        let jobs = try read(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID }))
+        guard let job = jobs.first, job.token == token else { return .notNeeded }
+        let entry = try storedEntry(entryID)
+        let chosen =
+            job.intent == .align
+            ? try read(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })).first : nil
         guard
             job.isStillNeeded(
                 entry: entry, settings: entry?.folder?.speechSettings, chosen: chosen, modelVersion: hooks.modelVersion),
@@ -558,13 +572,13 @@ final class AudioQueue {
         for url in retiredCopies.removeValue(forKey: entryID) ?? [] { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// At launch: copies no choice names, left by a crash or a kill, are removed. Never while a job runs.
+    /// At launch: copies no choice names, left by a crash or a kill, are removed. Never while a job runs, and nothing is
+    /// removed when the choices cannot be read.
     func sweepOrphanedCopies() {
-        guard drivers.isEmpty, let context else { return }
-        let names = Set(
-            ((try? context.fetch(FetchDescriptor<ChosenAudioFile>())) ?? []).map {
-                $0.copyURL(in: copiesDirectory).lastPathComponent
-            })
+        guard drivers.isEmpty, context != nil, let chosen = try? read(FetchDescriptor<ChosenAudioFile>()) else {
+            return
+        }
+        let names = Set(chosen.map { $0.copyURL(in: copiesDirectory).lastPathComponent })
         let files =
             (try? FileManager.default.contentsOfDirectory(at: copiesDirectory, includingPropertiesForKeys: nil)) ?? []
         for file in files where !names.contains(file.lastPathComponent) {
@@ -573,6 +587,17 @@ final class AudioQueue {
     }
 
     // MARK: Lookups
+
+    private func read<T>(_ descriptor: FetchDescriptor<T>) throws -> [T] {
+        guard let context else { return [] }
+        try willRead?()
+        return try context.fetch(descriptor)
+    }
+
+    /// Nil only when there is no such entry.
+    private func storedEntry(_ id: UUID) throws -> Entry? {
+        try read(FetchDescriptor<Entry>(predicate: #Predicate { $0.id == id })).first
+    }
 
     private func entry(_ id: UUID) -> Entry? {
         guard let context else { return nil }

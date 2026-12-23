@@ -485,6 +485,34 @@ import Testing
         #expect(s.queue.jobs().isEmpty)
     }
 
+    /// Each read of a relaunch and of the job's run fails once, in a queue of its own.
+    @Test func aFailedReadNeverDropsAJob() async throws {
+        var failing = 0
+        while true {
+            failing += 1
+            let s = try setup(chapters: 1)
+            let chapter = s.chapters[0]
+            s.context.insert(AudioJob(entry: chapter, intent: .create, priority: .batch))
+            try s.context.save()
+            var reads = 0
+            s.queue.willRead = {
+                reads += 1
+                if reads == failing { throw CocoaError(.fileReadUnknown) }
+            }
+            s.queue.resume()
+            await settle { s.queue.job(for: chapter.id).map { $0.state == .failed } ?? true }
+            if reads < failing { break }
+            // Either it went on after all, or it waits for the user with its error.
+            if let job = s.queue.job(for: chapter.id) {
+                #expect(job.state == .failed && job.message != nil)
+                s.queue.retry(chapter.id)
+            }
+            await idle(s)
+            #expect(s.fake.installed == [chapter.id], "read \(failing)")
+        }
+        #expect(failing > 2)
+    }
+
     @Test func goingToTheBackgroundCancelsTheRunningJobAndTheQueueResumesWhenActive() async throws {
         let s = try setup(chapters: 2, held: true)
         s.queue.enqueue(s.chapters[0], intent: .create, priority: .batch)
