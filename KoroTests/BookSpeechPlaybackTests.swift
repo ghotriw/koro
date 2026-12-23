@@ -1,6 +1,7 @@
 import AVFoundation
 import BookImport
 import Foundation
+import Observation
 import SwiftData
 import SwiftUI
 import Testing
@@ -51,6 +52,35 @@ import Testing
         #expect(status.actions.isEmpty && status.text.hasSuffix("Turn it on."))
         status.decision = .missing(.nothing)
         #expect(!status.text.contains("next sync"))
+    }
+
+    @Test func aChapterWhoseAudioIsElsewhereTellsWhyASyncDoesNotBringIt() async throws {
+        let library = try BookLibrary(chapters: [.silent])
+        let controller = FakeSync()
+        let session = PlaybackSession(
+            context: library.context, publishesNowPlaying: false, defaults: library.defaults,
+            syncObstacle: { controller.obstacle })
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let chapter = library.entries[0]
+        chapter.setAudioSource(.userFile)
+        chapter.audioHash = "made elsewhere"
+        session.play(chapter.id)
+        #expect(session.waitingStatus?.decision == .missing(.nothing))
+        #expect(session.waitingStatus?.syncObstacle == nil)
+
+        // The screens follow the obstacle though the player does not move.
+        await confirmation { changed in
+            withObservationTracking {
+                _ = session.waitingStatus
+            } onChange: {
+                changed()
+            }
+            controller.obstacle = "Turn on Sync Audio."
+        }
+        #expect(session.waitingStatus?.text.hasSuffix("Turn on Sync Audio.") == true)
     }
 
     @Test func aChapterWhoseSourceIsAFileIsNeverGenerated() async throws {
@@ -845,4 +875,9 @@ extension BookSpeechPlaybackTests {
         try await library.wait { session.state == .ready }
         #expect(session.liveSpeech === speech)
     }
+}
+
+@Observable
+private final class FakeSync {
+    var obstacle: String?
 }

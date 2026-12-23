@@ -12,6 +12,8 @@ final class LiveSpeech {
     var tappedWord = false
 
     typealias Synthesize = @MainActor (String, SpeechStart, BookSpeechSettings, SpeechStream) async throws -> Int
+    /// For a session that is given nothing to speak with.
+    static let noSynthesizer: Synthesize = { _, _, _, _ in throw Failure.noSynthesizer }
 
     let settings: BookSpeechSettings
     let player: SpeechPlayer
@@ -133,7 +135,7 @@ final class LiveSpeech {
         finished = end >= length
     }
 
-    enum Failure: Error { case missingBoundary }
+    enum Failure: Error { case missingBoundary, noSynthesizer }
 
     /// Returns true once the last committed frame has played.
     func tick() throws -> Bool {

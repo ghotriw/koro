@@ -146,7 +146,12 @@ final class LibraryLauncher {
             // A failure here removes nothing and changes no book.
             _ = try? BookStorage(root: store.files.books).resolveStaging(in: container.mainContext)
             let playback = PlaybackSession(
-                context: container.mainContext, publishesNowPlaying: publishesNowPlaying, queue: .shared)
+                context: container.mainContext, publishesNowPlaying: publishesNowPlaying, queue: .shared,
+                synthesize: { text, start, settings, stream in
+                    try await TTSService.shared.stream(
+                        text: text, from: start, voiceName: settings.voice, speed: settings.speed, to: stream)
+                },
+                syncObstacle: { [folderSync] in folderSync?.audioObstacle })
             playback.restoreLastEntry()
             AudioQueue.shared.configure(context: container.mainContext)
             AudioQueue.shared.sweepOrphanedCopies()

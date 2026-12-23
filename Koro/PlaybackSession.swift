@@ -103,10 +103,9 @@ final class PlaybackSession {
     @ObservationIgnored private var chosenOffset:
         (entryID: UUID, offset: Int, tappedWord: Bool, identity: TextIdentity?)?
     private(set) var liveSpeech: LiveSpeech?
-    @ObservationIgnored var synthesize: LiveSpeech.Synthesize = { text, start, settings, stream in
-        try await TTSService.shared.stream(
-            text: text, from: start, voiceName: settings.voice, speed: settings.speed, to: stream)
-    }
+    @ObservationIgnored var synthesize: LiveSpeech.Synthesize
+    /// Why a sync does not bring audio that is missing here; nil when it does.
+    @ObservationIgnored private let syncObstacle: () -> String?
     @ObservationIgnored private var tracksWaitingProgress = false
     @ObservationIgnored private var queueSyncScheduled = false
     @ObservationIgnored private var player: AVPlayer?
@@ -171,11 +170,17 @@ final class PlaybackSession {
     /// Published from the first Play until the session is emptied. Tests read it.
     @ObservationIgnored let nowPlaying: NowPlayingPublisher
 
+    /// - Parameters:
+    ///   - synthesize: speaks a text; without it, live speech fails.
+    ///   - syncObstacle: why a sync does not bring audio that is missing here; nil when it does.
     init(
         context: ModelContext, publishesNowPlaying: Bool = true, defaults: UserDefaults = .standard,
-        queue: AudioQueue? = nil
+        queue: AudioQueue? = nil, synthesize: @escaping LiveSpeech.Synthesize = LiveSpeech.noSynthesizer,
+        syncObstacle: @escaping () -> String? = { nil }
     ) {
         self.context = context
+        self.synthesize = synthesize
+        self.syncObstacle = syncObstacle
         // Only the app supplies a queue configured with a persistent library.
         let queue = queue ?? AudioQueue(work: SpeechWork())
         self.queue = queue
@@ -1186,7 +1191,7 @@ final class PlaybackSession {
         let progress = queue.work.progress(of: entry.id)
         return WaitingStatus(
             decision: decision, fraction: job?.state == .running ? progress?.fraction ?? 0 : nil,
-            aligning: job?.intent == .align, syncObstacle: FolderSyncController.shared.audioObstacle)
+            aligning: job?.intent == .align, syncObstacle: syncObstacle())
     }
 
     private func decision(for entry: Entry, job: AudioJob?) -> PlayDecision {

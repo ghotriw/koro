@@ -205,7 +205,7 @@ audio. Before moving it, find which of these `BookSpeechPlaybackTests` does not 
 chapter, replaced audio, and stopping, each while the next chapter is being prepared.
 
 The session stays the only owner of the state and the position. Pass in the sync obstacle and the synthesizer instead of
-reaching for `FolderSyncController.shared` and `TTSService.shared`. Then look again whether more is worth taking out.
+reaching for `FolderSyncController.shared` and `TTSService.shared` (done). Then look again whether more is worth taking out.
 
 **Done when** the three parts are types of their own and the existing playback tests pass unchanged. On a device: seeking, word
 highlighting, an interruption, the lock screen controls and the move to the next chapter.
