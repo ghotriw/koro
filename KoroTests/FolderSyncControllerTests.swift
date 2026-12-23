@@ -98,6 +98,39 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    @Test func aRecordThatCannotBeReadStopsTheSyncUntilTheUserHasItReplaced() async throws {
+        let (mac, phone, folder) = (try Device(), try Device(), try makeFolder())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try mac.addEntry("From the Mac")
+        await mac.controller.choose(folder)
+        await mac.controller.createLibrary()
+        await mac.controller.sync(mac.context)?.value
+        let devices = folder.appending(path: "devices")
+        let file = devices.appending(
+            path: try #require(try FileManager.default.contentsOfDirectory(atPath: devices.path).first))
+        await phone.controller.choose(folder)
+        phone.controller.join()
+        try phone.addEntry("From the phone")
+        await phone.controller.sync(phone.context)?.value
+        #expect(!mac.controller.canReplaceRecord)
+
+        let damaged = Data("not a manifest".utf8)
+        try damaged.write(to: file)
+        for _ in 0..<2 {
+            await mac.controller.sync(mac.context)?.value
+            #expect(mac.controller.error == OwnManifestProblem.damaged.localizedDescription)
+            #expect(mac.controller.canReplaceRecord)
+            // Before anything changes, here or there.
+            #expect(try mac.titles() == ["From the Mac"])
+            #expect(try Data(contentsOf: file) == damaged)
+        }
+        await mac.controller.sync(mac.context, replacesRecord: true)?.value
+        #expect(mac.controller.error == nil && !mac.controller.canReplaceRecord)
+        #expect(try mac.titles() == ["From the Mac", "From the phone"])
+        await phone.controller.sync(phone.context)?.value
+        #expect(phone.controller.error == nil)
+    }
+
     @Test func aVersionThatNeverComesIsWaitedForOnlySoLong() {
         let start = Date(timeIntervalSince1970: 1_000_000)
         let day = FolderSyncController.UnreadVersion.longEnough

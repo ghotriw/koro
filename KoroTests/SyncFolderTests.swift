@@ -122,7 +122,8 @@ struct SyncFolderTests {
         let mac = UUID()
         try test.write("not a manifest", to: "devices/\(mac.uuidString).json")
         let generation = try await test.folder.publish(
-            tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac", lastGeneration: 7)
+            tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac", lastGeneration: 7,
+            replacesUnreadable: true)
         #expect(generation == 8)
     }
 
@@ -195,6 +196,40 @@ struct SyncFolderTests {
         }
     }
 
+    @Test(arguments: [-1, 0, 1]) func aDevicesOwnManifestItCannotReadIsReplacedOnlyWhenAsked(version: Int) async throws
+    {
+        let test = try TestFolder()
+        let library = try await test.folder.createLibrary().libraryID
+        let mac = UUID()
+        func publish(replaces: Bool) async throws -> UInt64 {
+            try await test.folder.publish(
+                tombstones([]), libraryID: library, deviceID: mac, deviceName: "Mac", replacesUnreadable: replaces)
+        }
+        _ = try await publish(replaces: false)
+        try test.editManifest(of: mac) { json in
+            var header = json["header"] as? [String: Any] ?? [:]
+            header["projection"] = FormatVersions.projection + version
+            json["header"] = header
+            json["manifest"] = "another shape"
+        }
+        let file = test.path("devices/\(mac.uuidString).json")
+        let before = try Data(contentsOf: file)
+        await #expect(throws: OwnManifestProblem.self) {
+            try await test.folder.manifest(of: mac, libraryID: library)
+        }
+        await #expect(throws: OwnManifestProblem.self) { try await publish(replaces: false) }
+        #expect(try Data(contentsOf: file) == before)
+        if version > 0 {
+            // A newer version of the app wrote it: not even then.
+            await #expect(throws: OwnManifestProblem.self) { try await publish(replaces: true) }
+            #expect(try Data(contentsOf: file) == before)
+        } else {
+            #expect(try await test.folder.manifest(of: mac, libraryID: library, replacesUnreadable: true) == nil)
+            #expect(try await publish(replaces: true) == 2)
+            #expect(try await test.folder.manifest(of: mac, libraryID: library) != nil)
+        }
+    }
+
     @Test func aRenamedCopyOfAManifestIsIgnored() async throws {
         let test = try TestFolder()
         let library = try await test.folder.createLibrary().libraryID
@@ -225,7 +260,9 @@ struct SyncFolderTests {
         await #expect(throws: SyncFolderError.damaged("\(device.uuidString).json")) {
             try await test.folder.manifests(of: library, except: UUID())
         }
-        #expect(try await test.folder.manifest(of: device, libraryID: library) == nil)
+        await #expect(throws: OwnManifestProblem.damaged) {
+            try await test.folder.manifest(of: device, libraryID: library)
+        }
     }
 
     @Test func aVersionInConflictThatCannotBeReadMakesTheManifestIncomplete() async throws {

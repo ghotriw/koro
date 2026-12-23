@@ -31,6 +31,8 @@ struct FolderSync {
     var forgetsAnyway = false
     /// Goes on without versions of this device's own manifest that cannot be read, which holds up every sync otherwise.
     var goesWithoutVersions = false
+    /// Replaces this device's own manifest if it cannot be read. What only that one names is lost: the user decides.
+    var replacesUnreadable = false
     var didPut: (_ done: Int, _ total: Int) -> Void = { _, _ in }
 
     struct Outcome {
@@ -68,7 +70,7 @@ struct FolderSync {
         var sources = manifests.devices
         let own = try await folder.manifest(
             of: device.deviceID, libraryID: device.libraryID, lastGeneration: device.generation,
-            goesWithout: goesWithoutVersions)
+            goesWithout: goesWithoutVersions, replacesUnreadable: replacesUnreadable)
         if let own, let library = SyncManifest.build(from: context),
             try own.manifest.isAhead(of: library) || own.manifest.hasLaterFields(than: library)
                 || isMissingFiles(of: own.manifest)
@@ -80,7 +82,8 @@ struct FolderSync {
         }
         let missing = try await merge.run(sources)
         let published = try await FolderPublisher(
-            folder: folder, context: context, books: books, previous: own?.manifest, putsAudio: syncsAudio,
+            folder: folder, context: context, books: books, previous: own?.manifest,
+            replacesUnreadable: replacesUnreadable, putsAudio: syncsAudio,
             damaged: Set(missing.filter { $0.value == .damaged($0.key) }.keys),
             suspects: Set(manifests.devices.flatMap(\.damagedObjects)), didPut: didPut
         ).publish(as: device)

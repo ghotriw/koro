@@ -9,6 +9,7 @@ struct FolderSyncSection: View {
     @State private var isChoosing = false
     @State private var isDisconnecting = false
     @State private var isCleaning = false
+    @State private var isReplacing = false
     @State private var forgetting: FolderSyncController.Summary.Device?
 
     var body: some View {
@@ -32,6 +33,10 @@ struct FolderSyncSection: View {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if controller.canReplaceRecord {
+                Button("Replace This Device’s Record…", role: .destructive) { isReplacing = true }
+                    .disabled(!controller.canSync)
             }
             #if os(macOS)
                 // A list's footer keeps to one line on the Mac.
@@ -79,6 +84,16 @@ struct FolderSyncSection: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(cleaningExplanation)
+        }
+        .confirmationDialog(
+            "Replace this device’s record?", isPresented: $isReplacing, titleVisibility: .visible
+        ) {
+            Button("Replace", role: .destructive) { controller.sync(modelContext, replacesRecord: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Koro will write it again from the library on this device. Do this only if that library is complete: what "
+                    + "only the old record names is lost. This cannot be undone.")
         }
         // Here and not beside the devices: that section can go with the answer.
         .confirmationDialog(

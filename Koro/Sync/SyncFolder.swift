@@ -196,14 +196,16 @@ nonisolated struct SyncFolder: Sendable {
         return stamp
     }
 
-    /// What this device published last, or nil when it has published nothing it can read.
+    /// What this device published last, or nil when it has published nothing.
     /// - Parameter lastGeneration: the last one this device knows it published, 0 when it does not know.
     /// - Parameter goesWithout: takes what can be read when a version in conflict cannot.
     /// - Throws: also when the file is there and cannot be read now: it must not be taken for none. The same for a version
-    ///   in conflict (`versionNotDownloaded`), unless what was read is the last one published.
+    ///   in conflict (`versionNotDownloaded`), unless what was read is the last one published. `OwnManifestProblem` when it
+    ///   is damaged or of another version, unless `replacesUnreadable`, the user's word that it may be replaced.
     @concurrent
     func manifest(
-        of deviceID: UUID, libraryID: UUID, lastGeneration: UInt64 = 0, goesWithout: Bool = false
+        of deviceID: UUID, libraryID: UUID, lastGeneration: UInt64 = 0, goesWithout: Bool = false,
+        replacesUnreadable: Bool = false
     ) async throws -> DeviceManifest? {
         guard try deviceIDs().contains(deviceID) else { return nil }
         let (data, isWhole) = try await newestManifest(of: deviceID)
@@ -213,20 +215,33 @@ nonisolated struct SyncFolder: Sendable {
                 throw SyncFolderError.versionNotDownloaded("\(deviceID.uuidString).json")
             }
         }
-        // Damaged, or of a version before an update of the app, it is this device's to replace.
-        guard let header = try? DeviceManifest.header(of: data), header.libraryID == libraryID,
-            header.versionMismatch == nil
-        else { return nil }
-        return DeviceManifest.decoded(from: data)
+        do {
+            return try ownManifest(from: data, of: deviceID, libraryID: libraryID)
+        } catch let problem as OwnManifestProblem where replacesUnreadable && problem.isReplaceable {
+            return nil
+        }
+    }
+
+    private func ownManifest(from data: Data, of deviceID: UUID, libraryID: UUID) throws -> DeviceManifest {
+        guard let header = try? DeviceManifest.header(of: data) else { throw OwnManifestProblem.damaged }
+        if let mismatch = header.versionMismatch {
+            throw OwnManifestProblem.otherVersion(mismatch, isNewer: header.isOfNewerVersion)
+        }
+        guard header.libraryID == libraryID, header.deviceID == deviceID,
+            let manifest = DeviceManifest.decoded(from: data)
+        else { throw OwnManifestProblem.damaged }
+        return manifest
     }
 
     /// Publishes this device's manifest unless the folder already has one that says the same, and returns the
     /// generation there now. Every object the manifest names must be in the folder first.
-    /// - Parameter lastGeneration: the last one this device published, in case its file was lost.
+    /// - Parameters:
+    ///   - lastGeneration: the last one this device published, in case its file was lost.
+    ///   - replacesUnreadable: as in `manifest(of:)`. Without it one that cannot be read is not replaced.
     @concurrent
     func publish(
         _ manifest: SyncManifest, damagedObjects: Set<String> = [], libraryID: UUID, deviceID: UUID, deviceName: String,
-        lastGeneration: UInt64 = 0
+        lastGeneration: UInt64 = 0, replacesUnreadable: Bool = false
     ) async throws -> UInt64 {
         // The folder may have been emptied, or replaced by another library's, since it was connected.
         guard let library = try await library() else { throw SyncFolderError.missing("library.json") }
@@ -235,15 +250,19 @@ nonisolated struct SyncFolder: Sendable {
         var generation = lastGeneration
         if try deviceIDs().contains(deviceID) {
             let data = try await newestManifest(of: deviceID).data
-            // One that cannot be read, or of a version before an update of the app, is this device's to replace.
+            let published: DeviceManifest?
+            do {
+                published = try ownManifest(from: data, of: deviceID, libraryID: libraryID)
+            } catch let problem as OwnManifestProblem where replacesUnreadable && problem.isReplaceable {
+                syncLog(.warning, "SyncFolder: this device's manifest is replaced, as the user asked: \(problem)")
+                published = nil
+            }
             if let header = try? DeviceManifest.header(of: data) {
                 generation = max(generation, header.generation)
                 // Written again although it says the same: over versions in conflict, since other devices may have only the
                 // older one, and over a file iCloud rolled back, so that no generation is used twice.
                 if header.generation >= lastGeneration,
-                    conflicts(file).isEmpty, header.versionMismatch == nil, header.libraryID == libraryID,
-                    header.deviceName == deviceName,
-                    let published = DeviceManifest.decoded(from: data),
+                    conflicts(file).isEmpty, header.deviceName == deviceName, let published,
                     published.damagedObjects == damagedObjects.sorted(),
                     try published.manifest.hasSameContent(as: manifest)
                 {

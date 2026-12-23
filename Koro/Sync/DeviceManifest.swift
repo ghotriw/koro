@@ -34,6 +34,12 @@ nonisolated struct DeviceManifest: Codable {
             mismatch?.source = "“\(deviceName)”"
             return mismatch
         }
+
+        /// Whether a newer version of the app wrote it.
+        var isOfNewerVersion: Bool {
+            (syncProtocol ?? 0) > FormatVersions.syncProtocol || (documentSchema ?? 0) > FormatVersions.documentSchema
+                || (projection ?? 0) > FormatVersions.projection
+        }
     }
 
     private struct HeaderOnly: Decodable { let header: Header }
@@ -78,6 +84,28 @@ nonisolated extension SyncManifest.EntryRecord: SyncRecord {
 
 nonisolated extension SyncManifest.NoteRecord: SyncRecord {
     var compared: [String] { [entryId.uuidString, quote, comment] }
+}
+
+/// Why this device cannot read what it published last. Nothing is synced then: publishing would replace the file, and it
+/// can be the only one that names records of a library that was lost.
+nonisolated enum OwnManifestProblem: LocalizedError, Equatable {
+    case damaged
+    case otherVersion(FormatVersions.Mismatch, isNewer: Bool)
+
+    /// Whether the user may have it replaced. What a newer version of the app wrote waits for the update.
+    var isReplaceable: Bool {
+        if case .otherVersion(_, isNewer: true) = self { false } else { true }
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .damaged: "This device's record in the sync folder is damaged. Nothing was synced."
+        case .otherVersion(let mismatch, isNewer: true):
+            mismatch.localizedDescription + " Update Koro on this device. Nothing was synced."
+        case .otherVersion(let mismatch, isNewer: false):
+            mismatch.localizedDescription + " This device's record is of an older version. Nothing was synced."
+        }
+    }
 }
 
 nonisolated extension SyncManifest {

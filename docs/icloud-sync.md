@@ -34,6 +34,9 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
   [the data model](books-data-model.md#versions). One mismatch refuses the whole sync before the store changes. A
   manifest that is not downloaded yet is checked at the sync that reads it.
 - **A manifest that names a record twice** is damaged and refused, like one that cannot be decoded.
+- **A device's own manifest** is refused too when it is damaged or of another version, before anything changes: publishing
+  would replace it, and it can be the only one that names records of a lost library. The user can have it replaced from
+  the sync screen, unless a newer version of the app wrote it.
 
 ## Code
 
