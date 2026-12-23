@@ -31,7 +31,10 @@
             return nil
         }
         let view = try #require(textView(in: host))
-        #expect(view.frame.width == 800)
+        let scroll = try #require(view.enclosingScrollView)
+        #expect(scroll.frame.width == 800)
+        // Without a trackpad, as on CI, the scroller is always there and takes a part of the width.
+        #expect(view.frame.width == scroll.contentView.bounds.width)
         #expect((view.textContainer?.size.width ?? 0) > 700)
     }
 #endif
