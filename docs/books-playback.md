@@ -62,7 +62,7 @@ A new `@MainActor @Observable` object, one per app, created in `KoroApp`, using 
 passed through the environment. It takes over what `PlaybackViewModel` does with the player:
 
 - the `AVPlayer`, its time and end observers, rate and seeking;
-- the audio session token and interruption handling (iOS);
+- the audio session token and interruption handling (iOS), in `PlaybackAudioSession`;
 - the `MediaSession` and `ReaderNowPlaying`, held by its `NowPlayingPublisher`, so the system controls follow the session,
   not a screen;
 - saving the position;
@@ -192,8 +192,8 @@ book says where that book resumes, while the local key says which book or collec
 
 The session has a state and, separately, `playWhenReady`: whether the user wants audio to play. Play sets it;
 Pause, unplugged headphones, errors and becoming idle or finished clear it. An interruption pauses the player and
-remembers `resumeAfterInterruption` if `playWhenReady` was set; Pause during the interruption clears both, so the
-system's later resumption recommendation is ignored.
+`PlaybackAudioSession` remembers to resume if `playWhenReady` was set; Pause during the interruption clears both, so
+the system's later resumption recommendation is ignored.
 
 | State | Meaning |
 |---|---|

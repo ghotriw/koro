@@ -197,7 +197,7 @@ preparing the next one, the audio session and Now Playing.
 **Change.** Not a rewrite. Take out, one commit each, the parts with the fewest ties:
 
 1. Now Playing: what is published and when. Done: `NowPlayingPublisher`.
-2. The audio session, its interruptions and route changes.
+2. The audio session, its interruptions and route changes. Done: `PlaybackAudioSession`.
 3. The preparation of the next chapter.
 
 The preparation has one owner, which cancels it. A result is applied only if the session still wants that chapter with that

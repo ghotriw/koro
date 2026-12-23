@@ -53,8 +53,10 @@ final class PlaybackSession {
     /// the entry is only a preview for the reader that opened it: it takes no mini-player and goes with its reader.
     private var hasPlayed = false
 
-    /// The session has asked for the audio session and not let it go. Tests read it; the system holds the real one.
-    @ObservationIgnored private(set) var audioSessionHeld = false
+    /// The hold on the system's audio session, and its interruptions.
+    @ObservationIgnored let audioSession = PlaybackAudioSession()
+    /// Read by tests.
+    var audioSessionHeld: Bool { audioSession.isHeld }
 
     /// Whether the mini-player has anything to show: an entry the user played, in any state but idle.
     var hasMiniPlayer: Bool { state != .idle && hasPlayed }
@@ -166,14 +168,6 @@ final class PlaybackSession {
     /// Entry ids of the open readers, the most recent last.
     @ObservationIgnored private(set) var readers: [UUID] = []
 
-    #if os(iOS)
-        /// Identifies this player to `AudioSessionController`.
-        @ObservationIgnored private let audioSessionToken = UUID()
-        @ObservationIgnored private var sessionObservers: [NotificationCenter.ObservationToken] = []
-        @ObservationIgnored private var routeObserver: NSObjectProtocol?
-        @ObservationIgnored private var resumeAfterInterruption = false
-    #endif
-
     /// Published from the first Play until the session is emptied. Tests read it.
     @ObservationIgnored let nowPlaying: NowPlayingPublisher
 
@@ -206,9 +200,14 @@ final class PlaybackSession {
             guard change.entryID == self?.entryID else { return }
             self?.savePosition()
         }
-        #if os(iOS)
-            observeAudioSession()
-        #else
+        audioSession.observe(
+            interrupt: { [weak self] in
+                guard let self else { return false }
+                let wasPlaying = playWhenReady
+                pause()
+                return wasPlaying
+            }, resume: { [weak self] in self?.play() }, outputLost: { [weak self] in self?.pause() })
+        #if os(macOS)
             terminationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification, object: nil, queue: .main
             ) { [weak self] _ in
@@ -226,10 +225,7 @@ final class PlaybackSession {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let audioObserver { NotificationCenter.default.removeObserver(audioObserver) }
         if let replacementObserver { NotificationCenter.default.removeObserver(replacementObserver) }
-        #if os(iOS)
-            for observer in sessionObservers { NotificationCenter.default.removeObserver(observer) }
-            if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
-        #else
+        #if os(macOS)
             if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
         #endif
     }
@@ -591,23 +587,15 @@ final class PlaybackSession {
         lastSaveDate = .now
         noteListened(entryID)
         isAtStart = false
-        audioSessionHeld = true
-        #if os(iOS)
-            let activation = AudioSessionController.shared.acquire(audioSessionToken)
-        #endif
+        acquireAudioSession()
         nowPlaying.claim()
         player.play()
         player.rate = rate
-        #if os(iOS)
-            reconcile(activation)
-        #endif
         updateNowPlaying()
     }
 
     func pause() {
-        #if os(iOS)
-            resumeAfterInterruption = false
-        #endif
+        audioSession.forgetInterruption()
         guard playWhenReady else { return }
         discardPreparation()
         player?.pause()
@@ -1083,15 +1071,9 @@ final class PlaybackSession {
         if playWhenReady {
             isAtStart = false
             // A waiting session let the audio session go; one that advanced from playing still holds it.
-            audioSessionHeld = true
-            #if os(iOS)
-                let activation = AudioSessionController.shared.acquire(audioSessionToken)
-            #endif
+            acquireAudioSession()
             player.play()
             player.rate = rate
-            #if os(iOS)
-                reconcile(activation)
-            #endif
         }
         updateNowPlaying()
     }
@@ -1177,7 +1159,7 @@ final class PlaybackSession {
         manualMove = nil
         startedFromSavedPosition = false
         // Keep the audio session across a prepared handoff.
-        if prepared == nil { releaseAudioSession() }
+        if prepared == nil { audioSession.release() }
         if playWhenReady { startWaiting(prepared: prepared) }
         updateNowPlaying()
         trackWaitingProgress()
@@ -1325,10 +1307,7 @@ final class PlaybackSession {
             do {
                 if needsActivation, !speech.buffer.available.isEmpty {
                     needsActivation = false
-                    self.audioSessionHeld = true
-                    #if os(iOS)
-                        self.reconcile(AudioSessionController.shared.acquire(self.audioSessionToken))
-                    #endif
+                    self.acquireAudioSession()
                 }
                 if try speech.tick() {
                     self.didPlayToEnd()
@@ -1624,7 +1603,7 @@ final class PlaybackSession {
         discardPreparation()
         state = .failed(failure)
         playWhenReady = false
-        releaseAudioSession()
+        audioSession.release()
         nowPlaying.resign()
         refreshCommandAvailability()
     }
@@ -1633,7 +1612,7 @@ final class PlaybackSession {
     private func unload() {
         teardownPlayer()
         playWhenReady = false
-        releaseAudioSession()
+        audioSession.release()
         nowPlaying.resign()
     }
 
@@ -1651,14 +1630,6 @@ final class PlaybackSession {
         restingFinished = false
         skippedTitle = nil
         state = .idle
-    }
-
-    private func releaseAudioSession() {
-        audioSessionHeld = false
-        #if os(iOS)
-            resumeAfterInterruption = false
-            AudioSessionController.shared.release(audioSessionToken)
-        #endif
     }
 
     // MARK: - Changes to the entry
@@ -1870,66 +1841,26 @@ final class PlaybackSession {
 
     // MARK: - Audio session
 
-    #if os(iOS)
-        private func observeAudioSession() {
-            let session = AVAudioSession.sharedInstance()
-            sessionObservers = [
-                NotificationCenter.default.addObserver(of: session, for: .didBecomeInactive) { [weak self] message in
-                    // Our own deactivations (pause, release) aren't interruptions.
-                    guard case .systemInterruption = message.deactivationResult else { return }
-                    self?.interruptionBegan()
-                },
-                NotificationCenter.default.addObserver(of: session, for: .resumptionRecommendation) {
-                    [weak self] message in
-                    self?.resume(on: message.recommendation)
-                },
-            ]
-            routeObserver = NotificationCenter.default.addObserver(
-                forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
-            ) { [weak self] notification in
-                let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-                // Headphones were unplugged: the player stops by itself, and must not come back.
-                MainActor.assumeIsolated { self?.pause() }
-            }
+    private func acquireAudioSession() {
+        let started = generation
+        audioSession.acquire { [weak self] activated in
+            self?.reconcileAfterActivation(activated: activated, generation: started)
         }
+    }
 
-        /// Once activation has finished, shows the player as paused if it failed.
-        private func reconcile(_ activation: Task<Bool, Never>) {
-            let started = generation
-            Task { [weak self] in
-                let activated = await activation.value
-                self?.reconcileAfterActivation(activated: activated, generation: started)
-            }
-        }
-
-        /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
-        /// on failure, show the player as paused; on success, restart the player if a deactivation
-        /// that was already in flight stopped it in the meantime.
-        private func reconcileAfterActivation(activated: Bool, generation started: Int) {
-            guard started == generation, playWhenReady else { return }
-            if !activated {
-                pause()
-            } else if let player, player.rate == 0 {
-                player.play()
-                player.rate = rate
-                updateNowPlaying()
-            }
-        }
-
-        /// Calls and Siri pause the player and deactivate the session; keep the state truthful so the
-        /// next Play tap re-acquires the session.
-        private func interruptionBegan() {
-            let wasPlaying = playWhenReady
+    /// Playback starts before session activation finishes (to keep the tap instant). Once it has:
+    /// on failure, show the player as paused; on success, restart the player if a deactivation
+    /// that was already in flight stopped it in the meantime.
+    private func reconcileAfterActivation(activated: Bool, generation started: Int) {
+        guard started == generation, playWhenReady else { return }
+        if !activated {
             pause()
-            resumeAfterInterruption = wasPlaying
+        } else if let player, player.rate == 0 {
+            player.play()
+            player.rate = rate
+            updateNowPlaying()
         }
-
-        private func resume(on recommendation: AVAudioSession.ResumptionRecommendation) {
-            if resumeAfterInterruption && recommendation == .shouldResume { play() }
-            resumeAfterInterruption = false
-        }
-    #endif
+    }
 
     // MARK: - Now Playing
 

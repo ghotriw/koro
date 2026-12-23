@@ -1013,6 +1013,61 @@ import Testing
         #expect(session.playWhenReady == playing)
     }
 
+    @Test(arguments: [true, false])
+    func anInterruptionPausesAndPlaybackResumesOnlyWhenTheSystemRecommendsIt(recommended: Bool) async throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+
+        session.audioSession.interruptionBegan()
+        #expect(!session.playWhenReady)
+        session.audioSession.interruptionEnded(shouldResume: recommended)
+        #expect(session.playWhenReady == recommended)
+
+        // It was answered: another recommendation starts nothing.
+        session.pause()
+        session.audioSession.interruptionEnded(shouldResume: true)
+        #expect(!session.playWhenReady)
+    }
+
+    @Test func pausedPlaybackDoesNotStartWhenAnInterruptionEnds() async throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        session.pause()
+        session.audioSession.interruptionBegan()
+        session.audioSession.interruptionEnded(shouldResume: true)
+        #expect(!session.playWhenReady)
+
+        // Nor when the user pauses during the interruption.
+        session.play()
+        session.audioSession.interruptionBegan()
+        session.pause()
+        session.audioSession.interruptionEnded(shouldResume: true)
+        #expect(!session.playWhenReady)
+    }
+
+    @Test func aDismissedEntryDoesNotComeBackWhenAnInterruptionEnds() async throws {
+        let library = try Library(count: 1)
+        defer { library.cleanUp() }
+        let session = library.session
+        session.play(library.entries[0].id)
+        try await settle(session)
+        #expect(session.audioSessionHeld)
+
+        session.audioSession.interruptionBegan()
+        session.dismiss()
+        session.audioSession.interruptionEnded(shouldResume: true)
+
+        #expect(session.state == .idle)
+        #expect(!session.playWhenReady)
+        #expect(!session.audioSessionHeld)
+    }
+
     @Test func theSystemShowsAnEntryFromItsFirstPlayUntilItIsDismissed() async throws {
         let library = try Library(count: 1)
         defer { library.cleanUp() }
