@@ -501,6 +501,36 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     #expect(try target.fetch(FetchDescriptor<Entry>()).isEmpty)
 }
 
+/// Dates are rounded in a backup, which must not make its records newer than those they were saved from.
+@MainActor
+@Test func restoringOverTheSameLibraryChangesNothing() async throws {
+    let context = ModelContext(
+        try ModelContainer(
+            for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+    // About one of four such dates comes back later.
+    for index in 0..<40 {
+        let date = Date(timeIntervalSinceReferenceDate: 820_000_000 + Double(index) * 1_234.567_890_123)
+        let folder = Folder(name: "Folder", updatedAt: date)
+        let entry = Entry(title: "Entry", body: "alpha beta", updatedAt: date)
+        entry.recordBodyIdentity()
+        let note = Note(
+            entryId: entry.id, quote: "alpha", range: NSRange(location: 0, length: 5), updatedAt: date)
+        for record in [folder, entry, note] as [any Versionable] { record.version = 3 }
+        context.insert(folder)
+        context.insert(entry)
+        context.insert(note)
+    }
+    try context.save()
+    let dates = try context.fetch(FetchDescriptor<Entry>()).map(\.updatedAt)
+    #expect(dates.contains { Date(timeIntervalSince1970: $0.timeIntervalSince1970) > $0 })
+    let archive = try await BackupManager.shared.createBackup(modelContext: context)
+    defer { try? FileManager.default.removeItem(at: archive) }
+    try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
+    #expect(try context.fetch(FetchDescriptor<Folder>()).allSatisfy { $0.version == 3 })
+    #expect(try context.fetch(FetchDescriptor<Entry>()).allSatisfy { $0.version == 3 })
+    #expect(try context.fetch(FetchDescriptor<Note>()).allSatisfy { $0.version == 3 })
+}
+
 /// The backup was made while the cover was on its way.
 @MainActor
 @Test func aCoverThatHadNotComeIsStillAwaitedAfterARestore() async throws {

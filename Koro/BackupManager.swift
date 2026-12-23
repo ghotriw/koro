@@ -703,6 +703,10 @@ class BackupManager {
             entryID: entryID, offset: offset, projectionVersion: version, textHash: hash, updatedAt: date)
     }
 
+    /// Whether a record saved with this date is newer than the one here. Compared as it is saved: that rounds a date, so
+    /// one made from it again can be later than the date it was saved from.
+    private static func isLater(_ saved: TimeInterval, than date: Date) -> Bool { saved > date.timeIntervalSince1970 }
+
     private static func date(_ value: Any?) -> Date? {
         (value as? TimeInterval).map { Date(timeIntervalSince1970: $0) }
     }
@@ -854,7 +858,7 @@ class BackupManager {
                 let updatedAtTime = item["updatedAt"] as? TimeInterval,
                 item["text_filename"] is String || item["doc_filename"] is String
             else { continue }
-            if let local = localUpdatedAt[id], Date(timeIntervalSince1970: updatedAtTime) <= local { continue }
+            if let local = localUpdatedAt[id], !Self.isLater(updatedAtTime, than: local) { continue }
             let audio = (item["audio_filename"] as? String).map {
                 contentDir.appendingPathComponent("audio").appendingPathComponent($0)
             }
@@ -986,7 +990,7 @@ class BackupManager {
             }
 
             if let existing = folderMap[id] {
-                if updatedAt > existing.updatedAt {
+                if Self.isLater(updatedAtTime, than: existing.updatedAt) {
                     existing.name = name
                     existing.updatedAt = updatedAt
                     existing.sortOrder = sortOrder
@@ -1113,7 +1117,7 @@ class BackupManager {
                 let hasOtherDocument =
                     assets.document != nil && existing.documentHash != nil
                     && existing.documentHash != item["documentHash"] as? String
-                let isNewer = updatedAt > existing.updatedAt
+                let isNewer = Self.isLater(updatedAtTime, than: existing.updatedAt)
                 var blocked = false
                 switch AudioLibrary.fateOfRecording(
                     of: existing,
@@ -1227,7 +1231,7 @@ class BackupManager {
             let (version, observedVersion) = versions(item)
 
             if let existing = noteMap[id] {
-                if updatedAt > existing.updatedAt {
+                if Self.isLater(updatedAtTime, than: existing.updatedAt) {
                     existing.entryId = entryId
                     existing.quote = quote
                     existing.comment = comment
