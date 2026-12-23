@@ -38,7 +38,8 @@ nonisolated struct SyncSchedule {
 
     init(timing: Timing = Timing()) { self.timing = timing }
 
-    /// The run that is on, or the last one if it did not publish, began with changes here.
+    /// The run that is on began with changes here, or the last one did not publish: it can have saved changes made
+    /// meanwhile together with its own.
     private var hasUnpublished = false
 
     /// Whether something here may not be published.
@@ -82,12 +83,13 @@ nonisolated struct SyncSchedule {
             hasUnpublished = false
             retries = 0
         case .incomplete, .failed:
-            if end == .incomplete { hasUnpublished = false }
+            hasUnpublished = end == .failed
             let factor = 1 << min(retries, 10)
             retryAt = now + min(timing.retry * factor, timing.longestRetry)
             retries += 1
         case .stopped:
             isUnfinished = true
+            hasUnpublished = true
         }
     }
 }

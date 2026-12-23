@@ -1752,6 +1752,35 @@ private func isBookData(_ name: String) -> Bool {
         #expect(!FileManager.default.fileExists(atPath: old.path))
     }
 
+    @Test func aChosenFileOfADeletedEntryGoesOnlyOnceTheLibraryIsSaved() async throws {
+        let (a, b, shared) = (try Device(), try Device(), try Shared())
+        defer {
+            SyncEngine.willSave = nil
+            for device in [a, b] { device.cleanUp() }
+        }
+        let theirs = try addEntry(to: a)
+        let mine = try addEntry(to: b, id: theirs.id)
+        let chosen = ChosenAudioFile(entryID: mine.id, originalName: "a.mp3", fileExtension: "mp3")
+        try FileManager.default.createDirectory(at: ChosenAudioFile.directory, withIntermediateDirectories: true)
+        let copy = b.track(chosen.copyURL())
+        try Data("x".utf8).write(to: copy)
+        b.context.insert(chosen)
+        try b.context.save()
+        DeletionService.delete(theirs, in: a.context)
+        try a.context.save()
+        let published = try publish(a)
+        let ownTest = Test.current?.id
+        SyncEngine.willSave = { if Test.current?.id == ownTest { throw Failure() } }
+        await #expect(throws: Failure.self) { try await run(b, shared, published) }
+        SyncEngine.willSave = nil
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+
+        // The library as the store has it.
+        b.context.rollback()
+        _ = try await run(b, shared, published)
+        #expect(try b.entries().isEmpty && !FileManager.default.fileExists(atPath: copy.path))
+    }
+
     @Test func aBookThatCannotBeSavedFailsTheRunAndLeavesNothing() async throws {
         let (a, b, shared) = (try Device(), try Device(), try Shared())
         defer {
@@ -2051,6 +2080,42 @@ private func isBookData(_ name: String) -> Bool {
         hold = nil
         try await group.sync(0)
         #expect(try group.devices[0].entries().isEmpty)
+    }
+
+    @Test func aBookThatCameBackAfterItsDeletionIsPublishedWhole() async throws {
+        let group = try await Group(3)
+        defer { group.cleanUp() }
+        let (mac, phone, pad) = (group.devices[0], group.devices[1], group.devices[2])
+        try await mac.importBook()
+        for index in [0, 1] { try await group.sync(index) }
+        let theirs = try #require(try phone.folders().first)
+        try DeletionService.delete(theirs, in: phone.context, books: phone.storage)
+        try phone.context.save()
+        try await group.sync(1)
+        // Changed on the Mac more than once: newer than the deletion, and its chapters are not.
+        let mine = try #require(try mac.folders().first)
+        for name in ["Once", "Twice"] {
+            mine.name = name
+            mine.markAsUpdated()
+        }
+        try mac.context.save()
+        // iCloud has not brought the deletion to the Mac, which would raise the chapters' versions too.
+        let file = group.root.appending(path: "devices/\(group.identities[1].deviceID.uuidString).json")
+        let aside = group.root.appending(path: "aside.json")
+        try FileManager.default.moveItem(at: file, to: aside)
+        try await group.sync(0)
+        try FileManager.default.moveItem(at: aside, to: file)
+        try await group.sync(1)
+        #expect(try phone.folders().map(\.name) == ["Twice"])
+        let manifest = try #require(try await group.manifest(of: 1)?.manifest)
+        #expect(manifest.entries.count == (try mac.entries().count) && !manifest.entries.isEmpty)
+        #expect(manifest.tombstones.isEmpty)
+
+        // The phone's manifest alone is enough for a device without the book.
+        try await group.folder.removeManifest(of: group.identities[0].deviceID)
+        try await group.sync(2)
+        #expect(try pad.folders().map(\.name) == ["Twice"])
+        #expect(try pad.entries().count == mac.entries().count)
     }
 
     @Test func aReadingPlaceWaitsWithItsChapter() async throws {

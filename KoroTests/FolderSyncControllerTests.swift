@@ -156,6 +156,24 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "devices").path).count == 2)
     }
 
+    @Test func aFolderPickedDuringASyncIsOpenedAfterIt() async throws {
+        let (device, folder, other) = (try Device(), try makeFolder(), try makeFolder())
+        defer { for url in [folder, other] { try? FileManager.default.removeItem(at: url) } }
+        await device.controller.choose(folder)
+        await device.controller.createLibrary()
+        for cancels in [true, false] {
+            try device.addEntry("Entry")
+            let running = try #require(device.controller.sync(device.context))
+            let choosing = Task { await device.controller.choose(other) }
+            while !device.controller.waitsToChoose { await Task.yield() }
+            if cancels { device.controller.cancelChoice() }
+            await choosing.value
+            await running.value
+            #expect(device.controller.found == (cancels ? nil : .nothing))
+            #expect(!device.controller.waitsToChoose && device.controller.summary != nil)
+        }
+    }
+
     @Test func theDevicesIDOutlivesALaunchBeforeTheFirstUnlock() throws {
         let suite = "DeviceIdentity-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -528,7 +546,9 @@ struct SyncScheduleTests {
         var schedule = SyncSchedule()
         schedule.began()
         schedule.ended(.stopped, at: start)
-        #expect(schedule.due == nil && schedule.isUnfinished && !schedule.hasChanges)
+        #expect(schedule.due == nil && schedule.isUnfinished)
+        // It can have saved the user's changes with its own.
+        #expect(schedule.hasChanges)
         schedule.folderChanged(at: start)
         #expect(schedule.due == start + .seconds(5))
     }

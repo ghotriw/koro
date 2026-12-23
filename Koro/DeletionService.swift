@@ -29,7 +29,7 @@ enum DeletionService {
                 if tombstones { writeEntryTombstone(entry, in: context) }
                 removeEntryFiles(entry, discard)
                 deleteNotes(ofEntry: entry.id, in: context)
-                AudioQueue.forget(entryID: entry.id, in: context)
+                AudioQueue.forget(entryID: entry.id, in: context, discard: discard)
             }
             if tombstones { writeFolderTombstone(folder, in: context) }
             if let cover = CoverImageManager.shared.getURL(for: folder.coverImageName) { discard(cover) }
@@ -75,7 +75,7 @@ enum DeletionService {
         if tombstone { writeEntryTombstone(entry, in: context) }
         removeEntryFiles(entry, discard)
         deleteNotes(ofEntry: entry.id, in: context)
-        AudioQueue.forget(entryID: entry.id, in: context)
+        AudioQueue.forget(entryID: entry.id, in: context, discard: discard)
         context.delete(entry)
     }
 

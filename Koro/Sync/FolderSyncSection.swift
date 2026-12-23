@@ -29,6 +29,14 @@ struct FolderSyncSection: View {
             } else {
                 Button("Choose Folder…", systemImage: "folder.badge.plus") { isChoosing = true }
             }
+            if controller.waitsToChoose {
+                HStack {
+                    Text("The folder you chose is opened when this sync ends.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { controller.cancelChoice() }
+                }
+            }
             if let error = controller.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)

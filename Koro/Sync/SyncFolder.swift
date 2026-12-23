@@ -287,7 +287,8 @@ nonisolated struct SyncFolder: Sendable {
         guard let library = try await library() else { throw SyncFolderError.missing("library.json") }
         guard library.libraryID == libraryID else { throw SyncFolderError.otherLibrary }
         let file = deviceFile(deviceID)
-        var generation = lastGeneration
+        // Also when the file the sync began with is gone since.
+        var generation = max(lastGeneration, basis?.header?.generation ?? 0)
         // The file's bytes as they were read, and how many versions were in conflict with it.
         var seen: (data: Data?, conflicts: Int) = (nil, 0)
         if try deviceIDs().contains(deviceID) {

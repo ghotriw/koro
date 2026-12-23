@@ -111,7 +111,8 @@ nonisolated extension SyncManifest {
         for record in other.folders { live[record.id] = record.version }
         for record in other.entries { live[record.id] = record.version }
         for record in other.notes ?? [] { live[record.id] = record.version }
-        let gone = Set(self.tombstones.map(\.id))
+        // Nor is a chapter deleted without its book: not when the book is newer than its deletion.
+        let gone = Set(self.tombstones.filter { $0.version >= live[$0.id] ?? .min }.map(\.id))
         let chapters = Set(
             other.entries.filter { $0.contentKind == .document && $0.folderId.map(gone.contains) != true }.map(\.id))
         let tombstones = self.tombstones.filter { tombstone in

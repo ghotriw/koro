@@ -278,7 +278,8 @@ struct SyncFolderTests {
         #expect(try Data(contentsOf: file) == before)
         // One that is gone is written again.
         try FileManager.default.removeItem(at: file)
-        #expect(try await publish([], basis: .init(header: first)) == 1)
+        // Not under a generation it had, although this device does not remember the last one.
+        #expect(try await publish([], basis: .init(header: first)) == 2)
     }
 
     @Test func aRenamedCopyOfAManifestIsIgnored() async throws {

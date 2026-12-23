@@ -224,13 +224,34 @@ final class AudioQueue {
     }
 
     /// Removes a deleted chapter's job and chosen file, with the copy on disk. Called by `DeletionService`.
-    static func forget(entryID: UUID, in context: ModelContext) {
-        forgetRecords(entryID: entryID, in: context)()
+    /// - Parameter discard: gets the copy, whose record goes only when the caller saves.
+    static func forget(
+        entryID: UUID, in context: ModelContext,
+        discard: (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
+    ) {
+        let copies = deleteRecords(entryID: entryID, in: context)
+        stopWork(entryID: entryID)
+        copies.forEach(discard)
     }
 
     /// Deletes the entry's job and chosen file in the context only. The returned closure stops the work and removes
     /// the copies: call it once the deletion is saved, so a save that fails leaves both.
     static func forgetRecords(entryID: UUID, in context: ModelContext) -> () -> Void {
+        let copies = deleteRecords(entryID: entryID, in: context)
+        return {
+            stopWork(entryID: entryID)
+            for copy in copies { try? FileManager.default.removeItem(at: copy) }
+        }
+    }
+
+    private static func stopWork(entryID: UUID) {
+        shared.drivers[entryID]?.task.cancel()
+        shared.drivers[entryID] = nil
+        shared.work.cancel(entryID)
+    }
+
+    /// Returns the copies of the chosen files whose records are deleted.
+    private static func deleteRecords(entryID: UUID, in context: ModelContext) -> [URL] {
         for job in (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })))
             ?? []
         {
@@ -244,12 +265,7 @@ final class AudioQueue {
             copies.append(file.copyURL(in: shared.copiesDirectory))
             context.delete(file)
         }
-        return {
-            shared.drivers[entryID]?.task.cancel()
-            shared.drivers[entryID] = nil
-            shared.work.cancel(entryID)
-            for copy in copies { try? FileManager.default.removeItem(at: copy) }
-        }
+        return copies
     }
 
     /// Only the alignment the session waits for takes priority over batch jobs.

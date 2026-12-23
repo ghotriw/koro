@@ -45,6 +45,8 @@ final class FolderSyncController {
     private(set) var found: Found?
     /// The picked folder is being looked into, or a library created in it.
     private(set) var isPreparing = false
+    /// A folder was picked while a sync ran, and is looked into when that ends.
+    private(set) var waitsToChoose = false
     private(set) var isSyncing = false
     /// Files put in the folder by the sync that runs, of how many.
     private(set) var progress: (done: Int, total: Int)?
@@ -153,6 +155,7 @@ final class FolderSyncController {
     private let books: BookStorage
     private let activity: LibraryActivity
     private var candidate: SyncFolder?
+    private var choiceID: UUID?
     private var freeing: Task<Void, Never>?
     private var freeingID: UUID?
     /// What the user asked for while a sync ran.
@@ -195,8 +198,18 @@ final class FolderSyncController {
 
     /// Looks into a folder the user picked.
     func choose(_ url: URL) async {
-        guard !isSyncing, !isPreparing else { return }
+        guard !isPreparing else { return }
         cancelChoice()
+        let id = UUID()
+        choiceID = id
+        // An automatic one can have begun while the picker was open.
+        while isSyncing {
+            waitsToChoose = true
+            await task?.value
+            // Cancelled, disconnected or another one picked meanwhile.
+            guard choiceID == id else { return }
+        }
+        waitsToChoose = false
         isPreparing = true
         defer { isPreparing = false }
         do {
@@ -241,6 +254,8 @@ final class FolderSyncController {
     }
 
     func cancelChoice() {
+        choiceID = nil
+        waitsToChoose = false
         found = nil
         candidate = nil
         access.dropChoice()
@@ -252,6 +267,8 @@ final class FolderSyncController {
         task?.cancel()
         access.disconnect()
         isConnected = false
+        choiceID = nil
+        waitsToChoose = false
         found = nil
         candidate = nil
         folderName = nil
