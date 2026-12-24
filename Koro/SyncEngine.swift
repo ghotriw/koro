@@ -25,6 +25,8 @@ final class SyncEngine {
     let context: ModelContext
     /// Where books' files live.
     let bookStorage: BookStorage
+    /// What screens show, which a merge does not delete.
+    let itemsInUse: ItemsInUse
     private let hooks: Hooks
 
     /// Staged incoming entries — DB is NOT mutated until `isComplete`.
@@ -42,9 +44,13 @@ final class SyncEngine {
     var replacedFiles: [URL] = []
 
     /// Who makes it ends it with `discardAll`.
-    init(context: ModelContext, books: BookStorage = BookStorage(), hooks: Hooks = Hooks()) {
+    init(
+        context: ModelContext, books: BookStorage = BookStorage(), itemsInUse: ItemsInUse = ItemsInUse(),
+        hooks: Hooks = Hooks()
+    ) {
         self.context = context
         bookStorage = books
+        self.itemsInUse = itemsInUse
         self.hooks = hooks
     }
 

@@ -1,12 +1,13 @@
 import Foundation
+import Observation
 
 /// The long-running work that writes into the library: speech generation, alignment, book creation and EPUB
 /// import. Each runs as a task started through `run`, so erasing the library can cancel all of it and wait until
 /// it has stopped, before any file or the store is removed.
+///
+/// Nothing in it is observed: `Observable` is for the environment, from which the screens take it.
 @MainActor
-final class LibraryActivity {
-    static let shared = LibraryActivity()
-
+final class LibraryActivity: Observable {
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
     var isIdle: Bool { tasks.isEmpty }

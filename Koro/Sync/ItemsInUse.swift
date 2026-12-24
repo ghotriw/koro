@@ -1,10 +1,11 @@
-import SwiftUI
+import Foundation
+import Observation
 
 /// The folders, entries and notes that screens show. A sync can run while one is open, and a view that reads a model
 /// deleted under it traps: a deletion made on another device waits until the screen is closed.
-final class ItemsInUse {
-    static let shared = ItemsInUse()
-
+///
+/// Nothing in it is observed: `Observable` is for the environment, from which the screens take it.
+final class ItemsInUse: Observable {
     private var counts: [UUID: Int] = [:]
     /// A merge left something undeleted because it was in use.
     private var isHoldingBack = false
@@ -23,7 +24,7 @@ final class ItemsInUse {
         private let items: ItemsInUse
         private let ids: [UUID]
 
-        init(_ ids: [UUID], in items: ItemsInUse = .shared) {
+        init(_ ids: [UUID], in items: ItemsInUse) {
             self.items = items
             self.ids = ids
             for id in ids { items.counts[id, default: 0] += 1 }
@@ -41,19 +42,4 @@ final class ItemsInUse {
         isHoldingBack = false
         didRelease?()
     }
-}
-
-private struct KeepsItems: ViewModifier {
-    let ids: [UUID]
-    // The view's own state, not its appearance: a screen covered by the next one still reads its model.
-    @State private var hold: ItemsInUse.Hold?
-
-    func body(content: Content) -> some View {
-        content.onChange(of: ids, initial: true) { hold = ItemsInUse.Hold(ids) }
-    }
-}
-
-extension View {
-    /// A sync does not delete these items while the view exists.
-    func keepsInLibrary(_ ids: [UUID]) -> some View { modifier(KeepsItems(ids: ids)) }
 }

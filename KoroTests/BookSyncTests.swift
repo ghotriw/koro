@@ -10,6 +10,7 @@ import ZIPFoundation
 private final class Device {
     let context: ModelContext
     let storage: BookStorage
+    let itemsInUse = ItemsInUse()
     /// Takes what is sent to this device directly, not through a folder.
     private(set) lazy var engine = SyncEngine(
         context: context, books: storage, hooks: .init(willRead: { [unowned self] in try willRead?() }))
@@ -1431,7 +1432,8 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         _ device: Device, _ shared: Shared, _ published: Published, fetchesAudio: Bool = true,
         hooks: SyncEngine.Hooks = .init()
     ) async throws -> FolderMerge.Missing {
-        var merge = FolderMerge(folder: shared.folder, context: device.context, books: device.storage)
+        var merge = FolderMerge(
+            folder: shared.folder, context: device.context, itemsInUse: device.itemsInUse, books: device.storage)
         merge.fetchesMissingAudio = fetchesAudio
         merge.downloads = shared.downloads
         merge.hooks = hooks
@@ -1587,7 +1589,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try await shared.put(published)
         var folder = shared.folder
         folder.isLocal = { $0.lastPathComponent != hash }
-        var merge = FolderMerge(folder: folder, context: b.context, books: b.storage)
+        var merge = FolderMerge(folder: folder, context: b.context, itemsInUse: b.itemsInUse, books: b.storage)
         (merge.timeout, merge.audioTimeout) = (.milliseconds(300), .milliseconds(300))
         #expect(try await merge.run([published.device]) == [hash: .notDownloaded(hash)])
         #expect(bytes(of: ours) == "old" && ours.version == 1)
@@ -1615,7 +1617,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         let here = bodies[7]
         var folder = shared.folder
         folder.isLocal = { $0.lastPathComponent == here }
-        var merge = FolderMerge(folder: folder, context: b.context, books: b.storage)
+        var merge = FolderMerge(folder: folder, context: b.context, itemsInUse: b.itemsInUse, books: b.storage)
         merge.timeout = .seconds(1)
         let start = ContinuousClock.now
         #expect(try await merge.run([published.device]).count == 19)
@@ -2017,7 +2019,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         var folder = shared.folder
         folder.isLocal = { $0.lastPathComponent != late }
         let merge = FolderMerge(
-            folder: folder, context: b.context, books: b.storage, downloads: shared.downloads)
+            folder: folder, context: b.context, itemsInUse: b.itemsInUse, books: b.storage, downloads: shared.downloads)
         let running = Task { try await merge.run([published.device]) }
         let deadline = ContinuousClock.now + .seconds(30)
         while try shared.leftovers().isEmpty, ContinuousClock.now < deadline {
@@ -2062,7 +2064,8 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         ) async throws -> FolderSync.Outcome {
             let device = devices[index]
             let outcome = try await FolderSync(
-                folder: folder, context: device.context, device: identities[index], books: device.storage,
+                folder: folder, context: device.context, device: identities[index],
+                itemsInUse: device.itemsInUse, books: device.storage,
                 unneeded: unneeded[index] ?? .init(), cleansUpNow: cleansUpNow,
                 forgets: forgets.map { identities[$0].deviceID },
                 forgetsAnyway: forgetsAnyway, hooks: hooks,
@@ -2279,7 +2282,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         restored.version = 1
         group.devices[0].context.insert(restored)
         try group.devices[0].context.save()
-        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id], in: group.devices[0].itemsInUse)
         for _ in 0..<2 {
             try await group.sync(0)
             let manifest = try #require(try await group.manifest(of: 0)?.manifest)
@@ -2345,7 +2348,8 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         book.readingOffset = 1
         book.readingUpdatedAt = Date(timeIntervalSince1970: 1)
         try device.context.save()
-        var publisher = FolderPublisher(folder: group.folder, context: device.context, books: device.storage)
+        var publisher = FolderPublisher(
+            folder: group.folder, context: device.context, books: device.storage)
         publisher.previous = previous
         _ = try await publisher.publish(as: group.identities[0])
         let now = try #require(try await group.manifest(of: 0)?.manifest)
@@ -2542,7 +2546,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try await group.sync(1)
 
         // Its properties are open on the Mac: nothing of it goes.
-        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([folder.id])
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([folder.id], in: mac.itemsInUse)
         try await group.sync(0)
         #expect(try mac.folders().count == 1 && mac.entries().count == 1)
         folder.name = "Renamed"

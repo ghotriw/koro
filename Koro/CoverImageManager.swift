@@ -10,7 +10,7 @@ struct CoverImageManager {
     static let shared = CoverImageManager()
 
     private var coversDirectoryURL: URL {
-        let url = LibraryFiles.app.covers
+        let url = LibraryFiles.current.covers
         if !FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }

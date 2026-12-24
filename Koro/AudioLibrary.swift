@@ -344,5 +344,5 @@ final class AudioLibrary {
 
 nonisolated extension Entry {
     /// Its audio file, which may be gone from disk. The path is worked out every time: the container moves.
-    var audioFileURL: URL? { audioFileName.map { LibraryFiles.app.audio.appending(path: $0) } }
+    var audioFileURL: URL? { audioFileName.map { LibraryFiles.current.audio.appending(path: $0) } }
 }

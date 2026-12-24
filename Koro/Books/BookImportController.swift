@@ -23,10 +23,12 @@ final class BookImportController {
     }
 
     /// Starts importing the EPUB at `url`. Ignored while another import runs.
-    func start(_ url: URL, context: ModelContext, storage: BookStorage = BookStorage()) {
+    func start(
+        _ url: URL, context: ModelContext, activity: LibraryActivity, storage: BookStorage = BookStorage()
+    ) {
         guard !isRunning else { return }
         state = .running(BookImportProgress(message: "Starting", fraction: 0))
-        task = LibraryActivity.shared.run { [weak self] in
+        task = activity.run { [weak self] in
             do {
                 let outcome = try await BookImportService.importBook(
                     from: url, into: context, storage: storage,

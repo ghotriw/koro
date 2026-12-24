@@ -27,6 +27,7 @@ private struct BookAudioContent: View, Equatable {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
+    @Environment(FolderSyncController.self) private var folderSync
     let folder: Folder
     @State private var queue = AudioQueue.shared
     @State private var model = BookAudioModel()
@@ -239,7 +240,7 @@ private struct BookAudioContent: View, Equatable {
     /// Asks for freed audio back: the next sync fetches it.
     private func fetch(_ chapters: [Entry]) {
         // Asked for now, it would stop being offered and never come.
-        if let obstacle = FolderSyncController.shared.audioObstacle {
+        if let obstacle = folderSync.audioObstacle {
             notice = "Nothing was asked for. \(obstacle)"
             return
         }

@@ -278,5 +278,5 @@ nonisolated final class ChosenAudioFile {
         directory.appending(path: "\(fileID.uuidString).\(fileExtension)")
     }
 
-    static var directory: URL { LibraryFiles.app.audioJobs }
+    static var directory: URL { LibraryFiles.current.audioJobs }
 }

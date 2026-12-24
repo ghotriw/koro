@@ -52,7 +52,14 @@ private struct Failure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// One at a time: erasing cancels all the library work of the app, also that of another test.
+extension LibraryLauncher {
+    fileprivate convenience init(_ sandbox: Sandbox) {
+        self.init(
+            store: sandbox.store, publishesNowPlaying: false, activity: LibraryActivity(), itemsInUse: ItemsInUse())
+    }
+}
+
+/// One at a time: erasing stops the audio queue of the app.
 @Suite(.serialized) struct EraseLibraryTests {
     @MainActor
     @Test func erasingTheLibraryEmptiesEveryLibraryDirectoryAndOpensAFreshStore() async throws {
@@ -61,7 +68,7 @@ private struct Failure: Error, CustomStringConvertible {
         let defaultsKey = "erase-test-\(UUID().uuidString)"
         UserDefaults.standard.set("grid", forKey: defaultsKey)
         defer { UserDefaults.standard.removeObject(forKey: defaultsKey) }
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        let launcher = LibraryLauncher(sandbox)
         guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
         old.mainContext.insert(Folder(name: "Old"))
         try old.mainContext.save()
@@ -86,7 +93,7 @@ private struct Failure: Error, CustomStringConvertible {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
         try Data("keep".utf8).write(to: sandbox.documents.appending(path: "notes.txt"))
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        let launcher = LibraryLauncher(sandbox)
 
         await launcher.erase()?.value
 
@@ -97,10 +104,10 @@ private struct Failure: Error, CustomStringConvertible {
     @Test func erasingTheLibraryCancelsAndWaitsForRunningWork() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        let launcher = LibraryLauncher(sandbox)
         var cancelled = false
         var finished = false
-        LibraryActivity.shared.run {
+        launcher.activity.run {
             while !Task.isCancelled { await Task.yield() }
             cancelled = true
             // Slow to stop: the erase must still wait for the end.
@@ -112,7 +119,7 @@ private struct Failure: Error, CustomStringConvertible {
 
         #expect(cancelled)
         #expect(finished)
-        #expect(LibraryActivity.shared.isIdle)
+        #expect(launcher.activity.isIdle)
         guard case .ready = launcher.state else { throw Failure("the new library did not open: \(launcher.state)") }
     }
 
@@ -120,7 +127,7 @@ private struct Failure: Error, CustomStringConvertible {
     @Test func failureToEraseIsReportedAndTheLibraryIsNotOpened() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        let launcher = LibraryLauncher(sandbox)
         // Nothing can be removed from a read-only directory.
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: sandbox.support.path)
 
@@ -138,7 +145,7 @@ private struct Failure: Error, CustomStringConvertible {
         defer { sandbox.remove() }
         try Data("not a database".utf8).write(to: sandbox.storeURL)
         try Data("1\n".utf8).write(to: sandbox.support.appending(path: "koro-store-format"))
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false)
+        let launcher = LibraryLauncher(sandbox)
 
         #expect(launcher.erase() == nil)
         #expect(FileManager.default.fileExists(atPath: sandbox.storeURL.path))
@@ -168,8 +175,13 @@ private struct Failure: Error, CustomStringConvertible {
             try? FileManager.default.removeItem(at: folder)
         }
         let access = SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
-        let sync = FolderSyncController(access: access, deviceID: { [id = UUID()] in id }, defaults: defaults)
-        let launcher = LibraryLauncher(store: sandbox.store, publishesNowPlaying: false, folderSync: sync)
+        let (activity, itemsInUse) = (LibraryActivity(), ItemsInUse())
+        let sync = FolderSyncController(
+            access: access, deviceID: { [id = UUID()] in id }, defaults: defaults, activity: activity,
+            itemsInUse: itemsInUse)
+        let launcher = LibraryLauncher(
+            store: sandbox.store, publishesNowPlaying: false, activity: activity, itemsInUse: itemsInUse,
+            folderSync: sync)
         guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
         old.mainContext.insert(Folder(name: "Shared"))
         await sync.choose(folder)

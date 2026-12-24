@@ -17,9 +17,22 @@ struct KoroApp: App {
         @NSApplicationDelegateAdaptor(KoroAppDelegate.self) private var appDelegate
     #endif
 
-    @State private var library = LibraryLauncher(folderSync: .shared)
+    @State private var library: LibraryLauncher
 
     init() {
+        let files = LibraryFiles(
+            documents: .documentsDirectory, books: .applicationSupportDirectory.appending(path: "Books"))
+        LibraryFiles.use(files)
+        let activity = LibraryActivity()
+        let itemsInUse = ItemsInUse()
+        let folderSync = FolderSyncController(
+            access: SyncFolderAccess(), deviceID: { DeviceIdentity.id }, activity: activity, itemsInUse: itemsInUse)
+        // Where SwiftData keeps a store by default.
+        let store = LibraryStore(url: ModelConfiguration(schema: Schema(LibrarySchema.models)).url, files: files)
+        _library = State(
+            initialValue: LibraryLauncher(
+                store: store, activity: activity, itemsInUse: itemsInUse, folderSync: folderSync))
+
         // Picks up model downloads the system kept running.
         _ = ModelStore.shared
 
@@ -28,7 +41,7 @@ struct KoroApp: App {
             AudioSessionController.shared.configure()
         #endif
         // Print the documents directory path for easier debugging on Mac/Simulator
-        print("📂 DATA PATH: \(LibraryFiles.app.documents.path)")
+        print("📂 DATA PATH: \(files.documents.path)")
         if let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .path
         {
@@ -73,14 +86,22 @@ final class LibraryLauncher {
     private(set) var state: State
     private let store: LibraryStore
     private let publishesNowPlaying: Bool
-    private let folderSync: FolderSyncController?
+    let activity: LibraryActivity
+    let itemsInUse: ItemsInUse
+    let folderSync: FolderSyncController?
     @ObservationIgnored private var automaticSync: AutomaticSync?
 
-    /// - Parameter folderSync: the sync to run while the library is open, and to disconnect when it is erased.
+    /// - Parameters:
+    ///   - activity: the work that erasing the library waits for; `folderSync` runs in it too.
+    ///   - itemsInUse: what the screens show, which `folderSync` does not delete.
+    ///   - folderSync: the sync to run while the library is open, and to disconnect when it is erased.
     init(
-        store: LibraryStore = LibraryStore(), publishesNowPlaying: Bool = true, folderSync: FolderSyncController? = nil
+        store: LibraryStore, publishesNowPlaying: Bool = true, activity: LibraryActivity, itemsInUse: ItemsInUse,
+        folderSync: FolderSyncController? = nil
     ) {
         self.store = store
+        self.activity = activity
+        self.itemsInUse = itemsInUse
         self.folderSync = folderSync
         automaticSync = folderSync.map { AutomaticSync(controller: $0) }
         self.publishesNowPlaying = publishesNowPlaying
@@ -117,7 +138,7 @@ final class LibraryLauncher {
         folderSync?.disconnect()
         state = .erasing
         return Task { @MainActor in
-            await LibraryActivity.shared.cancelAllAndWait()
+            await activity.cancelAllAndWait()
             // Let the views that held the old container go before its files do.
             await Task.yield()
             ChapterDocumentCache.shared.removeAll()
@@ -126,7 +147,13 @@ final class LibraryLauncher {
         }
     }
 
-    func sceneDidChange(to phase: ScenePhase) { automaticSync?.sceneDidChange(to: phase) }
+    func sceneDidChange(to phase: ScenePhase) {
+        switch phase {
+        case .active: automaticSync?.appDidBecomeActive()
+        case .background: automaticSync?.appDidEnterBackground()
+        default: break
+        }
+    }
 
     /// The app is about to quit: saves the place and publishes what is not published yet. Nil when nothing runs.
     func finish() -> Task<Void, Never>? {
@@ -173,6 +200,9 @@ private struct LibraryRootView: View {
             ContentView()
                 .environment(playback)
                 .environment(library)
+                .environment(library.activity)
+                .environment(library.itemsInUse)
+                .environment(library.folderSync)
                 .modelContainer(container)
         case .erasing:
             VStack(spacing: 12) {

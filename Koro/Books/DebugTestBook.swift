@@ -79,7 +79,7 @@
             let fm = FileManager.default
             let staged = fm.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
             try fm.copyItem(at: source, to: staged)
-            let destination = LibraryFiles.app.audio.appending(
+            let destination = LibraryFiles.current.audio.appending(
                 path: "\(UUID().uuidString).m4a")
             let projection = entry.projection
             let tokens = try JSONEncoder().encode(evenTimings(of: projection.text, duration: duration))

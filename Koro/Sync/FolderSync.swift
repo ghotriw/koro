@@ -16,6 +16,7 @@ struct FolderSync {
     let folder: SyncFolder
     let context: ModelContext
     let device: SyncDevice
+    let itemsInUse: ItemsInUse
     var books = BookStorage()
     /// Off, the device puts no audio in the folder and fetches none that is missing here.
     var syncsAudio = true
@@ -92,7 +93,7 @@ struct FolderSync {
             syncLog(.deleted, "FolderSync: the unusable manifest of device \(forgets) deleted, as the user asked")
         }
         let manifests = try await folder.manifests(of: device.libraryID, except: device.deviceID)
-        var merge = FolderMerge(folder: folder, context: context, books: books)
+        var merge = FolderMerge(folder: folder, context: context, itemsInUse: itemsInUse, books: books)
         merge.fetchesMissingAudio = syncsAudio
         merge.hooks = hooks
         if let patience { (merge.timeout, merge.audioTimeout) = (patience, patience) }

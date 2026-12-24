@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct FolderView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(LibraryActivity.self) private var activity
     let folder: Folder
 
     @AppStorage("entryDisplayMode") private var displayMode: DisplayMode = .grid
@@ -423,7 +424,7 @@ struct FolderView: View {
         isImporting = true
         // The folder may be deleted while the archive is unpacked: only its ID outlives that.
         let id = folder.id
-        LibraryActivity.shared.run {
+        activity.run {
             defer { isImporting = false }
             do {
                 try await ChapterArchive.add(url, toFolder: id, context: modelContext)

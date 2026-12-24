@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 struct BookCreationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(LibraryActivity.self) private var activity
     @StateObject private var service = AlignmentBookCreationService()
 
     private let target: BookTarget
@@ -397,7 +398,7 @@ struct BookCreationView: View {
     }
 
     private func startCreation(replaceText: Bool = false) {
-        creation = LibraryActivity.shared.run {
+        creation = activity.run {
             defer {
                 creation = nil
                 cancelling = false

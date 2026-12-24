@@ -10,8 +10,6 @@ import SwiftData
 /// comes from here.
 @Observable
 final class FolderSyncController {
-    static let shared = FolderSyncController(access: SyncFolderAccess(), deviceID: { DeviceIdentity.id })
-
     /// What a folder just picked turned out to hold. Nothing is created or joined until the user says so.
     enum Found: Equatable {
         case nothing
@@ -154,6 +152,7 @@ final class FolderSyncController {
     private let defaults: UserDefaults
     private let books: BookStorage
     private let activity: LibraryActivity
+    let itemsInUse: ItemsInUse
     private var candidate: SyncFolder?
     private var choiceID: UUID?
     private var freeing: Task<Void, Never>?
@@ -169,14 +168,14 @@ final class FolderSyncController {
 
     init(
         access: SyncFolderAccess, deviceID: @escaping () -> UUID?, defaults: UserDefaults = .standard,
-        books: BookStorage = BookStorage(),
-        activity: LibraryActivity = .shared
+        books: BookStorage = BookStorage(), activity: LibraryActivity, itemsInUse: ItemsInUse
     ) {
         self.access = access
         findID = deviceID
         self.defaults = defaults
         self.books = books
         self.activity = activity
+        self.itemsInUse = itemsInUse
         isConnected = access.connection != nil
         syncsAudio = !defaults.bool(forKey: Self.audioOffKey)
         syncsAutomatically = !defaults.bool(forKey: Self.automaticOffKey)
@@ -335,7 +334,7 @@ final class FolderSyncController {
             device: SyncDevice(
                 libraryID: connection.libraryID, deviceID: deviceID, name: DeviceIdentity.name,
                 generation: connection.generation),
-            books: books, syncsAudio: syncsAudio, patience: patience, unneeded: unneeded,
+            itemsInUse: itemsInUse, books: books, syncsAudio: syncsAudio, patience: patience, unneeded: unneeded,
             cleansUpNow: cleansUpNow, forgets: forgets?.id, forgetsAnyway: forgetsAnyway,
             goesWithoutVersions: patience == nil && unreadVersion?.isGivenUp() == true,
             replacesDamaged: replacesRecord,

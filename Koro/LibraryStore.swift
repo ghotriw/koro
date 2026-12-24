@@ -1,6 +1,7 @@
 import Foundation
 import SQLite3
 import SwiftData
+import Synchronization
 import UniformTypeIdentifiers
 
 /// The models of the library's store. A model added here is an incompatible change: raise `FormatVersions.store`.
@@ -50,11 +51,21 @@ nonisolated enum StoreLayout: Equatable {
 /// The files of the library outside the store: audio, covers and the books' directories. The only place that knows
 /// where they are. Models and settings are not among them.
 nonisolated struct LibraryFiles {
-    /// Those of the app's library.
-    static let app = LibraryFiles()
+    /// Those of the library in use. There is no default: files are deleted there, and only the app may take the user's own
+    /// Documents.
+    static var current: LibraryFiles {
+        guard let files = chosen.withLock({ $0 }) else {
+            fatalError("LibraryFiles.use(_:) must be called before the library is used")
+        }
+        return files
+    }
+    private static let chosen = Mutex<LibraryFiles?>(nil)
 
-    var documents: URL = .documentsDirectory
-    var books: URL = .applicationSupportDirectory.appending(path: "Books")
+    /// Called once, before anything of the library.
+    static func use(_ files: LibraryFiles) { chosen.withLock { $0 = files } }
+
+    var documents: URL
+    var books: URL
     /// The entries' audio, directly in Documents.
     var audio: URL { documents }
     var covers: URL { documents.appending(path: Self.coversName, directoryHint: .isDirectory) }
@@ -101,14 +112,10 @@ nonisolated struct LibraryStore {
     let format: Int
     let files: LibraryFiles
 
-    init(url: URL = Self.defaultURL, format: Int = FormatVersions.store, files: LibraryFiles = .app) {
+    init(url: URL, format: Int = FormatVersions.store, files: LibraryFiles) {
         self.url = url
         self.format = format
         self.files = files
-    }
-
-    static var defaultURL: URL {
-        ModelConfiguration(schema: Schema(LibrarySchema.models)).url
     }
 
     /// The store's files: the database and its write-ahead log.

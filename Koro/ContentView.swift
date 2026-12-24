@@ -35,7 +35,14 @@ struct ContentView: View {
     let container = try! ModelContainer(
         for: Folder.self, Entry.self, Tombstone.self, Note.self, BookManifest.self, EntryContent.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    let (activity, itemsInUse) = (LibraryActivity(), ItemsInUse())
     ContentView()
         .environment(PlaybackSession(context: container.mainContext))
+        .environment(activity)
+        .environment(itemsInUse)
+        .environment(
+            FolderSyncController(
+                access: SyncFolderAccess(), deviceID: { nil }, activity: activity, itemsInUse: itemsInUse)
+        )
         .modelContainer(container)
 }

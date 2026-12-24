@@ -8,6 +8,7 @@ import SwiftData
 struct FolderMerge {
     let folder: SyncFolder
     let context: ModelContext
+    let itemsInUse: ItemsInUse
     var books = BookStorage()
     /// How long to wait when nothing arrives any more. What iCloud goes on downloading is taken by the next run.
     var timeout: Duration = .seconds(60)
@@ -28,7 +29,7 @@ struct FolderMerge {
     @discardableResult
     func run(_ devices: [DeviceManifest]) async throws -> Missing {
         // What this run stages is its own: anything else may run while it waits for downloads.
-        let engine = SyncEngine(context: context, books: books, hooks: hooks)
+        let engine = SyncEngine(context: context, books: books, itemsInUse: itemsInUse, hooks: hooks)
         defer { engine.discardAll() }
         var missing: Missing = [:]
         for device in devices {

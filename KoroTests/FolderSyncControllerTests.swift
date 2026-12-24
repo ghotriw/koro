@@ -13,6 +13,7 @@ import Testing
         let access: SyncFolderAccess
         let controller: FolderSyncController
         let activity = LibraryActivity()
+        let itemsInUse = ItemsInUse()
         let defaults: UserDefaults
         private let suite = "FolderSyncController-\(UUID().uuidString)"
         private let id = UUID()
@@ -24,7 +25,8 @@ import Testing
             defaults = try #require(UserDefaults(suiteName: suite))
             access = SyncFolderAccess(defaults: defaults, isCopy: { _ in false })
             controller = FolderSyncController(
-                access: access, deviceID: { [id] in id }, defaults: defaults, activity: activity)
+                access: access, deviceID: { [id] in id }, defaults: defaults, activity: activity,
+                itemsInUse: itemsInUse)
         }
 
         /// The app started again with the same settings.
@@ -32,7 +34,7 @@ import Testing
             FolderSyncController(
                 access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: { [id] in id },
                 defaults: defaults,
-                activity: activity)
+                activity: activity, itemsInUse: itemsInUse)
         }
 
         func addEntry(_ title: String) throws {
@@ -192,7 +194,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         var id: UUID?
         let controller = FolderSyncController(
-            access: device.access, deviceID: { id }, defaults: device.defaults, activity: device.activity)
+            access: device.access, deviceID: { id }, defaults: device.defaults, activity: device.activity,
+            itemsInUse: device.itemsInUse)
         #expect(controller.audioObstacle != nil)
         await controller.choose(folder)
         await controller.createLibrary()
@@ -602,7 +605,7 @@ struct SyncScheduleTests {
             defaults = try #require(UserDefaults(suiteName: suite))
             controller = FolderSyncController(
                 access: SyncFolderAccess(defaults: defaults, isCopy: { _ in false }), deviceID: { [id = UUID()] in id },
-                defaults: defaults, activity: LibraryActivity())
+                defaults: defaults, activity: LibraryActivity(), itemsInUse: ItemsInUse())
             var timing = SyncSchedule.Timing()
             timing.quiet = quiet
             timing.settling = .milliseconds(100)
@@ -703,7 +706,7 @@ struct SyncScheduleTests {
         }
         try mac.context.save()
         await mac.controller.sync(mac.context)?.value
-        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id], in: phone.controller.itemsInUse)
         await phone.controller.sync(phone.context)?.value
         #expect(phone.titles() == ["Open"] && hold != nil)
         // It does not come back to the device that deleted it.
@@ -730,7 +733,7 @@ struct SyncScheduleTests {
         try mac.context.save()
         await mac.controller.sync(mac.context)?.value
 
-        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id])
+        var hold: ItemsInUse.Hold? = ItemsInUse.Hold([id], in: phone.controller.itemsInUse)
         await phone.controller.sync(phone.context)?.value
         let entry = try #require(try phone.context.fetch(FetchDescriptor<Entry>()).first)
         entry.title = "Edited"

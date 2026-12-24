@@ -203,7 +203,7 @@ extension SyncEngine {
     /// - Parameter notes: the ids of the library's notes, by entry.
     func isInUse(_ folder: Folder, notes: [UUID: [UUID]]) -> Bool {
         let entries = folder.entries.map(\.id)
-        guard ItemsInUse.shared.holdBack([folder.id] + entries + entries.flatMap { notes[$0] ?? [] }) else {
+        guard itemsInUse.holdBack([folder.id] + entries + entries.flatMap { notes[$0] ?? [] }) else {
             return false
         }
         syncLog(.waiting, "Folder \(folder.id) [\(folder.name)]: deleted elsewhere, open here — left for later")
@@ -229,7 +229,7 @@ extension SyncEngine {
             syncLog(.rejected, "SyncEngine: the cover of folder \(folderId) is not the one awaited — discarded")
             return
         }
-        let covers = LibraryFiles.app.covers
+        let covers = LibraryFiles.current.covers
         try? fm.createDirectory(at: covers, withIntermediateDirectories: true)
         // A new name: views show the image by its name and would keep the old one.
         let name = "\(UUID().uuidString).jpg"

@@ -292,7 +292,7 @@ extension SyncEngine {
 
     func isInUse(_ entry: Entry, notes: [UUID: [UUID]]) -> Bool {
         let id = entry.id
-        guard ItemsInUse.shared.holdBack([id] + (notes[id] ?? [])) else { return false }
+        guard itemsInUse.holdBack([id] + (notes[id] ?? [])) else { return false }
         syncLog(.waiting, "Entry \(id) [\(entry.title)]: deleted elsewhere, open here — left for later")
         return true
     }

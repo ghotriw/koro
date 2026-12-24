@@ -23,7 +23,7 @@ extension SyncEngine {
 
         case (let l?, nil, _, let rt?):
             if rt.version >= l.version {
-                if ItemsInUse.shared.holdBack([id]) {
+                if itemsInUse.holdBack([id]) {
                     l.outranksWhenEdited(rt.version)
                     return nil
                 }

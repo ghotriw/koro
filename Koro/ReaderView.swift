@@ -100,6 +100,7 @@ struct ReaderView: View {
 private struct ReaderScreen: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
+    @Environment(LibraryActivity.self) private var activity
     @Bindable var entry: Entry
     /// The user moved the session with Previous or Next in this reader's player bar.
     let onPlayerMove: () -> Void
@@ -606,7 +607,7 @@ private struct ReaderScreen: View {
 
     private func generateAudio(voice: String, speed: Double) {
         actions.errorMessage = nil
-        LibraryActivity.shared.run {
+        activity.run {
             do {
                 try await ttsService.generateAudio(
                     for: entry,

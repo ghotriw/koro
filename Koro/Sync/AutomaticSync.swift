@@ -1,6 +1,5 @@
 import Foundation
 import SwiftData
-import SwiftUI
 
 /// Runs the syncs nobody asked for: at launch, on return to the app, after changes here, after changes in the folder, and
 /// again after a run that did not bring everything. The user's own syncs go through the same controller, so one runs at
@@ -39,7 +38,7 @@ final class AutomaticSync {
         stop()
         self.context = context
         controller.onEvent = { [weak self] in self?.handle($0) }
-        ItemsInUse.shared.didRelease = { [weak self] in
+        controller.itemsInUse.didRelease = { [weak self] in
             self?.schedule.request(at: .now)
             self?.reschedule()
         }
@@ -77,37 +76,37 @@ final class AutomaticSync {
         saveObserver = nil
         if context != nil {
             controller.onEvent = nil
-            ItemsInUse.shared.didRelease = nil
+            controller.itemsInUse.didRelease = nil
         }
         context = nil
         watcher = nil
         seen = nil
     }
 
-    func sceneDidChange(to phase: ScenePhase) {
+    func appDidBecomeActive() {
         guard context != nil else { return }
-        switch phase {
-        case .active:
-            isInBackground = false
-            wasActive = true
-            controller.open()
-            watch()
-            // A sync in the background is cut short, or leaves downloads for later.
-            schedule.resume(at: .now)
-            reschedule()
-            look()
-        case .background:
-            #if os(iOS)
-                isInBackground = true
-                // Other processes that touch the folder would wait for a suspended app.
-                watcher = nil
-                if schedule.hasChanges {
-                    schedule.request(at: .now)
-                    reschedule()
-                }
-            #endif
-        default: break
-        }
+        isInBackground = false
+        wasActive = true
+        controller.open()
+        watch()
+        // A sync in the background is cut short, or leaves downloads for later.
+        schedule.resume(at: .now)
+        reschedule()
+        look()
+    }
+
+    /// On a Mac the app goes on as before.
+    func appDidEnterBackground() {
+        #if os(iOS)
+            guard context != nil else { return }
+            isInBackground = true
+            // Other processes that touch the folder would wait for a suspended app.
+            watcher = nil
+            if schedule.hasChanges {
+                schedule.request(at: .now)
+                reschedule()
+            }
+        #endif
     }
 
     /// The app is about to quit: publishes what is not published yet. Nil when there is nothing to wait for. Ending it

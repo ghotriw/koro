@@ -26,7 +26,7 @@ nonisolated struct StagedSpeech: Sendable {
     @MainActor
     func install(in entry: Entry, within transaction: LibraryTransaction) throws {
         // Another name every time, so that new audio never lands on the current file.
-        let file = LibraryFiles.app.audio.appending(
+        let file = LibraryFiles.current.audio.appending(
             path: "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a")
         try AudioLibrary.install(
             audioURL, as: file, in: entry, tokens: tokens, timingsIdentity: textIdentity, hash: audioHash,

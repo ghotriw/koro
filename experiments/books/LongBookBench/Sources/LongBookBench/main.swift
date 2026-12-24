@@ -73,8 +73,9 @@ struct Bench {
         }
         directory = URL(fileURLWithPath: path, isDirectory: true)
         let books = directory.appending(path: "Books", directoryHint: .isDirectory)
-        store = LibraryStore(
-            url: directory.appending(path: "store.sqlite"), files: LibraryFiles(documents: directory, books: books))
+        let files = LibraryFiles(documents: directory, books: books)
+        LibraryFiles.use(files)
+        store = LibraryStore(url: directory.appending(path: "store.sqlite"), files: files)
         storage = BookStorage(root: books)
     }
 
@@ -137,7 +138,7 @@ func runImport(_ path: String) async throws {
         meter.extra["at_" + name.replacingOccurrences(of: " ", with: "_")] = String(format: "%.1f", ms)
     }
     meter.report("import")
-    // The import saved a cover into the real Documents/Covers; the bench removes it.
+    // The cover the import saved is not measured.
     let context = ModelContext(container)
     if let folder = try context.fetch(FetchDescriptor<Folder>()).first {
         let cover = folder.coverImageName

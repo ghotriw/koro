@@ -7,7 +7,7 @@ import SwiftData
 nonisolated struct BookStorage: Sendable {
     var root: URL
 
-    init(root: URL = LibraryFiles.app.books) {
+    init(root: URL = LibraryFiles.current.books) {
         self.root = root
     }
 

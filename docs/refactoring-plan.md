@@ -249,7 +249,7 @@ without the app.
 and passes the tests on its own.
 
 - [x] Set the boundary and the direction of the dependencies.
-- [ ] Free the library code of screens, playback, speech engines and global services; `KoroApp` makes and passes them.
+- [x] Free the library code of screens, playback, speech engines and global services; `KoroApp` makes and passes them.
 - [ ] Move the models and the file operations.
 - [ ] Move the library commands.
 - [ ] Move sync and backup.
@@ -290,13 +290,14 @@ Everything the library took from the app when the boundary was set:
   parameter.
 - Done: `WordToken.remapped` has a file of its own, `NSRange.fits` is in `TextProjectionSupport`, which `test/Reader` links
   too, and `PlatformImage` in `CoverImageManager`. The benchmark needs no stubs any more.
-- The merges reach for `ItemsInUse.shared`, and the sync controller for `FolderSyncController.shared` and
-  `LibraryActivity.shared`: `KoroApp` makes one of each and passes it. The view modifier of `ItemsInUse` stays in the
-  app.
-- `AutomaticSync` takes a `ScenePhase`: the app translates it.
-- `LibraryFiles.app` is the real Documents by default. In the app's tests that is the sandbox, but a package's tests
-  have none, and the library deletes files there. So the package has no default place: `KoroApp` sets it before the
-  store opens, tests set a temporary one, and using it unset is a programming error.
+- Done: `KoroApp` makes the sync controller, `ItemsInUse` and `LibraryActivity` and passes them; the merges get what is in
+  use from the controller, the screens take all three from the environment. The view modifier is in `KeepsInLibrary`.
+- Done: `LibraryLauncher` translates the `ScenePhase` for `AutomaticSync`, which does not import SwiftUI.
+- Done: neither `LibraryFiles` nor `LibraryStore` has a default place. In the app's tests the default was the sandbox, but
+  a package's tests have none, and the library deletes files there. `KoroApp` calls `LibraryFiles.use` before the store
+  opens, tests of the package set a temporary place, and `LibraryFiles.current` stops the process when it is unset.
+
+The files of the table now build outside the app without a stub, for macOS and iOS.
 
 `shared` stays where nothing is reached behind anyone's back: the caches of texts and documents, the covers, which only
 follow `LibraryFiles`, and the sync log, which nothing reads but its screen.

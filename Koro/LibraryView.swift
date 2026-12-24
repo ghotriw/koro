@@ -25,6 +25,8 @@ struct DeletionQuestion<Item> {
 
 struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(LibraryActivity.self) private var activity
+    @Environment(FolderSyncController.self) private var folderSync
     @Query private var unorderedFolders: [Folder]
     private var folders: [Folder] { unorderedFolders.inLibraryOrder() }
     @AppStorage("libraryDisplayMode") private var displayMode: DisplayMode = .grid
@@ -70,13 +72,13 @@ struct LibraryView: View {
             }
             .fileImporter(isPresented: $showingBookImporter, allowedContentTypes: [.epub]) { result in
                 switch result {
-                case .success(let url): bookImport.start(url, context: modelContext)
+                case .success(let url): bookImport.start(url, context: modelContext, activity: activity)
                 case .failure: break
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = BookImportController.epubs(in: urls).first else { return false }
-                bookImport.start(url, context: modelContext)
+                bookImport.start(url, context: modelContext, activity: activity)
                 return true
             }
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
@@ -124,7 +126,7 @@ struct LibraryView: View {
                     Button(action: { showingSync = true }) {
                         Label(
                             "Sync",
-                            systemImage: FolderSyncController.shared.error == nil
+                            systemImage: folderSync.error == nil
                                 ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.triangle.2.circlepath")
                     }
 
@@ -564,6 +566,7 @@ struct FolderEditView: View {
 struct LibrarySettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(LibraryActivity.self) private var activity
     @AppStorage("libraryDisplayMode") private var libraryDisplayMode: DisplayMode = .grid
     @AppStorage("entryDisplayMode") private var entryDisplayMode: DisplayMode = .grid
 
@@ -729,7 +732,7 @@ struct LibrarySettingsView: View {
         actionError = nil
 
         // Library work, so that erasing the library stops it and waits for its end, also after this screen is closed.
-        LibraryActivity.shared.run {
+        activity.run {
             do {
                 try await BackupManager.shared.restoreBackup(from: url, modelContext: modelContext)
                 await MainActor.run {

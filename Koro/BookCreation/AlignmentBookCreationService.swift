@@ -127,7 +127,7 @@ final class AlignmentBookCreationService: ObservableObject {
 
             stage = .saving
             progress = 0.96
-            let storedAudioURL = LibraryFiles.app.audio.appending(
+            let storedAudioURL = LibraryFiles.current.audio.appending(
                 path: "\(UUID().uuidString).\(artifact.audioURL.pathExtension)")
             if case .existing(let entry) = target {
                 try Self.requireUnchanged(

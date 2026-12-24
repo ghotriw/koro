@@ -131,7 +131,7 @@ extension SyncEngine {
             return nil
         }
         do {
-            let destination = try Self.audioDestination(for: file, id: r.id, hash: hash, in: LibraryFiles.app.audio)
+            let destination = try Self.audioDestination(for: file, id: r.id, hash: hash, in: LibraryFiles.current.audio)
             return ArrivedEntry.Audio(file: file, destination: destination, hash: hash)
         } catch {
             syncLog(.error, "SyncEngine: Cannot read received audio: \(error)")
@@ -275,7 +275,8 @@ extension SyncEngine {
         }
         do {
             try AudioLibrary.requireUsable(tokens, identity: entry.textIdentity, for: .init(entry.projection))
-            let destination = try Self.audioDestination(for: file, id: entry.id, hash: hash, in: LibraryFiles.app.audio)
+            let destination = try Self.audioDestination(
+                for: file, id: entry.id, hash: hash, in: LibraryFiles.current.audio)
             try keepReceived(file, as: destination)
             try AudioLibrary.install(
                 destination, as: destination, in: entry, tokens: tokens,
@@ -312,7 +313,7 @@ extension SyncEngine {
 
     /// At launch, before any sync: removes received audio that no entry names, left by a run whose save failed before the
     /// app ended. Only files with the names `audioDestination` gives. Nothing is removed when the library cannot be read.
-    static func sweepUnnamedAudio(in context: ModelContext, directory: URL = LibraryFiles.app.audio) {
+    static func sweepUnnamedAudio(in context: ModelContext, directory: URL = LibraryFiles.current.audio) {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let received = files.filter {
             $0.lastPathComponent.wholeMatch(of: /[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}-[0-9a-f]{64}\.(m4a|caf)/)

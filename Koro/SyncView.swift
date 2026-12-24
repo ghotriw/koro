@@ -2,13 +2,14 @@ import SwiftUI
 
 struct SyncView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(FolderSyncController.self) private var folderSync
     @ObservedObject private var logger = SyncLogger.shared
     @State private var prompts = FolderSyncPrompts()
 
     var body: some View {
         NavigationStack {
             List {
-                FolderSyncSection(controller: .shared, prompts: $prompts)
+                FolderSyncSection(controller: folderSync, prompts: $prompts)
 
                 if !logger.logs.isEmpty {
                     Section {
@@ -37,7 +38,7 @@ struct SyncView: View {
                     }
                 }
             }
-            .modifier(FolderSyncDialogs(controller: .shared, prompts: $prompts))
+            .modifier(FolderSyncDialogs(controller: folderSync, prompts: $prompts))
             #if os(macOS)
                 .frame(width: 480, height: 560)
                 .onExitCommand { dismiss() }
