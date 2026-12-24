@@ -100,8 +100,6 @@ Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
   eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2);
 - link to that source in the release notes.
 
-The build scripts and the release workflow do not do this yet. Resolve it before the next public release.
-
 When a dependency, a bundled model or borrowed code changes, update
 [the third-party notices](../THIRD_PARTY_NOTICES.md) and the texts in [LICENSES](../LICENSES/).
 [PhononCore-Rust.txt](../LICENSES/PhononCore-Rust.txt) names the command that lists the Rust

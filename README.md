@@ -18,9 +18,6 @@ Koro will not pronounce them correctly. EPUB is the only ebook format it imports
 
 ## Install
 
-Release 1.2.0 cannot open EPUB books. Until the next release,
-[build Koro from source](docs/development.md#build-from-source) to read them.
-
 Download the latest build from [Releases](https://github.com/ghotriw/koro/releases/latest).
 
 - **Mac** (Apple silicon, macOS 27 or later): `brew install --cask ghotriw/tap/koro`.
