@@ -43,6 +43,7 @@ for name in files:
     (out / name).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source / name, out / name)
 shutil.copyfile("Tools/ModelPublishing/Kokoro/model-card.md", out / "README.md")
+shutil.copyfile("LICENSES/Apache-2.0.txt", out / "LICENSE")
 if any(out.rglob(".DS_Store")):
     raise SystemExit("The assembled pack contains .DS_Store")
 total = sum((out / name).stat().st_size for name in files)

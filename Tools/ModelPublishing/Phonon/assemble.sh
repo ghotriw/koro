@@ -23,4 +23,6 @@ for name in names:
     shutil.copyfile(source / name, out / name)
 PYTHON
 cp Tools/ModelPublishing/Phonon/model-card.md "$out/README.md"
+cp LICENSES/CC-BY-NC-4.0.txt "$out/LICENSE"        # the weights and the tokenizer
+cp LICENSES/Apache-2.0.txt "$out/LICENSE-voices"
 python3 -I "$check" "$out" --exact

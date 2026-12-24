@@ -1,12 +1,15 @@
 """Check that a Phonon bundle folder holds every file its bundle.json lists, by size and SHA-256.
 
 Usage: python3 -I check_bundle.py <dir> [--exact]
---exact also fails on files the bundle does not list, other than bundle.json and README.md.
+--exact checks an assembled pack: it also needs the model card and the licenses, which an export does
+not have, and fails on any other file the bundle does not list.
 """
 import hashlib
 import json
 import sys
 from pathlib import Path
+
+DOCUMENTS = ("README.md", "LICENSE", "LICENSE-voices")
 
 args = sys.argv[1:]
 exact = "--exact" in args
@@ -43,8 +46,9 @@ names = {Path(f["path"]).stem for f in bundle["files"] if f["path"].startswith("
 if not names or names != set(bundle.get("voices", [])):
     problems.append("the voices in bundle.json do not match its voice files")
 if exact:
+    problems += [f"missing: {name}" for name in DOCUMENTS if not (root / name).is_file()]
     extra = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-    extra = [p for p in extra if p not in listed and p not in ("bundle.json", "README.md")]
+    extra = [p for p in extra if p not in listed and p not in ("bundle.json", *DOCUMENTS)]
     problems += [f"not in bundle.json: {p}" for p in extra]
 
 if problems:

@@ -12,7 +12,8 @@ For Phonon, see [Phonon](#phonon).
   original Kokoro weights for the two long-input duration models.
 - `ModelPacks/kokoro/` holds local sources. [assemble.sh](Kokoro/assemble.sh)
   replaces `.tmp/packs/kokoro/` with the release files and a copy of the
-  [model card](Kokoro/model-card.md). Keep both directories out of Git.
+  [model card](Kokoro/model-card.md) and the [license](../../LICENSES/Apache-2.0.txt).
+  Keep both directories out of Git.
 - [Hugging Face](https://huggingface.co/ghotriw/koro-kokoro-coreml) hosts the
   public pack. The app reads the [manifest](../../Koro/ModelManifests/kokoro.modelpack.json)
   committed in Koro. It pins the **published HF commit** and lists each file's
@@ -77,8 +78,8 @@ Reclaim the backup space once you have verified the new release.
    t256 if needed. It compiles the merged packages and checks their functions.
 2. Assembly checks the required files and voice sizes. Compare the payload
    file count, total size and voice list with the previous release's manifest.
-   Investigate unexpected differences before publishing. The model card adds
-   one file to the upload and is excluded from the manifest.
+   Investigate unexpected differences before publishing. The model card
+   and the license are uploaded with the pack and excluded from the manifest.
 3. Verification runs the KoroKokoro tests against the assembled folder,
    including duration support and both folded variants for 3, 7, 10, 15
    and 30 seconds. The render test is opt-in.
@@ -227,7 +228,8 @@ Publish and pin it like Kokoro, with `phonon` as the id. The pack goes to
 [ghotriw/koro-phonon-40m-en-coreml](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml)
 with [the model card](Phonon/model-card.md), and the manifest to
 `Koro/ModelManifests/phonon.modelpack.json`. The pack is shared under the
-checkpoint's CC BY-NC 4.0 license. Keep the card's attribution and list of changes
+checkpoint's CC BY-NC 4.0 license, and its voices under Apache-2.0. Assembly adds both texts as
+`LICENSE` and `LICENSE-voices`. Keep the card's attribution and list of changes
 current when a pin changes.
 
 ```sh

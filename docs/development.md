@@ -93,10 +93,6 @@ Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
 The build scripts and the release workflow do not do this yet, and the exact source of the prebuilt
 eSpeak-NG framework is not confirmed. Resolve both before the next public release.
 
-The published Kokoro and Phonon packs have no license files yet. Add them in the
-assemble scripts: `check_bundle.py --exact` rejects files it does not know, and `publish_model.sh`
-lists every file except `README.md` in the manifest the app downloads by.
-
 When a dependency, a bundled model or borrowed code changes, update
 [the third-party notices](../THIRD_PARTY_NOTICES.md) and the texts in [LICENSES](../LICENSES/).
 [PhononCore-Rust.txt](../LICENSES/PhononCore-Rust.txt) names the command that lists the Rust

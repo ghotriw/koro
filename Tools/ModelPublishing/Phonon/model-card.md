@@ -54,7 +54,10 @@ It is not an official Gradium release.
 
 The weights and tokenizer are Gradium's, released under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which does not allow
-commercial use. This export is shared under the same license. The voices are Apache-2.0.
+commercial use. This export is shared under the same license. The text is in [LICENSE](LICENSE).
+
+The voices in `voices/` are Gradium's, released under the Apache License 2.0. The text is in
+[LICENSE-voices](LICENSE-voices).
 
 ## Responsible use
 

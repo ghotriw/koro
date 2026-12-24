@@ -38,3 +38,7 @@ every file by its sha256.
 - `voices/<name>.bin`: 28 English voices, raw little-endian float32 510×256.
 - `kokoro-vocab.json`: the phoneme vocabulary.
 - `hnsf_weights.json`: the hn-NSF linear weights.
+
+## License
+
+The models, voices and vocabulary are licensed under the Apache License 2.0. The text is in [LICENSE](LICENSE).

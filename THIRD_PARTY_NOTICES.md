@@ -50,7 +50,7 @@ an engine.
 | Component | Source | License |
 | --- | --- | --- |
 | [Kokoro models and voices](https://huggingface.co/ghotriw/koro-kokoro-coreml) | [hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), converted by [mattmireles/kokoro-coreml](https://huggingface.co/mattmireles/kokoro-coreml) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| [Phonon models](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml) | [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en) by Gradium, exported to Core ML | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): no commercial use |
+| [Phonon models](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml) | [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en) by Gradium, exported to Core ML | [CC BY-NC 4.0](LICENSES/CC-BY-NC-4.0.txt): no commercial use |
 | Phonon voices, in the same download | [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) by Gradium | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 
 The model cards in both downloads list the changes made to the original models.
