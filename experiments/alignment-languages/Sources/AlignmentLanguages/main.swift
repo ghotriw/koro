@@ -1,7 +1,8 @@
 import AVFoundation
 import Foundation
-import SpeechAlignmentCore
 import SpeechAlignmentRuntime
+
+@testable import SpeechAlignmentCore
 
 // Speaks a text with an Apple voice, which reports when each word starts, and aligns that recording with the
 // eSpeak-NG voices given. The reported times are the truth the alignment is measured against.
@@ -10,6 +11,7 @@ import SpeechAlignmentRuntime
 //   AlignmentLanguages speak <Apple voice identifier> <text file> <output folder>
 //   AlignmentLanguages align <output folder> <eSpeak voice>...
 //   AlignmentLanguages words <text file>
+//   AlignmentLanguages dump <output folder>: what transcriber/ needs, the features and today's starts
 
 struct TruthWord: Codable {
     var location: Int
@@ -172,6 +174,43 @@ case "align":
             print(label, "FAILED: \(error.localizedDescription)", separator: "\t")
         }
     }
+case "dump":
+    let folder = URL(fileURLWithPath: arguments[1])
+    let source = folder.appendingPathComponent("source.wav")
+    let text = try String(contentsOf: folder.appendingPathComponent("text.txt"), encoding: .utf8)
+    let transcript = try AlignmentTranscript.prepare(renderedText: text)
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    let reference = try ESpeakReferenceSynthesizer.synthesize(
+        text: transcript.speechText, directory: scratch, cancellation: .init())
+    let result = try SpeechAlignment.align(
+        sourceAudioURL: source, referenceAudioURL: reference.wavURL, transcript: transcript,
+        wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks, applyTranscriptAudioDirectives: false)
+    var lastRow = 0
+    for (name, url) in [("ref", reference.wavURL), ("src", source)] {
+        let features = try extractAudioFeatures(
+            url, includeCoarse: false, includeRMS: false, profile: AlignmentMFCCProfile.legacy.rawValue
+        ) { _ in }
+        try features.fine.coefficients.withUnsafeBytes { Data($0) }
+            .write(to: folder.appendingPathComponent("\(name).f32"))
+        if name == "ref" { lastRow = features.fine.frameCount - 1 }
+    }
+    let spoken = words(transcript.speechText)
+    let marks = reference.wordMarks
+    // Words eSpeak-NG reported no event for have no row, and are left out.
+    let list = spoken.indices.compactMap { index -> [String: Any]? in
+        let range = spoken[index].range
+        let inside = range.location..<NSMaxRange(range)
+        guard let mark = marks.first(where: { inside.contains($0.range.location) }) else { return nil }
+        let token = result.tokens[index]
+        return [
+            "location": token.nsRange[0], "text": spoken[index].text, "row": min(lastRow, Int(mark.time * 100)),
+            "start": token.startTime,
+        ]
+    }
+    try JSONSerialization.data(withJSONObject: list).write(to: folder.appendingPathComponent("koro.json"))
+    print(folder.lastPathComponent, "\(list.count) of \(spoken.count) words")
 default:
     fail("see the head of main.swift")
 }

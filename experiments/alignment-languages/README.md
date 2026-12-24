@@ -92,7 +92,104 @@ the two chapters, and none of the 35 the transcriber could judge went past its w
 synthetic recordings overstated the problem: 0.5 and 1.3 % of the words of the two chapters start in silence.
 
 The larger errors are of another kind. In An Unexpected Party they come in 64 places, 28 of them of several words, and
-52 of the 64 are early. The longest pause nearby is 0.87 s against 0.47 s elsewhere. In the podcast one place holds 52 words. Their cause is not known yet.
+52 of the 64 are early. The longest pause nearby is 0.87 s against 0.47 s elsewhere. In the podcast one place holds 52 words.
+
+**Their cause is the comparison of the sound, not the search.** In the 24 largest places of the podcast and of An
+Unexpected Party the path DTW found was cheaper than the right one, by 1 to 24 %. The features say that the wrong
+words sound more alike. Normalizing them does not help: subtracting the mean of each coefficient, also dividing by its
+spread, and adding its change over time all made real and noisy recordings worse (An Unexpected Party 1.9, 4.8 and
+7.5 % against 1.5 %).
+
+**The transcriber catches such shifts.** Its times are coarse, but its mistakes are different. A word that starts
+0.4 s before or 0.1 s after the word the transcriber heard takes the transcriber's time; the rest keep DTW's. Measured
+where the truth is known, share over 0.5 s:
+
+| Recordings | DTW | With the transcriber |
+|---|---:|---:|
+| Six with pauses, pace, echo and noise | 0.5 to 1.5 % | 0.2 to 0.8 % |
+| 15 s of unrelated speech in front | 11.6 % | 4.8 % |
+| French, German, Spanish | 2.2, 1.7, 0.5 % | 2.0, 1.7, 0.4 % |
+
+None became worse. On this Mac it took 21 s for a chapter of 25 minutes and 53 s for one of 56. It was not tried on
+an iPhone.
+
+## Correcting the alignment with SpeechTranscriber
+
+**Truth.** The [Buckeye Corpus](https://buckeyecorpus.osu.edu) has conversational American English with word times
+corrected by hand. Its licence forbids passing it on, so neither the audio nor the text is in the repository. Two
+recordings of each of 17 speakers were used, 40511 words, with the interviewer and the masked names cut out. The
+corpus has no punctuation: a comma was put at silences over 0.4 s and a full stop where the interviewer spoke.
+Speakers 1 to 8 served to choose the method and its margins, 9 to 17 only to check it.
+
+**Methods**, on speakers 1 to 8 (14491 words):
+
+| Method | > 0.2 s | > 0.5 s | Fixed | Broken |
+|---|---:|---:|---:|---:|
+| DTW, as in the app | 27.9 % | 15.9 % | | |
+| Transcriber only | 22.6 % | 6.0 % | 2011 | 573 |
+| Replace the time of a word far from where it was heard | 15.9 % | 4.6 % | 1682 | 38 |
+| The same, and interpolate the unmatched words next to it | 15.2 % | 3.7 % | 1827 | 50 |
+| **Corridor** | **9.0 %** | **2.1 %** | 2070 | 59 |
+
+"Fixed" and "broken" count the words that crossed 0.5 s. The corridor runs the fine DTW again. Each word the transcriber
+matched (in runs of three or more) must start between 0.1 s before the start and the end of the heard word; the words
+between are limited by their neighbours. The transcriber says roughly where, DTW finds the exact place. The order of
+words is kept by construction. The margins hardly matter: 0 to 0.2 s before and -0.1 to 0.1 s after give 2.0 to 2.3 %.
+Longer runs and special treatment of long words did not help.
+
+**Check with fixed margins**, share over 0.5 s:
+
+| Recordings | Words | DTW | Corridor | Fixed | Broken |
+|---|---:|---:|---:|---:|---:|
+| Buckeye, speakers 9 to 17 | 25247 | 8.7 % | 1.75 % | 1863 | 112 |
+| The same, interviewer left in | 25247 | 14.0 % | 2.2 % | 3098 | 107 |
+| Nine of them, punctuation removed | | 16.0 % | 3.4 % | 1671 | 111 |
+| Talking About Colours | 746 | 19.4 % | 2.6 % | 130 | 5 |
+| An Unexpected Party | 8473 | 3.0 % | 0.9 % | 194 | 18 |
+| The Letters from No One | 3737 | 0.35 % | 0.11 % | 10 | 1 |
+
+All 18 Buckeye recordings improved, with and without the interviewer. The last three have no hand labels. They were judged by CTC alignment with
+`wav2vec2-base-960h`, which shares nothing with eSpeak-NG or Apple. Against the Buckeye labels that judge is over 0.5 s
+off on 0.47 % of the words, and gives nearly the same shares as the labels do (10.4 and 2.6 % against 10.5 and 2.3 %).
+It replaces the transcriber as the judge of the section above, which could not judge its own correction.
+
+**Regressions.**
+
+- About 1.8 % of the words within 0.2 s move out of it, and 0.5 % of the words within 0.5 s.
+- What is left is mostly words the transcriber missed (9.5 % of them are wrong) or misplaced. Where it heard the word
+  right, 0.2 % are wrong. After silences over 1 s 21 % are still wrong, against 56 % before.
+- With the margin of 0.1 s Spanish got worse over 0.2 s, 1.4 to 6.2 %: Apple's Spanish model starts words later. A
+  margin of 0.2 s gives 0.9 %, and costs English next to nothing over 0.5 s (1.77 against 1.75 %).
+- Clean synthetic speech, French and German do not get worse over 0.5 s.
+
+### Without the coarse pass
+
+The corridor comes from the heard words alone, so today's path is not needed: neither the coarse pass nor the fine
+pass over 20 s on both sides. Measured on the Mac, without the synthesis:
+
+| Chapter | Features | Coarse DTW | Fine DTW | Corridor | Transcriber |
+|---|---:|---:|---:|---:|---:|
+| The Letters from No One, 25 min | 6.1 s | 3.4 s | 15.3 s | 0.1 s | 20 s |
+| An Unexpected Party, 56 min | 13.3 s | 7.6 s | 32.7 s | 0.2 s | 51 s |
+
+The corridor visits 60 to 66 times fewer cells than the fine pass and needs 8 MiB of packed moves for the longer
+chapter. It was timed in Python with Numba, the passes in Swift. The transcriber becomes the longest step. Run beside
+the features it would make the whole about as long as today, 51 against 54 s and 20 against 25 s; the two were not
+run together.
+
+**Stretches without heard words.** The longest was 52 s in the Buckeye recordings and 8 s in the chapters. The heard
+words of a stretch were removed on purpose, in six places of the two chapters; share of its words over 0.5 s:
+
+| Silent for | DTW now | No limit | ±20 s around the line between the anchors | ±20 s around the DTW path |
+|---|---:|---:|---:|---:|
+| 1 min | 1.9 % | 1.9 %, 69 M cells | 1.9 % | 1.9 % |
+| 3 min | 0.8 % | 0.8 %, 325 M | 0.8 % | 0.8 % |
+| 5 min | 1.3 % | 1.3 %, 832 M | 1.3 % | 1.3 % |
+| 10 min | 2.4 % | 3245 M, not run | 13.5 % | 2.4 %, 238 M |
+
+Without heard words the result is that of today, not worse. The cost grows with the square of the stretch, so it needs
+a limit. A straight line is not a safe one. The coarse pass is, and only inside a long stretch. The last column used
+the finished path as its centre, which is a little better than a coarse path would be.
 
 ## Other languages
 
@@ -148,3 +245,20 @@ median signed error in ms. `OUTLIERS=1` lists the words more than 0.4 s off. `st
 
 The texts were the passages of MisakiKit's `prose.tsv` for English and the Universal Declaration of Human Rights
 from NLTK's `udhr2` for the rest.
+
+The scripts of the correction are in `transcriber/`. Buckeye comes from its own site after registration.
+
+```sh
+cd experiments/alignment-languages
+swift build -c release -Xswiftc -enable-testing     # dump reads the features from inside the package
+swiftc -O -parse-as-library transcriber/transcribe.swift -o .build/transcribe
+python3 transcriber/buckeye.py <corpus>/s0901b runs/s0901b
+.build/transcribe en-US runs/s0901b/source.wav runs/s0901b/heard.json
+.build/release/AlignmentLanguages dump runs/s0901b
+python3 transcriber/corridor.py runs/s0901b
+```
+
+For a recording without hand labels put `source.wav` (16 kHz, mono) and `text.txt` in the folder, and run
+`transcriber/judge.py` after `dump`. The check used the recordings s0901b, s0903a, s1001b, s1003a, s1101b, s1103b,
+s1201b, s1203a, s1301b, s1303a, s1401b, s1403a, s1501b, s1502b, s1601b, s1603a, s1701b and s1703a; the tables have the
+margin of 0.1 s (`--early 0.1`). The scripts need Numba, and the judge PyTorch and Transformers.
