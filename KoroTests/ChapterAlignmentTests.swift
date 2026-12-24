@@ -114,7 +114,7 @@ private struct Chapter {
                 entry, markdown: "", chapter: stale, audio: nil, in: chapter.context)
         }
         // Audio that arrived meanwhile is not overwritten either.
-        entry.audioFileURL = URL.temporaryDirectory.appending(path: "x.m4a")
+        entry.audioFileName = "x.m4a"
         #expect(throws: AlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: nil, in: chapter.context)
@@ -260,7 +260,7 @@ private struct Chapter {
     let others = ["\(UUID().uuidString).m4a", "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a", "My notes.m4a"]
         .map { directory.appending(path: $0) }
     for file in [named, left] + others { try Data("audio".utf8).write(to: file) }
-    entry.audioFileURL = named
+    entry.audioFileName = named.lastPathComponent
     context.insert(entry)
     try context.save()
 

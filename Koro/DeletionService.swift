@@ -90,7 +90,7 @@ enum DeletionService {
         of entry: Entry, in context: ModelContext, tombstone: Bool, discard: (URL) -> Void, release: (UUID) -> Void
     ) {
         if tombstone { writeEntryTombstone(entry, in: context) }
-        if let url = entry.audioFileURL { discard(AudioLibrary.file(of: url)) }
+        if let url = entry.audioFileURL { discard(url) }
         deleteNotes(ofEntry: entry.id, in: context)
         for copy in AudioQueue.deleteRecords(entryID: entry.id, in: context) { discard(copy) }
         release(entry.id)

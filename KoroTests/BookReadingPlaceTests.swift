@@ -604,7 +604,7 @@ private let wordOffsets = [0, 4, 8, 14]
         let chapter = Entry(title: "Other", body: "", sortOrder: 0, folder: other)
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-        chapter.audioFileURL = file
+        chapter.audioFileName = file.lastPathComponent
         try chapter.timeAudio()
         library.context.insert(chapter)
         try addTimings(to: chapter)
@@ -1037,7 +1037,7 @@ private let wordOffsets = [0, 4, 8, 14]
         let episode = Entry(title: "Episode", body: "body", folder: podcast)
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-        episode.audioFileURL = file
+        episode.audioFileName = file.lastPathComponent
         try episode.timeAudio()
         library.context.insert(episode)
         try library.context.save()

@@ -51,7 +51,7 @@ import Testing
     private static func localEntry(in context: ModelContext, audioFile: URL?) throws -> Entry {
         let entry = Entry(title: "Local", body: "local body", updatedAt: Date(timeIntervalSince1970: 100))
         entry.version = 1
-        entry.audioFileURL = audioFile
+        entry.audioFileName = audioFile?.lastPathComponent
         entry.localAudioState = audioFile == nil ? .missing : .available
         entry.audioHash = "local-audio"
         entry.fileSize = 5

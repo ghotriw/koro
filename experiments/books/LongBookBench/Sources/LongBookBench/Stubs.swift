@@ -48,9 +48,9 @@ enum AlignmentBookCreationService {
         var file: String?
 
         init?(of entry: Entry) {
-            guard entry.audioFileURL != nil || entry.audioHash != nil else { return nil }
+            guard entry.audioFileName != nil || entry.audioHash != nil else { return nil }
             hash = entry.audioHash
-            file = entry.audioFileURL?.lastPathComponent
+            file = entry.audioFileName
         }
     }
 }

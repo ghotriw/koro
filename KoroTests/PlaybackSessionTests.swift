@@ -1201,7 +1201,7 @@ import Testing
         // Audio arrives for the next entry, with the session playing all the time.
         let file = library.newFile()
         try FileManager.default.moveItem(at: library.silence(), to: file)
-        library.entries[1].audioFileURL = file
+        library.entries[1].audioFileName = file.lastPathComponent
         try library.entries[1].timeAudio()
         try library.context.save()
         #expect(session.nowPlayingCanGoNext)
@@ -1491,7 +1491,7 @@ private final class Library {
             let entry = Entry(title: "\(index)", body: "body", sortOrder: index, folder: folder)
             let file = newFile()
             try FileManager.default.moveItem(at: silence(seconds: seconds), to: file)
-            entry.audioFileURL = file
+            entry.audioFileName = file.lastPathComponent
             try entry.timeAudio(duration: TimeInterval(seconds))
             context.insert(entry)
             entries.append(entry)

@@ -105,7 +105,7 @@ final class BookLibrary {
             if chapter != .silent {
                 let file = newFile()
                 try FileManager.default.moveItem(at: try Self.silence(), to: file)
-                entry.audioFileURL = file
+                entry.audioFileName = file.lastPathComponent
                 try entry.timeAudio()
             }
             context.insert(entry)
@@ -558,7 +558,7 @@ final class BookLibrary {
         // Audio lands with no notification the session saw: it was holding another chapter, say.
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-        library.entries[1].audioFileURL = file
+        library.entries[1].audioFileName = file.lastPathComponent
         try library.entries[1].timeAudio()
 
         session.play()
@@ -593,7 +593,7 @@ final class BookLibrary {
         let episode = Entry(title: "Episode", body: "body", folder: podcast)
         let file = library.newFile()
         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-        episode.audioFileURL = file
+        episode.audioFileName = file.lastPathComponent
         try episode.timeAudio()
         library.context.insert(episode)
         try library.context.save()
@@ -663,7 +663,7 @@ final class BookLibrary {
 
         private func removeAudio(of folder: Folder) {
             for entry in folder.entries {
-                if let url = entry.audioFileURL { try? FileManager.default.removeItem(at: AudioLibrary.file(of: url)) }
+                if let url = entry.audioFileURL { try? FileManager.default.removeItem(at: url) }
             }
         }
 

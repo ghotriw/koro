@@ -183,8 +183,7 @@ class BackupManager {
 
             // The record names the audio even when its file does not come along (freed, or not here), so a restore can tell
             // a chapter that had audio from one that never did.
-            if let audioURL = entry.audioFileURL {
-                let currentAudioURL = AudioLibrary.file(of: audioURL)
+            if let currentAudioURL = entry.audioFileURL {
                 if fm.fileExists(atPath: currentAudioURL.path) {
                     let ext = currentAudioURL.pathExtension
                     let newName = "\(entry.id.uuidString).\(ext)"

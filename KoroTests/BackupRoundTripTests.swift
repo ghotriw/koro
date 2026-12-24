@@ -19,7 +19,7 @@ import Testing
     let folder = Folder(name: "Папка")
     let body = "Ünïcode 👋🏽 body\nsecond line"
     let entry = Entry(title: "Глава 1", body: body, folder: folder)
-    entry.audioFileURL = sourceAudio
+    entry.audioFileName = sourceAudio.lastPathComponent
     try entry.timeAudio(duration: 60, hash: FileHashing.sha256(data: audioBytes))
     entry.lastPosition = 12.5
     let note = Note(entryId: entry.id, quote: "👋🏽", comment: "wave", range: NSRange(location: 8, length: 4))
@@ -74,7 +74,7 @@ import Testing
 
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
-    archived.audioFileURL = sourceAudio
+    archived.audioFileName = sourceAudio.lastPathComponent
     try archived.timeAudio(hash: FileHashing.sha256(url: sourceAudio))
     source.insert(archived)
     try source.save()
@@ -266,7 +266,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
-    archived.audioFileURL = sourceAudio
+    archived.audioFileName = sourceAudio.lastPathComponent
     try archived.timeAudio(duration: 100, hash: FileHashing.sha256(data: audioBytes))
     archived.lastPosition = 90
     archived.lastPositionUpdatedAt = .now.addingTimeInterval(-3600)
@@ -341,7 +341,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 @Test func newEntryWithoutRestoredAudioGetsNoPositionForIt() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
-    archived.audioFileURL = URL.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).m4a")
+    archived.audioFileName = "missing-\(UUID().uuidString).m4a"
     try archived.timeAudio(duration: 100, hash: "missing audio")
     archived.lastPosition = 90
     archived.lastPositionUpdatedAt = .now
@@ -565,7 +565,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
         let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data(title.utf8).write(to: file)
         files.append(file)
-        entry.audioFileURL = file
+        entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
         try entry.timeAudio(hash: FileHashing.sha256(string: title))
         source.insert(entry)
@@ -580,7 +580,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     let target = try library()
     try await BackupManager.shared.restoreBackup(from: archive, modelContext: target)
     let entries = try target.fetch(FetchDescriptor<Entry>())
-    files += entries.compactMap { $0.audioFileURL.map(AudioLibrary.file(of:)) }
+    files += entries.compactMap { $0.audioFileURL }
     let states = Dictionary(uniqueKeysWithValues: entries.map { ($0.title, $0.localAudioState) })
     #expect(states == ["Whole": .available, "Damaged": .missing])
     #expect(entries.first { $0.title == "Damaged" }?.audioHash == FileHashing.sha256(string: "Damaged"))
@@ -600,7 +600,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     defer { try? FileManager.default.removeItem(at: file) }
     func addEntry(id: UUID, title: String, updatedAt: Date, file: URL?, to context: ModelContext) throws -> Entry {
         let entry = Entry(id: id, title: title, body: "alpha beta", updatedAt: updatedAt)
-        entry.audioFileURL = file
+        entry.audioFileName = file?.lastPathComponent
         try entry.timeAudio(hash: FileHashing.sha256(string: bytes))
         entry.audioOrigin = .userFile(name: "a.mp3")
         context.insert(entry)
@@ -616,7 +616,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
     try await BackupManager.shared.restoreBackup(from: archive, modelContext: target)
     #expect(entry.title == "Newer" && entry.localAudioState == .available && entry.timingsAreCurrent)
-    #expect(entry.audioFileURL.map(AudioLibrary.file(of:))?.lastPathComponent == file.lastPathComponent)
+    #expect(entry.audioFileURL?.lastPathComponent == file.lastPathComponent)
     #expect(try String(contentsOf: file, encoding: .utf8) == bytes)
 }
 

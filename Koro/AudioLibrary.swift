@@ -123,7 +123,7 @@ final class AudioLibrary {
         update(entry)
         assert(entry.textIdentity == timingsIdentity, "The entry's text is not the one the timings were checked for")
 
-        entry.audioFileURL = destination
+        entry.audioFileName = destination.lastPathComponent
         entry.setTimings(
             tokens, projectionVersion: timingsIdentity.version, textHash: timingsIdentity.hash, audioHash: hash)
         entry.audioHash = hash
@@ -140,7 +140,7 @@ final class AudioLibrary {
         }
 
         guard let replaced, replaced.lastPathComponent != destination.lastPathComponent else { return nil }
-        return file(of: replaced)
+        return replaced
     }
 
     // MARK: - Timings
@@ -268,8 +268,8 @@ final class AudioLibrary {
     /// Returns the file the entry had.
     private static func clearAudio(of entry: Entry) -> URL? {
         entry.keepPlaceAsText()
-        let file = entry.audioFileURL.map(file(of:))
-        entry.audioFileURL = nil
+        let file = entry.audioFileURL
+        entry.audioFileName = nil
         entry.audioHash = nil
         entry.audioOrigin = nil
         entry.localAudioState = .none
@@ -298,8 +298,8 @@ final class AudioLibrary {
         guard entry.audioOrigin?.generated != nil else { throw FreeFailure.notGenerated }
         guard entry.audioHash != nil, let url = entry.audioFileURL else { throw FreeFailure.noFile }
         entry.keepPlaceAsText()
-        transaction.discards(file(of: url))
-        entry.audioFileURL = nil
+        transaction.discards(url)
+        entry.audioFileName = nil
         entry.localAudioState = .evicted
         transaction.announces(Change(entryID: entry.id, kind: .freed))
     }
@@ -310,13 +310,13 @@ final class AudioLibrary {
     }
 
     static func existingFile(for entry: Entry) -> URL? {
-        guard let url = entry.audioFileURL.map(file(of:)), FileManager.default.fileExists(atPath: url.path)
+        guard let url = entry.audioFileURL, FileManager.default.fileExists(atPath: url.path)
         else { return nil }
         return url
     }
+}
 
-    /// Where a saved audio URL points now: the container's path changes between launches.
-    static func file(of url: URL) -> URL {
-        LibraryFiles.app.audio.appending(path: url.lastPathComponent)
-    }
+nonisolated extension Entry {
+    /// Its audio file, which may be gone from disk. The path is worked out every time: the container moves.
+    var audioFileURL: URL? { audioFileName.map { LibraryFiles.app.audio.appending(path: $0) } }
 }

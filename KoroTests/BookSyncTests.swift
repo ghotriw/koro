@@ -72,7 +72,7 @@ private final class Device {
         case .bookFile(let id, let hash): return try copy(try #require(storage.file(named: hash, of: id)))
         case .audio(let id):
             guard let url = try entry(id).audioFileURL else { throw Skipped() }
-            return try copy(AudioLibrary.file(of: url))
+            return try copy(url)
         case .timings(let id): data = try entry(id).tokens ?? Data()
         case .text(let id): data = Data(try entry(id).body.utf8)
         case .document(let id): data = try #require(try entry(id).content?.document)
@@ -492,9 +492,9 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try b.receive([.audio(chapter.id)], from: a, peerID: peer)
 
         let received = try #require(try b.entries().first { $0.id == chapter.id })
-        defer { received.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
+        defer { received.audioFileURL.map { try? fm.removeItem(at: $0) } }
         #expect(received.audioHash == chapter.audioHash && received.tokens == timings)
-        #expect(try Data(contentsOf: AudioLibrary.file(of: #require(received.audioFileURL))) == bytes)
+        #expect(try Data(contentsOf: #require(received.audioFileURL)) == bytes)
         #expect(received.version == chapter.version)
         // The other chapter has none and is applied with the book.
         #expect(try b.entries().count == 2)
@@ -532,7 +532,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         let again = try sync(from: a, to: b)
         #expect(Set(again) == [.timings(chapter.id), .audio(chapter.id)])
         let completed = try #require(try b.entries().first { $0.id == chapter.id })
-        defer { completed.audioFileURL.map { try? fm.removeItem(at: AudioLibrary.file(of: $0)) } }
+        defer { completed.audioFileURL.map { try? fm.removeItem(at: $0) } }
         #expect(completed.localAudioState == .available)
         #expect(completed.audioHash == chapter.audioHash && completed.version == 3)
     }
@@ -925,8 +925,8 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     /// The chapter on `b` loses its file without losing its record, as after a restore or a lost file.
     private func loseFile(on device: Device, state: LocalAudioState = .missing) throws -> Koro.Entry {
         let chapter = try #require(try device.entries().first)
-        if let url = chapter.audioFileURL { try? FileManager.default.removeItem(at: AudioLibrary.file(of: url)) }
-        chapter.audioFileURL = nil
+        if let url = chapter.audioFileURL { try? FileManager.default.removeItem(at: url) }
+        chapter.audioFileName = nil
         chapter.localAudioState = state
         try device.context.save()
         return chapter
@@ -949,7 +949,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         #expect(audioNames(sent).count == 1)
         #expect(chapter.localAudioState == .available)
         #expect(chapter.audioFileURL != nil)
-        #expect(try Data(contentsOf: AudioLibrary.file(of: try #require(chapter.audioFileURL))) == bytes)
+        #expect(try Data(contentsOf: try #require(chapter.audioFileURL)) == bytes)
         #expect(chapter.audioHash == hash)
         #expect(chapter.version == version)  // the record is untouched
     }
@@ -1456,7 +1456,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     private func setAudio(_ bytes: String, of entry: Koro.Entry, on device: Device) throws {
         let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
         try Data(bytes.utf8).write(to: file)
-        entry.audioFileURL = file
+        entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
         try entry.timeAudio(hash: FileHashing.sha256(string: bytes))
         entry.audioOrigin = SpeechInput.origin(
@@ -1517,7 +1517,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         #expect(entry.localAudioState == .missing)
         #expect(try await run(b, shared, published).isEmpty)
         #expect(entry.localAudioState == .available && bytes(of: entry) == "speech")
-        if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+        if let url = entry.audioFileURL { _ = b.track(url) }
 
         // Freed audio is not fetched back.
         try AudioLibrary.freeNow(entry)
@@ -1572,7 +1572,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try await shared.put(published)
         #expect(try await run(b, shared, published).isEmpty)
         #expect(ours.title == "Edited" && bytes(of: ours) == "new" && ours.localAudioState == .available)
-        if let url = ours.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+        if let url = ours.audioFileURL { _ = b.track(url) }
     }
 
     /// Not shared when its record was published, but in the folder now and still in iCloud only.
@@ -1594,7 +1594,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
         #expect(try await run(b, shared, published).isEmpty)
         #expect(bytes(of: ours) == "new" && ours.version == theirs.version)
-        if let url = ours.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+        if let url = ours.audioFileURL { _ = b.track(url) }
     }
 
     /// Without a network the wait is one timeout, not one for every object, and what is here is taken.
@@ -1708,7 +1708,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         // The name audio from the folder gets.
         let old = b.track(URL.documentsDirectory.appending(path: "\(theirs.id.uuidString).m4a"))
         try Data("old".utf8).write(to: old)
-        mine.audioFileURL = old
+        mine.audioFileName = old.lastPathComponent
         try b.context.save()
         let published = try publish(a)
         try await shared.put(published)
@@ -1724,7 +1724,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         b.context.rollback()
         #expect(try await run(b, shared, published).isEmpty)
         let entry = try #require(try b.entries().first)
-        if let url = entry.audioFileURL { _ = b.track(AudioLibrary.file(of: url)) }
+        if let url = entry.audioFileURL { _ = b.track(url) }
         #expect(bytes(of: entry) == "new" && entry.version == 3)
         #expect(!FileManager.default.fileExists(atPath: old.path))
         // Nor is the file of the run that was not saved left over: nothing would ever name it.
@@ -2071,7 +2071,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
             identities[index].generation = outcome.published.generation
             if let cleanup = outcome.cleanup { unneeded[index] = cleanup.unneeded }
             for entry in try device.entries() {
-                if let url = entry.audioFileURL { _ = device.track(AudioLibrary.file(of: url)) }
+                if let url = entry.audioFileURL { _ = device.track(url) }
             }
             return outcome
         }
@@ -2107,7 +2107,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         if let audio {
             let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
             try Data(audio.utf8).write(to: file)
-            entry.audioFileURL = file
+            entry.audioFileName = file.lastPathComponent
             entry.localAudioState = .available
             try entry.timeAudio(hash: FileHashing.sha256(string: audio))
             entry.audioOrigin = SpeechInput.origin(
@@ -2511,7 +2511,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         for (copy, bytes, device) in [(entry, "phone", phone), (mine, "mac", mac)] {
             let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
             try Data(bytes.utf8).write(to: file)
-            copy.audioFileURL = file
+            copy.audioFileName = file.lastPathComponent
             copy.localAudioState = .available
             try copy.timeAudio(hash: FileHashing.sha256(string: bytes))
             copy.audioOrigin = nil
@@ -2642,7 +2642,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try addEntry("Fine", to: a)
         // A chapter's document that is not the one its hash names, and an audio file with other bytes.
         try #require(book.entries.first).content?.document = Data("damaged".utf8)
-        try Data("other".utf8).write(to: AudioLibrary.file(of: try #require(sound.audioFileURL)))
+        try Data("other".utf8).write(to: try #require(sound.audioFileURL))
 
         let outcome = try await group.sync(0)
         #expect(outcome.published.omitted.contains(book.id))
@@ -2909,7 +2909,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
             carried("textOffsetProjectionVersion", \.textOffsetProjectionVersion),
             carried("textOffsetTextHash", \.textOffsetTextHash),
             // About the file on this device.
-            local("audioFileURL"), local("localAudioState"),
+            local("audioFileName"), local("localAudioState"),
             carried("audioHash", \.audioHash), carried("fileSize", \.fileSize),
             carried("audioOriginData", { Self.text($0.audioOrigin as Any) }),
             carried("audioSource", \.audioSource), carried("audioSourceUpdatedAt", \.audioSourceUpdatedAt),
@@ -3016,7 +3016,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
             folder: folder)
         let audio = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
         try Data("audio".utf8).write(to: audio)
-        entry.audioFileURL = audio
+        entry.audioFileName = audio.lastPathComponent
         entry.fileSize = 5
         let hash = FileHashing.sha256(string: "audio")
         try entry.timeAudio(duration: 30, hash: hash)

@@ -263,7 +263,7 @@ import Testing
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
             buffer.frameLength = frames
             try AVAudioFile(forWriting: file, settings: format.settings).write(from: buffer)
-            entry.audioFileURL = file
+            entry.audioFileName = file.lastPathComponent
             try entry.timeAudio(duration: TimeInterval(seconds), hash: FileHashing.sha256(url: file))
             // A recording would not give way to the backup's audio.
             entry.audioOrigin = SpeechInput.origin(

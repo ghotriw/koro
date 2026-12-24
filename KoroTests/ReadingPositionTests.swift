@@ -519,7 +519,7 @@ private struct Device {
         entry.bodyHash = FileHashing.sha256(string: entry.body)
         let audio = Self.newFile()
         try Data("A".utf8).write(to: audio)
-        entry.audioFileURL = audio
+        entry.audioFileName = audio.lastPathComponent
         entry.localAudioState = .available
         entry.audioHash = sha("A")
         entry.fileSize = 1

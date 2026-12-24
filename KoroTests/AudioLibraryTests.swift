@@ -22,7 +22,7 @@ import Testing
         let destination = documents.appending(path: "\(UUID().uuidString).m4a")
         defer { [old, destination].forEach { try? FileManager.default.removeItem(at: $0) } }
         try Data(String(repeating: "a", count: 4_000_000).utf8).write(to: old)
-        entry.audioFileURL = old
+        entry.audioFileName = old.lastPathComponent
 
         FileHashing.backfillHashes(entries: [entry], folders: [])
         try AudioLibrary.installTimed(staged("b"), as: destination, in: entry, hash: "new") { _ in }

@@ -320,9 +320,9 @@ extension SyncEngine {
         }
         guard !received.isEmpty else { return }
         var descriptor = FetchDescriptor<Entry>()
-        descriptor.propertiesToFetch = [\.audioFileURL]
+        descriptor.propertiesToFetch = [\.audioFileName]
         guard let entries = try? context.fetch(descriptor) else { return }
-        let named = Set(entries.compactMap { $0.audioFileURL?.lastPathComponent })
+        let named = Set(entries.compactMap(\.audioFileName))
         for file in received where !named.contains(file.lastPathComponent) {
             syncLog(.deleted, "SyncEngine: removing \(file.lastPathComponent), which no entry names")
             try? FileManager.default.removeItem(at: file)

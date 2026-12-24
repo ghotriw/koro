@@ -201,7 +201,7 @@ extension Entry {
             return
         }
         if localAudioState == .evicted { return }
-        let here = audioFileURL.map { FileManager.default.fileExists(atPath: AudioLibrary.file(of: $0).path) } ?? false
+        let here = audioFileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         localAudioState = here ? .available : .missing
     }
 

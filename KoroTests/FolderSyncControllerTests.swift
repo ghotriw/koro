@@ -336,7 +336,7 @@ import Testing
         let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data("speech".utf8).write(to: file)
         defer { for url in [folder, file] { try? FileManager.default.removeItem(at: url) } }
-        entry.audioFileURL = file
+        entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
         let hash = FileHashing.sha256(string: "speech")
         try entry.timeAudio(hash: hash)
@@ -411,7 +411,7 @@ import Testing
         entry.recordBodyIdentity()
         let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         try Data(bytes.utf8).write(to: file)
-        entry.audioFileURL = file
+        entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
         try entry.timeAudio(hash: FileHashing.sha256(string: bytes))
         entry.audioOrigin = SpeechInput.origin(
@@ -460,7 +460,7 @@ import Testing
         phone.controller.syncsAudio = true
         await phone.controller.sync(phone.context)?.value
         #expect(text.localAudioState == .available)
-        if let url = text.audioFileURL { try FileManager.default.removeItem(at: AudioLibrary.file(of: url)) }
+        if let url = text.audioFileURL { try FileManager.default.removeItem(at: url) }
     }
 
     @Test func cancellingWhileALibraryIsCreatedConnectsNothing() async throws {

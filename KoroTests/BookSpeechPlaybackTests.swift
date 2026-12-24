@@ -845,7 +845,7 @@ extension BookSpeechPlaybackTests {
         model.wordTokens = BookLibrary.evenWords(of: chapter.projection.text, duration: 10)
         chapter.recordReadingPlace(offset: 6)
         if prepared { session.prepare(chapter.id) }
-        chapter.audioFileURL = library.newFile()
+        chapter.audioFileName = library.newFile().lastPathComponent
         model.togglePlayback(startingAt: 11)
         #expect(session.liveSpeech?.offset == 11)
         #expect(library.folder.readingPlace?.offset == 11)

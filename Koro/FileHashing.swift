@@ -60,8 +60,7 @@ enum FileHashing {
         }
 
         let entrySnapshots: [EntrySnapshot] = entries.compactMap { e in
-            guard e.audioHash == nil, let url = e.audioFileURL else { return nil }
-            let resolved = AudioLibrary.file(of: url)
+            guard e.audioHash == nil, let resolved = e.audioFileURL else { return nil }
             guard fm.fileExists(atPath: resolved.path) else { return nil }
             return EntrySnapshot(
                 objectID: ObjectIdentifier(e), resolvedURL: resolved, entryID: e.id,

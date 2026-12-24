@@ -746,7 +746,7 @@ partial audio is designed.
 ### MVP
 
 - One active audio version per entry, stored in the existing fields
-  (`audioFileURL`, `audioHash`, `tokens`). No `AudioVersion` entity yet.
+  (`audioFileName`, `audioHash`, `tokens`). No `AudioVersion` entity yet.
 - Generation produces whole chapters only. Starting from a chosen place
   generates the whole chapter, then plays from that place.
 - Sync exchanges whole files, as today. Partial audio is neither published as

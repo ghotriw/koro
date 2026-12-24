@@ -256,7 +256,8 @@ nonisolated final class Entry: Versionable, Orderable {
     var updatedAt: Date
     var sortOrder: Int = 0
     var lastPosition: TimeInterval?
-    var audioFileURL: URL?
+    /// The name of its audio file on this device, in the library's audio directory.
+    var audioFileName: String?
     /// What the audio was made with, JSON; use `audioOrigin`. Set in the same save as `audioHash`.
     var audioOriginData: Data?
     /// Where the chapter's audio is meant to come from, with its own date (`mergeAudioSource`).

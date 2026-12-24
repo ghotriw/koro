@@ -284,7 +284,7 @@ private func makeBook(count: Int) throws -> (ids: [UUID], map: BookTextMap) {
 
         private func removeAudio(of folder: Folder) {
             for entry in folder.entries {
-                if let url = entry.audioFileURL { try? FileManager.default.removeItem(at: AudioLibrary.file(of: url)) }
+                if let url = entry.audioFileURL { try? FileManager.default.removeItem(at: url) }
             }
         }
 

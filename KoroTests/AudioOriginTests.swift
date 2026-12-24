@@ -238,7 +238,7 @@ import Testing
         let folder = Folder(name: "Book")
         folder.setSpeechSettings(voice: "bf_emma", speed: 1.2, now: late)
         let entry = Entry(title: "Chapter", body: "text", folder: folder)
-        entry.audioFileURL = audio
+        entry.audioFileName = audio.lastPathComponent
         try entry.timeAudio(hash: FileHashing.sha256(url: audio))
         entry.audioOrigin = SpeechInput.origin(
             textIdentity: entry.textIdentity, voice: "bf_emma", speed: 1.2, modelVersion: "r")

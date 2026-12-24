@@ -287,7 +287,7 @@ import Testing
             let entry = Entry(title: "Entry", body: "alpha beta", folder: folder)
             entryID = entry.id
             making.insert(entry)
-            entry.audioFileURL = .documentsDirectory.appending(path: audioName)
+            entry.audioFileName = audioName
             try entry.timeAudio(hash: FileHashing.sha256(string: "audio"))
             entry.audioOrigin =
                 recording
@@ -296,7 +296,7 @@ import Testing
             entry.sortOrder = 4
             entry.mergeFinished(at: .now, updatedAt: .now)
             if freed {
-                entry.audioFileURL = nil
+                entry.audioFileName = nil
                 entry.localAudioState = .evicted
             }
             making.insert(Note(entryId: entry.id, quote: "alpha", range: NSRange(location: 0, length: 5)))
@@ -403,7 +403,7 @@ import Testing
         func cleanUp() {
             let names = [audioName, coverName, newCoverName, chosenName]
             let entries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
-            let audio = entries.compactMap { $0.audioFileURL.map(AudioLibrary.file(of:)) }
+            let audio = entries.compactMap { $0.audioFileURL }
             for file in names.map(url) + audio + [store, speechDirectory] {
                 try? FileManager.default.removeItem(at: file)
             }

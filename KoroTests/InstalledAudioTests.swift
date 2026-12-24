@@ -33,7 +33,7 @@ private final class Device {
             let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
             try Data("A".utf8).write(to: file)
             files.append(file)
-            entry.audioFileURL = file
+            entry.audioFileName = file.lastPathComponent
         }
         try entry.timeAudio(hash: FileHashing.sha256(data: Data("A".utf8)))
         entry.fileSize = 1
@@ -113,7 +113,7 @@ private final class Device {
     func cleanUp() {
         for file in files { try? FileManager.default.removeItem(at: file) }
         if let entry, let url = entry.audioFileURL {
-            try? FileManager.default.removeItem(at: AudioLibrary.file(of: url))
+            try? FileManager.default.removeItem(at: url)
         }
     }
 }
@@ -660,7 +660,7 @@ private final class Device {
         do {
             let library = try context(allowsSave: true)
             let entry = Entry(id: id, title: "Entry", body: archived.body, updatedAt: .distantPast)
-            entry.audioFileURL = file
+            entry.audioFileName = file.lastPathComponent
             try entry.timeAudio(hash: try #require(archived.audioHash))
             entry.audioOrigin = .userFile(name: "a.mp3")
             library.insert(entry)

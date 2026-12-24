@@ -969,7 +969,7 @@ final class PlaybackSession {
     }
 
     private func audioFile(of id: UUID) -> URL? {
-        entry(with: id)?.audioFileURL.map(AudioLibrary.file(of:))
+        entry(with: id)?.audioFileURL
     }
 
     /// Builds a player for the entry's audio, keeping `playWhenReady` if it is the same entry.
