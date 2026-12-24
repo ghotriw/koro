@@ -1,8 +1,9 @@
 import ESpeakBridge
 import Foundation
-import SpeechAlignmentCore
 import SpeechAlignmentRuntime
 import Testing
+
+@testable import SpeechAlignmentCore
 
 @Test func cancellationPrecedesOpeningTheInput() async throws {
     let token = AlignmentCancellationToken()
@@ -158,6 +159,49 @@ import Testing
             pending.cancel()
             await #expect(throws: CancellationError.self) { try await pending.value }
             #expect(ContinuousClock.now - cancelled < .seconds(5))
+        }
+
+        private func speech(of text: String, in folder: URL) throws -> (AlignmentTranscript, ESpeakReference) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let transcript = try AlignmentTranscript.prepare(renderedText: text)
+            return (
+                transcript,
+                try ESpeakReferenceSynthesizer.synthesize(
+                    text: transcript.speechText, directory: folder, cancellation: .init())
+            )
+        }
+
+        @Test(arguments: [
+            "Все люди рождаются свободными и равными в своём достоинстве и правах.",
+            "כל בני האדם נולדו בני חורין ושווים בערכם ובזכויותיהם.",
+            "يولد جميع الناس أحرارًا متساوين في الكرامة والحقوق.",
+            "人人生而自由，在尊严和权利上一律平等。他们赋有理性和良心，并应以兄弟关系的精神相对待。",
+        ])
+        func aTextTheVoiceSpellsOutIsRefused(text: String) throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (transcript, reference) = try speech(of: text, in: folder)
+            let error = #expect(throws: AlignmentError.self) {
+                try SpeechAlignment.align(
+                    sourceAudioURL: reference.wavURL, referenceAudioURL: reference.wavURL, transcript: transcript,
+                    wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks)
+            }
+            #expect(error?.localizedDescription.contains("spelled letter by letter") == true)
+        }
+
+        @Test(arguments: [
+            "In 1984, 1985 and 1986 the BBC paid $1,234,567.89 to 7654321 viewers.",
+            "Write to first.last@mail.example.com or see https://www.example.co.uk/page-7.html today.",
+            "Natasha said «Привет» and wrote 東京 on the wall before the train left for the old town.",
+            "Tous les êtres humains naissent libres et égaux en dignité et en droits.",
+        ])
+        func numbersAddressesAndForeignWordsAreNotSpelledOut(text: String) throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (transcript, reference) = try speech(of: text, in: folder)
+            let spoken = words(transcript.speechText)
+            #expect(reference.wordMarks.count >= Int(Double(spoken.count) * 0.8))
+            #expect(!isSpelledOut(spoken, wordMarks: reference.wordMarks))
         }
 
         /// The path is longer than 200 bytes in DerivedData, in LiveContainer and for an app opened from quarantine.

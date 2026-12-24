@@ -99,9 +99,12 @@ In English 93 to 99 % of the words were compared. Below about 90 % the numbers s
   into single letters. In text stored decomposed (NFD), `é` ends a word too: 61 of 576 French words were cut.
   Adding `\p{M}` fixed all three and left the British recording unchanged.
 - Words are found by spaces and punctuation, so Chinese, Japanese and Thai get one highlight per clause.
-- `align` refuses when eSpeak-NG reports fewer than 80 % of the words. It is a sensible guard, but its message does
-  not say that the language may be wrong. The other side has no guard: when `en-us` spells Cyrillic there are too many events, not too few, so
-  nothing is refused and the timings are silently wrong.
+- `align` refused only when eSpeak-NG reported fewer than 80 % of the words. When `en-us` spells Cyrillic there are too
+  many events, not too few, so nothing was refused and the timings were silently wrong. The number of events alone does
+  not show it: ordinary text full of large numbers has up to 8 events a word. The share of words of letters read in
+  three pieces or more does. It is 0 % in English, Spanish, German and French and in texts of numbers, addresses and
+  code, 11 % in a list of names such as "Nguyễn", and 75 to 90 % in Russian, Ukrainian, Hebrew, Arabic, Chinese and
+  Japanese, 20 % in Thai. `align` now refuses above 15 %.
 
 The features and DTW themselves assume nothing about the language.
 

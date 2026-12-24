@@ -73,6 +73,29 @@ func words(_ text: String) -> [Word] {
     }
 }
 
+/// Whether the voice could not read the text and spelled it, as an English voice does with Cyrillic, Hebrew, Arabic
+/// or Chinese. Such speech aligns to anything, seconds or minutes off. A word read whole has one mark. Numbers and
+/// addresses have many in any language, so only words of letters count.
+func isSpelledOut(_ words: [Word], wordMarks: [WordMark]) -> Bool {
+    let marks = wordMarks.map(\.range.location).sorted()
+    var next = 0
+    var plain = 0
+    var spelled = 0
+    for word in words {
+        while next < marks.count, marks[next] < word.range.location { next += 1 }
+        let first = next
+        while next < marks.count, marks[next] < NSMaxRange(word.range) { next += 1 }
+        let isPlain =
+            word.range.length > 1
+            && word.text.unicodeScalars.allSatisfy { $0.properties.isAlphabetic || $0 == "'" || $0 == "’" }
+        guard isPlain else { continue }
+        plain += 1
+        if next - first > 2 { spelled += 1 }
+    }
+    // Ordinary books have none; a text full of names such as "Nguyễn" reached 11 %.
+    return spelled > 2 && Double(spelled) > Double(plain) * 0.15
+}
+
 func decodeMono16k(
     _ url: URL, startSeconds: Double = 0, progress: AlignmentProgressHandler,
     onChunk: (UnsafeBufferPointer<Float>) throws -> Void
@@ -810,7 +833,12 @@ public enum SpeechAlignment {
         }
         guard wordMarks.count >= Int(Double(wordList.count) * 0.8) else {
             throw AlignmentError.invalidInput(
-                "Only \(wordMarks.count)/\(wordList.count) word markers were generated; refusing to align truncated speech"
+                "Koro could not read this text aloud to align it: only \(wordMarks.count) of \(wordList.count) words were spoken. Alignment supports English only."
+            )
+        }
+        guard !isSpelledOut(wordList, wordMarks: wordMarks) else {
+            throw AlignmentError.invalidInput(
+                "Koro could not read this text aloud to align it: its words are spelled letter by letter. Alignment supports English only."
             )
         }
         let profile = options.mfccProfile.rawValue
