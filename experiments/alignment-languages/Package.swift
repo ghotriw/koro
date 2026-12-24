@@ -10,6 +10,7 @@ let package = Package(
             name: "AlignmentLanguages",
             dependencies: [
                 .product(name: "AppleTranscription", package: "SpeechAlignment"),
+                .product(name: "AudioProcessing", package: "SpeechAlignment"),
                 .product(name: "SpeechAlignmentCore", package: "SpeechAlignment"),
                 .product(name: "SpeechAlignmentRuntime", package: "SpeechAlignment"),
             ],

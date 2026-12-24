@@ -232,6 +232,17 @@ corridor and the fine pass follows it. Heard words were removed for 5, 10, 20 an
 
 Below 30 % the heard words are ignored. The transcriber matched 86 % and more of the real recordings on average.
 
+**The whole way of a book**, `BookAlignment.run` with the audio converted to AAC, on the Mac:
+
+| Chapter | Without the transcriber | With it | > 0.5 s |
+|---|---:|---:|---:|
+| The Letters from No One, 25 min | 28.8 s | 28.4 s | 0.35 to 0.11 % |
+| An Unexpected Party, 56 min | 63.5 s | 70.4 s | 3.0 to 1.0 % |
+
+The transcriber listens while the reference is spoken and the sound analyzed, which slows neither. `en-US` and `en-GB`
+hear British chapters and American conversation equally well (at most 0.14 points apart over 0.5 s), so any English
+model on the device will do.
+
 ## Other languages
 
 Median error and share over 0.5 s on clean recordings of 180 to 400 s:

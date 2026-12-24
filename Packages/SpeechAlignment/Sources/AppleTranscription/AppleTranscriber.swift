@@ -18,11 +18,13 @@ public enum AppleTranscriber {
     public enum Failure: LocalizedError, Equatable {
         case unsupported
         case modelMissing
+        case downloadStalled
 
         public var errorDescription: String? {
             switch self {
             case .unsupported: "Speech recognition does not support this device or language."
             case .modelMissing: "The speech recognition model of this language is not installed."
+            case .downloadStalled: "The speech recognition model could not be downloaded."
             }
         }
     }
@@ -40,20 +42,83 @@ public enum AppleTranscriber {
         }
     }
 
-    /// Returns at once when the model is there. `progress` goes from 0 to 1.
+    /// A locale of the language, such as "en", whose model is on the device: `preferred` if it is, or else any.
+    public static func installedLocale(language: String, preferred: Locale) async -> Locale? {
+        guard SpeechTranscriber.isAvailable else { return nil }
+        let installed = await SpeechTranscriber.installedLocales.filter {
+            $0.language.languageCode?.identifier == language
+        }
+        return installed.first { $0.identifier(.bcp47) == preferred.identifier(.bcp47) } ?? installed.first
+    }
+
+    /// Returns at once when the model is there. `progress` goes from 0 to 1. The system may wait for a better network
+    /// for as long as it takes, so a download that stands still for `patience` is given up; the system may still finish
+    /// it later.
     public static func installModel(
-        for locale: Locale, progress: @escaping @Sendable (Double) -> Void = { _ in }
+        for locale: Locale, patience: Duration = .seconds(60), progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws {
         guard let locale = await supported(locale) else { throw Failure.unsupported }
         try await reserve(locale)
         guard
             let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber(for: locale)])
         else { return }
-        let observation = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { value, _ in
-            progress(value.fractionCompleted)
+        try await waitWhileMoving(patience: patience, progress: progress) { report in
+            let observation = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { value, _ in
+                report(value.fractionCompleted)
+            }
+            defer { observation.invalidate() }
+            try await request.downloadAndInstall()
         }
-        defer { observation.invalidate() }
-        try await request.downloadAndInstall()
+    }
+
+    /// Waits for `work` only while it reports something new, and never for work that ignores its cancellation.
+    static func waitWhileMoving(
+        patience: Duration, progress: @escaping @Sendable (Double) -> Void,
+        work: @escaping @Sendable (_ report: @escaping @Sendable (Double) -> Void) async throws -> Void
+    ) async throws {
+        enum Event: Sendable {
+            case moved(Double)
+            case finished((any Error)?)
+            case tick
+        }
+        let (events, continuation) = AsyncStream.makeStream(of: Event.self)
+        let worker = Task {
+            do {
+                try await work { continuation.yield(.moved($0)) }
+                continuation.yield(.finished(nil))
+            } catch {
+                continuation.yield(.finished(error))
+            }
+        }
+        let clock = Task {
+            while !Task.isCancelled {
+                try await Task.sleep(for: min(patience / 4, .seconds(1)))
+                continuation.yield(.tick)
+            }
+        }
+        defer {
+            clock.cancel()
+            worker.cancel()
+        }
+        var share = -1.0
+        var lastMove = ContinuousClock.now
+        for await event in events {
+            switch event {
+            case .moved(let value):
+                guard value > share else { continue }
+                share = value
+                lastMove = .now
+                progress(value)
+            case .finished(let error):
+                try Task.checkCancellation()
+                if let error { throw error }
+                return
+            case .tick:
+                if ContinuousClock.now - lastMove > patience { throw Failure.downloadStalled }
+            }
+        }
+        // The stream has no end of its own: this task was cancelled.
+        throw CancellationError()
     }
 
     /// Never downloads: throws `modelMissing` when the model is not installed. `progress` is the share of the recording

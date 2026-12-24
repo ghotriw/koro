@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
+		E10100000000000000000021 /* AppleTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000025 /* AppleTranscription */; };
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
@@ -90,6 +91,7 @@
 				E20400000000000000000001 /* BookImport in Frameworks */,
 				E20500000000000000000001 /* KoroLibrary in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
+				E10100000000000000000021 /* AppleTranscription in Frameworks */,
 				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
 				F2010000000000000000000A /* ptts in Frameworks */,
 			);
@@ -153,6 +155,7 @@
 				E20400000000000000000005 /* BookImport */,
 				E20500000000000000000005 /* KoroLibrary */,
 				E10100000000000000000015 /* AudioProcessing */,
+				E10100000000000000000025 /* AppleTranscription */,
 				E10100000000000000000006 /* SpeechAlignmentRuntime */,
 				F2010000000000000000000C /* ptts */,
 			);
@@ -683,6 +686,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
 			productName = SpeechAlignmentCore;
+		};
+		E10100000000000000000025 /* AppleTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
+			productName = AppleTranscription;
 		};
 		E10100000000000000000006 /* SpeechAlignmentRuntime */ = {
 			isa = XCSwiftPackageProductDependency;

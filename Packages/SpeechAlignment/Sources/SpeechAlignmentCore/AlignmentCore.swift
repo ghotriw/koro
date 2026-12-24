@@ -780,14 +780,11 @@ public struct AlignmentOptions {
     public var singleRadiusSeconds: Double
     public var skipSeconds: Double
     public var ignoreRanges: [AlignmentTimeRange]
-    /// What a recognizer heard in the source, in order. Aligns better and faster than the sound alone. Without it, or
-    /// when too little of it is in the text, only the sound is compared.
-    public var heardWords: [HeardWord]
     public init(
         mode: AlignmentMode = .multipass, memoryMode: AlignmentMemoryMode = .checkpointed,
         mfccProfile: AlignmentMFCCProfile = .legacy, coarseRadiusSeconds: Double = 360,
         fineRadiusSeconds: Double = defaultFineRadiusSeconds, singleRadiusSeconds: Double = 45,
-        skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = [], heardWords: [HeardWord] = []
+        skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = []
     ) {
         self.mode = mode
         self.memoryMode = memoryMode
@@ -797,11 +794,10 @@ public struct AlignmentOptions {
         self.singleRadiusSeconds = singleRadiusSeconds
         self.skipSeconds = skipSeconds
         self.ignoreRanges = ignoreRanges
-        self.heardWords = heardWords
     }
 }
 
-public struct AlignmentToken: Codable, Equatable {
+public struct AlignmentToken: Codable, Equatable, Sendable {
     public let word: String
     public let nsRange: [Int]
     public let startTime: Double
@@ -814,7 +810,7 @@ public struct AlignmentToken: Codable, Equatable {
     }
 }
 
-public struct AlignmentResult: Codable, Equatable {
+public struct AlignmentResult: Codable, Equatable, Sendable {
     public let tokens: [AlignmentToken]
     public let interpolatedWordIndices: [Int]
     public let adjustedStartWordIndices: [Int]
@@ -822,39 +818,71 @@ public struct AlignmentResult: Codable, Equatable {
 }
 
 public enum SpeechAlignment {
-    /// Below this share of the text the heard words are ignored: they are of another text or another language.
-    static let minimumHeardShare = 0.3
-
-    static func trustedAnchors(
-        _ text: [Word], wordMarks: [WordMark], options: AlignmentOptions, progress: AlignmentProgressHandler
-    ) throws -> [HeardAnchor]? {
-        guard !options.heardWords.isEmpty else { return nil }
-        let marks = wordMarks.sorted { $0.range.location < $1.range.location }
-        var next = 0
-        let rows = text.map { word -> Int? in
-            while next < marks.count, marks[next].range.location < word.range.location { next += 1 }
-            guard next < marks.count, marks[next].range.location < NSMaxRange(word.range) else { return nil }
-            return max(0, Int(marks[next].time * 100))
-        }
-        let (anchors, share) = try heardAnchors(
-            text, rows: rows, heard: options.heardWords, skipSeconds: options.skipSeconds,
-            ignoring: options.ignoreRanges)
-        progress(.diagnostic("[heard] \(Int(share * 100)) % of the text, \(anchors.count) anchors"))
-        return share >= minimumHeardShare && !anchors.isEmpty ? anchors : nil
+    public static func align(
+        sourceAudioURL: URL, referenceAudioURL: URL, transcript: AlignmentTranscript,
+        wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [], heardWords: [HeardWord] = [],
+        options: AlignmentOptions = AlignmentOptions(),
+        applyTranscriptAudioDirectives: Bool = true,
+        progress: @escaping AlignmentProgressHandler = { _ in }
+    ) throws -> AlignmentResult {
+        try PreparedAlignment(
+            sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL, transcript: transcript,
+            wordMarks: wordMarks, phonemeMarks: phonemeMarks, options: options,
+            applyTranscriptAudioDirectives: applyTranscriptAudioDirectives, progress: progress
+        ).align(heardWords: heardWords, progress: progress)
     }
 
+    /// The same for the exact text that was spoken, with ranges in it.
     public static func align(
         sourceAudioURL: URL, referenceAudioURL: URL, transcript: String,
         wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
         options: AlignmentOptions = AlignmentOptions(),
-        mappedWordRanges: [NSRange]? = nil,
         progress: @escaping AlignmentProgressHandler = { _ in }
     ) throws -> AlignmentResult {
-        let wordList = words(transcript)
-        guard !wordList.isEmpty else { throw AlignmentError.invalidInput("No words found in transcript") }
-        if let mappedWordRanges, mappedWordRanges.count != wordList.count {
-            throw AlignmentError.invalidInput("Mapped display range count does not match spoken word count")
+        try PreparedAlignment(
+            sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL, speechText: transcript,
+            transcript: nil, wordMarks: wordMarks, phonemeMarks: phonemeMarks, options: options, progress: progress
+        ).align(progress: progress)
+    }
+}
+
+/// An alignment with the sound analyzed: what can be done while a recognizer still listens.
+public struct PreparedAlignment {
+    /// Nil when the ranges are to stay those of the spoken text.
+    let transcript: AlignmentTranscript?
+    let wordList: [Word]
+    let wordMarks: [WordMark]
+    let phonemeMarks: [PhonemeMark]
+    let options: AlignmentOptions
+    let reference: AudioFeatures
+    let source: AudioFeatures
+
+    /// Refuses a text the voice could not read before it opens the audio.
+    public init(
+        sourceAudioURL: URL, referenceAudioURL: URL, transcript: AlignmentTranscript,
+        wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
+        options: AlignmentOptions = AlignmentOptions(),
+        applyTranscriptAudioDirectives: Bool = true,
+        progress: @escaping AlignmentProgressHandler = { _ in }
+    ) throws {
+        var options = options
+        if applyTranscriptAudioDirectives {
+            options.skipSeconds = transcript.skipSeconds
+            options.ignoreRanges = transcript.ignoreRanges
         }
+        try self.init(
+            sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL, speechText: transcript.speechText,
+            transcript: transcript, wordMarks: wordMarks, phonemeMarks: phonemeMarks, options: options,
+            progress: progress)
+    }
+
+    init(
+        sourceAudioURL: URL, referenceAudioURL: URL, speechText: String, transcript: AlignmentTranscript?,
+        wordMarks: [WordMark], phonemeMarks: [PhonemeMark], options: AlignmentOptions,
+        progress: @escaping AlignmentProgressHandler
+    ) throws {
+        let wordList = words(speechText)
+        guard !wordList.isEmpty else { throw AlignmentError.invalidInput("No words found in transcript") }
         guard wordMarks.count >= Int(Double(wordList.count) * 0.8) else {
             throw AlignmentError.invalidInput(
                 "Koro could not read this text aloud to align it: only \(wordMarks.count) of \(wordList.count) words were spoken. Alignment supports English only."
@@ -866,43 +894,102 @@ public enum SpeechAlignment {
             )
         }
         let profile = options.mfccProfile.rawValue
-        let memoryMode = options.memoryMode.rawValue
         progress(.diagnostic("[mfcc] profile: \(profile)"))
-        let anchors = try trustedAnchors(wordList, wordMarks: wordMarks, options: options, progress: progress)
-        let includeCoarse = options.mode == .multipass && anchors == nil
-        func extractReference(coarse: Bool) throws -> AudioFeatures {
-            progress(.referenceFeatures)
-            progress(.diagnostic("[audio] streaming reference through MFCC"))
-            return try extractAudioFeatures(
-                referenceAudioURL, includeCoarse: coarse, includeRMS: false, profile: profile, progress: progress)
+        progress(.referenceFeatures)
+        progress(.diagnostic("[audio] streaming reference through MFCC"))
+        reference = try extractAudioFeatures(
+            referenceAudioURL, includeCoarse: options.mode == .multipass, includeRMS: false, profile: profile,
+            progress: progress)
+        progress(.sourceFeatures)
+        progress(.diagnostic("[audio] streaming source through MFCC"))
+        source = try extractAudioFeatures(
+            sourceAudioURL, includeCoarse: options.mode == .multipass, includeRMS: true, profile: profile,
+            skipSeconds: options.skipSeconds, ignoreRanges: options.ignoreRanges, progress: progress)
+        self.transcript = transcript
+        self.wordList = wordList
+        self.wordMarks = wordMarks
+        self.phonemeMarks = phonemeMarks
+        self.options = options
+    }
+
+    /// Below this share of the text the heard words are ignored: they are of another text or another language.
+    static let minimumHeardShare = 0.3
+
+    static func trustedAnchors(
+        _ text: [Word], wordMarks: [WordMark], heardWords: [HeardWord], options: AlignmentOptions,
+        progress: AlignmentProgressHandler
+    ) throws -> [HeardAnchor]? {
+        guard !heardWords.isEmpty else { return nil }
+        let marks = wordMarks.sorted { $0.range.location < $1.range.location }
+        var next = 0
+        let rows = text.map { word -> Int? in
+            while next < marks.count, marks[next].range.location < word.range.location { next += 1 }
+            guard next < marks.count, marks[next].range.location < NSMaxRange(word.range) else { return nil }
+            return max(0, Int(marks[next].time * 100))
         }
-        func extractSource(coarse: Bool) throws -> AudioFeatures {
-            progress(.sourceFeatures)
-            progress(.diagnostic("[audio] streaming source through MFCC"))
-            return try extractAudioFeatures(
-                sourceAudioURL, includeCoarse: coarse, includeRMS: true, profile: profile,
-                skipSeconds: options.skipSeconds, ignoreRanges: options.ignoreRanges, progress: progress)
+        let (anchors, share) = try heardAnchors(
+            text, rows: rows, heard: heardWords, skipSeconds: options.skipSeconds,
+            ignoring: options.ignoreRanges)
+        progress(.diagnostic("[heard] \(Int(share * 100)) % of the text, \(anchors.count) anchors"))
+        return share >= minimumHeardShare && !anchors.isEmpty ? anchors : nil
+    }
+
+    /// `heardWords` is what a recognizer heard in the source, in order. It aligns better and faster than the sound
+    /// alone. Without it, or when too little of it is in the text, only the sound is compared.
+    public func align(
+        heardWords: [HeardWord] = [], progress: @escaping AlignmentProgressHandler = { _ in }
+    ) throws -> AlignmentResult {
+        let aligned = try alignSpokenWords(heardWords: heardWords, progress: progress)
+        guard let transcript else { return aligned }
+        let display = transcript.displayText as NSString
+        var startTimes = [Double?](repeating: nil, count: transcript.displayWordRanges.count)
+        var endTimes = [Double?](repeating: nil, count: transcript.displayWordRanges.count)
+        for (speechIndex, displayIndex) in transcript.speechWordToDisplayWord.enumerated() {
+            let token = aligned.tokens[speechIndex]
+            startTimes[displayIndex] = min(startTimes[displayIndex] ?? token.startTime, token.startTime)
+            endTimes[displayIndex] = max(endTimes[displayIndex] ?? token.endTime, token.endTime)
         }
-        var refFeatures = try extractReference(coarse: includeCoarse)
-        var sourceFeatures = try extractSource(coarse: includeCoarse)
-        let rf = refFeatures.fine
-        let sf = sourceFeatures.fine
-        let sourceRMS = sourceFeatures.rms ?? []
+        let tokens = transcript.displayWordRanges.enumerated().compactMap { index, range -> AlignmentToken? in
+            guard let start = startTimes[index], let end = endTimes[index] else { return nil }
+            return AlignmentToken(word: display.substring(with: range), range: range, startTime: start, endTime: end)
+        }
+        func mapWordIndices(_ indices: [Int]) -> [Int] {
+            Array(
+                Set(
+                    indices.compactMap {
+                        transcript.speechWordToDisplayWord.indices.contains($0)
+                            ? transcript.speechWordToDisplayWord[$0] : nil
+                    })
+            ).sorted()
+        }
+        return AlignmentResult(
+            tokens: tokens,
+            interpolatedWordIndices: mapWordIndices(aligned.interpolatedWordIndices),
+            adjustedStartWordIndices: mapWordIndices(aligned.adjustedStartWordIndices),
+            phonemeEndWordCount: min(aligned.phonemeEndWordCount, transcript.displayWordRanges.count))
+    }
+
+    private func alignSpokenWords(
+        heardWords: [HeardWord], progress: @escaping AlignmentProgressHandler
+    ) throws -> AlignmentResult {
+        let memoryMode = options.memoryMode.rawValue
+        let rf = reference.fine
+        let sf = source.fine
+        let sourceRMS = source.rms ?? []
         let fineHopSeconds = 0.01
         var heardBand: SearchBand?
         var coarseBand: SearchBand?
-        if let anchors {
+        if let anchors = try Self.trustedAnchors(
+            wordList, wordMarks: wordMarks, heardWords: heardWords, options: options, progress: progress)
+        {
             let band = corridor(anchors, rows: rf.frameCount, sourceFrames: sf.frameCount)
             heardBand = band
             // A long stretch without heard words grows with the square of its length. Past the cost of a search without
             // them, the coarse pass finds the way through it.
             let affordable = rf.frameCount * (2 * max(2, Int(options.fineRadiusSeconds / fineHopSeconds)) + 1)
-            if band.cellCount > affordable {
-                refFeatures = try extractReference(coarse: true)
-                sourceFeatures = try extractSource(coarse: true)
-                if let ref = refFeatures.coarse, let source = sourceFeatures.coarse {
-                    coarseBand = band.coarser(by: 8, rows: ref.frameCount, sourceFrames: source.frameCount)
-                }
+            if band.cellCount > affordable, let coarseReference = reference.coarse, let coarseSource = source.coarse {
+                coarseBand = band.coarser(
+                    by: 8, rows: coarseReference.frameCount, sourceFrames: coarseSource.frameCount)
             }
         }
         let path: [Int]
@@ -910,10 +997,10 @@ public enum SpeechAlignment {
             progress(.finePass)
             progress(.diagnostic("[dtw] fine pass along the heard words: \(heardBand.cellCount) cells"))
             path = try dtwCheckpointed(rf, sf, band: heardBand, blockRows: 6000, progress: progress)
-        } else if options.mode == .multipass || coarseBand != nil {
+        } else if options.mode == .multipass {
             let coarseHop = 1280
             let coarseHopSeconds = Double(coarseHop) / 16000
-            guard let coarseRef = refFeatures.coarse, let coarseSrc = sourceFeatures.coarse else {
+            guard let coarseRef = reference.coarse, let coarseSrc = source.coarse else {
                 throw AlignmentError.invalidInput("Coarse features are missing")
             }
             let coarseRadiusFrames = max(2, Int(options.coarseRadiusSeconds / coarseHopSeconds))
@@ -1011,57 +1098,12 @@ public enum SpeechAlignment {
             let candidate = phonemeEnds[index].map { min(upper, max(start + 1, $0)) } ?? fallback
             let end = lastActiveFrame(sourceRMS, from: start, through: candidate) ?? candidate
             return AlignmentToken(
-                word: word.text, range: mappedWordRanges?[index] ?? word.range,
+                word: word.text, range: word.range,
                 startTime: Double(start) * 0.01, endTime: Double(end) * 0.01)
         }
         return AlignmentResult(
             tokens: tokens, interpolatedWordIndices: interpolatedWordIndices,
             adjustedStartWordIndices: adjustedStartWordIndices,
             phonemeEndWordCount: phonemeEnds.filter { $0 != nil }.count)
-    }
-
-    public static func align(
-        sourceAudioURL: URL, referenceAudioURL: URL, transcript: AlignmentTranscript,
-        wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
-        options: AlignmentOptions = AlignmentOptions(),
-        applyTranscriptAudioDirectives: Bool = true,
-        progress: @escaping AlignmentProgressHandler = { _ in }
-    ) throws -> AlignmentResult {
-        var effectiveOptions = options
-        if applyTranscriptAudioDirectives {
-            effectiveOptions.skipSeconds = transcript.skipSeconds
-            effectiveOptions.ignoreRanges = transcript.ignoreRanges
-        }
-        let mappedRanges = transcript.speechWordToDisplayWord.map { transcript.displayWordRanges[$0] }
-        let aligned = try align(
-            sourceAudioURL: sourceAudioURL, referenceAudioURL: referenceAudioURL,
-            transcript: transcript.speechText, wordMarks: wordMarks, phonemeMarks: phonemeMarks,
-            options: effectiveOptions, mappedWordRanges: mappedRanges, progress: progress)
-        let display = transcript.displayText as NSString
-        var startTimes = [Double?](repeating: nil, count: transcript.displayWordRanges.count)
-        var endTimes = [Double?](repeating: nil, count: transcript.displayWordRanges.count)
-        for (speechIndex, displayIndex) in transcript.speechWordToDisplayWord.enumerated() {
-            let token = aligned.tokens[speechIndex]
-            startTimes[displayIndex] = min(startTimes[displayIndex] ?? token.startTime, token.startTime)
-            endTimes[displayIndex] = max(endTimes[displayIndex] ?? token.endTime, token.endTime)
-        }
-        let tokens = transcript.displayWordRanges.enumerated().compactMap { index, range -> AlignmentToken? in
-            guard let start = startTimes[index], let end = endTimes[index] else { return nil }
-            return AlignmentToken(word: display.substring(with: range), range: range, startTime: start, endTime: end)
-        }
-        func mapWordIndices(_ indices: [Int]) -> [Int] {
-            Array(
-                Set(
-                    indices.compactMap {
-                        transcript.speechWordToDisplayWord.indices.contains($0)
-                            ? transcript.speechWordToDisplayWord[$0] : nil
-                    })
-            ).sorted()
-        }
-        return AlignmentResult(
-            tokens: tokens,
-            interpolatedWordIndices: mapWordIndices(aligned.interpolatedWordIndices),
-            adjustedStartWordIndices: mapWordIndices(aligned.adjustedStartWordIndices),
-            phonemeEndWordCount: min(aligned.phonemeEndWordCount, transcript.displayWordRanges.count))
     }
 }

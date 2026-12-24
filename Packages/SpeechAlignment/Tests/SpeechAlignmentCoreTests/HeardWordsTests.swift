@@ -98,8 +98,9 @@ private func heard(_ text: String, from start: Double = 0) -> [HeardWord] {
     let text = words("one two three four five six seven eight nine ten eleven twelve")
     let marks = text.map { WordMark(range: $0.range, time: Double($0.range.location) / 10) }
     func trusted(_ heardText: String) throws -> Int? {
-        try SpeechAlignment.trustedAnchors(
-            text, wordMarks: marks, options: AlignmentOptions(heardWords: heard(heardText)), progress: { _ in })?.count
+        try PreparedAlignment.trustedAnchors(
+            text, wordMarks: marks, heardWords: heard(heardText), options: AlignmentOptions(), progress: { _ in })?
+            .count
     }
     #expect(try trusted("one two three four") == 4)
     #expect(try trusted("one two three and then something else") == nil)

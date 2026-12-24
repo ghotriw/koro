@@ -1,3 +1,4 @@
+import AudioProcessing
 import ESpeakBridge
 import Foundation
 import SpeechAlignmentRuntime
@@ -171,6 +172,75 @@ import Testing
             )
         }
 
+        private func runBook(
+            in folder: URL, recognizer: SpeechRecognizer?,
+            progress: @escaping @Sendable (BookProgress) -> Void = { _ in }
+        ) async throws -> AlignmentResult {
+            let text = "The old lighthouse keeper climbed the stairs. Then he lit the great lamp and waited."
+            let (transcript, recording) = try speech(of: text, in: folder)
+            let output = folder.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            return try await BookAlignment.run(
+                source: recording.wavURL, transcript: transcript, directory: output,
+                encoding: AlignmentEncoding(codec: .aac, kbps: 64, stereo: false), recognizer: recognizer,
+                progress: progress
+            ).result
+        }
+
+        @Test func aRecognizerThatFailsLeavesTheSoundToDecide() async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let alone = try await runBook(in: folder, recognizer: nil)
+            let failed = try await runBook(in: folder) { _, _ in throw CocoaError(.featureUnsupported) }
+            // The first synthesis of a process sounds a little different from the next, which moves a word by a frame.
+            #expect(failed.tokens.count == alone.tokens.count)
+            #expect(zip(failed.tokens, alone.tokens).allSatisfy { abs($0.startTime - $1.startTime) < 0.02 })
+        }
+
+        @Test func theRecognizerHearsThePreparedAudioAndItsWordsAreUsed() async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (messages, continuation) = AsyncStream.makeStream(of: String.self)
+            _ = try await runBook(in: folder) { audio, progress in
+                #expect(audio.lastPathComponent == "audio.m4a" && FileManager.default.fileExists(atPath: audio.path))
+                progress(.listening(1))
+                return "The old lighthouse keeper climbed the stairs Then he lit the great lamp and waited"
+                    .split(separator: " ").enumerated().map {
+                        HeardWord(text: String($0.element), start: Double($0.offset) * 0.3, end: 6)
+                    }
+            } progress: {
+                switch $0 {
+                case .recognition(let share): continuation.yield("\(share)")
+                case .alignment(.diagnostic(let message)) where message.hasPrefix("[heard]"):
+                    continuation.yield(message)
+                default: break
+                }
+            }
+            continuation.finish()
+            let seen = await messages.reduce(into: []) { $0.append($1) }
+            #expect(seen == ["listening(1.0)", "[heard] 100 % of the text, 15 anchors"])
+        }
+
+        @Test func cancellingStopsTheRecognizerToo() async throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (started, continuation) = AsyncStream.makeStream(of: Void.self)
+            let task = Task {
+                // Also when it fails before the recognizer starts, so that the test does not wait for ever.
+                defer { continuation.finish() }
+                return try await runBook(in: folder) { _, _ in
+                    continuation.yield()
+                    try await Task.sleep(for: .seconds(60))
+                    return []
+                }
+            }
+            for await _ in started { break }
+            let began = ContinuousClock.now
+            task.cancel()
+            await #expect(throws: CancellationError.self) { try await task.value }
+            #expect(ContinuousClock.now - began < .seconds(20))
+        }
+
         /// The recording says a passage the text does not have.
         @Test func heardWordsLeadPastSpeechMissingFromTheText() throws {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -192,7 +262,7 @@ import Testing
             let result = try SpeechAlignment.align(
                 sourceAudioURL: recording.wavURL, referenceAudioURL: reference.wavURL, transcript: transcript,
                 wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks,
-                options: AlignmentOptions(heardWords: heard))
+                heardWords: heard)
             let start = try #require(result.tokens.first { $0.word == "Then" }).startTime
             let truth = try #require(marks.first { $0.range.location == said.range(of: "Then").location }).time
             #expect(abs(start - truth) < 0.2)

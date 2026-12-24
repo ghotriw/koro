@@ -1,5 +1,6 @@
 import AVFoundation
 import AppleTranscription
+import AudioProcessing
 import Foundation
 import SpeechAlignmentRuntime
 
@@ -14,6 +15,7 @@ import SpeechAlignmentRuntime
 //   AlignmentLanguages words <text file>
 //   AlignmentLanguages hear <locale> <output folder>: what SpeechTranscriber hears, to heard.json
 //   AlignmentLanguages heard <output folder>: aligns with heard.json too, and writes the starts to hybrid.json
+//   AlignmentLanguages book <locale or -> <output folder>: all the app does, with or without the transcriber
 //   AlignmentLanguages dump <output folder>: what transcriber/ needs, the features and today's starts
 
 struct TruthWord: Codable {
@@ -197,8 +199,7 @@ case "heard":
         text: transcript.speechText, directory: scratch, cancellation: .init())
     let heard = try JSONSerialization.jsonObject(
         with: Data(contentsOf: folder.appendingPathComponent("heard.json")))
-    var options = AlignmentOptions()
-    options.heardWords = (heard as? [[Any]] ?? []).compactMap { item in
+    let heardWords: [HeardWord] = (heard as? [[Any]] ?? []).compactMap { item in
         guard let text = item[0] as? String, let start = item[1] as? Double, let end = item[2] as? Double else {
             return nil
         }
@@ -208,7 +209,7 @@ case "heard":
     let result = try SpeechAlignment.align(
         sourceAudioURL: folder.appendingPathComponent("source.wav"), referenceAudioURL: reference.wavURL,
         transcript: transcript, wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks,
-        options: options, applyTranscriptAudioDirectives: false
+        heardWords: heardWords, applyTranscriptAudioDirectives: false
     ) { progress in
         if case .diagnostic(let message) = progress, message.contains("heard") || message.contains("coarse pass") {
             print(folder.lastPathComponent, message)
@@ -217,6 +218,28 @@ case "heard":
     let starts = result.tokens.map { [Double($0.nsRange[0]), $0.startTime] }
     try JSONSerialization.data(withJSONObject: starts).write(to: folder.appendingPathComponent("hybrid.json"))
     print(folder.lastPathComponent, String(format: "%.1f s", Date().timeIntervalSince(clock)))
+case "book":
+    let folder = URL(fileURLWithPath: arguments[2])
+    let text = try String(contentsOf: folder.appendingPathComponent("text.txt"), encoding: .utf8)
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    let locale = Locale(identifier: arguments[1])
+    let recognizer: SpeechRecognizer = { audio, progress in
+        try await AppleTranscriber.transcribe(audio, locale: locale) { progress(.listening($0)) }
+    }
+    let clock = Date()
+    let run = try await BookAlignment.run(
+        source: folder.appendingPathComponent("source.wav"), transcript: .prepare(renderedText: text),
+        directory: scratch, encoding: AlignmentEncoding(codec: .aac, kbps: 64, stereo: false),
+        recognizer: arguments[1] == "-" ? nil : recognizer)
+    let starts = run.result.tokens.map { [Double($0.nsRange[0]), $0.startTime] }
+    try JSONSerialization.data(withJSONObject: starts).write(to: folder.appendingPathComponent("hybrid.json"))
+    print(
+        folder.lastPathComponent,
+        String(
+            format: "%.1f s: audio %.1f, reference %.1f, the rest %.1f", Date().timeIntervalSince(clock),
+            run.preparationSeconds, run.synthesisSeconds, run.alignmentSeconds))
 case "dump":
     let folder = URL(fileURLWithPath: arguments[1])
     let source = folder.appendingPathComponent("source.wav")

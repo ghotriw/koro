@@ -20,6 +20,8 @@ final class AlignmentBookCreationService: ObservableObject {
         case synthesis = "Synthesizing reference"
         case reference = "Analyzing reference speech"
         case source = "Analyzing book audio"
+        case model = "Downloading speech model"
+        case listening = "Recognizing speech"
         case coarse = "Aligning chapters"
         case fine = "Refining word timings"
         case saving = "Saving book to library"
@@ -39,7 +41,7 @@ final class AlignmentBookCreationService: ObservableObject {
         WorkProgress(
             fraction: progress, stage: stage.rawValue,
             remaining: nil,
-            stagePercent: [.converting, .coarse, .fine].contains(stage) ? stagePercent : nil)
+            stagePercent: [.converting, .model, .listening, .coarse, .fine].contains(stage) ? stagePercent : nil)
     }
     var onProgress: (@MainActor (WorkProgress) -> Void)?
 
@@ -228,13 +230,20 @@ final class AlignmentBookCreationService: ObservableObject {
         case .synthesizing: next = (.synthesis, 0.18)
         case .alignment(.referenceFeatures): next = (.reference, 0.30)
         case .alignment(.sourceFeatures): next = (.source, 0.43)
-        case .alignment(.coarsePass): next = (.coarse, 0.55)
+        case .recognition(.downloadingModel(let fraction)):
+            stageFraction = fraction
+            next = (.model, 0.50)
+        case .recognition(.listening(let fraction)):
+            stageFraction = fraction
+            next = (.listening, 0.50 + 0.20 * fraction)
+        // After a recognizer that failed halfway the bar is already further.
+        case .alignment(.coarsePass): next = (.coarse, max(progress, 0.55))
         case .alignment(.finePass): next = (.fine, 0.70)
         case .alignment(.forward(let row, let total)):
             guard total > 0, stage == .coarse || stage == .fine else { return }
             let fraction = Double(row) / Double(total)
             stageFraction = fraction
-            next = (stage, stage == .coarse ? 0.55 + 0.14 * fraction : 0.70 + 0.20 * fraction)
+            next = (stage, stage == .coarse ? max(progress, 0.55 + 0.14 * fraction) : 0.70 + 0.20 * fraction)
         case .alignment(.diagnostic): return
         }
         guard next.1 >= progress else { return }
@@ -313,8 +322,8 @@ final class AlignmentBookCreationService: ObservableObject {
         do {
             let run = try await BookAlignment.run(
                 source: audioURL, transcript: transcript,
-                directory: workingDirectory, tempo: tempo, encoding: encoding, cancellation: cancellation,
-                progress: progress)
+                directory: workingDirectory, tempo: tempo, encoding: encoding,
+                recognizer: AlignmentRecognizer.english, cancellation: cancellation, progress: progress)
             let finalAudioURL = run.audioURL
             let aligned = run.result
             let wordTokens = aligned.tokens.map { token in

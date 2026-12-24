@@ -7,6 +7,8 @@ import Testing
 
 private let english = Locale(identifier: "en-US")
 
+private let ignored: @Sendable (Double) -> Void = { _ in }
+
 private func englishIsReady() async -> Bool {
     guard #available(macOS 26, iOS 26, *) else { return false }
     return await AppleTranscriber.readiness(for: english) == .ready
@@ -60,5 +62,51 @@ private func englishIsReady() async -> Bool {
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(last < 0.9)
+    }
+
+    @available(macOS 26, iOS 26, *)
+    @Test func aDownloadThatStandsStillIsGivenUp() async throws {
+        let began = ContinuousClock.now
+        await #expect(throws: AppleTranscriber.Failure.downloadStalled) {
+            try await AppleTranscriber.waitWhileMoving(patience: .milliseconds(200), progress: ignored) { report in
+                report(0.4)
+                // Ignores its cancellation, as a system call may.
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { continuation.resume() }
+                }
+            }
+        }
+        #expect(ContinuousClock.now - began < .seconds(4))
+    }
+
+    @available(macOS 26, iOS 26, *)
+    @Test func aSlowDownloadThatMovesIsWaitedFor() async throws {
+        let (shares, continuation) = AsyncStream.makeStream(of: Double.self)
+        let collect: @Sendable (Double) -> Void = { continuation.yield($0) }
+        try await AppleTranscriber.waitWhileMoving(
+            patience: .milliseconds(600), progress: collect
+        ) { report in
+            for step in 1...10 {
+                try await Task.sleep(for: .milliseconds(100))
+                report(Double(step) / 10)
+            }
+        }
+        continuation.finish()
+        #expect(await shares.reduce(into: []) { $0.append($1) } == (1...10).map { Double($0) / 10 })
+    }
+
+    @available(macOS 26, iOS 26, *)
+    @Test func cancellingLeavesTheDownloadAtOnce() async throws {
+        let task = Task {
+            try await AppleTranscriber.waitWhileMoving(patience: .seconds(60), progress: ignored) { _ in
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { continuation.resume() }
+                }
+            }
+        }
+        let began = ContinuousClock.now
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - began < .seconds(4))
     }
 }
