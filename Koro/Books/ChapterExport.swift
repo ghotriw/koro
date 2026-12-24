@@ -30,7 +30,7 @@ struct GenerationSheet: View {
                     Button("Cancel", action: onCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(ttsService.isLoading(voice: settings.voice) ? "Loading…" : "Start") {
+                    Button(ttsService.engines.isLoading(voice: settings.voice) ? "Loading…" : "Start") {
                         BookSpeechSettings.select(voice: settings.voice, speed: settings.speed)
                         onStart(settings.voice, settings.speed)
                     }

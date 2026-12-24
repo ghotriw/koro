@@ -454,10 +454,10 @@ nonisolated enum BookVoiceChoices {
     /// The available voices, and the stored voice when it is not among them, marked unavailable and kept so
     /// that showing the picker never changes it. While the engine's list is empty, because its voices are still
     /// loading or the engine is not installed (the model row below says so), the stored voice shows by name alone.
-    static func options(stored: String, available: [TTSService.VoiceInfo]) -> [Option] {
+    static func options(stored: String, available: [VoiceInfo]) -> [Option] {
         var options = available.map { Option(id: $0.id, label: $0.displayName) }
         if !options.contains(where: { $0.id == stored }) {
-            let name = PhononVoices.name(fromVoiceID: stored) ?? TTSService.VoiceInfo.kokoro(id: stored).name
+            let name = PhononVoices.name(fromVoiceID: stored) ?? VoiceInfo.kokoro(id: stored).name
             options.insert(Option(id: stored, label: available.isEmpty ? name : "\(name) (unavailable)"), at: 0)
         }
         return options
@@ -471,7 +471,7 @@ nonisolated enum BookAudioText {
         case .generated(let generated):
             let voice =
                 PhononVoices.name(fromVoiceID: generated.voice)
-                ?? TTSService.VoiceInfo.kokoro(id: generated.voice).name
+                ?? VoiceInfo.kokoro(id: generated.voice).name
             let speed = generated.speed.formatted(.number.precision(.fractionLength(0...2)))
             return "\(generated.engine.title) · \(voice) · \(speed)×"
         case .userFile(let name):

@@ -569,7 +569,7 @@ struct LibrarySettingsView: View {
 
     @AppStorage(RememberedSpeech.voiceKey) private var voice = RememberedSpeech.initialVoice
     private var voiceName: String {
-        "\(SpeechEngineKind(voiceID: voice).title) · \(PhononVoices.name(fromVoiceID: voice) ?? TTSService.VoiceInfo.kokoro(id: voice).name)"
+        "\(SpeechEngineKind(voiceID: voice).title) · \(PhononVoices.name(fromVoiceID: voice) ?? VoiceInfo.kokoro(id: voice).name)"
     }
 
     @Environment(LibraryLauncher.self) private var launcher: LibraryLauncher?

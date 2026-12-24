@@ -68,7 +68,7 @@ struct ModelDownloadRow: View {
                 .confirmationDialog("Delete the \(title) models?", isPresented: $confirmsRemoval) {
                     Button("Delete", role: .destructive) {
                         store.remove(modelID)
-                        Task { await ttsService.unloadEngine() }
+                        ttsService.engines.unload()
                     }
                 } message: {
                     Text("Saved audio stays. Download the models again to generate speech.")

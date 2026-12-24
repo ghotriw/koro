@@ -238,7 +238,7 @@ import Testing
     // MARK: The voice the screen shows
 
     @Test func theVoicePickerKeepsAStoredVoiceThatIsNotAvailable() {
-        let available = [TTSService.VoiceInfo.kokoro(id: "af_heart"), .kokoro(id: "bf_emma")]
+        let available = [VoiceInfo.kokoro(id: "af_heart"), .kokoro(id: "bf_emma")]
         let listed = BookVoiceChoices.options(stored: "af_heart", available: available)
         #expect(listed.map(\.id) == ["af_heart", "bf_emma"])
         let unknown = BookVoiceChoices.options(stored: "zz_gone", available: available)
@@ -255,7 +255,7 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: "RememberedSpeechTests"))
         defaults.removePersistentDomain(forName: "RememberedSpeechTests")
         defer { defaults.removePersistentDomain(forName: "RememberedSpeechTests") }
-        let available = [TTSService.VoiceInfo.kokoro(id: "bf_emma"), .kokoro(id: "af_heart")]
+        let available = [VoiceInfo.kokoro(id: "bf_emma"), .kokoro(id: "af_heart")]
         // Nothing remembered: the default voice and speed, not the first voice.
         let fresh = RememberedSpeech.switchTo(.kokoro, available: available, defaults: defaults)
         #expect(fresh?.voice == "af_heart" && fresh?.speed == 1.0)

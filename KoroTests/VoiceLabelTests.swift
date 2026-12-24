@@ -7,5 +7,5 @@ import Testing
     ("af_sarah", "🇺🇸 👩 Sarah"), ("zx_test", "👤 👤 Test"),
 ])
 func kokoroVoiceLabelsComeFromTheID(id: String, label: String) {
-    #expect(TTSService.VoiceInfo.kokoro(id: id).displayName == label)
+    #expect(VoiceInfo.kokoro(id: id).displayName == label)
 }

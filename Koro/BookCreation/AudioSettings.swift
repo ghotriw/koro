@@ -69,7 +69,7 @@ nonisolated enum RememberedSpeech {
     /// otherwise the first available voice, with the engine's last speed. Kokoro keeps its voice while its list is
     /// still loading. Nil when there is no voice to switch to.
     static func switchTo(
-        _ kind: SpeechEngineKind, available: [TTSService.VoiceInfo], defaults: UserDefaults = .standard
+        _ kind: SpeechEngineKind, available: [VoiceInfo], defaults: UserDefaults = .standard
     ) -> (voice: String, speed: Double)? {
         let remembered = defaults.string(forKey: key(for: kind)) ?? defaultVoice(for: kind)
         let voice: String
@@ -103,7 +103,7 @@ struct SpeechSettings: View {
     private var engine: SpeechEngineKind { SpeechEngineKind(voiceID: voice) }
 
     /// A build without a Phonon manifest has no Phonon voices. A stored Phonon voice can still be left there.
-    private var offersEngines: Bool { !tts.phononVoices.isEmpty || engine == .phonon }
+    private var offersEngines: Bool { !tts.engines.phononVoices.isEmpty || engine == .phonon }
 
     var body: some View {
         Group {
@@ -115,18 +115,19 @@ struct SpeechSettings: View {
                     .pickerStyle(.segmented)
                 }
                 Picker("Select Voice", selection: Binding(get: { voice }, set: { change($0, speed) })) {
-                    ForEach(BookVoiceChoices.options(stored: voice, available: tts.voices(for: engine))) { option in
+                    ForEach(BookVoiceChoices.options(stored: voice, available: tts.engines.voices(for: engine))) {
+                        option in
                         Text(option.label).tag(option.id)
                     }
                 }
                 .pickerStyle(.menu)
-                if engine == .kokoro && !tts.isKokoroInstalled {
+                if engine == .kokoro && !tts.engines.isInstalled(.kokoro) {
                     ModelDownloadRow(modelID: "kokoro", title: "Kokoro")
                 }
-                if engine == .phonon && !tts.isPhononInstalled {
+                if engine == .phonon && !tts.engines.isInstalled(.phonon) {
                     ModelDownloadRow(modelID: PhononVoices.packID, title: "Phonon")
                 }
-                if loadsEngine && tts.isLoading(voice: voice) {
+                if loadsEngine && tts.engines.isLoading(voice: voice) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Preparing voices…")
@@ -153,17 +154,17 @@ struct SpeechSettings: View {
                 })
         }
         // Runs again when a download finishes, which loads that engine.
-        .task(id: "\(engine.rawValue) \(tts.isKokoroInstalled) \(tts.isPhononInstalled)") {
-            if loadsEngine { await tts.prepare(engine: engine) }
+        .task(id: "\(engine.rawValue) \(tts.engines.isInstalled(.kokoro)) \(tts.engines.isInstalled(.phonon))") {
+            if loadsEngine { await tts.engines.prepare(engine: engine) }
         }
         // Whatever the settings loaded is freed a minute later unless a generation starts.
-        .onDisappear { if loadsEngine { tts.scheduleIdleUnload() } }
+        .onDisappear { if loadsEngine { tts.engines.scheduleIdleUnload() } }
     }
 
     /// The engine's last or default voice and its last speed: the old engine's speed may be a step the new one does
     /// not have. Without a voice to switch to nothing changes.
     private func switchEngine(to kind: SpeechEngineKind) {
-        guard kind != engine, let choice = RememberedSpeech.switchTo(kind, available: tts.voices(for: kind))
+        guard kind != engine, let choice = RememberedSpeech.switchTo(kind, available: tts.engines.voices(for: kind))
         else { return }
         change(choice.voice, choice.speed)
     }

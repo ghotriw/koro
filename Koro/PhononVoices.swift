@@ -11,7 +11,7 @@ nonisolated enum PhononVoices {
 
     /// The manifest names the voices, so they can be chosen before the download. Without one,
     /// only a local development pack has a folder, and its `bundle.json` lists them instead.
-    static func voices(manifestFiles: [String]?, directory: URL?) -> [TTSService.VoiceInfo] {
+    static func voices(manifestFiles: [String]?, directory: URL?) -> [VoiceInfo] {
         struct Bundle: Decodable { let voices: [String] }
 
         let names =
@@ -26,7 +26,7 @@ nonisolated enum PhononVoices {
         // Packs published before the narrators-only export also hold character voices: skip them.
         return names.sorted().compactMap { name in
             display[name].map {
-                TTSService.VoiceInfo(id: idPrefix + name, name: name, flag: $0.flag, genderEmoji: $0.gender)
+                VoiceInfo(id: idPrefix + name, name: name, flag: $0.flag, genderEmoji: $0.gender)
             }
         }
     }
