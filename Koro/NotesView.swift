@@ -369,7 +369,8 @@ struct ToastText: View {
             .padding(.vertical, 10)
             .glassEffect(in: Capsule())
             .task(id: message) {
-                try? await Task.sleep(for: .seconds(1.5))
+                // Cancelled when another message takes its place: that one has its own time.
+                guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
                 withAnimation { onEnd() }
             }
     }
