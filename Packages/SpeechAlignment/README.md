@@ -1,29 +1,91 @@
 # SpeechAlignment
 
-ESpeakNG.xcframework is linked on iOS and native macOS, on Apple silicon only. The macOS binary
-requires macOS 15 or later, and Mac Catalyst has no matching slice.
-[The development guide](../../docs/development.md#espeak-ng) says how it is built and changed. See
-[third-party notices](../../THIRD_PARTY_NOTICES.md) before distribution.
+Finds when each word of a text is said in a recording of it, on the device. For iOS 18.2 and macOS 15 or later on
+Apple silicon. English is the language it was measured with.
 
-SpeechAlignmentRuntime links eSpeak-NG, so an app that ships it is distributed under GPL-3.0.
-AudioProcessing, SpeechAlignmentCore and AppleTranscription do not depend on eSpeak-NG and can be used under
-[Apache-2.0](../../LICENSE) alone.
+```swift
+import SpeechAlignment
+import SpeechAlignmentApple
+import SpeechAlignmentESpeak
 
-- AudioProcessing owns AAC conversion for Kokoro TTS and imported audio.
-- SpeechAlignmentCore maps transcripts to UTF-16 ranges and aligns audio using MFCC and DTW. Words a
-  recognizer heard, with rough times, tell it where to look; without them the sound alone decides.
-- AppleTranscription hears those words on the device with SpeechTranscriber (iOS 26, macOS 26).
-- SpeechAlignmentRuntime owns final audio preparation, the serialized C synthesis bridge
-  and BookAlignment.run. Koro and the [iOS benchmark](../../experiments/swift-espeak-dtw/Tools/iOSBenchmark)
-  call this same entry point on a background task.
+var aligner = SpeechAligner(reference: ESpeakSynthesizer())
+if #available(iOS 26, macOS 26, *) { aligner.recognizer = AppleRecognizer() }
 
-`BookAlignment.run` takes the recognizer as a function and works without one, or when it fails.
+let words = try await aligner.align(audio: audioURL, text: text)
+for word in words {
+    print(word.text, word.start, word.end)
+}
+```
+
+`AlignedWord` has the word, its UTF-16 range in the text, and its start and end in seconds. To highlight it in a
+string use `Range(word.range, in: text)`. [AlignWords](Examples/AlignWords) is the same as a command-line tool.
+
+## How it works
+
+A synthetic voice reads the text. Its word times are known, so matching its sound to the recording (MFCC and dynamic
+time warping) gives the times of the words there. A recognizer, when there is one, first hears the recording: the words
+it shares with the text show where to look. Without one, or when it fails, the sound alone decides.
 [The measurements](../../experiments/alignment-languages/README.md) say what it gains.
 
-Give each run a fresh directory. The caller owns cleanup after saving the final audio.
-The runtime reuses compatible M4A when no trim or tempo change is needed. It aligns the
-final audio and applies ignore ranges only to decoded analysis samples. The reader must
-render the same display text used to compute token ranges.
+## Products and licenses
+
+| Product | What it has | License of an app that ships it |
+| --- | --- | --- |
+| `SpeechAlignment` | The algorithm and the protocols for a voice and a recognizer | Yours; the code is [Apache-2.0](../../LICENSE) |
+| `SpeechAlignmentApple` | `AppleRecognizer`, with `SpeechTranscriber` of iOS 26 and macOS 26 | Yours, the same |
+| `SpeechAlignmentESpeak` | `ESpeakSynthesizer`, with [eSpeak-NG](https://github.com/espeak-ng/espeak-ng) | **GPL-3.0** for the app as a whole |
+
+The third is the only voice included. For an app that cannot be GPL-3.0, write a `ReferenceSynthesizer` for another
+voice. Swift Package Manager downloads eSpeak-NG for every client of the package, but links it only to those that use
+the third product. See [the third-party notices](../../THIRD_PARTY_NOTICES.md) before distribution.
+
+## More control
+
+```swift
+// Show progress. It is called from any thread.
+let words = try await aligner.align(audio: audioURL, text: text) { step in
+    switch step {
+    case .recognizing(.listening(let share)): print("Listening", share)
+    case .refining(let share): print("Aligning", share)
+    default: break
+    }
+}
+
+// Parts of the recording that are not in the text, in seconds.
+try await aligner.align(audio: audioURL, text: text, ignoring: [0..<12.5])
+
+// Parts of the text the recording does not say, such as captions.
+let page = try AlignmentText(text, spokenRanges: ranges)
+try await aligner.align(audio: audioURL, text: page)
+```
+
+- Cancel the task to stop.
+- `AppleRecognizer` downloads a speech model when the device has none for the language.
+  `AppleRecognizer(downloadsModel: false)` never does; `readiness()` and `installModel()` let the app do it ahead.
+- A text the voice cannot read throws `AlignmentError.unreadText` or `.spelledOutText`.
+- `isEstimated` marks a word the voice did not report; its start is a guess between its neighbours.
+
+Your own voice or recognizer is one function each:
+
+```swift
+struct MyVoice: ReferenceSynthesizer {
+    func synthesize(_ text: String, in directory: URL) async throws -> ReferenceSpeech {
+        // Speak the text into a file and say when each word begins.
+        ReferenceSpeech(audio: file, words: [WordMark(range: NSRange(location: 0, length: 5), time: 0.12)])
+    }
+}
+
+struct MyRecognizer: SpeechRecognizer {
+    func recognize(
+        _ audio: URL, progress: @escaping @Sendable (RecognitionProgress) -> Void
+    ) async throws -> [HeardWord] {
+        [HeardWord(text: "Hello", start: 0.1, end: 0.5)]
+    }
+}
+```
+
+## Development
 
 Run `swift test --package-path Packages/SpeechAlignment` from the repository root.
-The macOS CLI is a separate [experimental client](../../experiments/swift-espeak-dtw/Tools).
+[The development guide](../../docs/development.md#espeak-ng) says how the eSpeak-NG framework is built and changed. It
+has no slice for Mac Catalyst or the Intel Mac.

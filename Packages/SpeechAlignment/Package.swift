@@ -5,15 +5,14 @@ let package = Package(
     name: "SpeechAlignment",
     platforms: [.iOS("18.2"), .macOS(.v15)],
     products: [
-        .library(name: "AppleTranscription", targets: ["AppleTranscription"]),
-        .library(name: "AudioProcessing", targets: ["AudioProcessing"]),
-        .library(name: "SpeechAlignmentCore", targets: ["SpeechAlignmentCore"]),
-        .library(name: "SpeechAlignmentRuntime", targets: ["SpeechAlignmentRuntime"]),
+        .library(name: "SpeechAlignment", targets: ["SpeechAlignment"]),
+        .library(name: "SpeechAlignmentApple", targets: ["SpeechAlignmentApple"]),
+        // Links eSpeak-NG: an app that ships it is distributed under GPL-3.0.
+        .library(name: "SpeechAlignmentESpeak", targets: ["SpeechAlignmentESpeak"]),
     ],
     targets: [
-        .target(name: "AudioProcessing"),
-        .target(name: "SpeechAlignmentCore"),
-        .target(name: "AppleTranscription", dependencies: ["SpeechAlignmentCore"]),
+        .target(name: "SpeechAlignment"),
+        .target(name: "SpeechAlignmentApple", dependencies: ["SpeechAlignment"]),
         .binaryTarget(
             // Built by Tools/ESpeakNG/build.sh. The release carries the source too.
             name: "ESpeakNG",
@@ -25,17 +24,13 @@ let package = Package(
             dependencies: [
                 .target(name: "ESpeakNG", condition: .when(platforms: [.iOS, .macOS]))
             ], publicHeadersPath: "include"),
-        .target(
-            name: "SpeechAlignmentRuntime",
-            dependencies: [
-                "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge",
-            ]),
+        .target(name: "SpeechAlignmentESpeak", dependencies: ["SpeechAlignment", "ESpeakBridge"]),
+        .testTarget(name: "SpeechAlignmentTests", dependencies: ["SpeechAlignment"]),
         .testTarget(
-            name: "AppleTranscriptionTests",
-            dependencies: ["AppleTranscription", "SpeechAlignmentCore", "SpeechAlignmentRuntime"]),
-        .testTarget(name: "SpeechAlignmentCoreTests", dependencies: ["SpeechAlignmentCore"]),
+            name: "SpeechAlignmentAppleTests",
+            dependencies: ["SpeechAlignment", "SpeechAlignmentApple", "SpeechAlignmentESpeak"]),
         .testTarget(
-            name: "SpeechAlignmentRuntimeTests",
-            dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge"]),
+            name: "SpeechAlignmentESpeakTests",
+            dependencies: ["SpeechAlignment", "SpeechAlignmentESpeak", "ESpeakBridge"]),
     ]
 )

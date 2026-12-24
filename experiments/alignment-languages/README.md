@@ -210,7 +210,7 @@ and are not counted.
 
 ### In Swift
 
-`SpeechAlignmentCore` takes the heard words in `AlignmentOptions.heardWords` and knows nothing of who heard them. The
+`SpeechAlignment` takes the heard words from any `SpeechRecognizer` and knows nothing of who heard them. The
 results are those of the scripts: 1.72 % over 0.5 s on the 18 unseen Buckeye recordings (1.77 in Python), 2.55 % on
 Talking About Colours, 0.97 % on An Unexpected Party, 0.16 % on The Letters from No One. Alignment of the 56 minutes
 takes 10 s, features included, against 54 s; the transcriber needs its 51 s besides. Without heard words the output is
@@ -265,9 +265,9 @@ In English 93 to 99 % of the words were compared. Below about 90 % the numbers s
 
 ## What in the code assumes English
 
-- `ESpeakReferenceSynthesizer.synthesize` has `voice: "en-us"` as a default, and `BookAlignment.run` never passes
+- `ESpeakSynthesizer` has `voice: "en-us"` as a default, and `BookAlignment.run` never passes
   another. A book's language is stored in `Folder.language` and is not used.
-- `words()` in `AlignmentCore.swift` takes letters and digits but not combining marks (`\p{M}`). Hindi and Thai fall
+- `words()` in the core takes letters and digits but not combining marks (`\p{M}`). Hindi and Thai fall
   into single letters. In text stored decomposed (NFD), `é` ends a word too: 61 of 576 French words were cut.
   Adding `\p{M}` fixed all three and left the British recording unchanged.
 - Words are found by spaces and punctuation, so Chinese, Japanese and Thai get one highlight per clause.
@@ -283,7 +283,7 @@ The features and DTW themselves assume nothing about the language.
 ## Repeat it
 
 ```sh
-swift build -c release --package-path experiments/alignment-languages
+swift build -c release -Xswiftc -enable-testing --package-path experiments/alignment-languages
 bench=experiments/alignment-languages/.build/release/AlignmentLanguages
 $bench voices en-GB
 $bench speak com.apple.voice.compact.en-GB.Daniel text.txt runs/daniel
@@ -302,7 +302,7 @@ The scripts of the correction are in `transcriber/`. Buckeye comes from its own 
 
 ```sh
 cd experiments/alignment-languages
-swift build -c release -Xswiftc -enable-testing     # dump reads the features from inside the package
+swift build -c release -Xswiftc -enable-testing     # the bench reads the inside of the package
 python3 transcriber/buckeye.py <corpus>/s0901b runs/s0901b
 .build/release/AlignmentLanguages hear en-US runs/s0901b
 .build/release/AlignmentLanguages dump runs/s0901b

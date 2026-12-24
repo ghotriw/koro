@@ -7,9 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
-		E10100000000000000000021 /* AppleTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000025 /* AppleTranscription */; };
-		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
+		E10100000000000000000001 /* SpeechAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignment */; };
+		E10100000000000000000021 /* SpeechAlignmentApple in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000025 /* SpeechAlignmentApple */; };
+		E10100000000000000000002 /* KoroAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* KoroAlignment */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
 		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
 		E20300000000000000000001 /* KoroModels in Frameworks */ = {isa = PBXBuildFile; productRef = E20300000000000000000005 /* KoroModels */; };
@@ -85,14 +85,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */,
-				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
+				E10100000000000000000001 /* SpeechAlignment in Frameworks */,
 				E20200000000000000000001 /* KoroKokoro in Frameworks */,
 				E20300000000000000000001 /* KoroModels in Frameworks */,
 				E20400000000000000000001 /* BookImport in Frameworks */,
 				E20500000000000000000001 /* KoroLibrary in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
-				E10100000000000000000021 /* AppleTranscription in Frameworks */,
-				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
+				E10100000000000000000021 /* SpeechAlignmentApple in Frameworks */,
+				E10100000000000000000002 /* KoroAlignment in Frameworks */,
 				F2010000000000000000000A /* ptts in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -149,14 +149,14 @@
 			name = Koro;
 			packageProductDependencies = (
 				E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */,
-				E10100000000000000000005 /* SpeechAlignmentCore */,
+				E10100000000000000000005 /* SpeechAlignment */,
 				E20200000000000000000005 /* KoroKokoro */,
 				E20300000000000000000005 /* KoroModels */,
 				E20400000000000000000005 /* BookImport */,
 				E20500000000000000000005 /* KoroLibrary */,
 				E10100000000000000000015 /* AudioProcessing */,
-				E10100000000000000000025 /* AppleTranscription */,
-				E10100000000000000000006 /* SpeechAlignmentRuntime */,
+				E10100000000000000000025 /* SpeechAlignmentApple */,
+				E10100000000000000000006 /* KoroAlignment */,
 				F2010000000000000000000C /* ptts */,
 			);
 			productName = Koro;
@@ -217,6 +217,7 @@
 				E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */,
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
 				E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */,
+				E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */,
 				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
 				E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */,
 				E20400000000000000000008 /* XCLocalSwiftPackageReference "Packages/BookImport" */,
@@ -642,6 +643,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/SpeechAlignment;
 		};
+		E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoroAlignment;
+		};
 		E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/KoroKokoro;
@@ -682,24 +687,24 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		E10100000000000000000005 /* SpeechAlignmentCore */ = {
+		E10100000000000000000005 /* SpeechAlignment */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
-			productName = SpeechAlignmentCore;
+			productName = SpeechAlignment;
 		};
-		E10100000000000000000025 /* AppleTranscription */ = {
+		E10100000000000000000025 /* SpeechAlignmentApple */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
-			productName = AppleTranscription;
+			productName = SpeechAlignmentApple;
 		};
-		E10100000000000000000006 /* SpeechAlignmentRuntime */ = {
+		E10100000000000000000006 /* KoroAlignment */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
-			productName = SpeechAlignmentRuntime;
+			package = E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */;
+			productName = KoroAlignment;
 		};
 		E10100000000000000000015 /* AudioProcessing */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;
+			package = E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */;
 			productName = AudioProcessing;
 		};
 		E20200000000000000000005 /* KoroKokoro */ = {

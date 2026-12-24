@@ -4,15 +4,18 @@ import PackageDescription
 let package = Package(
     name: "AlignmentLanguages",
     platforms: [.macOS(.v26)],
-    dependencies: [.package(path: "../../Packages/SpeechAlignment")],
+    dependencies: [
+        .package(path: "../../Packages/SpeechAlignment"), .package(path: "../../Packages/KoroAlignment"),
+    ],
     targets: [
         .executableTarget(
             name: "AlignmentLanguages",
             dependencies: [
-                .product(name: "AppleTranscription", package: "SpeechAlignment"),
-                .product(name: "AudioProcessing", package: "SpeechAlignment"),
-                .product(name: "SpeechAlignmentCore", package: "SpeechAlignment"),
-                .product(name: "SpeechAlignmentRuntime", package: "SpeechAlignment"),
+                .product(name: "SpeechAlignment", package: "SpeechAlignment"),
+                .product(name: "AudioProcessing", package: "KoroAlignment"),
+                .product(name: "KoroAlignment", package: "KoroAlignment"),
+                .product(name: "SpeechAlignmentApple", package: "SpeechAlignment"),
+                .product(name: "SpeechAlignmentESpeak", package: "SpeechAlignment"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)])
     ]

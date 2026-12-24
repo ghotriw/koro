@@ -1,7 +1,7 @@
 import AudioProcessing
 import BookImport
 import Foundation
-import SpeechAlignmentCore
+import KoroAlignment
 import SwiftData
 import Testing
 
@@ -9,7 +9,7 @@ import Testing
 @testable import KoroLibrary
 
 /// Aligning a chapter to an audio file: its transcript is the chapter's own text, and the audio installs with that
-/// text's identity. The alignment itself (eSpeak and DTW) is covered in the SpeechAlignment package.
+/// text's identity. The alignment itself (eSpeak and DTW) is covered in the KoroAlignment and SpeechAlignment packages.
 @MainActor
 private struct Chapter {
     let context: ModelContext
@@ -68,7 +68,6 @@ private struct Chapter {
         // Literal asterisks are text in a chapter, not Markdown.
         let words = transcript.displayWordRanges.map { ns.substring(with: $0) }
         #expect(words == ["Привіт", "світе", "world", "Друга", "частина"])
-        #expect(transcript.speechWordToDisplayWord == [0, 1, 2, 3, 4])
         // The emoji is two UTF-16 units: "world" starts after it, at 21, not at 20.
         #expect(transcript.displayWordRanges[2] == NSRange(location: 21, length: 5))
         #expect(transcript.displayWordRanges[3] == ns.range(of: "Друга"))
@@ -110,13 +109,13 @@ private struct Chapter {
 
         // Timings made for another text of the chapter.
         let stale = TextProjection.plain("One two four.")
-        #expect(throws: AlignmentError.self) {
+        #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: stale, audio: nil, in: chapter.context)
         }
         // Audio that arrived meanwhile is not overwritten either.
         entry.audioFileName = "x.m4a"
-        #expect(throws: AlignmentError.self) {
+        #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: nil, in: chapter.context)
         }
@@ -155,13 +154,13 @@ private struct Chapter {
         // Realigned, regenerated or synced meanwhile: the result would overwrite newer audio.
         try chapter.install(
             "b", hash: "B", at: URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
-        #expect(throws: AlignmentError.self) {
+        #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: before, in: chapter.context)
         }
         // Removed meanwhile.
         AudioLibrary.removeAudio(from: entry)
-        #expect(throws: AlignmentError.self) {
+        #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: before, in: chapter.context)
         }

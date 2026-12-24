@@ -1,14 +1,15 @@
 import Foundation
-import SpeechAlignmentCore
+import KoroAlignment
 
 /// Creates the ZIP archive format consumed by Koro's SAF book importer.
 public enum SAFBookArchive {
     public static func create(from folderURL: URL, to archiveURL: URL) throws {
         guard folderURL.standardizedFileURL != archiveURL.standardizedFileURL else {
-            throw AlignmentError.invalidInput("Book folder and archive paths must be different")
+            throw BookAlignmentError.invalidInput("Book folder and archive paths must be different")
         }
-        try FileManager.default.createDirectory(at: archiveURL.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: archiveURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: archiveURL)
 
         let coordinator = NSFileCoordinator()
@@ -24,7 +25,7 @@ public enum SAFBookArchive {
         if let copyError { throw copyError }
         if let coordinationError { throw coordinationError }
         guard FileManager.default.fileExists(atPath: archiveURL.path) else {
-            throw AlignmentError.invalidInput("The system did not create a book ZIP archive")
+            throw BookAlignmentError.invalidInput("The system did not create a book ZIP archive")
         }
     }
 }

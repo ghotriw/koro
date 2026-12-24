@@ -3,9 +3,10 @@ import AudioProcessing
 import BookImport
 import Combine
 import Foundation
+import KoroAlignment
 import KoroLibrary
-import SpeechAlignmentCore
-import SpeechAlignmentRuntime
+import SpeechAlignment
+import SpeechAlignmentApple
 import SwiftData
 
 @MainActor
@@ -54,14 +55,13 @@ final class AlignmentBookCreationService: ObservableObject {
     }
 
     private var worker: Task<AlignmentBookArtifact, Error>?
-    /// The token of the run in progress, or of the last one.
-    private var cancellation: AlignmentCancellationToken?
+    /// The run in progress, or the last one. Late progress of another is not shown.
+    private var run: UUID?
     /// What `SpeechWork` knows this alignment by.
     private var workKey: UUID?
 
     func cancel() {
         guard canCancel else { return }
-        cancellation?.cancel()
         worker?.cancel()
         if let workKey { SpeechWork.shared.cancel(workKey) }
         stage = .cancelling
@@ -122,10 +122,9 @@ final class AlignmentBookCreationService: ObservableObject {
                     audioURL: audioURL, markdown: markdown, chapter: chapterProjection, title: title, tempo: tempo,
                     preserveText: preserveText)
             }
-            let cancellation = self.cancellation ?? AlignmentCancellationToken()
             defer { try? FileManager.default.removeItem(at: artifact.workingDirectory) }
             try Task.checkCancellation()
-            guard !cancellation.isCancelled else { throw CancellationError() }
+            guard stage != .cancelling else { throw CancellationError() }
 
             stage = .saving
             progress = 0.96
@@ -175,14 +174,15 @@ final class AlignmentBookCreationService: ObservableObject {
             stage = .done
             isRunning = false
             self.worker = nil
-            self.cancellation = nil
+            self.run = nil
             return entry
         } catch {
-            stage = error is CancellationError || self.cancellation?.isCancelled == true ? .cancelled : .failed
-            if self.worker?.isCancelled == true { self.cancellation?.cancel() }
+            let isCancelled =
+                error is CancellationError || stage == .cancelling || self.worker?.isCancelled == true
+            stage = isCancelled ? .cancelled : .failed
             isRunning = false
             self.worker = nil
-            self.cancellation = nil
+            self.run = nil
             throw error
         }
     }
@@ -194,11 +194,11 @@ final class AlignmentBookCreationService: ObservableObject {
     ) async throws -> AlignmentBookArtifact {
         stage = .transcript
         progress = 0.02
-        let cancellation = AlignmentCancellationToken()
-        self.cancellation = cancellation
+        let run = UUID()
+        self.run = run
         let progressHandler: @Sendable (BookProgress) -> Void = { [weak self] message in
             Task { @MainActor [weak self] in
-                guard let self, self.cancellation === cancellation, self.canCancel else { return }
+                guard let self, self.run == run, self.canCancel else { return }
                 self.updateProgress(for: message)
             }
         }
@@ -206,14 +206,13 @@ final class AlignmentBookCreationService: ObservableObject {
         let worker = Task.detached(priority: .userInitiated) {
             try await Self.buildArtifact(
                 audioURL: audioURL, markdown: markdown, chapter: chapter, title: title,
-                tempo: tempo, preserveText: preserveText, encoding: encoding, cancellation: cancellation,
+                tempo: tempo, preserveText: preserveText, encoding: encoding,
                 progress: progressHandler)
         }
         self.worker = worker
         return try await withTaskCancellationHandler {
             try await worker.value
         } onCancel: {
-            cancellation.cancel()
             worker.cancel()
         }
     }
@@ -227,24 +226,22 @@ final class AlignmentBookCreationService: ObservableObject {
             guard fraction.isFinite, (0...1).contains(fraction), stage != .synthesis else { return }
             stageFraction = fraction
             next = (.converting, 0.03 + 0.15 * fraction)
-        case .synthesizing: next = (.synthesis, 0.18)
-        case .alignment(.referenceFeatures): next = (.reference, 0.30)
-        case .alignment(.sourceFeatures): next = (.source, 0.43)
-        case .recognition(.downloadingModel(let fraction)):
+        case .alignment(.synthesizingReference): next = (.synthesis, 0.18)
+        case .alignment(.analyzingReference): next = (.reference, 0.30)
+        case .alignment(.analyzingRecording): next = (.source, 0.43)
+        case .alignment(.recognizing(.downloadingModel(let fraction))):
             stageFraction = fraction
             next = (.model, 0.50)
-        case .recognition(.listening(let fraction)):
+        case .alignment(.recognizing(.listening(let fraction))):
             stageFraction = fraction
             next = (.listening, 0.50 + 0.20 * fraction)
         // After a recognizer that failed halfway the bar is already further.
-        case .alignment(.coarsePass): next = (.coarse, max(progress, 0.55))
-        case .alignment(.finePass): next = (.fine, 0.70)
-        case .alignment(.forward(let row, let total)):
-            guard total > 0, stage == .coarse || stage == .fine else { return }
-            let fraction = Double(row) / Double(total)
+        case .alignment(.searching(let fraction)):
             stageFraction = fraction
-            next = (stage, stage == .coarse ? max(progress, 0.55 + 0.14 * fraction) : 0.70 + 0.20 * fraction)
-        case .alignment(.diagnostic): return
+            next = (.coarse, max(progress, 0.55 + 0.14 * fraction))
+        case .alignment(.refining(let fraction)):
+            stageFraction = fraction
+            next = (.fine, 0.70 + 0.20 * fraction)
         }
         guard next.1 >= progress else { return }
         stagePercent = stageFraction.map { Int(($0 * 100).rounded()) }
@@ -275,11 +272,11 @@ final class AlignmentBookCreationService: ObservableObject {
             transcript = try AlignmentTranscript.prepare(markdown: markdown)
             projection = MarkdownProjection.make(body: transcript.displayMarkdown)
         }
-        guard !transcript.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AlignmentError.invalidInput("The selected text contains no spoken words")
+        guard !transcript.displayWordRanges.isEmpty else {
+            throw BookAlignmentError.invalidInput("The selected text contains no spoken words")
         }
         guard projection.text == transcript.displayText else {
-            throw AlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
+            throw BookAlignmentError.invalidInput("Koro's Markdown renderer does not match alignment text ranges")
         }
         if chapter == nil, preserveText, !transcript.displayMarkdown.utf8.elementsEqual(markdown.utf8) {
             throw TextReplacementRequired()
@@ -293,7 +290,7 @@ final class AlignmentBookCreationService: ObservableObject {
         _ entry: Entry, markdown: String, chapter: TextProjection?, audio: AudioLibrary.CurrentAudio?,
         in modelContext: ModelContext
     ) throws {
-        let changed = AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
+        let changed = BookAlignmentError.invalidInput("The entry changed. Reopen it and try again.")
         // First: nothing else of a deleted entry may be read.
         guard entry.modelContext === modelContext, !entry.isDeleted else { throw changed }
         let isSameText =
@@ -305,12 +302,12 @@ final class AlignmentBookCreationService: ObservableObject {
 
     private nonisolated static func buildArtifact(
         audioURL: URL, markdown: String, chapter: TextProjection?, title: String,
-        tempo: Double, preserveText: Bool, encoding: AlignmentEncoding, cancellation: AlignmentCancellationToken,
+        tempo: Double, preserveText: Bool, encoding: AlignmentEncoding,
         progress: @escaping @Sendable (BookProgress) -> Void
     ) async throws -> AlignmentBookArtifact {
         try Task.checkCancellation()
         guard tempo.isFinite, (0.5...2).contains(tempo) else {
-            throw AlignmentError.invalidInput("Playback tempo must be between 0.5 and 2.0")
+            throw BookAlignmentError.invalidInput("Playback tempo must be between 0.5 and 2.0")
         }
         let text = try prepareText(markdown: markdown, chapter: chapter, preserveText: preserveText)
         let transcript = text.transcript
@@ -323,14 +320,11 @@ final class AlignmentBookCreationService: ObservableObject {
             let run = try await BookAlignment.run(
                 source: audioURL, transcript: transcript,
                 directory: workingDirectory, tempo: tempo, encoding: encoding,
-                recognizer: AlignmentRecognizer.english, cancellation: cancellation, progress: progress)
+                recognizer: AppleRecognizer(), progress: progress)
             let finalAudioURL = run.audioURL
-            let aligned = run.result
-            let wordTokens = aligned.tokens.map { token in
+            let wordTokens = run.words.map { word in
                 WordToken(
-                    word: token.word,
-                    nsRange: NSRange(location: token.nsRange[0], length: token.nsRange[1]),
-                    startTime: token.startTime, endTime: token.endTime)
+                    word: word.text, nsRange: word.range, startTime: word.start, endTime: word.end)
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

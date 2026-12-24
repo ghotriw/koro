@@ -16,14 +16,11 @@ M4A, synthesizes a temporary reference, and masks ignored intervals only during
 feature extraction. The app writes the SAF book files (`manifest.json`, `audio.m4a`,
 `body.txt`, and `tokens.json`) and creates a ZIP archive ready for Koro's
 existing importer. It also records audio-preparation, synthesis, and alignment
-times, event counts, token count, and process peak RSS.
+times, word count, and process peak RSS.
 
-For repeatable radius and tempo settings, pass `--fine-radius-seconds N` and
-`--atempo N` at app launch. For example, append
-`--run-full-cycle --fine-radius-seconds 20 --atempo 1.05` to the `devicectl
-device process launch` command. Tempo defaults to `1.0`; supported values are
-0.5–2.0. The eSpeak-NG iPhone full-cycle harness, shared core, and desktop CLI
-default to a 20-second fine radius unless a caller overrides it.
+For a repeatable tempo, pass `--atempo N` at app launch. For example, append
+`--run-full-cycle --atempo 1.05` to the `devicectl device process launch` command.
+Tempo defaults to `1.0`; supported values are 0.5–2.0.
 
 The project uses the eSpeak-NG XCFramework of `Packages/SpeechAlignment`. The
 benchmark calls the low-level C API through `Packages/SpeechAlignment/Sources/ESpeakBridge`. The XCFramework's minimum iOS version

@@ -1,5 +1,5 @@
 import Foundation
-import SpeechAlignmentCore
+import KoroAlignment
 import SwiftData
 import Testing
 
@@ -154,7 +154,7 @@ import Testing
         let entry = try library.entry()
         let audio = AudioLibrary.CurrentAudio(of: entry)
         try DeletionService.delete(entry, in: library.context)
-        #expect(throws: AlignmentError.self) {
+        #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "alpha beta", chapter: nil, audio: audio, in: library.context)
         }

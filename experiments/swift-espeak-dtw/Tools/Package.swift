@@ -4,11 +4,16 @@ import PackageDescription
 let package = Package(
     name: "AlignmentTools",
     platforms: [.macOS(.v15)],
-    dependencies: [.package(path: "../../../Packages/SpeechAlignment")],
+    dependencies: [
+        .package(path: "../../../Packages/SpeechAlignment"), .package(path: "../../../Packages/KoroAlignment"),
+    ],
     targets: [
-        .executableTarget(name: "AlignmentCLI", dependencies: [
-            .product(name: "SpeechAlignmentCore", package: "SpeechAlignment"),
-            .product(name: "SpeechAlignmentRuntime", package: "SpeechAlignment"),
-        ])
+        .executableTarget(
+            name: "AlignmentCLI",
+            dependencies: [
+                .product(name: "SpeechAlignment", package: "SpeechAlignment"),
+                .product(name: "SpeechAlignmentESpeak", package: "SpeechAlignment"),
+                .product(name: "KoroAlignment", package: "KoroAlignment"),
+            ])
     ]
 )

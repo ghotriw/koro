@@ -23,7 +23,7 @@ typedef struct {
 
 static pthread_mutex_t synth_mutex = PTHREAD_MUTEX_INITIALIZER;
 // Of the synthesis that holds synth_mutex.
-static koro_espeak_is_cancelled synth_is_cancelled;
+static speech_alignment_espeak_is_cancelled synth_is_cancelled;
 static void *synth_cancellation_context;
 static FILE *output_wav;
 static EventRecord *event_records;
@@ -113,9 +113,9 @@ static void reset_state(void) {
     synth_cancellation_context = NULL;
 }
 
-int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
+int speech_alignment_espeak_synthesize(const char *utf8_text, const char *voice_name,
                            const char *data_path, const char *wav_path,
-                           const char *events_path, koro_espeak_is_cancelled is_cancelled,
+                           const char *events_path, speech_alignment_espeak_is_cancelled is_cancelled,
                            void *cancellation_context, char *error_buffer,
                            size_t error_buffer_size) {
     if (!utf8_text || !voice_name || !data_path || !wav_path || !events_path) {
@@ -125,7 +125,7 @@ int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
 
     // eSpeak-NG has one global state, so one synthesis runs at a time. A cancelled one stops waiting.
     while (pthread_mutex_trylock(&synth_mutex) != 0) {
-        if (is_cancelled && is_cancelled(cancellation_context)) return KORO_ESPEAK_CANCELLED;
+        if (is_cancelled && is_cancelled(cancellation_context)) return SPEECH_ALIGNMENT_ESPEAK_CANCELLED;
         usleep(10000);
     }
     reset_state();
@@ -156,7 +156,7 @@ int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
     unsigned int identifier = 0;
     espeak_ERROR synth_result = espeak_Synth(utf8_text, strlen(utf8_text) + 1, 0, POS_CHARACTER, 0,
                                               espeakCHARS_UTF8 | espeakENDPAUSE, &identifier, NULL);
-    if (cancelled()) { result = KORO_ESPEAK_CANCELLED; goto cleanup; }
+    if (cancelled()) { result = SPEECH_ALIGNMENT_ESPEAK_CANCELLED; goto cleanup; }
     if (synth_result != EE_OK || espeak_Synchronize() != EE_OK || callback_failed) {
         set_error(error_buffer, error_buffer_size, "eSpeak-NG synthesis callback failed"); goto cleanup;
     }
@@ -187,9 +187,9 @@ cleanup:
     return result;
 }
 #else
-int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
+int speech_alignment_espeak_synthesize(const char *utf8_text, const char *voice_name,
                            const char *data_path, const char *wav_path,
-                           const char *events_path, koro_espeak_is_cancelled is_cancelled,
+                           const char *events_path, speech_alignment_espeak_is_cancelled is_cancelled,
                            void *cancellation_context, char *error_buffer,
                            size_t error_buffer_size) {
     (void)utf8_text; (void)voice_name; (void)data_path; (void)wav_path; (void)events_path;

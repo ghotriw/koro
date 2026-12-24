@@ -5,6 +5,8 @@ options:
 packages:
   SpeechAlignment:
     path: ../../../../Packages/SpeechAlignment
+  KoroAlignment:
+    path: ../../../../Packages/KoroAlignment
 targets:
   SpeechAlignmentIOSBenchmark:
     type: application
@@ -13,9 +15,11 @@ targets:
       - Sources
     dependencies:
       - package: SpeechAlignment
-        product: SpeechAlignmentCore
+        product: SpeechAlignment
       - package: SpeechAlignment
-        product: SpeechAlignmentRuntime
+        product: SpeechAlignmentESpeak
+      - package: KoroAlignment
+        product: KoroAlignment
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.koro.SpeechAlignmentIOSBenchmark

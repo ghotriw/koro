@@ -1,5 +1,5 @@
 import Foundation
-import SpeechAlignmentCore
+import KoroAlignment
 import UniformTypeIdentifiers
 
 nonisolated enum BookInput: Identifiable, Sendable {
@@ -53,11 +53,11 @@ nonisolated enum BookInput: Identifiable, Sendable {
             return try [BookInput.text.read(text), BookInput.audio.read(audio)]
         }
         guard urls.count == 1, let url = urls.first else {
-            throw AlignmentError.invalidInput("Choose one file or a text and audio pair with the same name.")
+            throw BookAlignmentError.invalidInput("Choose one file or a text and audio pair with the same name.")
         }
         let primary: BookInput = pairing == .eitherFile && !accepts(url) ? (self == .audio ? .text : .audio) : self
         guard primary.accepts(url) else {
-            throw AlignmentError.invalidInput("Choose a supported audio or text file.")
+            throw BookAlignmentError.invalidInput("Choose a supported audio or text file.")
         }
         let selected = try primary.read(url)
         guard pairing != .disabled else { return [selected] }

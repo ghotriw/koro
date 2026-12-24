@@ -1,7 +1,6 @@
 import Foundation
 import KoroLibrary
 import PhononTTS
-import SpeechAlignmentCore
 
 actor PhononEngine {
     private let phonon: Phonon

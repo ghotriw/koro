@@ -12,7 +12,6 @@ let package = Package(
     dependencies: [
         .package(path: "../../../Packages/BookImport"),
         .package(path: "../../../Packages/KoroLibrary"),
-        .package(path: "../../../Packages/SpeechAlignment"),
     ],
     targets: [
         .executableTarget(
@@ -20,7 +19,6 @@ let package = Package(
             dependencies: [
                 .product(name: "BookImport", package: "BookImport"),
                 .product(name: "KoroLibrary", package: "KoroLibrary"),
-                .product(name: "SpeechAlignmentCore", package: "SpeechAlignment"),
             ],
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
