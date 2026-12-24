@@ -1,3 +1,4 @@
+import KoroLibrary
 import SpeechAlignmentCore
 import SwiftData
 import SwiftUI

@@ -4,6 +4,7 @@ import Testing
 import ZIPFoundation
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A crafted name or link must not pull the app's own files into an entry or a cover.
 @MainActor
@@ -33,7 +34,7 @@ func restoreRejectsFilesOutsideTheArchive(kind: String, name: String) async thro
         manifest.folders = [.init(record: FolderRecord(Folder(name: "Folder")), coverFile: name)]
     } else {
         var item = BackupManifest.EntryItem(
-            record: EntryRecord(Koro.Entry(title: "Title", body: "body")), textFile: "body.txt")
+            record: EntryRecord(KoroLibrary.Entry(title: "Title", body: "body")), textFile: "body.txt")
         switch kind {
         case "text": item.textFile = name
         case "tokens": item.tokensFile = name
@@ -48,7 +49,7 @@ func restoreRejectsFilesOutsideTheArchive(kind: String, name: String) async thro
 
     let context = ModelContext(
         try ModelContainer(
-            for: Folder.self, Koro.Entry.self, Tombstone.self, Note.self,
+            for: Folder.self, KoroLibrary.Entry.self, Tombstone.self, Note.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
     let error = await #expect(throws: (any Error).self) {
         try await BackupManager.shared.restoreBackup(from: archive, modelContext: context)
@@ -56,7 +57,7 @@ func restoreRejectsFilesOutsideTheArchive(kind: String, name: String) async thro
     // Unpacking already refuses a link that leads outside.
     if name != "link outside" { #expect(error?.localizedDescription == "Invalid file path") }
 
-    #expect(try context.fetch(FetchDescriptor<Koro.Entry>()).isEmpty)
+    #expect(try context.fetch(FetchDescriptor<KoroLibrary.Entry>()).isEmpty)
     #expect(try context.fetch(FetchDescriptor<Folder>()).isEmpty)
     #expect(try Data(contentsOf: secret) == Data("private".utf8))
 }

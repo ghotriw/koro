@@ -14,6 +14,7 @@
 		E20200000000000000000001 /* KoroKokoro in Frameworks */ = {isa = PBXBuildFile; productRef = E20200000000000000000005 /* KoroKokoro */; };
 		E20300000000000000000001 /* KoroModels in Frameworks */ = {isa = PBXBuildFile; productRef = E20300000000000000000005 /* KoroModels */; };
 		E20400000000000000000001 /* BookImport in Frameworks */ = {isa = PBXBuildFile; productRef = E20400000000000000000005 /* BookImport */; };
+		E20500000000000000000001 /* KoroLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = E20500000000000000000005 /* KoroLibrary */; };
 		E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */ = {isa = PBXBuildFile; productRef = E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */; };
 		F2010000000000000000000A /* ptts in Frameworks */ = {isa = PBXBuildFile; productRef = F2010000000000000000000C /* ptts */; };
 /* End PBXBuildFile section */
@@ -83,6 +84,7 @@
 				E20200000000000000000001 /* KoroKokoro in Frameworks */,
 				E20300000000000000000001 /* KoroModels in Frameworks */,
 				E20400000000000000000001 /* BookImport in Frameworks */,
+				E20500000000000000000001 /* KoroLibrary in Frameworks */,
 				E10100000000000000000011 /* AudioProcessing in Frameworks */,
 				E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */,
 				F2010000000000000000000A /* ptts in Frameworks */,
@@ -145,6 +147,7 @@
 				E20200000000000000000005 /* KoroKokoro */,
 				E20300000000000000000005 /* KoroModels */,
 				E20400000000000000000005 /* BookImport */,
+				E20500000000000000000005 /* KoroLibrary */,
 				E10100000000000000000015 /* AudioProcessing */,
 				E10100000000000000000006 /* SpeechAlignmentRuntime */,
 				F2010000000000000000000C /* ptts */,
@@ -210,6 +213,7 @@
 				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
 				E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */,
 				E20400000000000000000008 /* XCLocalSwiftPackageReference "Packages/BookImport" */,
+				E20500000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroLibrary" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = D33C21272FB30E77005B18F8 /* Products */;
@@ -643,6 +647,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/BookImport;
 		};
+		E20500000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroLibrary" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KoroLibrary;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -709,6 +717,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E20400000000000000000008 /* XCLocalSwiftPackageReference "Packages/BookImport" */;
 			productName = BookImport;
+		};
+		E20500000000000000000005 /* KoroLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E20500000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroLibrary" */;
+			productName = KoroLibrary;
 		};
 		E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */ = {
 			isa = XCSwiftPackageProductDependency;

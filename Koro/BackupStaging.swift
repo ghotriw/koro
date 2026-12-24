@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// The files of a backup that the library may take, prepared before anything in it changes: books' files in staging, the

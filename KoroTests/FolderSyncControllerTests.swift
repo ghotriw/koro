@@ -4,6 +4,7 @@ import Synchronization
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @MainActor
 @Suite(.serialized) struct FolderSyncControllerTests {

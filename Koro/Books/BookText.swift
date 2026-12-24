@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 // The text of a whole book for the continuous reader (docs/books-continuous-reading.md, decisions 3–5 and step 2).

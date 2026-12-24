@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @MainActor
 struct LibraryOrderTests {

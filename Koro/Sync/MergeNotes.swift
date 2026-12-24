@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Notes. They need nothing but their record, and wait only for their entry.

@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Central deletion utility. Always use this instead of calling modelContext.delete directly.

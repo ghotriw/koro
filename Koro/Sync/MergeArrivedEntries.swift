@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// An entry all of whose files have arrived: decide what it gets, put its audio in place, apply it.

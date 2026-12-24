@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @MainActor
 private func library() throws -> ModelContext {

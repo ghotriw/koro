@@ -2,6 +2,7 @@ import AudioProcessing
 import BookImport
 import Foundation
 import KoroKokoro
+import KoroLibrary
 import MisakiKit
 import OSLog
 import os

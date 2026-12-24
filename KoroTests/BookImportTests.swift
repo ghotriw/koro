@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Imports into an in-memory store and a temporary `Books` directory.
 @MainActor

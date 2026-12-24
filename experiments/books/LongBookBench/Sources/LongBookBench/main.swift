@@ -1,6 +1,7 @@
 import BookImport
 import Darwin
 import Foundation
+import KoroLibrary
 import SpeechAlignmentCore
 import SwiftData
 

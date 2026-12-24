@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 /// Voices of the Phonon engine, named by its model pack without loading the models.
 nonisolated enum PhononVoices {

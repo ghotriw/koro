@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Phase 4a, step 6 (docs/books-speech.md, decisions 13, 14 and 17): choosing a file for a chapter, copying it,
 /// and aligning the chapters that have one.

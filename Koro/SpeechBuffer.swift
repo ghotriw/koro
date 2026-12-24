@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import Synchronization
 
 /// One chapter, one absolute PCM timeline across synthesis calls. Only the producer

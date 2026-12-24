@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Audio made for an entry and not yet installed: the encoded file, its word timings and what it was made from.

@@ -6,6 +6,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Aligning a chapter to an audio file: its transcript is the chapter's own text, and the audio installs with that
 /// text's identity. The alignment itself (eSpeak and DTW) is covered in the SpeechAlignment package.

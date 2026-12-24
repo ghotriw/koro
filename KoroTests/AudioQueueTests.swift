@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// The queue of a book's chapters (docs/books-speech.md, decisions 1, 3, 5, 6, 8, 14, 15 and 21), with fake speech.
 @MainActor

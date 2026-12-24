@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 nonisolated enum SyncFolderError: LocalizedError, Equatable {
     /// The system no longer lets the app into the folder, or the folder is gone.

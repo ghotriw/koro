@@ -3,6 +3,7 @@ import AudioProcessing
 import BookImport
 import Combine
 import Foundation
+import KoroLibrary
 import SpeechAlignmentCore
 import SpeechAlignmentRuntime
 import SwiftData

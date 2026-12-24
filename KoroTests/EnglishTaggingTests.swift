@@ -2,6 +2,7 @@ import MisakiKit
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 struct EnglishTaggingTests {
     @Test(arguments: [false, true])

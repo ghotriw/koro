@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Phase 4a, step 7 (docs/books-speech.md, decisions 19 and 20): freeing generated audio on this device, and what
 /// sync and restore do with the local state.

@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Everything here lives under a temporary directory: erasing deletes files, so no test may touch the real ones.
 private struct Sandbox {

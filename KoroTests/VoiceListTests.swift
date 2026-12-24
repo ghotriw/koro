@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @Test func manifestNamesTheVoicesBeforeTheDownload() {
     let files = ["coreml/revision.txt", "voices/bm_george.bin", "voices/af_heart.bin", "kokoro-vocab.json"]

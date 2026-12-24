@@ -1,3 +1,4 @@
+import KoroLibrary
 import SwiftUI
 
 /// The session's controls on screens that do not show the session's entry: the library, a folder and the reader

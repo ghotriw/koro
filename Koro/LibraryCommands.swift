@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// The user's changes to folders, entries and notes. Each is stored whole or not at all (`LibraryTransaction`), so a screen only

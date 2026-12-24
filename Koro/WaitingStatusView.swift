@@ -1,3 +1,4 @@
+import KoroLibrary
 import SwiftUI
 
 /// What a session waiting at a chapter without audio says: the job's progress or the reason it waits, and the

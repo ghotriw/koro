@@ -4,6 +4,7 @@ import Synchronization
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 struct SpeechBufferTests {
     private func fill(_ buffer: SpeechBuffer) throws -> SpeechStream {

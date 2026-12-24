@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 #if os(macOS)
@@ -63,7 +64,7 @@ nonisolated struct PreparedBook: Sendable {
     var folderID: UUID
     var title: String
     var language: String?
-    var credits: [Credit]
+    var credits: [KoroLibrary.Credit]
     var chapters: [PreparedChapter]
     var contents: [BookContentsItem]
     var resources: [BookResourceRef]
@@ -214,7 +215,7 @@ nonisolated enum BookImportService {
 
         return PreparedBook(
             folderID: folderID, title: book.metadata.title, language: book.metadata.language,
-            credits: book.metadata.credits.map { Credit(name: $0.name, role: $0.role) }, chapters: chapters,
+            credits: book.metadata.credits.map { KoroLibrary.Credit(name: $0.name, role: $0.role) }, chapters: chapters,
             contents: convert(book.contents, entryIDs: entryIDs),
             resources: book.resources.map { BookResourceRef(id: $0.id, mediaType: $0.mediaType, hash: $0.hash) },
             coverFile: book.cover.flatMap { resourceFiles[$0] }, sourceHash: book.source.fileHash,

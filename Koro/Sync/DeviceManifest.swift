@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 /// The library a sync folder holds: `library.json`, written once by the device that created it. It keeps a device from
 /// joining another library after its folder is picked again.

@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Imported books: they arrive whole or not at all, and are deleted with their files.

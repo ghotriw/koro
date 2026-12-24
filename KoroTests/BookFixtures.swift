@@ -1,6 +1,8 @@
 import BookImport
 import Foundation
 
+@testable import KoroLibrary
+
 /// Builds small EPUB files in a temporary folder with a stored (uncompressed) ZIP writer, so the tests need no
 /// binary fixture and no extra dependency.
 struct TestEPUB {

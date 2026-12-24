@@ -1,6 +1,7 @@
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Kokoro feeds G2P one piece at a time; TextChunk then splits pieces by phoneme count.
 struct ParagraphSplittingTests {

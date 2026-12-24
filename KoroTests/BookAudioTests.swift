@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// The book's audio screen (docs/books-speech.md, decisions 12 and 22): the status of each chapter and the chapters
 /// each command chooses.

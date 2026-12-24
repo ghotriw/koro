@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 private let earlier = Date(timeIntervalSince1970: 1_700_000_000)
 private let later = Date(timeIntervalSince1970: 1_800_000_000)

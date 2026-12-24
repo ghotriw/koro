@@ -1,3 +1,4 @@
+import KoroLibrary
 import SwiftUI
 
 struct CoverView: View {

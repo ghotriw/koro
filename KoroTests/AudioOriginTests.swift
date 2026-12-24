@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Phase 4a, step 1: the book's speech settings, the chapter's source, what its audio was made with, and the
 /// local state. See docs/books-speech.md.

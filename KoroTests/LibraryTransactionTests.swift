@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @MainActor
 @Suite struct LibraryTransactionTests {

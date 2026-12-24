@@ -2,6 +2,7 @@ import AudioProcessing
 import BookImport
 import Combine
 import Foundation
+import KoroLibrary
 import OSLog
 import SwiftData
 import os

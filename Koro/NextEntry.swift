@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 /// What choosing the next entry to play needs to know about an entry. A small value, so the choice is a pure
 /// function that does not depend on SwiftData.

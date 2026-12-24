@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Revisions are kept per entry id, so tests with their own entries don't interfere.
 @MainActor

@@ -5,6 +5,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A restore changes many records and saves once. The player saves the same context and plays files the restore replaces.
 @MainActor

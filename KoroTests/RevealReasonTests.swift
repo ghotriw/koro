@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 nonisolated private let viewport = NSRange(location: 400, length: 200)
 

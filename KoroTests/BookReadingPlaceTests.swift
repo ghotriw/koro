@@ -5,6 +5,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A book's one reading place (docs/books-plan.md, "A book's reading place"; decision 7 of
 /// docs/books-continuous-reading.md): the model, its merge, playback moving it, progress and where Play starts.

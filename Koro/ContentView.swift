@@ -5,6 +5,7 @@
 //  Created by Andrii Honcharov on 12.05.2026.
 //
 
+import KoroLibrary
 import SwiftData
 import SwiftUI
 

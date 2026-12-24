@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Publishes this device's library in the sync folder: first the objects the folder lacks, then the manifest that names

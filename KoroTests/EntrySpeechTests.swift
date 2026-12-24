@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Speech on the fly for entries outside books, spoken with the app's voice.
 @MainActor

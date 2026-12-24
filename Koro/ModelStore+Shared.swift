@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import KoroModels
 
 extension ModelStore {

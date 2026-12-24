@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @Suite struct SyncUnavailableResourceTests {
     private static func inMemoryContext() throws -> ModelContext {

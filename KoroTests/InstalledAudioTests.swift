@@ -5,9 +5,10 @@ import Testing
 import ZIPFoundation
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// ZIPFoundation has one too.
-private typealias Entry = Koro.Entry
+private typealias Entry = KoroLibrary.Entry
 
 /// Installed audio always has word timings of its text, and a recording of the user is never lost without consent.
 

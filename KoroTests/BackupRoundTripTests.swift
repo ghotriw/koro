@@ -3,6 +3,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Files are written and read off the main actor; what comes back must match what went in.
 @MainActor

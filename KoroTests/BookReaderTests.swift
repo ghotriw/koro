@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 // MARK: - Fixtures
 

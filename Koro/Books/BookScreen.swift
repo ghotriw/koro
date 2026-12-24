@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 
 /// What the book screen decides without a view: where "Resume" opens, how far the book is read, and which contents
 /// targets can be followed. Pure functions of values, so none of it needs a store.

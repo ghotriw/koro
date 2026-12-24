@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import ZIPFoundation
 
 /// An unpacked backup that was read and checked: its versions, its manifest, the files it names, and its books whole. The

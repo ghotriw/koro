@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Merges what other devices published into the library, for one sync: see "Merge rules" in docs/icloud-sync.md. In the

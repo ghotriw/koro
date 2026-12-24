@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 /// The `manifest.json` of a backup: the records of the library and the names of their files in the archive.
 nonisolated struct BackupManifest: Codable, Sendable {

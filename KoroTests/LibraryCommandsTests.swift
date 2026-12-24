@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// The user's changes to folders and entries, on a store on disk that was opened anew: a rollback must cope with
 /// objects nobody has loaded yet.

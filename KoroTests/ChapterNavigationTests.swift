@@ -5,6 +5,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// How a book's chapters are entered: by themselves, by Next and Previous, from the contents and by Resume
 /// (docs/books-playback.md, "Manual moves"), down to where the audio starts.

@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// What a device says about its library in the sync folder (`DeviceManifest`). Not the backup format.

@@ -1,5 +1,6 @@
 import AVFoundation
 import BookImport
+import KoroLibrary
 
 /// The one chapter made ready ahead of the end of the one that plays, so that a book goes on without a gap. It owns
 /// what it prepares and cancels it, until `take` hands it to the session. The session says which chapter comes next,

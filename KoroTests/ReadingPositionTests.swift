@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// The rules of "Position and progress" in docs/books-plan.md, and the ways audio and text change.
 @MainActor

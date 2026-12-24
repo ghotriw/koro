@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 private func para(_ text: String) -> Block { Block(content: .paragraph(inlines: [.text(TextRun(text))])) }
 private func image(_ alt: String?) -> Block {

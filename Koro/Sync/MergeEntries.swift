@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftData
 
 /// Entries: what to do with a peer's record, and what of it is waited for. Applying it is in MergeArrivedEntries.swift.

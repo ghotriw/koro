@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// One speech job at a time, priorities and interruption, blocked jobs and space checks (docs/books-speech.md,
 /// decisions 2 to 4, 16 and 17).

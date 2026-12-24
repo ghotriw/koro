@@ -4,6 +4,7 @@ import MisakiKit
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 struct SpeechStreamTests {
     @Test func aJumpStartsAtTheSentenceAndARefillContinuesInsideIt() throws {

@@ -4,6 +4,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 // Playback in the continuous reader (docs/books-continuous-reading.md, step 4, decisions 6 and 8).
 

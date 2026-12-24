@@ -1,6 +1,7 @@
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 @Test(arguments: [
     ("af_heart", "🇺🇸 👩 Heart"), ("bm_george", "🇬🇧 👨 George"),

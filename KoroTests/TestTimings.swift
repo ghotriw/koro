@@ -3,6 +3,7 @@ import Foundation
 import SwiftData
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// Installed audio always has word timings of its text (`AudioLibrary.install`), so the audio of a test does too.
 extension Entry {

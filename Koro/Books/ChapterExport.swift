@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 import SwiftUI
 
 /// The sheet that asks for a voice and a speed before audio is generated for an entry. It starts from the app's voice;

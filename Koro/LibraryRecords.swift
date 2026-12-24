@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 
 /// What sync and a backup say about a folder, an entry and a note: one description, made from the model in one place.
 /// Each adds what only it needs (`SyncManifest`, `BackupManifest`). A new stored field belongs here, or in the list of
@@ -50,7 +51,7 @@ nonisolated struct FolderRecord: LibraryRecord {
     var continuousPlaybackUpdatedAt: Date?
     // Book metadata. The resume entry is dated by its own date, as `continuousPlayback`.
     var kind: FolderKind = .collection
-    var credits: [Credit] = []
+    var credits: [KoroLibrary.Credit] = []
     var language: String? = nil
     var folderDescription: String? = nil
     var lastEntryID: UUID? = nil

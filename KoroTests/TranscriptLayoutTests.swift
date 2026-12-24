@@ -1,3 +1,5 @@
+@testable import KoroLibrary
+
 #if os(macOS)
     import AppKit
     import SwiftUI

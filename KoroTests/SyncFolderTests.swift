@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A sync folder in a temporary directory, outside iCloud: downloading and eviction are checked on devices only (see
 /// experiments/icloud-folder).

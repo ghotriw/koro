@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 
 // Kept apart from `ImageDisplay` and `ReaderBlockStyle`, which `test/Reader` compiles without the SwiftData models.
 

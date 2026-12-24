@@ -1,4 +1,5 @@
 import Foundation
+import KoroLibrary
 
 // The rules of the continuous reader that need no view (docs/books-continuous-reading.md, decisions 1, 6 and 7), as
 // functions so that they can be tested.

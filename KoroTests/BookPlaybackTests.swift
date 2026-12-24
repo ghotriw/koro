@@ -5,6 +5,7 @@ import SwiftData
 import Testing
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A chapter of a test book.
 enum TestChapter {

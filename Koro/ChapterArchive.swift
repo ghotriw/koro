@@ -1,5 +1,6 @@
 import BookImport
 import Foundation
+import KoroLibrary
 import SwiftData
 import ZIPFoundation
 
@@ -32,7 +33,7 @@ enum ChapterArchive {
     // MARK: - Writing
 
     /// Writes the chapter's files and manifest into `directory`.
-    static func write(_ entry: Entry, named name: String, to directory: URL) throws {
+    static func write(_ entry: KoroLibrary.Entry, named name: String, to directory: URL) throws {
         let isPlain = entry.contentKind == .document
         let content = isPlain ? entry.projection.text : entry.body
         // The timings are those of the text of the entry the archive becomes.
@@ -135,7 +136,7 @@ enum ChapterArchive {
 
     /// Adds the chapter to `folder`, stored whole or not at all. Its audio is moved out of the unpacked archive.
     @discardableResult
-    static func add(_ contents: Contents, to folder: Folder, context: ModelContext) throws -> Entry {
+    static func add(_ contents: Contents, to folder: Folder, context: ModelContext) throws -> KoroLibrary.Entry {
         try LibraryTransaction.run(in: context) { transaction in
             let entry = Entry(
                 title: contents.title, body: contents.body,

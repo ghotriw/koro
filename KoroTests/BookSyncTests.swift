@@ -4,6 +4,7 @@ import Testing
 import ZIPFoundation
 
 @testable import Koro
+@testable import KoroLibrary
 
 /// A device: an in-memory store and a `Books` directory of its own.
 @MainActor
@@ -48,7 +49,9 @@ private final class Device {
     }
 
     func folders() throws -> [Folder] { try context.fetch(FetchDescriptor<Folder>()) }
-    func entries() throws -> [Koro.Entry] { try context.fetch(FetchDescriptor<Koro.Entry>()).inLibraryOrder() }
+    func entries() throws -> [KoroLibrary.Entry] {
+        try context.fetch(FetchDescriptor<KoroLibrary.Entry>()).inLibraryOrder()
+    }
     func notes() throws -> [Note] { try context.fetch(FetchDescriptor<Note>()) }
     func tombstones() throws -> [Tombstone] { try context.fetch(FetchDescriptor<Tombstone>()) }
 
@@ -65,7 +68,7 @@ private final class Device {
 
     /// The bytes of a resource this device has, as a file.
     func file(of resource: SyncEngine.Resource) throws -> URL {
-        func entry(_ id: UUID) throws -> Koro.Entry { try #require(try entries().first { $0.id == id }) }
+        func entry(_ id: UUID) throws -> KoroLibrary.Entry { try #require(try entries().first { $0.id == id }) }
         func folder(_ id: UUID) throws -> Folder { try #require(try folders().first { $0.id == id }) }
         let data: Data
         switch resource {
@@ -620,7 +623,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 @MainActor
 @Suite(.serialized) struct BookBackupTests {
     /// A library with a book that has notes, positions, a reading place and its source file.
-    private func library() async throws -> (Device, Folder, [Koro.Entry], Note) {
+    private func library() async throws -> (Device, Folder, [KoroLibrary.Entry], Note) {
         let a = try Device()
         let book = try await a.importBook()
         let chapters = try a.entries()
@@ -924,7 +927,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     }
 
     /// The chapter on `b` loses its file without losing its record, as after a restore or a lost file.
-    private func loseFile(on device: Device, state: LocalAudioState = .missing) throws -> Koro.Entry {
+    private func loseFile(on device: Device, state: LocalAudioState = .missing) throws -> KoroLibrary.Entry {
         let chapter = try #require(try device.entries().first)
         if let url = chapter.audioFileURL { try? FileManager.default.removeItem(at: url) }
         chapter.audioFileName = nil
@@ -1196,7 +1199,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         return states[0]
     }
 
-    private func entry(_ id: UUID, on device: Device) throws -> Koro.Entry {
+    private func entry(_ id: UUID, on device: Device) throws -> KoroLibrary.Entry {
         try #require(try device.entries().first { $0.id == id })
     }
 
@@ -1444,7 +1447,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
     /// An entry of "alpha beta gamma", with audio of these bytes if any.
     @discardableResult
-    private func addEntry(to device: Device, id: UUID = UUID(), audio: String? = nil) throws -> Koro.Entry {
+    private func addEntry(to device: Device, id: UUID = UUID(), audio: String? = nil) throws -> KoroLibrary.Entry {
         let entry = Entry(id: id, title: "Entry", body: "alpha beta gamma")
         entry.recordBodyIdentity()
         entry.bodyHash = FileHashing.sha256(string: entry.body)
@@ -1455,7 +1458,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         return entry
     }
 
-    private func setAudio(_ bytes: String, of entry: Koro.Entry, on device: Device) throws {
+    private func setAudio(_ bytes: String, of entry: KoroLibrary.Entry, on device: Device) throws {
         let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
         try Data(bytes.utf8).write(to: file)
         entry.audioFileName = file.lastPathComponent
@@ -1465,7 +1468,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
             textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: bytes)
     }
 
-    private func bytes(of entry: Koro.Entry) -> String? {
+    private func bytes(of entry: KoroLibrary.Entry) -> String? {
         AudioLibrary.existingFile(for: entry).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
@@ -2103,7 +2106,9 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     }
 
     @discardableResult
-    private func addEntry(_ title: String = "Entry", to device: Device, audio: String? = nil) throws -> Koro.Entry {
+    private func addEntry(_ title: String = "Entry", to device: Device, audio: String? = nil) throws
+        -> KoroLibrary.Entry
+    {
         let entry = Entry(title: title, body: "alpha beta gamma")
         entry.recordBodyIdentity()
         entry.version = 1
@@ -2903,7 +2908,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         ]
     }
 
-    private var entryFields: [Field<Koro.Entry>] {
+    private var entryFields: [Field<KoroLibrary.Entry>] {
         [
             carried("id", \.id), carried("title", \.title), carried("body", \.body), carried("createdAt", \.createdAt),
             carried("updatedAt", \.updatedAt), carried("sortOrder", \.sortOrder),
