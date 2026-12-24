@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import KoroModels
 import SwiftData
 
 // Phase 4a, step 1 (docs/books-speech.md, decisions 9 to 13 and 19): what a book speaks with, what each chapter's
@@ -162,12 +161,6 @@ nonisolated enum SpeechInput {
                 speechInputHash: hash(
                     textIdentity: textIdentity, voice: voice, speed: speed, modelVersion: modelVersion)))
     }
-}
-
-extension SpeechEngineKind {
-    /// The version of the engine's model: the revision its pack is pinned to. Empty for an engine whose pack the
-    /// build does not list, so no audio of it is ever taken for current by accident.
-    @MainActor var modelVersion: String { ModelStore.shared.pack(rawValue)?.revision ?? "" }
 }
 
 extension Entry {

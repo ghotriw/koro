@@ -37,3 +37,9 @@ extension ModelStore {
         return directory(for: id)
     }
 }
+
+extension SpeechEngineKind {
+    /// The version of the engine's model: the revision its pack is pinned to. Empty for an engine whose pack the
+    /// build does not list, so no audio of it is ever taken for current by accident.
+    @MainActor var modelVersion: String { ModelStore.shared.pack(rawValue)?.revision ?? "" }
+}

@@ -92,7 +92,7 @@ nonisolated final class AudioJob {
 /// What a job saw of its chapter when it started. The result is saved only if all of it is unchanged (decision 14).
 nonisolated struct AudioJobBasis: Equatable, Sendable {
     var textIdentity: TextIdentity
-    var audio: AlignmentBookCreationService.CurrentAudio?
+    var audio: AudioLibrary.CurrentAudio?
     var source: AudioSource
     var sourceDate: Date?
     var revision: Int
@@ -101,7 +101,7 @@ nonisolated struct AudioJobBasis: Equatable, Sendable {
     @MainActor
     init(entry: Entry, job: AudioJob) {
         textIdentity = entry.textIdentity
-        audio = AlignmentBookCreationService.CurrentAudio(of: entry)
+        audio = AudioLibrary.CurrentAudio(of: entry)
         source = entry.audioSource
         sourceDate = entry.audioSourceUpdatedAt
         revision = job.revision

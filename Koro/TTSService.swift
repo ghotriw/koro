@@ -44,7 +44,7 @@ final class TTSService: ObservableObject {
 
     /// Makes the audio of `entry`, which is in the library, and installs it.
     func generateAudio(for entry: Entry, voiceName: String, speed: Double) async throws {
-        let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
+        let audioBefore = AudioLibrary.CurrentAudio(of: entry)
         let staged = try await makeSpeech(for: entry, voiceName: voiceName, speed: speed)
         do {
             try staged.requireUnchanged(entry, audio: audioBefore)

@@ -158,7 +158,7 @@ import Testing
         let library = try Library()
         defer { library.cleanUp() }
         let entry = try library.entry()
-        let audio = AlignmentBookCreationService.CurrentAudio(of: entry)
+        let audio = AudioLibrary.CurrentAudio(of: entry)
         try DeletionService.delete(entry, in: library.context)
         #expect(throws: AlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(

@@ -26,6 +26,27 @@ final class AudioLibrary {
         let entryID: UUID
     }
 
+    /// Posted when an entry is deleted: what still works for it must stop.
+    struct EntryDeleted: NotificationCenter.MainActorMessage {
+        typealias Subject = AudioLibrary
+
+        let entryID: UUID
+    }
+
+    /// The audio an entry had when work on a new one started, or none. The new audio replaces it, so it must not have
+    /// changed (realigned, regenerated, synced, removed or added) meanwhile: the new audio would overwrite a newer one.
+    nonisolated struct CurrentAudio: Equatable, Sendable {
+        var hash: String?
+        var file: String?
+
+        /// Nil when the entry has no audio.
+        init?(of entry: Entry) {
+            guard entry.audioFileName != nil || entry.audioHash != nil else { return nil }
+            hash = entry.audioHash
+            file = entry.audioFileName
+        }
+    }
+
     /// Per entry id, for this run of the app.
     private static var revisions: [UUID: Int] = [:]
 
@@ -41,6 +62,11 @@ final class AudioLibrary {
     static func announce(_ change: Change) {
         supersede(change.entryID)
         NotificationCenter.default.post(change)
+    }
+
+    static func announceDeletion(of entryID: UUID) {
+        supersede(entryID)
+        NotificationCenter.default.post(EntryDeleted(entryID: entryID))
     }
 
     /// The entries whose changed audio is being saved: `Change` follows at once if the save succeeds.

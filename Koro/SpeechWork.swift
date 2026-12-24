@@ -11,13 +11,6 @@ nonisolated struct WorkProgress: Equatable, Sendable {
     var stagePercent: Int?
 }
 
-nonisolated enum SpeechPriority: Int, Comparable, Codable, Sendable {
-    /// `request`: audio the user asked for on one entry. It goes before a book's batch and gives way to listening.
-    case batch, request, listen
-
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-}
-
 /// The only way to run a generation or an alignment: one at a time in the whole app, for book chapters and for
 /// ordinary entries (docs/books-speech.md, decisions 2 to 4, 16 and 17).
 ///

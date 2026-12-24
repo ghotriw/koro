@@ -4,18 +4,6 @@ import KoroKokoro
 import KoroModels
 import OSLog
 
-/// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
-nonisolated enum SpeechEngineKind: String, CaseIterable, Identifiable, Sendable {
-    case phonon, kokoro
-
-    var id: Self { self }
-    var title: String { self == .phonon ? "Phonon" : "Kokoro" }
-
-    init(voiceID: String) {
-        self = PhononVoices.name(fromVoiceID: voiceID) == nil ? .kokoro : .phonon
-    }
-}
-
 nonisolated struct VoiceInfo: Identifiable, Hashable, Codable {
     let id: String
     let name: String

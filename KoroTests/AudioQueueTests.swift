@@ -593,6 +593,20 @@ import Testing
         #expect(try s.context.fetch(FetchDescriptor<ChosenAudioFile>()).isEmpty)
     }
 
+    @Test func deletingAChapterStopsItsRunningWorkAndTheNextOneStarts() async throws {
+        let s = try setup(chapters: 2, held: true)
+        let ids = s.chapters.map(\.id)
+        for chapter in s.chapters { s.queue.enqueue(chapter, intent: .create, priority: .batch) }
+        await settle { s.fake.started == [ids[0]] }
+        try DeletionService.delete(s.chapters[0], in: s.context)
+        // The deleted one is never released: only stopping it frees the turn.
+        await settle { s.fake.started.contains(ids[1]) }
+        #expect(s.fake.started == ids)
+        s.fake.release(ids[1])
+        await idle(s)
+        #expect(s.fake.installed == [ids[1]])
+    }
+
     @Test func eraseLibraryRemovesTheCopiesOfChosenFiles() throws {
         let root = URL.temporaryDirectory.appending(path: "erase-jobs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

@@ -83,11 +83,20 @@ final class AudioQueue {
 
     @ObservationIgnored private var drivers: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var suspended = false
+    @ObservationIgnored private var deletionObserver: NotificationCenter.ObservationToken?
 
     init(work: SpeechWork = .shared, hooks: Hooks? = nil) {
         self.work = work
         self.hooks = hooks ?? .live
         work.onStatusChange = { [weak self] key, status in self?.mirror(key, status) }
+        deletionObserver = NotificationCenter.default.addObserver(for: AudioLibrary.EntryDeleted.self) {
+            [weak self] deletion in
+            self?.stopWork(forDeleted: deletion.entryID)
+        }
+    }
+
+    isolated deinit {
+        if let deletionObserver { NotificationCenter.default.removeObserver(deletionObserver) }
     }
 
     // MARK: Lifecycle
@@ -243,30 +252,11 @@ final class AudioQueue {
         flushRetiredCopies(of: entryID)
     }
 
-    /// Stops the work for a deleted chapter. Called by `DeletionService`.
-    static func stopWork(entryID: UUID) {
-        shared.drivers[entryID]?.task.cancel()
-        shared.drivers[entryID] = nil
-        shared.work.cancel(entryID)
-    }
-
-    /// Deletes a chapter's job and chosen file in the context only. Returns the copies of the chosen files, to be removed
-    /// once that is saved.
-    static func deleteRecords(entryID: UUID, in context: ModelContext) -> [URL] {
-        for job in (try? context.fetch(FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })))
-            ?? []
-        {
-            context.delete(job)
-        }
-        var copies: [URL] = []
-        for file
-            in (try? context.fetch(FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })))
-            ?? []
-        {
-            copies.append(file.copyURL(in: shared.copiesDirectory))
-            context.delete(file)
-        }
-        return copies
+    /// `DeletionService` deletes the chapter's job itself.
+    private func stopWork(forDeleted entryID: UUID) {
+        drivers[entryID]?.task.cancel()
+        drivers[entryID] = nil
+        work.cancel(entryID)
     }
 
     /// Only the alignment the session waits for takes priority over batch jobs.

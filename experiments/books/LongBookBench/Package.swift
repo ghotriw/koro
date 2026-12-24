@@ -10,7 +10,6 @@ let package = Package(
     platforms: [.macOS("27.0")],
     dependencies: [
         .package(path: "../../../Packages/BookImport"),
-        .package(path: "../../../Packages/KoroModels"),
         .package(path: "../../../Packages/SpeechAlignment"),
     ],
     targets: [
@@ -18,7 +17,6 @@ let package = Package(
             name: "LongBookBench",
             dependencies: [
                 .product(name: "BookImport", package: "BookImport"),
-                .product(name: "KoroModels", package: "KoroModels"),
                 .product(name: "SpeechAlignmentCore", package: "SpeechAlignment"),
             ],
             swiftSettings: [

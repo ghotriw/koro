@@ -2,7 +2,7 @@ import Foundation
 
 /// Voices of the Phonon engine, named by its model pack without loading the models.
 nonisolated enum PhononVoices {
-    static let idPrefix = "phonon:"
+    static let idPrefix = SpeechEngineKind.phononVoicePrefix
     static let packID = "phonon"
 
     static func name(fromVoiceID id: String) -> String? {

@@ -1,7 +1,9 @@
 #if os(iOS)
     import UIKit
+    typealias PlatformImage = UIImage
 #else
     import AppKit
+    typealias PlatformImage = NSImage
 #endif
 
 struct CoverImageManager {

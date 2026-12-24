@@ -40,31 +40,7 @@ struct AudioSpeedSection: View {
     }
 }
 
-/// Where the app's voice and speed are kept on this device, and what each engine starts with and remembers.
-nonisolated enum RememberedSpeech {
-    static let voiceKey = "lastSelectedVoice"
-    static let speedKey = "lastSelectedSpeed"
-
-    /// The app's voice until the user chooses one. Phonon is faster than Kokoro and takes less memory.
-    static var initialVoice: String { defaultPhonon }
-
-    static let defaultKokoro = "af_heart"
-    static var defaultPhonon: String { PhononVoices.idPrefix + "Teddy" }
-
-    static func key(for kind: SpeechEngineKind) -> String {
-        kind == .phonon ? "lastPhononVoice" : "lastKokoroVoice"
-    }
-
-    static func speedKey(for kind: SpeechEngineKind) -> String {
-        kind == .phonon ? "lastPhononSpeed" : "lastKokoroSpeed"
-    }
-
-    static let defaultSpeed = 1.0
-
-    static func defaultVoice(for kind: SpeechEngineKind) -> String {
-        kind == .phonon ? defaultPhonon : defaultKokoro
-    }
-
+nonisolated extension RememberedSpeech {
     /// What switching to `kind` sets: the engine's last voice, or its default one, when `available` has it,
     /// otherwise the first available voice, with the engine's last speed. Kokoro keeps its voice while its list is
     /// still loading. Nil when there is no voice to switch to.

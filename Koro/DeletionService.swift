@@ -82,8 +82,7 @@ enum DeletionService {
 
     /// Ends what still runs for a deleted entry, and drops the results of what reads its audio.
     private static func release(_ entryID: UUID) {
-        AudioLibrary.supersede(entryID)
-        AudioQueue.stopWork(entryID: entryID)
+        AudioLibrary.announceDeletion(of: entryID)
     }
 
     private static func removeBelongings(
@@ -92,8 +91,20 @@ enum DeletionService {
         if tombstone { writeEntryTombstone(entry, in: context) }
         if let url = entry.audioFileURL { discard(url) }
         deleteNotes(ofEntry: entry.id, in: context)
-        for copy in AudioQueue.deleteRecords(entryID: entry.id, in: context) { discard(copy) }
+        for copy in deleteAudioWork(ofEntry: entry.id, in: context) { discard(copy) }
         release(entry.id)
+    }
+
+    /// Deletes the entry's job and chosen file in the context only. Returns the copies of the chosen file, to be removed
+    /// once that is saved.
+    private static func deleteAudioWork(ofEntry entryID: UUID, in context: ModelContext) -> [URL] {
+        let jobs = FetchDescriptor<AudioJob>(predicate: #Predicate { $0.entryID == entryID })
+        for job in (try? context.fetch(jobs)) ?? [] { context.delete(job) }
+        let files = FetchDescriptor<ChosenAudioFile>(predicate: #Predicate { $0.entryID == entryID })
+        return ((try? context.fetch(files)) ?? []).map { file in
+            defer { context.delete(file) }
+            return file.copyURL()
+        }
     }
 
     /// As above, for a note.

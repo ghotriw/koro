@@ -89,8 +89,12 @@ final class AlignmentBookCreationService: ObservableObject {
         }
         // A chapter's text lives in its document and is never replaced: align to the projection read now. If the
         // chapter changes meanwhile, the check below refuses the result.
-        let audioBefore: CurrentAudio?
-        if case .existing(let entry) = target { audioBefore = CurrentAudio(of: entry) } else { audioBefore = nil }
+        let audioBefore: AudioLibrary.CurrentAudio?
+        if case .existing(let entry) = target {
+            audioBefore = AudioLibrary.CurrentAudio(of: entry)
+        } else {
+            audioBefore = nil
+        }
         var chapter: TextProjection?
         if case .existing(let entry) = target, entry.contentKind == .document { chapter = entry.projection }
         let chapterProjection = chapter
@@ -275,23 +279,9 @@ final class AlignmentBookCreationService: ObservableObject {
             transcript: transcript, projection: projection, body: chapter == nil ? transcript.displayMarkdown : nil)
     }
 
-    /// The audio an entry had when alignment started, or none. Aligning replaces it, so it must not have changed
-    /// (realigned, regenerated, synced, removed or added) meanwhile: the new audio would overwrite a newer one.
-    nonisolated struct CurrentAudio: Equatable, Sendable {
-        var hash: String?
-        var file: String?
-
-        /// Nil when the entry has no audio.
-        init?(of entry: Entry) {
-            guard entry.audioFileName != nil || entry.audioHash != nil else { return nil }
-            hash = entry.audioHash
-            file = entry.audioFileName
-        }
-    }
-
     /// The entry must still be the one that was aligned: same store, same text, the same audio (or still none).
     static func requireUnchanged(
-        _ entry: Entry, markdown: String, chapter: TextProjection?, audio: CurrentAudio?,
+        _ entry: Entry, markdown: String, chapter: TextProjection?, audio: AudioLibrary.CurrentAudio?,
         in modelContext: ModelContext
     ) throws {
         let changed = AlignmentError.invalidInput("The entry changed. Reopen it and try again.")
@@ -301,7 +291,7 @@ final class AlignmentBookCreationService: ObservableObject {
             if let chapter { entry.projection.identity == chapter.identity } else {
                 entry.body.utf8.elementsEqual(markdown.utf8)
             }
-        guard isSameText, CurrentAudio(of: entry) == audio else { throw changed }
+        guard isSameText, AudioLibrary.CurrentAudio(of: entry) == audio else { throw changed }
     }
 
     private nonisolated static func buildArtifact(

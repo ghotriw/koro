@@ -449,9 +449,3 @@ struct TranscriptTextView {
         }
     }
 }
-
-nonisolated extension NSRange {
-    func fits(in count: Int) -> Bool {
-        location >= 0 && location <= count && length > 0 && length <= count - location
-    }
-}

@@ -267,7 +267,7 @@ the compiler does not hold the layers apart, so a file must not use a layer belo
 
 | Layer | Files |
 | --- | --- |
-| Models and files | `Models`, `AudioOrigin`, `AudioJob`, `LibraryStore`, `LibraryTransaction`, `AudioLibrary`, `CoverImageManager`, `BookStorage`, `BookSync` (a book's shared data, not a sync: rename it), `BookProtection`, `ChapterReading`, `EntryProjection`, `TextProjectionSupport`, `NoteAnchoring`, `ReadingPosition`, `FormatVersions`, `FileHashing`, `FileSnapshot`, `BooksPerf` |
+| Models and files | `Models`, `AudioOrigin`, `AudioJob`, `LibraryStore`, `LibraryTransaction`, `AudioLibrary`, `SpeechChoice`, `WordToken+Remapping`, `CoverImageManager`, `BookStorage`, `BookSync` (a book's shared data, not a sync: rename it), `BookProtection`, `ChapterReading`, `EntryProjection`, `TextProjectionSupport`, `NoteAnchoring`, `ReadingPosition`, `FormatVersions`, `FileHashing`, `FileSnapshot`, `BooksPerf` |
 | Commands | `LibraryCommands`, `DeletionService`, `StagedSpeech`, `BookImportService`, `ChapterArchive`, `ImportArchive`, `LibraryActivity` |
 | Sync and backup | `LibraryRecords`, `SyncEngine`, `SyncManifest`, `Backup*`, and `Sync/` without `FolderSyncSection` |
 
@@ -281,16 +281,15 @@ in place of it: they would hide the boundary again.
 
 ### What to free first
 
-Everything the library takes from the app today:
+Everything the library took from the app when the boundary was set:
 
-- `DeletionService` calls `AudioQueue`. Deleting an entry's job and chosen file is the library's own work: both are its
-  models. That the entry is gone is posted like the changes of `AudioLibrary`, and the queue stops its work.
-- `AudioJob` and `StagedSpeech` use `AlignmentBookCreationService.CurrentAudio`: move it next to `AudioLibrary`.
-- `SpeechEngineKind.modelVersion` asks `ModelStore`: it stays in the app, and the library keeps taking the version as a
-  parameter. `SpeechEngineKind`, `RememberedSpeech` and `SpeechPriority` move to the library, without the views and
-  voice lists around them; the prefix of Phonon's voice ids goes with them.
-- `WordToken.remapped` lives in `EntryView`, `NSRange.fits` in `TranscriptTextView`, `PlatformImage` in
-  `PlatformSupport`: move them. `test/Reader` links `TranscriptTextView`, so it needs `fits` from somewhere too.
+- Done: `DeletionService` deletes an entry's job and chosen file itself, and posts `AudioLibrary.EntryDeleted`, at which
+  the queue stops its work.
+- Done: `CurrentAudio` is in `AudioLibrary`; `SpeechEngineKind`, `SpeechPriority` and what `RememberedSpeech` stores are in
+  `SpeechChoice`; the version of an engine's model stays in the app (`ModelStore+Shared`), and the library takes it as a
+  parameter.
+- Done: `WordToken.remapped` has a file of its own, `NSRange.fits` is in `TextProjectionSupport`, which `test/Reader` links
+  too, and `PlatformImage` in `CoverImageManager`. The benchmark needs no stubs any more.
 - The merges reach for `ItemsInUse.shared`, and the sync controller for `FolderSyncController.shared` and
   `LibraryActivity.shared`: `KoroApp` makes one of each and passes it. The view modifier of `ItemsInUse` stays in the
   app.

@@ -145,7 +145,7 @@ private struct Chapter {
         let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: destination) }
         try chapter.install("a", hash: "A", at: destination)
-        let before = AlignmentBookCreationService.CurrentAudio(of: entry)
+        let before = AudioLibrary.CurrentAudio(of: entry)
         #expect(before?.hash == "A")
 
         try AlignmentBookCreationService.requireUnchanged(

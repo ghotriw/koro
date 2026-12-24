@@ -57,9 +57,9 @@ nonisolated struct StagedSpeech: Sendable {
     /// properties must not be read then.
     /// - Parameter audio: the entry's audio when the speech was asked for.
     @MainActor
-    func requireUnchanged(_ entry: Entry, audio: AlignmentBookCreationService.CurrentAudio?) throws {
+    func requireUnchanged(_ entry: Entry, audio: AudioLibrary.CurrentAudio?) throws {
         guard entry.modelContext != nil, !entry.isDeleted, entry.textIdentity == textIdentity,
-            AlignmentBookCreationService.CurrentAudio(of: entry) == audio
+            AudioLibrary.CurrentAudio(of: entry) == audio
         else { throw EntryChanged() }
     }
 }
