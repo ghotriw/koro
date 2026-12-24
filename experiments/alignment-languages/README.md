@@ -71,6 +71,29 @@ not change.
 off, and neither method helps. Unrelated speech before the text, such as 15 s of a publisher's announcement, moves
 words at the beginning by up to 20 s.
 
+## Real narrators
+
+Two audiobook chapters and a podcast with two speakers, kept out of the repository. There is no exact truth, so two
+witnesses are used: `SpeechTranscriber`, which runs on the Mac and gives word times (checked against known times it is
+about 0.1 s off, and unreliable for the start of a word after a pause), and the loudness of the recording. A word
+counts as wrong when it starts more than 0.5 s outside the word the transcriber heard.
+
+| Recording | Words | `en-us` | `en` | `en-GB-x-rp` |
+|---|---:|---:|---:|---:|
+| The Letters from No One, 25 min | 3737 | 0.11 % | 0.08 % | 0.11 % |
+| An Unexpected Party, 56 min | 8473 | 1.53 % | 1.40 % | 1.97 % |
+| Talking About Colours, 6 min podcast | 746 | 15.7 % | 15.8 % | 15.2 % |
+
+The voice does not matter here either.
+
+**The pause correction above must not be used as it is.** Of the 76 words it moves in An Unexpected Party, 41 cross
+speech, not silence. Moving a word only when at least 80 % of the way is silent is safe: it changed 9 and 28 words in
+the two chapters, and none of the 35 the transcriber could judge went past its word. That is 0.3 % of the words, so the
+synthetic recordings overstated the problem: 0.5 and 1.3 % of the words of the two chapters start in silence.
+
+The larger errors are of another kind. In An Unexpected Party they come in 64 places, 28 of them of several words, and
+52 of the 64 are early. The longest pause nearby is 0.87 s against 0.47 s elsewhere. In the podcast one place holds 52 words. Their cause is not known yet.
+
 ## Other languages
 
 Median error and share over 0.5 s on clean recordings of 180 to 400 s:
