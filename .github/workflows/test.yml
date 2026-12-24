@@ -25,7 +25,7 @@ jobs:
 
       - name: Test packages
         run: |
-          for package in Packages/ForcedAlignment Packages/KoroAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro; do
+          for package in Packages/KoroAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro; do
             echo "::group::$package"
             swift test --package-path "$package"
             echo "::endgroup::"

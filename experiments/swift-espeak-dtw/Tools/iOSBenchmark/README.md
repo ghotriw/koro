@@ -22,8 +22,8 @@ For a repeatable tempo, pass `--atempo N` at app launch. For example, append
 `--run-full-cycle --atempo 1.05` to the `devicectl device process launch` command.
 Tempo defaults to `1.0`; supported values are 0.5–2.0.
 
-The project uses the eSpeak-NG XCFramework of `Packages/ForcedAlignment`. The
-benchmark calls the low-level C API through `Packages/ForcedAlignment/Sources/ESpeakBridge`. The XCFramework's minimum iOS version
+The project uses the eSpeak-NG XCFramework of swift-forced-alignment. The
+benchmark calls the low-level C API through its `Sources/ESpeakBridge`. The XCFramework's minimum iOS version
 is 18.2, so the benchmark target uses that deployment target. The dependency is
 GPL-3.0; resolve licensing before including it in a distributed app.
 

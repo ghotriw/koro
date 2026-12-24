@@ -16,7 +16,7 @@ sh experiments/swift-espeak-dtw/run.sh input.mp3 transcript.txt tokens.json en-u
 ```
 
 The script builds `Tools` and runs its `AlignmentCLI` product. For
-direct library use, see [the package documentation](../../Packages/ForcedAlignment/README.md).
+direct library use, see [the package documentation](https://github.com/ghotriw/swift-forced-alignment).
 
 The voice defaults to `en-us`.
 The output is a JSON array with `word`, UTF-16 `nsRange`, `startTime`, and

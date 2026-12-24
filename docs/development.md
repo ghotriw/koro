@@ -13,7 +13,7 @@ pronunciation fallback. Kokoro synthesizes audio with Core ML.
 
 ## Build and test
 
-Run these commands from the repository root. The ForcedAlignment package
+Run these commands from the repository root. The KoroAlignment package
 requires macOS 15 or later for the bundled eSpeak-NG framework.
 
 | Command | Result |
@@ -21,7 +21,6 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | `swift test --package-path Packages/KoroKokoro` | Test Kokoro voice decoding, pronunciation resources and token timings. With `KORO_KOKORO_PACK=$PWD/.tmp/packs/kokoro`, also check the assembled pack. |
 | `swift test --package-path Packages/BookImport` | Test the EPUB importer, the chapter document and the text projection. |
 | `swift test --package-path Packages/KoroModels` | Test model manifests, downloading, verification and installation. |
-| `swift test --package-path Packages/ForcedAlignment` | Run the speech alignment package tests on the Mac. |
 | `swift test --package-path Packages/KoroAlignment` | Run the tests of audio conversion, transcripts and book alignment. |
 | `swift test --package-path Packages/KoroLibrary` | Test the library without the app: models, commands, sync, backup and imports. |
 | `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'` | Run the app's `KoroTests` (Swift Testing, hosted in Koro.app) on the Mac. |
@@ -40,22 +39,18 @@ The Mac Debug build uses a separate sandbox (`ghotriw.Koro.NativeDebug`).
 It does not import your Mac Catalyst library. To run the Release build,
 run `./build.sh mac` and open `dist/Koro.app`.
 
-## eSpeak-NG
+## Alignment
 
-Alignment uses `ESpeakNG.xcframework`, which Swift Package Manager downloads from
-[its own release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2) and checks by the checksum in
-`Packages/ForcedAlignment/Package.swift`. [Tools/ESpeakNG/build.sh](../Tools/ESpeakNG/build.sh) builds it
-from a pinned eSpeak-NG commit. It needs CMake (`brew install cmake`).
+The word times of audiobooks come from [swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment), which
+also brings eSpeak-NG. Koro takes it from a folder next to its own:
 
-To change it:
+```sh
+cd ..
+git clone https://github.com/ghotriw/swift-forced-alignment
+swift-forced-alignment/Tools/ESpeakNG/build.sh    # once; needs CMake (brew install cmake)
+```
 
-1. Change the pin in the script and run it. The result is in `.tmp/espeak-ng/`. Change the fixed file date in
-   the script too: Xcode does not replace a framework whose files keep their dates. Compare speech and word
-   events with the previous framework, because they decide the word timings of aligned audio.
-2. Publish `ESpeakNG.xcframework.zip` and `ESpeakNG-source.tar.gz` together in a new **prerelease** with a tag
-   such as `espeak-ng-1.52.0-3a04c042-koro.2`. A tag that starts with `v` would release Koro, and the latest
-   release must stay the app's. Never replace the files of a published release.
-3. Put the new URL and checksum in `Package.swift`, and update [the notices](../THIRD_PARTY_NOTICES.md).
+Its README says how to change the library and eSpeak-NG.
 
 ## Speech models
 
@@ -117,7 +112,7 @@ libraries of PhononCore.
 - [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
 - [BookImport](../Packages/BookImport/) imports EPUB into chapter documents and projects them into text.
 - [KoroModels](../Packages/KoroModels/) downloads, verifies and removes model packs.
-- [ForcedAlignment](../Packages/ForcedAlignment/README.md) finds when each word of a text is said in a
-  recording. It is a library of its own and knows nothing of Koro.
+- [swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment) finds when each word of a text is said in a
+  recording. It knows nothing of Koro.
 - [KoroAlignment](../Packages/KoroAlignment/README.md) converts audio, reads Koro's Markdown and aligns books with
-  ForcedAlignment. The app and the [iOS benchmark](../experiments/swift-espeak-dtw/Tools/iOSBenchmark/) share it.
+  swift-forced-alignment. The app and the [iOS benchmark](../experiments/swift-espeak-dtw/Tools/iOSBenchmark/) share it.

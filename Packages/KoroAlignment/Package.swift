@@ -8,22 +8,22 @@ let package = Package(
         .library(name: "AudioProcessing", targets: ["AudioProcessing"]),
         .library(name: "KoroAlignment", targets: ["KoroAlignment"]),
     ],
-    dependencies: [.package(path: "../ForcedAlignment")],
+    dependencies: [.package(path: "../../../swift-forced-alignment")],
     targets: [
         .target(name: "AudioProcessing"),
         .target(
             name: "KoroAlignment",
             dependencies: [
                 "AudioProcessing",
-                .product(name: "ForcedAlignment", package: "ForcedAlignment"),
-                .product(name: "ForcedAlignmentESpeak", package: "ForcedAlignment"),
+                .product(name: "ForcedAlignment", package: "swift-forced-alignment"),
+                .product(name: "ForcedAlignmentESpeak", package: "swift-forced-alignment"),
             ]),
         .testTarget(
             name: "KoroAlignmentTests",
             dependencies: [
                 "AudioProcessing", "KoroAlignment",
-                .product(name: "ForcedAlignment", package: "ForcedAlignment"),
-                .product(name: "ForcedAlignmentESpeak", package: "ForcedAlignment"),
+                .product(name: "ForcedAlignment", package: "swift-forced-alignment"),
+                .product(name: "ForcedAlignmentESpeak", package: "swift-forced-alignment"),
             ]),
     ]
 )

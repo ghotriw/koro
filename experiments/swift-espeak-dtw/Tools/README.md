@@ -1,12 +1,12 @@
 # ForcedAlignment
 
-Experimental macOS CLI using the local packages in `Packages/ForcedAlignment` and
+Experimental macOS CLI using the local packages in `../swift-forced-alignment` and
 `Packages/KoroAlignment`. It requires macOS 15 or later and Swift tools 6.2 and builds in
 Swift 6 language mode. It reaches into the algorithm's settings with `@testable`, so a
 release build needs `-Xswiftc -enable-testing`. The CLI owns the macOS `Process` adapter
 and invokes the local eSpeak C bridge.
 
-To use the library in an app, see [its README](../../../Packages/ForcedAlignment/README.md).
+To use the library in an app, see [its README](https://github.com/ghotriw/swift-forced-alignment).
 
 The CLI can inspect the mapped transcript without audio:
 
@@ -46,5 +46,5 @@ outside the core so platform-specific synthesizers can provide those inputs.
 
 ```sh
 swift build --package-path experiments/swift-espeak-dtw/Tools -c release -Xswiftc -enable-testing
-swift test --package-path Packages/ForcedAlignment
+swift test --package-path ../swift-forced-alignment
 ```
