@@ -242,6 +242,9 @@ second build 36. They follow each other on the main actor within about 160 ms. T
 2.0 s the first time, the rest being files read off the main actor. Importing the book took 0.77 s (prepare 543 ms, save
 227), with a footprint of 77 MB after it and a peak of 89.
 
+Nothing was changed for it: that is short enough for work that runs once per sync. It grows with the number of entries, so
+measure again if a library of several long books feels slow.
+
 ### Findings
 
 1. **A sort of the chapters costs 46 ms and runs many times per screen.** `inLibraryOrder()` compares

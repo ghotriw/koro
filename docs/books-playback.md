@@ -65,7 +65,11 @@ passed through the environment. It takes over what `PlaybackViewModel` does with
 - the `MediaSession` and `ReaderNowPlaying`, held by its `NowPlayingPublisher`, so the system controls follow the session,
   not a screen;
 - saving the position;
-- choosing the next entry.
+- choosing the next entry; `NextChapterPreparation` prepares its audio, and the result is used only if the session still
+  wants that chapter with that audio.
+
+The session is the only owner of the state and the position. Live speech, the reading place and the moves between chapters
+stay in it: all of them change that state, so taking them out only to make the class smaller would add ties.
 
 It keeps the entry's `id` and resolves the model through the main context. With one session, the Now Playing
 claim queue, `liveModels` and `reassignNowPlaying` go away. The session claims Now Playing when playback starts and
@@ -184,6 +188,8 @@ play/pause and the waiting or failed state. Tapping it opens the session's entry
 After a relaunch the session is idle, but the mini-player shows the last played entry, paused. This comes from a
 local `UserDefaults` key holding the last session's entry. It stays after Phase 3: the synced `lastEntryID` of a
 book says where that book resumes, while the local key says which book or collection was playing last.
+When the held entry cannot be read, the session stops, but the entry stays the last played one: a failed read is not a
+deletion.
 
 ## Session state
 

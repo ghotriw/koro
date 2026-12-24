@@ -123,13 +123,12 @@ version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
 
 - [Koro](Koro/) contains the SwiftUI, UIKit and AppKit interface, playback and speech
   generation.
-- [KoroLibrary](Packages/KoroLibrary/) holds the SwiftData models, the library's
+- [KoroLibrary](Packages/KoroLibrary/README.md) holds the SwiftData models, the library's
   files, the commands that change it, the import of books and chapters, sync and backup.
 - [KoroKokoro](Packages/KoroKokoro/README.md) runs the Core ML pipeline with
   [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
 - [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
-- [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text. See
-  [the book support plan](docs/books-plan.md).
+- [BookImport](Packages/BookImport/) imports EPUB into chapter documents and projects them into text.
 - [KoroModels](Packages/KoroModels/) downloads, verifies and removes model packs.
 - [SpeechAlignment](Packages/SpeechAlignment/README.md) handles audio preparation,
   transcript mapping and word timing. The app and the

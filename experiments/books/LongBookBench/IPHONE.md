@@ -4,7 +4,7 @@ Takes the numbers of step 6 (docs/books-library.md, "A long book") on the phone,
 app logs the intervals itself: subsystem `com.koro.books`, category `books-perf`. The results then go to
 `experiments/books/MEASUREMENTS.md`, section "Long book".
 
-**Only the sync** (step 3 of docs/refactoring-plan.md): do "What to install" and then steps 1, 8 and 9. A phone that
+**Only the sync**: do "What to install" and then steps 1, 8 and 9. A phone that
 already has a long book needs no import.
 
 ## What to install
