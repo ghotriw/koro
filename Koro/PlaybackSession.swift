@@ -1140,6 +1140,7 @@ final class PlaybackSession {
             entry.markFinished()
             if let spokenLength {
                 entry.recordReadingPlace(offset: spokenLength)
+                entry.folder?.noteActivity()
                 saveContext("the end of the spoken chapter")
             } else {
                 savePosition(force: true)

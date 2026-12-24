@@ -160,6 +160,37 @@ import Testing
         #expect(library.folder.readingPlace?.offset == last.projection.text.utf16.count)
     }
 
+    @Test func finishedSpeechIsNewerActivityThanReadingDuringIt() async throws {
+        let library = try BookLibrary(chapters: [.silent], speech: true)
+        let (session, folder, chapter) = (library.session, library.folder, library.entries[0])
+        defer {
+            session.shutDown()
+            library.cleanUp()
+        }
+        let other = Folder(name: "Other")
+        library.context.insert(other)
+        let read = Entry(title: "Read", body: "alpha beta gamma delta", sortOrder: 0, folder: other)
+        library.context.insert(read)
+        try library.context.save()
+        session.synthesize = { text, _, _, stream in
+            stream.audio(Array(repeating: 0, count: 4800))
+            stream.completed(.init(source: 0..<text.utf16.count, frames: 0..<4800, words: []))
+            return text.utf16.count
+        }
+        // The rate of the test library is so low that the chapter does not end before it is raised.
+        session.play(chapter.id)
+        try await library.wait { session.state == .ready }
+        session.readOn(to: BookPlace(chapter: read.id, offset: 6))
+        session.settleReading()
+        #expect(chapter.finishedAt == nil)
+        #expect([folder, other].byLastActivity().first?.id == other.id)
+
+        session.rate = 1
+        try await library.wait { session.state == .finished }
+        #expect([folder, other].byLastActivity().first?.id == folder.id)
+        #expect(!library.context.hasChanges)
+    }
+
     @Test func streamHighlightsAndSavesOnlyProjectedTextAcrossPauseAndRestart() async throws {
         let library = try BookLibrary(chapters: [.silent], speech: true)
         let session = library.session
