@@ -572,7 +572,7 @@ func dtwFull(
 }
 
 func dtwCheckpointed(
-    _ ref: FeatureMatrix, _ src: FeatureMatrix, radius: Int, centers: [Int]? = nil,
+    _ ref: FeatureMatrix, _ src: FeatureMatrix, band limits: SearchBand,
     blockRows: Int, midpointPath: Bool = false,
     progress: @escaping AlignmentProgressHandler
 ) throws -> [Int] {
@@ -580,13 +580,9 @@ func dtwCheckpointed(
     let m = src.frameCount
     let inf = Float.greatestFiniteMagnitude / 4
     guard n > 0 && m > 0 else { throw AlignmentError.invalidInput("DTW requires non-empty feature matrices") }
-    let width = 2 * radius + 1
+    let width = limits.widest
     let block = max(1, blockRows)
-    func band(_ row: Int) -> (center: Int, lower: Int, upper: Int) {
-        let raw = centers?[row] ?? (n > 1 ? Int(Double(row) * Double(m - 1) / Double(n - 1)) : 0)
-        let center = min(m - 1, max(0, raw))
-        return (center, max(0, center - radius), min(m - 1, center + radius))
-    }
+    func band(_ row: Int) -> (lower: Int, upper: Int) { (limits.lower[row], limits.upper[row]) }
 
     var checkpoints = [DTWCheckpoint]()
     var prev = [Float](repeating: inf, count: m)
@@ -702,10 +698,10 @@ func dtwCheckpointed(
                 throw AlignmentError.invalidInput("DTW checkpoint backtrace left its search band at row \(row)")
             }
             let cell = (row - startRow - 1) * width + (j - b.lower)
-            if (b.center - radius > 0 && j - b.lower <= 1) || (b.center + radius < m - 1 && b.upper - j <= 1) {
+            if (b.lower > 0 && j - b.lower <= 1) || (b.upper < m - 1 && b.upper - j <= 1) {
                 edgeSteps += 1
             }
-            if (b.center - radius <= 0 && j <= 1) || (b.center + radius >= m - 1 && m - 1 - j <= 1) {
+            if (b.lower == 0 && j <= 1) || (b.upper == m - 1 && m - 1 - j <= 1) {
                 audioBoundarySteps += 1
             }
             maxLinearDeviation = max(
@@ -748,9 +744,12 @@ func alignDTW(
     if memoryMode == "full" {
         return try dtwFull(ref, src, radius: radius, centers: centers, midpointPath: midpointPath, progress: progress)
     }
+    guard ref.frameCount > 0, src.frameCount > 0 else {
+        throw AlignmentError.invalidInput("DTW requires non-empty feature matrices")
+    }
+    let band = SearchBand(rows: ref.frameCount, sourceFrames: src.frameCount, radius: radius, centers: centers)
     return try dtwCheckpointed(
-        ref, src, radius: radius, centers: centers, blockRows: blockRows, midpointPath: midpointPath, progress: progress
-    )
+        ref, src, band: band, blockRows: blockRows, midpointPath: midpointPath, progress: progress)
 }
 
 func interpolatedFineCenters(
@@ -781,11 +780,14 @@ public struct AlignmentOptions {
     public var singleRadiusSeconds: Double
     public var skipSeconds: Double
     public var ignoreRanges: [AlignmentTimeRange]
+    /// What a recognizer heard in the source, in order. Aligns better and faster than the sound alone. Without it, or
+    /// when too little of it is in the text, only the sound is compared.
+    public var heardWords: [HeardWord]
     public init(
         mode: AlignmentMode = .multipass, memoryMode: AlignmentMemoryMode = .checkpointed,
         mfccProfile: AlignmentMFCCProfile = .legacy, coarseRadiusSeconds: Double = 360,
         fineRadiusSeconds: Double = defaultFineRadiusSeconds, singleRadiusSeconds: Double = 45,
-        skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = []
+        skipSeconds: Double = 0, ignoreRanges: [AlignmentTimeRange] = [], heardWords: [HeardWord] = []
     ) {
         self.mode = mode
         self.memoryMode = memoryMode
@@ -795,6 +797,7 @@ public struct AlignmentOptions {
         self.singleRadiusSeconds = singleRadiusSeconds
         self.skipSeconds = skipSeconds
         self.ignoreRanges = ignoreRanges
+        self.heardWords = heardWords
     }
 }
 
@@ -819,6 +822,27 @@ public struct AlignmentResult: Codable, Equatable {
 }
 
 public enum SpeechAlignment {
+    /// Below this share of the text the heard words are ignored: they are of another text or another language.
+    static let minimumHeardShare = 0.3
+
+    static func trustedAnchors(
+        _ text: [Word], wordMarks: [WordMark], options: AlignmentOptions, progress: AlignmentProgressHandler
+    ) throws -> [HeardAnchor]? {
+        guard !options.heardWords.isEmpty else { return nil }
+        let marks = wordMarks.sorted { $0.range.location < $1.range.location }
+        var next = 0
+        let rows = text.map { word -> Int? in
+            while next < marks.count, marks[next].range.location < word.range.location { next += 1 }
+            guard next < marks.count, marks[next].range.location < NSMaxRange(word.range) else { return nil }
+            return max(0, Int(marks[next].time * 100))
+        }
+        let (anchors, share) = try heardAnchors(
+            text, rows: rows, heard: options.heardWords, skipSeconds: options.skipSeconds,
+            ignoring: options.ignoreRanges)
+        progress(.diagnostic("[heard] \(Int(share * 100)) % of the text, \(anchors.count) anchors"))
+        return share >= minimumHeardShare && !anchors.isEmpty ? anchors : nil
+    }
+
     public static func align(
         sourceAudioURL: URL, referenceAudioURL: URL, transcript: String,
         wordMarks: [WordMark], phonemeMarks: [PhonemeMark] = [],
@@ -844,22 +868,49 @@ public enum SpeechAlignment {
         let profile = options.mfccProfile.rawValue
         let memoryMode = options.memoryMode.rawValue
         progress(.diagnostic("[mfcc] profile: \(profile)"))
-        progress(.referenceFeatures)
-        progress(.diagnostic("[audio] streaming reference through MFCC"))
-        let refFeatures = try extractAudioFeatures(
-            referenceAudioURL, includeCoarse: options.mode == .multipass, includeRMS: false, profile: profile,
-            progress: progress)
-        progress(.sourceFeatures)
-        progress(.diagnostic("[audio] streaming source through MFCC"))
-        let sourceFeatures = try extractAudioFeatures(
-            sourceAudioURL, includeCoarse: options.mode == .multipass, includeRMS: true, profile: profile,
-            skipSeconds: options.skipSeconds, ignoreRanges: options.ignoreRanges, progress: progress)
+        let anchors = try trustedAnchors(wordList, wordMarks: wordMarks, options: options, progress: progress)
+        let includeCoarse = options.mode == .multipass && anchors == nil
+        func extractReference(coarse: Bool) throws -> AudioFeatures {
+            progress(.referenceFeatures)
+            progress(.diagnostic("[audio] streaming reference through MFCC"))
+            return try extractAudioFeatures(
+                referenceAudioURL, includeCoarse: coarse, includeRMS: false, profile: profile, progress: progress)
+        }
+        func extractSource(coarse: Bool) throws -> AudioFeatures {
+            progress(.sourceFeatures)
+            progress(.diagnostic("[audio] streaming source through MFCC"))
+            return try extractAudioFeatures(
+                sourceAudioURL, includeCoarse: coarse, includeRMS: true, profile: profile,
+                skipSeconds: options.skipSeconds, ignoreRanges: options.ignoreRanges, progress: progress)
+        }
+        var refFeatures = try extractReference(coarse: includeCoarse)
+        var sourceFeatures = try extractSource(coarse: includeCoarse)
         let rf = refFeatures.fine
         let sf = sourceFeatures.fine
         let sourceRMS = sourceFeatures.rms ?? []
         let fineHopSeconds = 0.01
+        var heardBand: SearchBand?
+        var coarseBand: SearchBand?
+        if let anchors {
+            let band = corridor(anchors, rows: rf.frameCount, sourceFrames: sf.frameCount)
+            heardBand = band
+            // A long stretch without heard words grows with the square of its length. Past the cost of a search without
+            // them, the coarse pass finds the way through it.
+            let affordable = rf.frameCount * (2 * max(2, Int(options.fineRadiusSeconds / fineHopSeconds)) + 1)
+            if band.cellCount > affordable {
+                refFeatures = try extractReference(coarse: true)
+                sourceFeatures = try extractSource(coarse: true)
+                if let ref = refFeatures.coarse, let source = sourceFeatures.coarse {
+                    coarseBand = band.coarser(by: 8, rows: ref.frameCount, sourceFrames: source.frameCount)
+                }
+            }
+        }
         let path: [Int]
-        if options.mode == .multipass {
+        if let heardBand, coarseBand == nil {
+            progress(.finePass)
+            progress(.diagnostic("[dtw] fine pass along the heard words: \(heardBand.cellCount) cells"))
+            path = try dtwCheckpointed(rf, sf, band: heardBand, blockRows: 6000, progress: progress)
+        } else if options.mode == .multipass || coarseBand != nil {
             let coarseHop = 1280
             let coarseHopSeconds = Double(coarseHop) / 16000
             guard let coarseRef = refFeatures.coarse, let coarseSrc = sourceFeatures.coarse else {
@@ -871,9 +922,15 @@ public enum SpeechAlignment {
                 .diagnostic(
                     "[dtw] coarse pass: \(coarseRef.frameCount) × \(coarseSrc.frameCount), ±\(options.coarseRadiusSeconds)s; packed backpointers ~\((coarseRef.frameCount*(2*coarseRadiusFrames+1)+3)/4/1024/1024) MiB"
                 ))
-            let coarsePath = try alignDTW(
-                coarseRef, coarseSrc, radius: coarseRadiusFrames, blockRows: 750, midpointPath: true,
-                memoryMode: memoryMode, progress: progress)
+            let coarsePath =
+                if let coarseBand {
+                    try dtwCheckpointed(
+                        coarseRef, coarseSrc, band: coarseBand, blockRows: 750, midpointPath: true, progress: progress)
+                } else {
+                    try alignDTW(
+                        coarseRef, coarseSrc, radius: coarseRadiusFrames, blockRows: 750, midpointPath: true,
+                        memoryMode: memoryMode, progress: progress)
+                }
             let centers = interpolatedFineCenters(
                 coarsePath: coarsePath, coarseHopSeconds: coarseHopSeconds, fineFrameCount: rf.frameCount,
                 fineSourceFrameCount: sf.frameCount, fineHopSeconds: fineHopSeconds)
@@ -883,9 +940,14 @@ public enum SpeechAlignment {
                 .diagnostic(
                     "[dtw] fine pass: \(rf.frameCount) × \(sf.frameCount), ±\(options.fineRadiusSeconds)s around coarse path; packed backpointers ~\((rf.frameCount*(2*fineRadiusFrames+1)+3)/4/1024/1024) MiB"
                 ))
-            path = try alignDTW(
-                rf, sf, radius: fineRadiusFrames, centers: centers, blockRows: 6000, memoryMode: memoryMode,
-                progress: progress)
+            if let heardBand {
+                let band = heardBand.narrowed(to: centers, radius: fineRadiusFrames, sourceFrames: sf.frameCount)
+                path = try dtwCheckpointed(rf, sf, band: band, blockRows: 6000, progress: progress)
+            } else {
+                path = try alignDTW(
+                    rf, sf, radius: fineRadiusFrames, centers: centers, blockRows: 6000, memoryMode: memoryMode,
+                    progress: progress)
+            }
         } else {
             let radiusFrames = max(100, Int(options.singleRadiusSeconds / fineHopSeconds))
             progress(.finePass)

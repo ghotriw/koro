@@ -11,6 +11,7 @@ import SpeechAlignmentRuntime
 //   AlignmentLanguages speak <Apple voice identifier> <text file> <output folder>
 //   AlignmentLanguages align <output folder> <eSpeak voice>...
 //   AlignmentLanguages words <text file>
+//   AlignmentLanguages heard <output folder>: aligns with heard.json too, and writes the starts to hybrid.json
 //   AlignmentLanguages dump <output folder>: what transcriber/ needs, the features and today's starts
 
 struct TruthWord: Codable {
@@ -174,6 +175,37 @@ case "align":
             print(label, "FAILED: \(error.localizedDescription)", separator: "\t")
         }
     }
+case "heard":
+    let folder = URL(fileURLWithPath: arguments[1])
+    let text = try String(contentsOf: folder.appendingPathComponent("text.txt"), encoding: .utf8)
+    let transcript = try AlignmentTranscript.prepare(renderedText: text)
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    let reference = try ESpeakReferenceSynthesizer.synthesize(
+        text: transcript.speechText, directory: scratch, cancellation: .init())
+    let heard = try JSONSerialization.jsonObject(
+        with: Data(contentsOf: folder.appendingPathComponent("heard.json")))
+    var options = AlignmentOptions()
+    options.heardWords = (heard as? [[Any]] ?? []).compactMap { item in
+        guard let text = item[0] as? String, let start = item[1] as? Double, let end = item[2] as? Double else {
+            return nil
+        }
+        return HeardWord(text: text, start: start, end: end)
+    }
+    let clock = Date()
+    let result = try SpeechAlignment.align(
+        sourceAudioURL: folder.appendingPathComponent("source.wav"), referenceAudioURL: reference.wavURL,
+        transcript: transcript, wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks,
+        options: options, applyTranscriptAudioDirectives: false
+    ) { progress in
+        if case .diagnostic(let message) = progress, message.contains("heard") || message.contains("coarse pass") {
+            print(folder.lastPathComponent, message)
+        }
+    }
+    let starts = result.tokens.map { [Double($0.nsRange[0]), $0.startTime] }
+    try JSONSerialization.data(withJSONObject: starts).write(to: folder.appendingPathComponent("hybrid.json"))
+    print(folder.lastPathComponent, String(format: "%.1f s", Date().timeIntervalSince(clock)))
 case "dump":
     let folder = URL(fileURLWithPath: arguments[1])
     let source = folder.appendingPathComponent("source.wav")

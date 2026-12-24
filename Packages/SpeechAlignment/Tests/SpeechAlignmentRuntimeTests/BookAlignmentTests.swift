@@ -171,6 +171,33 @@ import Testing
             )
         }
 
+        /// The recording says a passage the text does not have.
+        @Test func heardWordsLeadPastSpeechMissingFromTheText() throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let first = "The old lighthouse keeper climbed the stairs every evening before sunset."
+            let extra = String(
+                repeating: "Our sponsor sells many fine blankets and pillows for the whole family. ", count: 5)
+            let last = "Then he lit the great lamp and watched the ships pass until morning."
+            let (_, recording) = try speech(of: "\(first) \(extra) \(last)", in: folder.appendingPathComponent("a"))
+            let (transcript, reference) = try speech(of: "\(first) \(last)", in: folder.appendingPathComponent("b"))
+            let said = "\(first) \(extra) \(last)" as NSString
+            // From one word event to the next; eSpeak-NG reports none for some short words.
+            let marks = recording.wordMarks
+            let heard = zip(marks, marks.dropFirst()).map { mark, next in
+                let range = NSRange(
+                    location: mark.range.location, length: next.range.location - mark.range.location)
+                return HeardWord(text: said.substring(with: range), start: mark.time, end: next.time)
+            }
+            let result = try SpeechAlignment.align(
+                sourceAudioURL: recording.wavURL, referenceAudioURL: reference.wavURL, transcript: transcript,
+                wordMarks: reference.wordMarks, phonemeMarks: reference.phonemeMarks,
+                options: AlignmentOptions(heardWords: heard))
+            let start = try #require(result.tokens.first { $0.word == "Then" }).startTime
+            let truth = try #require(marks.first { $0.range.location == said.range(of: "Then").location }).time
+            #expect(abs(start - truth) < 0.2)
+        }
+
         @Test(arguments: [
             "Все люди рождаются свободными и равными в своём достоинстве и правах.",
             "כל בני האדם נולדו בני חורין ושווים בערכם ובזכויותיהם.",

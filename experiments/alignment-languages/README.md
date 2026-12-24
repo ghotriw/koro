@@ -191,6 +191,47 @@ Without heard words the result is that of today, not worse. The cost grows with 
 a limit. A straight line is not a safe one. The coarse pass is, and only inside a long stretch. The last column used
 the finished path as its centre, which is a little better than a coarse path would be.
 
+### When the text and the recording differ
+
+Passages were removed from either side of Buckeye recordings, or one phrase was put in 12 places and removed from six
+of them. Share over 0.5 s, with the margin of 0.2 s:
+
+| Difference | DTW | Corridor |
+|---|---:|---:|
+| The text lacks three passages of 60 words, or one of 300 | 20.9, 34.1 % | 1.6, 1.5 % |
+| The recording lacks them | 24.8, 44.0 % | 1.5, 1.6 % |
+| A phrase of 4 words is not said in six of 12 places | 10.4 % | 1.9 % |
+| A phrase of 12 words is not said in six of 12 places | 14.6 % | 3.2 % |
+| A phrase of 4 or 12 words is not in the text in six of 12 places | 9.6, 11.9 % | 1.6, 2.0 % |
+
+No matched word was heard more than 5 s from its true place. The worst case is a long phrase that is written again
+and again and not always said: 1.1 % of the words were more than 3 s off. Words that are not said have no true time
+and are not counted.
+
+### In Swift
+
+`SpeechAlignmentCore` takes the heard words in `AlignmentOptions.heardWords` and knows nothing of who heard them. The
+results are those of the scripts: 1.72 % over 0.5 s on the 18 unseen Buckeye recordings (1.77 in Python), 2.55 % on
+Talking About Colours, 0.97 % on An Unexpected Party, 0.16 % on The Letters from No One. Alignment of the 56 minutes
+takes 10 s, features included, against 54 s; the transcriber needs its 51 s besides. Without heard words the output is
+the same as before.
+
+**Long silences.** When the corridor would cost more cells than today's fine pass, the coarse pass runs inside the
+corridor and the fine pass follows it. Heard words were removed for 5, 10, 20 and 40 minutes: inside the stretch
+1.26, 1.74, 2.66 and 3.17 % of the words are over 0.5 s off, exactly as without the transcriber.
+
+**Few matches.** Heard words were removed at random, in six recordings; today's algorithm has 7.3 %:
+
+| Share of the text heard | > 0.5 s |
+|---|---:|
+| 37 to 49 % | 5.5 % |
+| 22 to 29 % | 5.8 % |
+| 15 to 23 % | 8.2 % |
+| 6 to 11 % | 8.0 % |
+| 0 to 1 %, the words of another recording | 82.7 % |
+
+Below 30 % the heard words are ignored. The transcriber matched 86 % and more of the real recordings on average.
+
 ## Other languages
 
 Median error and share over 0.5 s on clean recordings of 180 to 400 s:
@@ -255,6 +296,7 @@ swiftc -O -parse-as-library transcriber/transcribe.swift -o .build/transcribe
 python3 transcriber/buckeye.py <corpus>/s0901b runs/s0901b
 .build/transcribe en-US runs/s0901b/source.wav runs/s0901b/heard.json
 .build/release/AlignmentLanguages dump runs/s0901b
+.build/release/AlignmentLanguages heard runs/s0901b    # the same in Swift, to hybrid.json
 python3 transcriber/corridor.py runs/s0901b
 ```
 
