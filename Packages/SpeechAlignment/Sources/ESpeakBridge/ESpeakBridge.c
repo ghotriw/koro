@@ -7,11 +7,11 @@
 #include <ESpeakNG/speak_lib.h>
 #include <pthread.h>
 #include <stdbool.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     int type;
@@ -22,13 +22,19 @@ typedef struct {
 } EventRecord;
 
 static pthread_mutex_t synth_mutex = PTHREAD_MUTEX_INITIALIZER;
-static atomic_bool synth_cancelled = false;
+// Of the synthesis that holds synth_mutex.
+static koro_espeak_is_cancelled synth_is_cancelled;
+static void *synth_cancellation_context;
 static FILE *output_wav;
 static EventRecord *event_records;
 static size_t event_count;
 static size_t event_capacity;
 static size_t pcm_sample_count;
 static int callback_failed;
+
+static bool cancelled(void) {
+    return synth_is_cancelled && synth_is_cancelled(synth_cancellation_context);
+}
 
 static void set_error(char *buffer, size_t capacity, const char *message) {
     if (buffer && capacity > 0) snprintf(buffer, capacity, "%s", message);
@@ -45,7 +51,7 @@ static void write_u32_le(FILE *file, uint32_t value) {
 }
 
 static int collect_output(short *samples, int count, espeak_EVENT *incoming) {
-    if (atomic_load(&synth_cancelled)) {
+    if (cancelled()) {
         callback_failed = 1;
         return 1;
     }
@@ -103,24 +109,28 @@ static void reset_state(void) {
     event_records = NULL;
     event_count = event_capacity = pcm_sample_count = 0;
     callback_failed = 0;
-}
-
-void koro_espeak_cancel(void) {
-    atomic_store(&synth_cancelled, true);
+    synth_is_cancelled = NULL;
+    synth_cancellation_context = NULL;
 }
 
 int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
                            const char *data_path, const char *wav_path,
-                           const char *events_path, char *error_buffer,
+                           const char *events_path, koro_espeak_is_cancelled is_cancelled,
+                           void *cancellation_context, char *error_buffer,
                            size_t error_buffer_size) {
     if (!utf8_text || !voice_name || !data_path || !wav_path || !events_path) {
         set_error(error_buffer, error_buffer_size, "Missing eSpeak input or output path");
         return 1;
     }
 
-    pthread_mutex_lock(&synth_mutex);
-    atomic_store(&synth_cancelled, false);
+    // eSpeak-NG has one global state, so one synthesis runs at a time. A cancelled one stops waiting.
+    while (pthread_mutex_trylock(&synth_mutex) != 0) {
+        if (is_cancelled && is_cancelled(cancellation_context)) return KORO_ESPEAK_CANCELLED;
+        usleep(10000);
+    }
     reset_state();
+    synth_is_cancelled = is_cancelled;
+    synth_cancellation_context = cancellation_context;
     int initialized = 0, result = 1;
     FILE *events_file = NULL;
     output_wav = fopen(wav_path, "wb+");
@@ -146,7 +156,7 @@ int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
     unsigned int identifier = 0;
     espeak_ERROR synth_result = espeak_Synth(utf8_text, strlen(utf8_text) + 1, 0, POS_CHARACTER, 0,
                                               espeakCHARS_UTF8 | espeakENDPAUSE, &identifier, NULL);
-    if (atomic_load(&synth_cancelled)) { set_error(error_buffer, error_buffer_size, "cancelled"); goto cleanup; }
+    if (cancelled()) { result = KORO_ESPEAK_CANCELLED; goto cleanup; }
     if (synth_result != EE_OK || espeak_Synchronize() != EE_OK || callback_failed) {
         set_error(error_buffer, error_buffer_size, "eSpeak-NG synthesis callback failed"); goto cleanup;
     }
@@ -179,13 +189,14 @@ cleanup:
 #else
 int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
                            const char *data_path, const char *wav_path,
-                           const char *events_path, char *error_buffer,
+                           const char *events_path, koro_espeak_is_cancelled is_cancelled,
+                           void *cancellation_context, char *error_buffer,
                            size_t error_buffer_size) {
     (void)utf8_text; (void)voice_name; (void)data_path; (void)wav_path; (void)events_path;
+    (void)is_cancelled; (void)cancellation_context;
     if (error_buffer && error_buffer_size > 0) {
         snprintf(error_buffer, error_buffer_size, "eSpeak-NG synthesis is only available on iOS and native macOS");
     }
     return 1;
 }
-void koro_espeak_cancel(void) {}
 #endif

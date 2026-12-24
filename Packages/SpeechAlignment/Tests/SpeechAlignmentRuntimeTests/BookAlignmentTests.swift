@@ -59,18 +59,8 @@ import Testing
                 text: String(repeating: "A longer text for cancellation. ", count: 2000),
                 directory: folder, cancellation: token)
         }
-        let wav = folder.appendingPathComponent("reference.wav")
-        var started = false
-        for _ in 0..<1000 {
-            let attributes = try? FileManager.default.attributesOfItem(atPath: wav.path)
-            if let size = attributes?[.size] as? NSNumber, size.intValue > 44 {
-                started = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        let started = try await synthesisStarts(in: folder)
         token.cancel()
-        ESpeakReferenceSynthesizer.cancel()
         await #expect(throws: CancellationError.self) { try await pending.value }
 
         #expect(started)
@@ -88,6 +78,73 @@ import Testing
         #expect(!reference.phonemeMarks.isEmpty)
     }
 
+    private func text(of message: [CChar]) -> String {
+        String(decoding: message.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// Waits until eSpeak-NG writes sound to the reference in the folder.
+    private func synthesisStarts(in folder: URL) async throws -> Bool {
+        let wav = folder.appendingPathComponent("reference.wav")
+        for _ in 0..<5000 {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: wav.path)
+            if let size = attributes?[.size] as? NSNumber, size.intValue > 44 { return true }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        return false
+    }
+
+    @Test func aCancelledSynthesisStopsWaitingAndLeavesTheRunningOneAlone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let running = folder.appendingPathComponent("running")
+        let waiting = folder.appendingPathComponent("waiting")
+        for url in [running, waiting] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let runningToken = AlignmentCancellationToken()
+        let first = Task.detached {
+            try ESpeakReferenceSynthesizer.synthesize(
+                text: String(repeating: "A longer text that keeps speaking. ", count: 2000),
+                directory: running, cancellation: runningToken
+            ).wordMarks.count
+        }
+        #expect(try await synthesisStarts(in: running))
+        let finished = Task.detached { () -> ContinuousClock.Instant in
+            _ = try await first.value
+            return .now
+        }
+
+        let token = AlignmentCancellationToken()
+        let second = Task.detached {
+            _ = try ESpeakReferenceSynthesizer.synthesize(
+                text: "This one waits.", directory: waiting, cancellation: token)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        token.cancel()
+        await #expect(throws: CancellationError.self) { try await second.value }
+        let stopped = ContinuousClock.now
+
+        #expect(try await first.value >= 12000)
+        #expect(try await finished.value > stopped)
+    }
+
+    @Test func cancellingTheTaskAloneStopsTheSynthesis() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let text = String(repeating: "A longer text for cancellation. ", count: 20000)
+        let pending = Task.detached {
+            _ = try ESpeakReferenceSynthesizer.synthesize(text: text, directory: folder, cancellation: .init())
+        }
+        #expect(try await synthesisStarts(in: folder))
+        let cancelled = ContinuousClock.now
+        pending.cancel()
+        await #expect(throws: CancellationError.self) { try await pending.value }
+        #expect(ContinuousClock.now - cancelled < .seconds(2))
+    }
+
     /// The path is longer than 200 bytes in DerivedData, in LiveContainer and for an app opened from quarantine.
     @Test func speechDataIsFoundUnderALongPath() throws {
         let framework = try #require(Bundle(identifier: "com.kokoro.espeakng"))
@@ -103,8 +160,8 @@ import Testing
         var message = [CChar](repeating: 0, count: 256)
         let result = koro_espeak_synthesize(
             "Hello", "en-us", link.path, folder.appendingPathComponent("reference.wav").path,
-            folder.appendingPathComponent("events.tsv").path, &message, message.count)
-        #expect(result == 0, "\(String(cString: message))")
+            folder.appendingPathComponent("events.tsv").path, nil, nil, &message, message.count)
+        #expect(result == 0, "\(text(of: message))")
     }
 
     /// eSpeak-NG keeps the sample rate of an earlier run, which must not hide the error.
@@ -122,9 +179,9 @@ import Testing
             var message = [CChar](repeating: 0, count: 256)
             let result = koro_espeak_synthesize(
                 "Hello", "en-us", empty.path, folder.appendingPathComponent("missing.wav").path,
-                folder.appendingPathComponent("missing.tsv").path, &message, message.count)
+                folder.appendingPathComponent("missing.tsv").path, nil, nil, &message, message.count)
             #expect(result != 0)
-            #expect(String(cString: message) == "eSpeak-NG initialization failed")
+            #expect(text(of: message) == "eSpeak-NG initialization failed")
         }
     }
 #endif

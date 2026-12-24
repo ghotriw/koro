@@ -34,9 +34,15 @@ public enum ESpeakReferenceSynthesizer {
                         wavURL.path.withCString { wavPath in
                             eventsURL.path.withCString { eventsPath in
                                 errorBuffer.withUnsafeMutableBufferPointer { buffer in
+                                    // eSpeak-NG asks on this thread, so the current task answers too.
                                     koro_espeak_synthesize(
                                         textPointer, voicePointer, dataPath,
                                         wavPath, eventsPath,
+                                        { context in
+                                            let token = Unmanaged<AlignmentCancellationToken>
+                                                .fromOpaque(context!).takeUnretainedValue()
+                                            return token.isCancelled || Task.isCancelled ? 1 : 0
+                                        }, Unmanaged.passUnretained(cancellation).toOpaque(),
                                         buffer.baseAddress, buffer.count)
                                 }
                             }
@@ -44,7 +50,9 @@ public enum ESpeakReferenceSynthesizer {
                     }
                 }
             }
-            if cancellation.isCancelled || Task.isCancelled { throw CancellationError() }
+            if result == KORO_ESPEAK_CANCELLED || cancellation.isCancelled || Task.isCancelled {
+                throw CancellationError()
+            }
             guard result == 0 else {
                 let message = String(
                     decoding: errorBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
@@ -101,11 +109,5 @@ public enum ESpeakReferenceSynthesizer {
         }
         guard !words.isEmpty else { throw AlignmentError.invalidInput("eSpeak-NG produced no word events") }
         return (words, phonemes)
-    }
-
-    public static func cancel() {
-        #if (os(iOS) || os(macOS)) && !targetEnvironment(macCatalyst)
-            koro_espeak_cancel()
-        #endif
     }
 }

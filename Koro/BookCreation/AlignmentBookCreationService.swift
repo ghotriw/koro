@@ -60,7 +60,6 @@ final class AlignmentBookCreationService: ObservableObject {
     func cancel() {
         guard canCancel else { return }
         cancellation?.cancel()
-        ESpeakReferenceSynthesizer.cancel()
         worker?.cancel()
         if let workKey { SpeechWork.shared.cancel(workKey) }
         stage = .cancelling
@@ -213,7 +212,6 @@ final class AlignmentBookCreationService: ObservableObject {
             try await worker.value
         } onCancel: {
             cancellation.cancel()
-            ESpeakReferenceSynthesizer.cancel()
             worker.cancel()
         }
     }
