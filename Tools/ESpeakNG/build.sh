@@ -45,11 +45,14 @@ fi
 # Koro reads the samples itself, so there is no audio output and no Sonic, which only speeds speech up.
 # Naming the Sonic paths keeps CMake from downloading it.
 # The iOS SDK has an unrelated CarbonCore <endian.h>, so <sys/endian.h> is included first.
+# Its limit of 160 bytes for the path of the data is too short for an app in DerivedData, in LiveContainer or
+# opened from quarantine.
+flags="\"-ffile-prefix-map=$work=.\" -include sys/endian.h -DN_PATH_HOME=1024"
 options=(
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF
     -DUSE_KLATT=ON -DUSE_SPEECHPLAYER=ON -DUSE_MBROLA=OFF -DUSE_LIBPCAUDIO=OFF
     -DUSE_LIBSONIC=OFF -DSONIC_LIB=unused -DSONIC_INC=unused
-    -DCMAKE_C_FLAGS="-ffile-prefix-map=$work=. -include sys/endian.h" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$work=."
+    -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
 )
 
 build() { # <name> <target> <cmake options...>
