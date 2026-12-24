@@ -364,7 +364,7 @@ import Testing
                 try FileManager.default.createDirectory(at: speechDirectory, withIntermediateDirectories: true)
                 let audio = speechDirectory.appending(path: "speech.m4a")
                 try Data("speech".utf8).write(to: audio)
-                let speech = TTSService.StagedSpeech(
+                let speech = StagedSpeech(
                     entryID: new.id, directory: speechDirectory, audioURL: audio, tokens: try new.evenTimings(),
                     audioHash: FileHashing.sha256(string: "speech"), textIdentity: new.textIdentity,
                     voice: "af_heart", speed: 1, modelVersion: "r")

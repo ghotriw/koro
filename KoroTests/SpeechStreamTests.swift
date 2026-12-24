@@ -45,14 +45,14 @@ struct SpeechStreamTests {
     }
 
     @Test func kokoroPassEndsSurviveNormalizationAndRepeatedRefills() throws {
-        let g2p = try TTSService.kokoroPhonemizer(british: false, fallback: nil)
+        let g2p = try KokoroText.phonemizer(british: false, fallback: nil)
         let phrase = "“Café” at 6a.m.!Next time again "
         var rest = String(repeating: phrase, count: 100)
         for _ in 0..<5 {
-            let normalized = TTSService.normalizeText(rest)
+            let normalized = KokoroText.normalize(rest)
             var source = KokoroSource(text: rest, normalized: normalized)
-            let chunk = try #require(TTSService.splitIntoParagraphs(normalized).first)
-            let tokens = TTSService.kokoroTokens(chunk, g2p: g2p)
+            let chunk = try #require(KokoroText.splitIntoParagraphs(normalized).first)
+            let tokens = KokoroText.tokens(chunk, g2p: g2p)
             let ends = try source.ends(in: chunk, tokens: tokens)
             let pass = try #require(tokens.indices.first(where: { tokens[$0].text == "again" }))
             let end = ends[pass]

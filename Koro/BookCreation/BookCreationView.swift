@@ -415,7 +415,7 @@ struct BookCreationView: View {
                 } else {
                     guard case .new(let folder) = target else { return }
                     entry = Entry(title: name, body: markdown)
-                    var staged: TTSService.StagedSpeech?
+                    var staged: StagedSpeech?
                     if mode == .speech {
                         BookSpeechSettings.select(voice: voice.voice, speed: voice.speed)
                         staged = try await speech.makeSpeech(for: entry, voiceName: voice.voice, speed: voice.speed)

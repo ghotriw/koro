@@ -56,7 +56,7 @@ final class BookLibrary {
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         let file = directory.appending(path: "speech.caf")
                         try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-                        return TTSService.StagedSpeech(
+                        return StagedSpeech(
                             entryID: id, directory: directory, audioURL: file, tokens: Data(),
                             audioHash: UUID().uuidString, textIdentity: identity, voice: settings.voice,
                             speed: settings.speed, modelVersion: "r")

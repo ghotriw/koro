@@ -15,9 +15,9 @@ final class AudioQueue {
         /// Makes the speech for a chapter with the book's settings. Touches nothing in the library.
         var makeSpeech:
             (Entry, BookSpeechSettings, @escaping @MainActor (WorkProgress) -> Void) async throws ->
-                TTSService.StagedSpeech
+                StagedSpeech
         /// Puts made speech in place as the chapter's audio.
-        var installSpeech: (TTSService.StagedSpeech, Entry) throws -> Void
+        var installSpeech: (StagedSpeech, Entry) throws -> Void
         /// Aligns a chapter with its chosen file and installs the result, inside the job's turn.
         var align: (AlignmentRun) async throws -> Void
         var modelVersion: (SpeechEngineKind) -> String
@@ -39,7 +39,7 @@ final class AudioQueue {
                     try await TTSService.shared.makeAudio(
                         for: entry, voiceName: settings.voice, speed: settings.speed, report: report)
                 },
-                installSpeech: { staged, entry in try TTSService.shared.install(staged, in: entry) },
+                installSpeech: { staged, entry in try staged.install(in: entry) },
                 align: { run in
                     guard let context = run.entry.modelContext else { throw ResultDiscarded() }
                     let service = AlignmentBookCreationService()
@@ -63,7 +63,7 @@ final class AudioQueue {
     /// Why a result was thrown away; the job is looked at again.
     private enum Attempt {
         case notNeeded
-        case generated(TTSService.StagedSpeech, AudioJobBasis)
+        case generated(StagedSpeech, AudioJobBasis)
         /// Made from the chosen file of this id.
         case aligned(UUID)
     }
@@ -444,7 +444,7 @@ final class AudioQueue {
 
     /// Whether a result may be saved: the chapter's text, audio, source, revision and chosen file are as they were,
     /// and the speech was made for the settings the book has now.
-    private func resultFits(_ staged: TTSService.StagedSpeech, basis: AudioJobBasis, entry: Entry, job: AudioJob)
+    private func resultFits(_ staged: StagedSpeech, basis: AudioJobBasis, entry: Entry, job: AudioJob)
         -> Bool
     {
         guard !entry.isDeleted, AudioJobBasis(entry: entry, job: job) == basis,

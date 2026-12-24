@@ -99,7 +99,7 @@ enum LibraryCommands {
     /// Adds `entry`, which is in no library yet, at the end of `folder`, with the speech made for it.
     /// - Parameter speech: removed by the caller if this fails.
     static func add(
-        _ entry: Entry, to folder: Folder, speech: TTSService.StagedSpeech? = nil, in context: ModelContext,
+        _ entry: Entry, to folder: Folder, speech: StagedSpeech? = nil, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try requireInLibrary(folder)

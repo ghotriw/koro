@@ -221,7 +221,8 @@ highlighting, an interruption, the lock screen controls and the move to the next
 
 Independent of each other; any can go earlier when its code is touched anyway.
 
-- `TTSService`: separate loading the engines, making audio and installing it.
+- `TTSService`: separate loading the engines, making audio and installing it. Done: Kokoro's text and rendering
+  (`KokoroText`, `KokoroEngine`) and installing (`StagedSpeech`). Left: loading and unloading the engines.
 - Done: `ReaderView` and `BookReaderView` share adding a note, opening a note reference and exporting a chapter
   (`ReaderActions`).
 - Done: the audio, covers, books and chosen files' directories come from `LibraryFiles`; no other file works out

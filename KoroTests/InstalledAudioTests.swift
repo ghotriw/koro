@@ -167,18 +167,17 @@ private final class Device {
         let entry = Entry(title: "E", body: "alpha beta")
         entry.recordBodyIdentity()
         context.insert(entry)
-        func staged(_ audio: String) throws -> TTSService.StagedSpeech {
+        func staged(_ audio: String) throws -> StagedSpeech {
             let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appending(path: "speech.m4a")
             try Data(audio.utf8).write(to: file)
-            return TTSService.StagedSpeech(
+            return StagedSpeech(
                 entryID: entry.id, directory: directory, audioURL: file, tokens: try entry.evenTimings(),
                 audioHash: FileHashing.sha256(data: Data(audio.utf8)), textIdentity: entry.textIdentity,
                 voice: "af_heart", speed: 1, modelVersion: "r")
         }
-        let service = TTSService.shared
-        try service.install(try staged("old"), in: entry)
+        try staged("old").install(in: entry)
         let old = try #require(AudioLibrary.existingFile(for: entry))
         defer { try? FileManager.default.removeItem(at: old) }
         let hash = entry.audioHash
@@ -192,7 +191,7 @@ private final class Device {
         defer { next.discard() }
         var saves = 0
         #expect(throws: DiskFull.self) {
-            try service.install(next, in: entry) {
+            try next.install(in: entry) {
                 saves += 1
                 if saves == 2 { throw DiskFull() }
                 try $0.save()
@@ -205,7 +204,7 @@ private final class Device {
         #expect(try audioFiles() == [old.lastPathComponent])
 
         // Saved, the new audio replaces the old file, also when it is the same.
-        try service.install(try staged(sameAudio ? "old" : "new"), in: entry)
+        try staged(sameAudio ? "old" : "new").install(in: entry)
         let new = try #require(AudioLibrary.existingFile(for: entry))
         defer { try? FileManager.default.removeItem(at: new) }
         #expect(!context.hasChanges && entry.audioHash == next.audioHash)
@@ -219,21 +218,21 @@ private final class Device {
         let entry = Entry(title: "E", body: "alpha beta")
         entry.recordBodyIdentity()
         context.insert(entry)
-        let staged = TTSService.StagedSpeech(
+        let staged = StagedSpeech(
             entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
             audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
             audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
-        try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        try staged.requireUnchanged(entry, audio: nil)
 
         // Audio that arrived meanwhile is not replaced either.
         entry.audioHash = "arrived"
-        #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        #expect(throws: StagedSpeech.EntryChanged.self) {
+            try staged.requireUnchanged(entry, audio: nil)
         }
         entry.audioHash = nil
         entry.replaceBody("alpha beta gamma")
-        #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        #expect(throws: StagedSpeech.EntryChanged.self) {
+            try staged.requireUnchanged(entry, audio: nil)
         }
     }
 
@@ -246,15 +245,15 @@ private final class Device {
         entry.recordBodyIdentity()
         context.insert(entry)
         try context.save()
-        let staged = TTSService.StagedSpeech(
+        let staged = StagedSpeech(
             entryID: entry.id, directory: URL.temporaryDirectory.appending(path: UUID().uuidString),
             audioURL: URL.temporaryDirectory.appending(path: "none.m4a"), tokens: try entry.evenTimings(),
             audioHash: "h", textIdentity: entry.textIdentity, voice: "af_heart", speed: 1, modelVersion: "r")
-        try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        try staged.requireUnchanged(entry, audio: nil)
         context.delete(entry)
         try context.save()
-        #expect(throws: TTSService.EntryChanged.self) {
-            try TTSService.requireUnchanged(entry, since: staged, audio: nil)
+        #expect(throws: StagedSpeech.EntryChanged.self) {
+            try staged.requireUnchanged(entry, audio: nil)
         }
     }
 }

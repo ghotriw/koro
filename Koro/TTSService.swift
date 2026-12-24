@@ -5,18 +5,12 @@ import Combine
 import Foundation
 import KoroKokoro
 import KoroModels
-import MisakiKit
-import NaturalLanguage
 import OSLog
 import SwiftData
 import os
 
 #if os(iOS)
     import UIKit
-#endif
-#if canImport(CoreAI)  // absent from the iOS Simulator SDK
-    import CoreAI
-    import MisakiCoreAIFallback
 #endif
 
 /// Which engine speaks a voice: Phonon voice ids start with `phonon:`, every other id is Kokoro's.
@@ -35,7 +29,7 @@ nonisolated enum SpeechEngineKind: String, CaseIterable, Identifiable, Sendable 
 final class TTSService: ObservableObject {
     nonisolated static let log = Logger(subsystem: "com.koro.tts", category: "generation")
 
-    private var engine: Engine?
+    private var engine: KokoroEngine?
     private var phononEngine: PhononEngine?
     private var phononLoadTask: Task<PhononEngine, Error>?
     /// The engine the speech settings last asked for; the other one is unloaded.
@@ -80,118 +74,6 @@ final class TTSService: ObservableObject {
             return VoiceInfo(
                 id: id, name: id.split(separator: "_").last?.capitalized ?? id, flag: flag,
                 genderEmoji: gender == "f" ? "👩" : (gender == "m" ? "👨" : "👤"))
-        }
-    }
-
-    nonisolated static func kokoroPhonemizer(british: Bool, fallback: G2PFallback?) throws -> EnglishG2P {
-        // System language assets can be unavailable in the host process.
-        try EnglishG2P(british: british, tagger: .bundled, fallback: fallback)
-    }
-
-    // Misaki emits "3", ":", "47". A literal colon adds a pause and can
-    // become a TextChunk boundary. Keep one source span for timing and lookup.
-    nonisolated static func kokoroTokens(_ text: String, g2p: EnglishG2P) -> [MToken] {
-        let tokens = g2p.phonemize(text: text).1
-        guard text.contains(":") || text.contains(".") else { return tokens }
-        var result: [MToken] = []
-        var index = 0
-        while index < tokens.count {
-            let first = tokens[index]
-            if first.text.first?.isNumber == true,
-                let time = clockTime(in: tokens, at: index)
-            {
-                let end = tokens[time.last]
-                result.append(
-                    MToken(
-                        text: time.spelling, tokenRange: first.tokenRange.lowerBound..<end.tokenRange.upperBound,
-                        whitespace: end.whitespace, phonemes: g2p.phonemize(text: time.reading).0
-                    ))
-                index = time.last + 1
-            } else {
-                result.append(first)
-                index += 1
-            }
-        }
-        return result
-    }
-
-    // Adapt xn-ptts times.rs to Misaki: H:MM is three tokens, H.MMam is one.
-    // Keep decimals, ratios with single digits and longer timestamps unchanged.
-    nonisolated private static func clockTime(
-        in tokens: [MToken], at start: Int
-    ) -> (last: Int, spelling: String, reading: String)? {
-        func hasColon(after i: Int) -> Bool {
-            i >= 0 && i + 2 < tokens.count && tokens[i].whitespace.isEmpty && tokens[i + 1].text == ":"
-                && tokens[i + 1].whitespace.isEmpty && tokens[i + 2].text.first?.isNumber == true
-        }
-
-        var spelling = tokens[start].text
-        var last = start
-        if hasColon(after: start) {
-            last += 2
-            guard !hasColon(after: start - 2), !hasColon(after: last) else { return nil }
-            spelling += ":" + tokens[last].text
-        } else if !spelling.contains(".") {
-            return nil
-        }
-        guard let match = spelling.wholeMatch(of: #/([0-9]{1,2})([:.])([0-5][0-9])(AM|PM|am|pm)?/#),
-            let hour = Int(match.1), hour < 24, let minute = Int(match.3)
-        else { return nil }
-        let separate = last + 1 < tokens.count && ["a.m.", "p.m."].contains(tokens[last + 1].text.lowercased())
-        if match.4 != nil || separate {
-            guard (1...12).contains(hour) else { return nil }
-        } else {
-            guard match.2 == ":" else { return nil }
-            let context = tokens[..<start].suffix(4).map { $0.text + $0.whitespace }.joined()
-            let ratio = #/\bratio(?:\s+(?:is|was|of))?\s*[:=]?\s*$/#.ignoresCase()
-            if context.firstMatch(of: ratio) != nil { return nil }
-        }
-
-        var reading = String(hour)
-        if minute > 0 {
-            reading += minute < 10 ? " oh \(minute)" : " \(minute)"
-        }
-        if let suffix = match.4 { reading += " " + suffix.uppercased() }
-        return (last, spelling, reading)
-    }
-
-    private actor Engine {
-        nonisolated let pack: URL
-        private let compiledModelCache: URL
-        private var loadedVoice: (name: String, synth: CoreMLVoice, g2p: EnglishG2P)?
-        nonisolated let voiceKeys: Set<String>
-
-        init(pack: URL, compiledModelCache: URL) {
-            self.pack = pack
-            self.compiledModelCache = compiledModelCache
-            voiceKeys = Set(CoreMLVoice.voiceIDs(in: pack))
-        }
-
-        func synthesizerAndPhonemizer(for name: String) async throws -> (CoreMLVoice, EnglishG2P) {
-            if let loadedVoice, loadedVoice.name == name {
-                return (loadedVoice.synth, loadedVoice.g2p)
-            }
-            // Match the existing idle timeout. Release the previous voice and
-            // its model buffers before opening another one.
-            loadedVoice = nil
-            let data = try Data(contentsOf: pack.appendingPathComponent("voices/\(name).bin"))
-
-            let british = name.hasPrefix("b")
-            #if canImport(CoreAI)
-                let fallback = try await CoreAIBartFallback(
-                    british: british, modelsDirectory: CoreMLVoice.pronunciationModels, options: .cpuOnly
-                ) { error in
-                    TTSService.log.error("BART pronunciation failed: \(error.localizedDescription)")
-                }
-            #else
-                let fallback: G2PFallback? = nil
-            #endif
-            let g2p = try TTSService.kokoroPhonemizer(british: british, fallback: fallback)
-            let synth = try CoreMLVoice(
-                voice: VoiceTable.decode(data), pack: pack,
-                compiledModelCache: compiledModelCache)
-            loadedVoice = (name, synth, g2p)
-            return (synth, g2p)
         }
     }
 
@@ -265,7 +147,7 @@ final class TTSService: ObservableObject {
             ?? URL.cachesDirectory.appending(path: "Koro/Models/kokoro/local")
 
         let engine = await Task.detached(priority: .userInitiated) {
-            Engine(pack: pack, compiledModelCache: cache)
+            KokoroEngine(pack: pack, compiledModelCache: cache)
         }.value
         // Switched to Phonon while Kokoro was loading: list its voices but don't hold its memory.
         let keepEngine = selectedEngine != .phonon || isGenerating || isStreaming
@@ -350,51 +232,13 @@ final class TTSService: ObservableObject {
         phononEngine = nil
     }
 
-    /// Audio made for an entry and not yet installed: the encoded file, its word timings and what it was made from.
-    /// Lives in its own scratch folder until `install` moves it out or `discard` removes it.
-    nonisolated struct StagedSpeech: Sendable {
-        let entryID: UUID
-        let directory: URL
-        let audioURL: URL
-        let tokens: Data
-        let audioHash: String
-        /// The identity of the text the audio was made from, read when generation started.
-        let textIdentity: TextIdentity
-        let voice: String
-        let speed: Double
-        let modelVersion: String
-
-        var origin: AudioOrigin {
-            SpeechInput.origin(textIdentity: textIdentity, voice: voice, speed: speed, modelVersion: modelVersion)
-        }
-
-        func discard() { try? FileManager.default.removeItem(at: directory) }
-
-        /// Makes this the audio of `entry`, as a part of `transaction`.
-        @MainActor
-        func install(in entry: Entry, within transaction: LibraryTransaction) throws {
-            // Another name every time, so that new audio never lands on the current file.
-            let file = LibraryFiles.app.audio.appending(
-                path: "tts-\(entry.id.uuidString)-\(UUID().uuidString).m4a")
-            try AudioLibrary.install(
-                audioURL, as: file, in: entry, tokens: tokens, timingsIdentity: textIdentity, hash: audioHash,
-                within: transaction
-            ) { entry in
-                entry.audioOrigin = origin
-                entry.recordBodyIdentity()
-                entry.markAsUpdated()
-            }
-            transaction.afterStoring(discard)
-        }
-    }
-
     /// Makes the audio of `entry`, which is in the library, and installs it.
     func generateAudio(for entry: Entry, voiceName: String, speed: Double) async throws {
         let audioBefore = AlignmentBookCreationService.CurrentAudio(of: entry)
         let staged = try await makeSpeech(for: entry, voiceName: voiceName, speed: speed)
         do {
-            try Self.requireUnchanged(entry, since: staged, audio: audioBefore)
-            try install(staged, in: entry)
+            try staged.requireUnchanged(entry, audio: audioBefore)
+            try staged.install(in: entry)
         } catch {
             staged.discard()
             throw error
@@ -420,20 +264,6 @@ final class TTSService: ObservableObject {
 
     struct NothingToSpeak: LocalizedError {
         var errorDescription: String? { "The text has no words to read aloud." }
-    }
-
-    struct EntryChanged: LocalizedError {
-        var errorDescription: String? { "The entry changed while its audio was being made. Generate it again." }
-    }
-
-    /// The text or the audio can change while speech is made: an edit, a sync. So can the entry be deleted, and its
-    /// properties must not be read then.
-    static func requireUnchanged(
-        _ entry: Entry, since staged: StagedSpeech, audio: AlignmentBookCreationService.CurrentAudio?
-    ) throws {
-        guard entry.modelContext != nil, !entry.isDeleted, entry.textIdentity == staged.textIdentity,
-            AlignmentBookCreationService.CurrentAudio(of: entry) == audio
-        else { throw EntryChanged() }
     }
 
     /// Renders and encodes the speech of `entry`'s text. Changes nothing in the entry or the library.
@@ -559,17 +389,6 @@ final class TTSService: ObservableObject {
             modelVersion: SpeechEngineKind(voiceID: voiceName).modelVersion)
     }
 
-    /// Makes `staged` the audio of `entry`, stored whole or not at all. When this throws, the caller discards `staged`.
-    func install(
-        _ staged: StagedSpeech, in entry: Entry, save: (ModelContext) throws -> Void = { try $0.save() }
-    ) throws {
-        guard let context = entry.modelContext else { throw EntryChanged() }
-        try LibraryTransaction.run(in: context, changingAudioOf: [entry.id], save: save) {
-            try staged.install(in: entry, within: $0)
-        }
-        progress = 1.0
-    }
-
     /// A fill returns at a native boundary. Call again with .resume(end) when the
     /// lead drops to one minute. No engine or callback waits for playback.
     func stream(
@@ -614,15 +433,16 @@ final class TTSService: ObservableObject {
 
             // NLTokenizer and the sentence cuts walk the whole text: keep them off the main actor.
             let (text, chunks) = await Task.detached(priority: .userInitiated) {
-                let text = Self.normalizeText(cleanText)
-                return (text, Self.splitIntoParagraphs(text))
+                let text = KokoroText.normalize(cleanText)
+                return (text, KokoroText.splitIntoParagraphs(text))
             }.value
             Self.log.info("📝 Split text into \(chunks.count, privacy: .public) paragraphs")
 
-            try await Self.render(
-                engine: engine, service: self, voiceName: voiceName, speed: Float(speed),
-                normalized: text, chunks: chunks, cleanText: cleanText, output: output
-            )
+            try await KokoroEngine.render(
+                on: engine, voiceName: voiceName, speed: Float(speed), normalized: text, chunks: chunks,
+                cleanText: cleanText,
+                output: output
+            ) { [weak self] in self?.synthesisReport?($0, $1) }
         }
     }
 
@@ -654,138 +474,6 @@ final class TTSService: ObservableObject {
             remaining = Double(totalChars - charsDone) / charactersPerSecond
         }
         synthesisReport?(fraction, remaining)
-    }
-
-    #if os(iOS)
-        /// Whether the app is active, readable off the main thread. The hybrid generator uses Metal,
-        /// which iOS denies in the background, and one failure turns it off until relaunch.
-        nonisolated private static let appIsActive = OSAllocatedUnfairLock(initialState: true)
-        private static var activityObservers: [NSObjectProtocol] = []
-
-        private static func trackAppActivity() {
-            let active = UIApplication.shared.applicationState == .active
-            appIsActive.withLock { $0 = active }
-            guard activityObservers.isEmpty else { return }
-            let center = NotificationCenter.default
-            activityObservers = [
-                center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-                    appIsActive.withLock { $0 = true }
-                },
-                center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) {
-                    _ in
-                    appIsActive.withLock { $0 = false }
-                },
-            ]
-        }
-    #endif
-
-    private static func render(
-        engine: isolated Engine, service: TTSService, voiceName: String, speed: Float,
-        normalized: String, chunks: [String], cleanText: String, output: SpeechOutput
-    ) async throws {
-        let startTime = Date()
-        let (coreML, g2p) = try await engine.synthesizerAndPhonemizer(for: voiceName)
-        Self.log.info("Voice preparation took \(Date().timeIntervalSince(startTime)) s")
-        let totalUTF16 = cleanText.utf16.count
-        #if os(iOS)
-            await MainActor.run { trackAppActivity() }
-            let hybridAllowed: (() -> Bool)? = { appIsActive.withLock { $0 } }
-        #else
-            let hybridAllowed: (() -> Bool)? = nil
-        #endif
-
-        let base = output.end
-        var searchStartIndex = cleanText.startIndex
-        var source = KokoroSource(text: cleanText, normalized: normalized)
-
-        func write(_ audio: [Float], _ words: [TimedWord], _ end: Int) throws {
-            let currentAudioTime = Double(output.frames) / SpeechOutput.sampleRate
-            try output.append(audio)
-            var tokens: [WordToken] = []
-            let limit = output.stream == nil ? cleanText.endIndex : String.Index(utf16Offset: end, in: cleanText)
-            for mark in words where !mark.text.isEmpty {
-                let word = mark.text
-                guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex, until: limit)
-                else {
-                    continue
-                }
-                var chapterRange = NSRange(range, in: cleanText)
-                chapterRange.location += base
-                tokens.append(
-                    WordToken(
-                        word: word, nsRange: chapterRange,
-                        startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
-                searchStartIndex = range.upperBound
-            }
-            if output.stream != nil { searchStartIndex = limit } else { reportProgress() }
-            if !output.complete(to: base + end, words: tokens) { throw Filled() }
-        }
-
-        // After every model pass: a paragraph can hold hundreds of them (text without line breaks).
-        func reportProgress() {
-            guard totalUTF16 > 0 else { return }
-            let done = Double(searchStartIndex.utf16Offset(in: cleanText)) / Double(totalUTF16)
-            let elapsed = Date().timeIntervalSince(startTime)
-            let remaining: TimeInterval? = done > 0 && done < 1 ? elapsed * (1 - done) / done : nil
-            Task { @MainActor in
-                // Updates may arrive out of order; progress only moves forward.
-                service.synthesisReport?(done, remaining)
-            }
-        }
-
-        struct Filled: Error {}
-        do {
-            for chunk in chunks {
-                try Task.checkCancellation()
-                try autoreleasepool {
-                    let tokens = kokoroTokens(chunk, g2p: g2p)
-                    let ends = output.stream == nil ? nil : try source.ends(in: chunk, tokens: tokens)
-                    let words = tokens.enumerated().map { index, token in
-                        TextChunk.Word(token.text, token.phonemes ?? "", token.whitespace, sourceEnd: ends?[index] ?? 0)
-                    }
-                    do {
-                        try coreML.renderPasses(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
-                    } catch TextChunk.Failure.noPhonemes {
-                        // A line of symbols only, such as a "* * *" scene break: nothing to say.
-                        Self.log.info("Skipped a paragraph without speakable words")
-                    }
-                }
-            }
-        } catch is Filled { return }
-        guard output.frames > 0 || output.stream != nil else { throw TextChunk.Failure.noPhonemes }
-        if output.stream != nil, output.end < base + totalUTF16 {
-            _ = output.complete(to: base + totalUTF16, words: [])
-        }
-    }
-
-    nonisolated private static func findRange(
-        for word: String, in text: String, startingAt index: String.Index, until limit: String.Index
-    )
-        -> Range<String.Index>?
-    {
-        // 1. Try direct match first (fastest)
-        if let range = text.range(
-            of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<limit)
-        {
-            return range
-        }
-
-        // 2. Try regex-based matching to account for smart quotes and hyphens
-        let escapedWord = NSRegularExpression.escapedPattern(for: word)
-        let pattern =
-            escapedWord
-            .replacingOccurrences(of: "'", with: "['’‘]")
-            .replacingOccurrences(of: "\"", with: "[\"“”«»]")
-            .replacingOccurrences(of: " ", with: "[\\s\\-]")
-
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let searchRange = NSRange(index..<limit, in: text)
-            if let match = regex.firstMatch(in: text, options: [], range: searchRange) {
-                return Range(match.range, in: text)
-            }
-        }
-
-        return nil
     }
 
     /// Encodes `inputURL`, and stops early when the calling task is cancelled: the encoder asks on its own queue,
@@ -832,127 +520,4 @@ final class TTSService: ObservableObject {
         }
     }
 
-    /// G2P runs on one piece at a time, with cancellation checked between pieces. Pieces are
-    /// paragraphs; a paragraph over `maxPiece` characters (text without line breaks) becomes
-    /// groups of whole sentences. TextChunk splits each piece into model passes by phoneme count.
-    nonisolated static func splitIntoParagraphs(_ text: String, maxPiece: Int = 2000) -> [String] {
-        let paragraphs = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard !paragraphs.isEmpty else { return [text] }
-        return paragraphs.flatMap { paragraph -> [String] in
-            guard paragraph.count > maxPiece else { return [paragraph] }
-            let tokenizer = NLTokenizer(unit: .sentence)
-            tokenizer.string = paragraph
-            var pieces: [String] = []
-            var current = ""
-            tokenizer.enumerateTokens(in: paragraph.startIndex..<paragraph.endIndex) { range, _ in
-                for sentence in boundedSentence(String(paragraph[range]), maxPiece: maxPiece) {
-                    if !current.isEmpty, current.count + sentence.count > maxPiece {
-                        pieces.append(current.trimmingCharacters(in: .whitespaces))
-                        current = ""
-                    }
-                    current += sentence  // A sentence token keeps its trailing space.
-                }
-                return true
-            }
-            if !current.isEmpty { pieces.append(current.trimmingCharacters(in: .whitespaces)) }
-            return pieces.filter { !$0.isEmpty }
-        }
-    }
-
-    /// A sentence over `maxPiece` characters (an unpunctuated transcript) in pieces of at most
-    /// `maxPiece`: after the last clause mark followed by a space in the window's second half
-    /// (so "1,000" and "12:30" stay whole), else at the last space, else (one word longer than
-    /// the window) at the window's end. Linear in the sentence length.
-    nonisolated static func boundedSentence(_ sentence: String, maxPiece: Int) -> [String] {
-        var pieces: [String] = []
-        var rest = Substring(sentence)
-        while true {
-            let window = rest.prefix(maxPiece)
-            guard window.endIndex < rest.endIndex else { break }
-            let half = window.index(window.startIndex, offsetBy: maxPiece / 2)
-            var clause: Substring.Index?
-            var index = window.endIndex
-            while index > half {
-                let mark = rest.index(before: index)
-                if ",;:—–".contains(rest[mark]), rest[index].isWhitespace {
-                    clause = index
-                    break
-                }
-                index = mark
-            }
-            let cut =
-                clause
-                ?? window.lastIndex(where: \.isWhitespace).map { window.index(after: $0) }
-                ?? window.endIndex
-            pieces.append(String(rest[..<cut]))
-            rest = rest[cut...]
-        }
-        if !rest.isEmpty { pieces.append(String(rest)) }
-        return pieces
-    }
-
-    func saveAudio(samples: [Float], to url: URL) throws {
-        let sampleRate = 24000.0
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-
-        let audioFile = try AVAudioFile(forWriting: url, settings: format.settings)
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
-        buffer.frameLength = buffer.frameCapacity
-
-        for i in 0..<samples.count {
-            buffer.floatChannelData![0][i] = samples[i]
-        }
-
-        try audioFile.write(from: buffer)
-    }
-
-    nonisolated static func normalizeText(_ text: String) -> String {
-        var normalized = text
-
-        // 1. Replace smart quotes with straight ones
-        let replacements = [
-            "“": "\"", "”": "\"",
-            "‘": "'", "’": "'",
-            "«": "\"", "»": "\"",
-        ]
-
-        for (target, replacement) in replacements {
-            normalized = normalized.replacingOccurrences(of: target, with: replacement)
-        }
-
-        // Separate 6a.m. or 3.47P.M. first so the initials rule sees a word boundary.
-        normalized = normalized.replacingOccurrences(
-            of: #"(\d)(?=(?:[ap]\.m\.|[AP]\.M\.)(?!\w))"#,
-            with: "$1 ",
-            options: .regularExpression
-        )
-
-        // Like xn-ptts, keep inner dots before lowercase letters (domains and
-        // emails). Repair Done.Next and Done.123, but leave J.R.R., .5 and 3.14 intact.
-        normalized = normalized.replacingOccurrences(
-            of: #"""
-                (?x)
-                (
-                    [!?](?=\w)
-                  | (?<=\p{L})\.(?=\d)
-                  | \.(?=\p{Lu})(?!\p{Lu}\.)
-                  | (?<!\b\p{L})\.(?=\p{Lu}\.)
-                )
-                """#,
-            with: "$1 ",
-            options: .regularExpression
-        )
-
-        // Preserve compound boundaries until TextChunk can group the phonemes.
-        return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-extension WordToken {
-    // Helper to check if a range intersects with another (useful for tap detection later)
-    func intersects(_ other: NSRange) -> Bool {
-        NSIntersectionRange(nsRange, other).length > 0
-    }
 }
