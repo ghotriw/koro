@@ -106,4 +106,25 @@ import Testing
             folder.appendingPathComponent("events.tsv").path, &message, message.count)
         #expect(result == 0, "\(String(cString: message))")
     }
+
+    /// eSpeak-NG keeps the sample rate of an earlier run, which must not hide the error.
+    @Test func missingSpeechDataIsAnErrorBetweenWorkingSyntheses() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let empty = folder.appendingPathComponent("espeak-ng-data.bundle")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        for _ in 0..<2 {
+            let reference = try ESpeakReferenceSynthesizer.synthesize(
+                text: "Hello world.", directory: folder, cancellation: .init())
+            #expect(!reference.wordMarks.isEmpty)
+
+            var message = [CChar](repeating: 0, count: 256)
+            let result = koro_espeak_synthesize(
+                "Hello", "en-us", empty.path, folder.appendingPathComponent("missing.wav").path,
+                folder.appendingPathComponent("missing.tsv").path, &message, message.count)
+            #expect(result != 0)
+            #expect(String(cString: message) == "eSpeak-NG initialization failed")
+        }
+    }
 #endif

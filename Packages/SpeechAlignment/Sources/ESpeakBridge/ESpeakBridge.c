@@ -3,6 +3,7 @@
 #include <TargetConditionals.h>
 #include <stdio.h>
 #if (TARGET_OS_IOS || TARGET_OS_OSX) && !TARGET_OS_MACCATALYST
+#include <ESpeakNG/espeak_ng.h>
 #include <ESpeakNG/speak_lib.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -127,8 +128,16 @@ int koro_espeak_synthesize(const char *utf8_text, const char *voice_name,
     events_file = fopen(events_path, "w");
     if (!events_file) { set_error(error_buffer, error_buffer_size, "Could not create event TSV"); goto cleanup; }
 
-    int sample_rate = espeak_Initialize(AUDIO_OUTPUT_SYNCHRONOUS, 20, data_path, espeakINITIALIZE_PHONEME_EVENTS);
-    if (sample_rate <= 0) { set_error(error_buffer, error_buffer_size, "eSpeak-NG initialization failed"); goto cleanup; }
+    // The steps of espeak_Initialize, which ends the whole process when the data cannot be read, or with
+    // DONT_EXIT hides the error behind the sample rate of an earlier run.
+    espeak_ng_InitializePath(data_path);
+    espeak_ng_ERROR_CONTEXT context = NULL;
+    espeak_ng_STATUS status = espeak_ng_Initialize(&context);
+    espeak_ng_ClearErrorContext(&context);
+    if (status == ENS_OK) status = espeak_ng_InitializeOutput(ENOUTPUT_MODE_SYNCHRONOUS, 20, NULL);
+    if (status == ENS_OK) status = espeak_ng_SetPhonemeEvents(1, 0);
+    int sample_rate = espeak_ng_GetSampleRate();
+    if (status != ENS_OK || sample_rate <= 0) { set_error(error_buffer, error_buffer_size, "eSpeak-NG initialization failed"); goto cleanup; }
     initialized = 1;
     espeak_SetSynthCallback(collect_output);
     if (espeak_SetVoiceByName(voice_name) != EE_OK) { set_error(error_buffer, error_buffer_size, "Unknown eSpeak-NG voice"); goto cleanup; }
