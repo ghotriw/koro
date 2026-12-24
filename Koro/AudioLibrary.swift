@@ -31,7 +31,7 @@ final class AudioLibrary {
 
     static func revision(of entryID: UUID) -> Int { revisions[entryID, default: 0] }
 
-    /// Work that reads the entry's current audio, such as hashing it, must no longer apply its result.
+    /// Work that reads the entry's current audio, such as finding its length, must no longer apply its result.
     static func supersede(_ entryID: UUID) { revisions[entryID, default: 0] += 1 }
 
     static func announceWillChange(_ entryID: UUID) {

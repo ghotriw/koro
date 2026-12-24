@@ -226,8 +226,8 @@ Independent of each other; any can go earlier when its code is touched anyway.
 - Done: the audio, covers, books and chosen files' directories come from `LibraryFiles`; no other file works out
   Documents.
 - Done: an entry stores the name of its audio file (`audioFileName`), and `audioFileURL` works out where it is now.
-- `FileHashing.backfillHashes`: remove it, after a check that every path that sets audio, a cover or a text also sets its
-  hash.
+- Done: `FileHashing.backfillHashes` is removed. Every path that sets audio, a cover or a text sets its hash in the same
+  save.
 
 **Done when** each item is done or struck out here with the reason.
 

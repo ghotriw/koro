@@ -105,6 +105,23 @@ import Testing
         }
     }
 
+    /// Nothing fills the hashes in later, and without them neither would reach the other devices.
+    @Test func whatIsAddedIsStoredWithItsHashes() throws {
+        let library = try Library()
+        defer { library.cleanUp() }
+        let context = library.context
+        let folder = try LibraryCommands.addFolder(
+            .init(name: "Added", icon: "book.fill", cover: library.newCoverName, continuousPlayback: false),
+            in: context)
+        let entry = Entry(title: "New", body: "one **two**")
+        try LibraryCommands.add(entry, to: folder, in: context)
+
+        #expect(!context.hasChanges)
+        #expect(folder.coverHash == FileHashing.sha256(string: "new cover"))
+        #expect(entry.bodyHash == FileHashing.sha256(string: "one **two**"))
+        #expect(entry.renderedTextHash == entry.textIdentity.hash && entry.projectionVersion != nil)
+    }
+
     @Test func entriesAndFoldersAreStoredInTheOrderGiven() throws {
         let library = try Library()
         defer { library.cleanUp() }

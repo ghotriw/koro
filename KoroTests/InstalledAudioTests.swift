@@ -867,6 +867,8 @@ private final class Device {
         let added = try ChapterArchive.add(
             ChapterArchive.read(from: directory), to: folder, context: device.context)
         #expect(added.projection.text == text)
+        #expect(added.bodyHash == FileHashing.sha256(string: added.body))
+        #expect(added.renderedTextHash == added.textIdentity.hash)
     }
 
     @Test func anArchiveOfTextAloneIsAdded() throws {

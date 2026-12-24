@@ -9,12 +9,9 @@ import SwiftData
 import SwiftUI
 
 struct ContentView: View {
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PlaybackSession.self) private var session
     @Environment(LibraryLauncher.self) private var library: LibraryLauncher?
-    @Query private var entries: [Entry]
-    @Query private var folders: [Folder]
 
     var body: some View {
         LibraryView()
@@ -31,15 +28,6 @@ struct ContentView: View {
             }
             // The change to active can come before this view.
             .onAppear { if scenePhase == .active { library?.sceneDidChange(to: .active) } }
-            .task {
-                await startupMaintenance()
-            }
-    }
-
-    @MainActor
-    private func startupMaintenance() async {
-        // Backfill missing audio/cover hashes for sync
-        FileHashing.backfillHashes(entries: entries, folders: folders)
     }
 }
 

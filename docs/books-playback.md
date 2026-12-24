@@ -28,8 +28,7 @@ for existing folders, such as podcasts, before books exist.
 - Generation usually keeps the audio file name, replaces the file, sets new tokens and computes `audioHash` later,
   off the main actor (`TTSService.swift:460-477`). Until then the entry keeps the **old** hash, although
   `SyncEngine.stageOrApplyUpdate` expects fresh audio to have no hash yet. Generation does not reset
-  `lastPosition`; only the open reader starts the new audio from the beginning. `FileHashing.backfillHashes` also
-  fills hashes of existing files at launch.
+  `lastPosition`; only the open reader starts the new audio from the beginning.
 
 ## Decisions to review
 
@@ -74,8 +73,7 @@ withdraws it when it becomes idle.
 
 ### Installing audio
 
-Hashes change without the audio changing (backfill at launch), and the audio changes without the file name
-changing (regeneration). So neither is a signal that the audio was replaced.
+The audio can change without the file name changing (regeneration), so the name is no signal that it was replaced.
 
 Instead, one function installs audio for every source — generation, sync, backup restore, alignment and ZIP
 import — and `AudioLibrary` is the only place that replaces an entry's audio file or removes it from a living
@@ -105,9 +103,9 @@ the user's action: replacing audio is not progress through the text, so nothing 
 If the rendered text changed, the old text position is cleared first, and only then is a position for the new text
 applied. Removing audio derives `textOffset` first, then clears the seconds.
 
-The revision covers work that reads an entry's current audio. `FileHashing.backfillHashes` writes a hash only
-if the revision still matches the one it started with, so a hash of earlier audio is dropped. Revisions are in
-memory, per entry id, so they cover entries that are not playing.
+The revision covers work that reads an entry's current audio: its result applies only if the revision is still the
+one it started with. Every source stores the hash together with the audio, so nothing fills it in later. Revisions are
+in memory, per entry id, so they cover entries that are not playing.
 
 ### Audio always has timings
 
@@ -153,7 +151,6 @@ The session cannot rely on the reader's `.onChange`, because no reader may be op
 | Audio installed (generation, sync, restore) | the "audio installed" event | load the new audio at the position installed with it; keep `playWhenReady` |
 | Audio removed (text edit, sync) | the "audio removed" event | failed: "audio removed" |
 | Tokens changed, same audio (sync of timings only) | Observation on the entry's `tokens` | reload tokens only; playback continues |
-| `audioHash` filled in or backfilled | nothing to do | — |
 | Audio appears for the entry the session waits for | the "audio installed" event for that entry | preparing; plays only if `playWhenReady` |
 | Generation of the awaited entry fails | `TTSService` ends without audio for it | failed, with the reason |
 
@@ -568,9 +565,8 @@ Unit tests (Swift Testing):
 - Position: each row of the resolution table; equal dates with matching and other audio; seconds to text and back
   across different word splits, with emoji and Markdown; the end of the audio; a changed rendered text; a remote
   position for other audio or other text.
-- Installing audio: each source sets the position from the table, whether or not the entry plays; a later hash or
-  backfill does not reload the player; regeneration under the same file name reloads it; a hash of earlier audio
-  finishing after a newer installation is dropped.
+- Installing audio: each source sets the position from the table, whether or not the entry plays; regeneration
+  under the same file name reloads the player.
 - Backup round trip and restore over newer and older values.
 
 On a physical iPhone:
