@@ -1,3 +1,4 @@
+import ESpeakBridge
 import Foundation
 import SpeechAlignmentCore
 import SpeechAlignmentRuntime
@@ -85,5 +86,24 @@ import Testing
         #expect(words.count >= 3)
         #expect(zip(words, words.dropFirst()).allSatisfy { $0.time <= $1.time })
         #expect(!reference.phonemeMarks.isEmpty)
+    }
+
+    /// The path is longer than 200 bytes in DerivedData, in LiveContainer and for an app opened from quarantine.
+    @Test func speechDataIsFoundUnderALongPath() throws {
+        let framework = try #require(Bundle(identifier: "com.kokoro.espeakng"))
+        let data = try #require(framework.url(forResource: "espeak-ng-data", withExtension: "bundle"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let nested = folder.appendingPathComponent(String(repeating: "d", count: 200))
+            .appendingPathComponent(String(repeating: "e", count: 200))
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let link = nested.appendingPathComponent("espeak-ng-data.bundle")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: data)
+
+        var message = [CChar](repeating: 0, count: 256)
+        let result = koro_espeak_synthesize(
+            "Hello", "en-us", link.path, folder.appendingPathComponent("reference.wav").path,
+            folder.appendingPathComponent("events.tsv").path, &message, message.count)
+        #expect(result == 0, "\(String(cString: message))")
     }
 #endif

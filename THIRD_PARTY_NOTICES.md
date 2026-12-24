@@ -12,7 +12,7 @@ terms.
 
 | Component | Version | License |
 | --- | --- | --- |
-| [eSpeak-NG](https://github.com/espeak-ng/espeak-ng), built for Koro without changes | `3a04c042`, after 1.52.0. [Source and build](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.1) | [GPL-3.0-or-later](LICENSES/GPL-3.0.txt), with parts under [BSD-2-Clause](LICENSES/eSpeak-NG-BSD-2-Clause.txt) and the [Unicode license](LICENSES/eSpeak-NG-Unicode.txt) |
+| [eSpeak-NG](https://github.com/espeak-ng/espeak-ng), built for Koro without changes | `3a04c042`, after 1.52.0. [Source and build](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2) | [GPL-3.0-or-later](LICENSES/GPL-3.0.txt), with parts under [BSD-2-Clause](LICENSES/eSpeak-NG-BSD-2-Clause.txt) and the [Unicode license](LICENSES/eSpeak-NG-Unicode.txt) |
 | [MisakiKit](https://github.com/ghotriw/MisakiKit), based on [MisakiSwift](https://github.com/mlalma/MisakiSwift) and [Misaki](https://github.com/hexgrad/misaki) | 1.2.1 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [English part-of-speech tagger](https://github.com/sloria/textblob-aptagger) from NLTK data, in MisakiKit. Copyright 2013 Matthew Honnibal | `averaged_perceptron_tagger_eng` | [MIT](LICENSES/averaged-perceptron-tagger-MIT.txt) |
 | BART pronunciation models for [US](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us) and [GB](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb) English by PeterReid, converted to Core AI for Koro | From MisakiSwift 1.0.5 | [Apache-2.0](LICENSES/Apache-2.0.txt) |

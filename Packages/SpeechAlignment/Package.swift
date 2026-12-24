@@ -16,8 +16,8 @@ let package = Package(
             // Built by Tools/ESpeakNG/build.sh. The release carries the source too.
             name: "ESpeakNG",
             url:
-                "https://github.com/ghotriw/koro/releases/download/espeak-ng-1.52.0-3a04c042-koro.1/ESpeakNG.xcframework.zip",
-            checksum: "e36bedff8513dde8f7a603178ddb161a9bcaee2001a7496b6b92748431ea1ec3"),
+                "https://github.com/ghotriw/koro/releases/download/espeak-ng-1.52.0-3a04c042-koro.2/ESpeakNG.xcframework.zip",
+            checksum: "67c271fba347161fff2d6f7c76055921276ebde649bf59d9da2c8e8ddf7edb3f"),
         .target(
             name: "ESpeakBridge",
             dependencies: [
@@ -31,6 +31,6 @@ let package = Package(
         .testTarget(name: "SpeechAlignmentCoreTests", dependencies: ["SpeechAlignmentCore"]),
         .testTarget(
             name: "SpeechAlignmentRuntimeTests",
-            dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore", "AudioProcessing"]),
+            dependencies: ["SpeechAlignmentRuntime", "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge"]),
     ]
 )

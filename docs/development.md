@@ -42,16 +42,17 @@ run `./build.sh mac` and open `dist/Koro.app`.
 ## eSpeak-NG
 
 Alignment uses `ESpeakNG.xcframework`, which Swift Package Manager downloads from
-[its own release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.1) and checks by the checksum in
+[its own release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2) and checks by the checksum in
 `Packages/SpeechAlignment/Package.swift`. [Tools/ESpeakNG/build.sh](../Tools/ESpeakNG/build.sh) builds it
 from a pinned eSpeak-NG commit. It needs CMake (`brew install cmake`).
 
 To change it:
 
-1. Change the pin in the script and run it. The result is in `.tmp/espeak-ng/`. Compare speech and word
+1. Change the pin in the script and run it. The result is in `.tmp/espeak-ng/`. Change the fixed file date in
+   the script too: Xcode does not replace a framework whose files keep their dates. Compare speech and word
    events with the previous framework, because they decide the word timings of aligned audio.
 2. Publish `ESpeakNG.xcframework.zip` and `ESpeakNG-source.tar.gz` together in a new **prerelease** with a tag
-   such as `espeak-ng-1.52.0-3a04c042-koro.1`. A tag that starts with `v` would release Koro, and the latest
+   such as `espeak-ng-1.52.0-3a04c042-koro.2`. A tag that starts with `v` would release Koro, and the latest
    release must stay the app's. Never replace the files of a published release.
 3. Put the new URL and checksum in `Package.swift`, and update [the notices](../THIRD_PARTY_NOTICES.md).
 
@@ -96,7 +97,7 @@ Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
 
 - carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA;
 - offer the source that matches the build: Koro at the release tag, its dependencies, and
-  eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.1);
+  eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2);
 - link to that source in the release notes.
 
 The build scripts and the release workflow do not do this yet. Resolve it before the next public release.
