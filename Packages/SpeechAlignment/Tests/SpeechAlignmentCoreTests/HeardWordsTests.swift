@@ -91,7 +91,77 @@ private func heard(_ text: String, from start: Double = 0) -> [HeardWord] {
     let whole = SearchBand(
         lower: [Int](repeating: 0, count: 40), upper: [Int](repeating: 59, count: 40), sourceFrames: 60)
     let limited = try dtwCheckpointed(a, b, band: whole, blockRows: 7, progress: { _ in })
-    #expect(try limited == alignDTW(a, b, radius: 60, blockRows: 7, memoryMode: "full", progress: { _ in }))
+    let full = try alignDTW(a, b, radius: 60, blockRows: 7, memoryMode: "full", progress: { _ in })
+    #expect(limited == full)
+    // Blocks as small as one row, or a few.
+    for cells in [1, 60, 200] {
+        #expect(try dtwCheckpointed(a, b, band: whole, blockRows: 7, blockCells: cells, progress: { _ in }) == full)
+    }
+}
+
+private final class Messages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func add(_ message: String) { lock.withLock { list.append(message) } }
+    var all: [String] { lock.withLock { list } }
+}
+
+@Test func aFewVeryWideRowsNeedLittleMemory() throws {
+    func silence(_ count: Int) -> FeatureMatrix {
+        FeatureMatrix(coefficients: [Float](repeating: 0, count: count * 2), frameCount: count, dimension: 2)
+    }
+    // Half an hour the text does not have, between two of 8000 rows.
+    let extra = 180_000
+    let band = SearchBand(
+        lower: (0..<8000).map { $0 < 4002 ? max(0, $0 - 50) : $0 + extra - 50 },
+        upper: (0..<8000).map { $0 < 4000 ? $0 : $0 + extra }, sourceFrames: 8000 + extra)
+    let messages = Messages()
+    _ = try dtwCheckpointed(silence(8000), silence(8000 + extra), band: band, blockRows: 6000) {
+        if case .diagnostic(let message) = $0 { messages.add(message) }
+    }
+    // It was 270 MiB, as if every row of a block were as wide.
+    let size = try #require(messages.all.joined().firstMatch(of: /backpointers ≤([\d.]+) MiB/)?.1)
+    #expect(try #require(Double(size)) < 1)
+}
+
+@Test func aLimitTakesFromTheWidestRowsOnly() {
+    // Ten narrow rows, ten as wide as 1000 frames, ten narrow ones.
+    let band = SearchBand(
+        lower: (0..<30).map { $0 < 20 ? max(0, $0 - 5) : $0 + 1000 }, upper: (0..<30).map { $0 < 10 ? $0 : $0 + 1005 },
+        sourceFrames: 1035)
+    let line = (0..<30).map { $0 < 10 ? $0 : $0 < 20 ? 10 + ($0 - 10) * 100 : $0 + 1000 }
+    #expect(band.limited(to: band.cellCount, around: line, sourceFrames: 1035) == band)
+    let limited = band.limited(to: 5000, around: line, sourceFrames: 1035)
+    #expect(limited.cellCount <= 5000 && limited.cellCount > 3000)
+    for row in 0..<30 {
+        #expect(limited.lower[row] >= band.lower[row] && limited.upper[row] <= band.upper[row])
+        if !(9...20).contains(row) {
+            #expect(limited.lower[row] == band.lower[row] && limited.upper[row] == band.upper[row])
+        }
+    }
+}
+
+@Test func aNarrowRowStaysWholeWhereverItsCenterIs() {
+    // Three narrow rows, ten wide ones, two narrow ones; the first and last centers lie at the edges.
+    let band = SearchBand(
+        lower: [0, 100, 100] + [Int](repeating: 100, count: 10) + [1000, 1000],
+        upper: [105, 105, 105] + [Int](repeating: 1005, count: 10) + [1005, 1005], sourceFrames: 1006)
+    let limited = band.limited(
+        to: 2500, around: [0, 100, 105] + (0..<10).map { 100 + $0 * 100 } + [1000, 1005], sourceFrames: 1006)
+    #expect(limited.cellCount <= 2500 && limited.cellCount > 2400)
+    for row in [0, 1, 2, 13, 14] {
+        #expect(limited.lower[row] == band.lower[row] && limited.upper[row] == band.upper[row])
+    }
+    // A window at an edge moves inside instead of losing its half.
+    let widths = (3...12).map { limited.upper[$0] - limited.lower[$0] }
+    #expect(Set(widths).count == 1)
+}
+
+@Test func theLineRunsThroughTheAnchorsAndNeverBack() {
+    let line = lineThrough(
+        [HeardAnchor(row: 4, start: 1, end: 1.2), HeardAnchor(row: 6, start: 0.5, end: 0.7)], rows: 11,
+        sourceFrames: 200)
+    #expect(line == [0, 27, 55, 82, 110, 110, 110, 132, 154, 176, 199])
 }
 
 @Test func wordsOfAnotherTextAreNotBelieved() throws {

@@ -55,6 +55,26 @@ struct SearchBand: Equatable {
             upper: ends.map { min(sourceFrames - 1, (upper[$0] + factor - 1) / factor) }, sourceFrames: sourceFrames)
     }
 
+    /// At most about `cells` cells: only the widest rows give way, all to the same width, and keep what is nearest to
+    /// the centers.
+    func limited(to cells: Int, around centers: [Int], sourceFrames: Int) -> SearchBand {
+        guard cellCount > cells else { return self }
+        let widths = zip(lower, upper).map { $1 - $0 + 1 }
+        var fits = 1
+        var tooWide = widest
+        while tooWide - fits > 1 {
+            let radius = (fits + tooWide) / 2
+            if widths.reduce(0, { $0 + min($1, 2 * radius + 1) }) <= cells { fits = radius } else { tooWide = radius }
+        }
+        let starts = widths.indices.map { row in
+            widths[row] <= 2 * fits + 1
+                ? lower[row] : min(upper[row] - 2 * fits, max(lower[row], centers[row] - fits))
+        }
+        return SearchBand(
+            lower: starts, upper: widths.indices.map { min(upper[$0], starts[$0] + 2 * fits) },
+            sourceFrames: sourceFrames)
+    }
+
     /// Only the part within `radius` of the centers.
     func narrowed(to centers: [Int], radius: Int, sourceFrames: Int) -> SearchBand {
         func inside(_ frame: Int, _ row: Int) -> Int { min(upper[row], max(lower[row], frame)) }
@@ -77,17 +97,18 @@ func heardAnchors(
     _ text: [Word], rows: [Int?], heard: [HeardWord], skipSeconds: Double, ignoring ranges: [AlignmentTimeRange]
 ) throws -> (anchors: [HeardAnchor], share: Double) {
     var spoken: [(key: String, start: Double?, end: Double?)] = []
-    for item in heard {
+    for (index, item) in heard.enumerated() {
+        if index & 255 == 0 { try Task.checkCancellation() }
         let start = item.start - skipSeconds
         let end = item.end - skipSeconds
         guard start.isFinite, end.isFinite, start >= 0, end >= start,
             !ranges.contains(where: { $0.start < end && start < $0.end })
         else { continue }
         let parts = words(item.text)
-        for (index, part) in parts.enumerated() {
+        for (place, part) in parts.enumerated() {
             // Of a few words only the outer times are known.
             spoken.append(
-                (matchKey(part.text), index == 0 ? start : nil, index == parts.count - 1 ? end : nil))
+                (matchKey(part.text), place == 0 ? start : nil, place == parts.count - 1 ? end : nil))
         }
     }
     let pairs = try matchingRuns(text.map { matchKey($0.text) }, spoken.map(\.key), minimum: 3)
@@ -118,6 +139,24 @@ func corridor(_ anchors: [HeardAnchor], rows: Int, sourceFrames: Int, early: Dou
         upper[row] = highest
     }
     return SearchBand(lower: lower, upper: upper, sourceFrames: sourceFrames)
+}
+
+/// The source frame of every row on straight lines between the anchors, and to both ends of the sound.
+func lineThrough(_ anchors: [HeardAnchor], rows: Int, sourceFrames: Int) -> [Int] {
+    var points = [(row: 0, frame: 0)]
+    for anchor in anchors where anchor.row > points[points.count - 1].row && anchor.row < rows - 1 {
+        let frame = min(sourceFrames - 1, max(0, Int((anchor.start + anchor.end) * 50)))
+        points.append((anchor.row, max(points[points.count - 1].frame, frame)))
+    }
+    points.append((max(1, rows - 1), sourceFrames - 1))
+    var line: [Int] = []
+    for (from, to) in zip(points, points.dropFirst()) {
+        for row in from.row..<to.row {
+            line.append(from.frame + (to.frame - from.frame) * (row - from.row) / (to.row - from.row))
+        }
+    }
+    line.append(sourceFrames - 1)
+    return line
 }
 
 private func matchKey(_ word: String) -> String {

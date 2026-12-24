@@ -64,11 +64,12 @@ public enum AlignmentProgress: Sendable {
 
 public typealias AlignmentProgressHandler = @Sendable (AlignmentProgress) -> Void
 
+private let wordPattern = try! NSRegularExpression(
+    pattern: #"(?:[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*"#)
+
 func words(_ text: String) -> [Word] {
     let ns = text as NSString
-    let re = try! NSRegularExpression(
-        pattern: #"(?:[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+)|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*"#)
-    return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
+    return wordPattern.matches(in: text, range: NSRange(location: 0, length: ns.length)).map {
         Word(text: ns.substring(with: $0.range), range: $0.range)
     }
 }
@@ -571,20 +572,23 @@ func dtwFull(
     return path
 }
 
+/// Keeps the moves of one block at a time, at 2 bits a cell: a block ends after `blockRows` rows, or before it has more
+/// than `blockCells` cells, since a few rows may be as wide as an hour of sound.
 func dtwCheckpointed(
     _ ref: FeatureMatrix, _ src: FeatureMatrix, band limits: SearchBand,
-    blockRows: Int, midpointPath: Bool = false,
+    blockRows: Int, blockCells: Int = 64 << 20, midpointPath: Bool = false,
     progress: @escaping AlignmentProgressHandler
 ) throws -> [Int] {
     let n = ref.frameCount
     let m = src.frameCount
     let inf = Float.greatestFiniteMagnitude / 4
     guard n > 0 && m > 0 else { throw AlignmentError.invalidInput("DTW requires non-empty feature matrices") }
-    let width = limits.widest
     let block = max(1, blockRows)
     func band(_ row: Int) -> (lower: Int, upper: Int) { (limits.lower[row], limits.upper[row]) }
 
     var checkpoints = [DTWCheckpoint]()
+    var cellsInBlock = 0
+    var largestBlock = 0
     var prev = [Float](repeating: inf, count: m)
     var cur = [Float](repeating: inf, count: m)
     var prevBand: (Int, Int)?
@@ -610,7 +614,12 @@ func dtwCheckpointed(
             if j > 0 && cur[j - 1] < best { best = cur[j - 1] }
             if best < inf { cur[j] = best + cost }
         }
-        if row % block == 0 {
+        // The moves of a checkpoint's own row belong to the block before it.
+        cellsInBlock += b.upper - b.lower + 1
+        largestBlock = max(largestBlock, cellsInBlock)
+        let nextCells = row + 1 < n ? band(row + 1).upper - band(row + 1).lower + 1 : 0
+        if row == 0 || row - checkpoints[checkpoints.count - 1].row >= block || cellsInBlock + nextCells > blockCells {
+            cellsInBlock = 0
             checkpoints.append(DTWCheckpoint(row: row, lower: b.lower, costs: Array(cur[b.lower...b.upper])))
         }
         swap(&prev, &cur)
@@ -624,7 +633,7 @@ func dtwCheckpointed(
     }
     let checkpointBytes = checkpoints.reduce(0) { $0 + $1.costs.count * MemoryLayout<Float>.stride }
     let checkpointMiB = Double(checkpointBytes) / Double(1024 * 1024)
-    let pointerMiB = Double((min(block, n) * width + 3) / 4) / 1024 / 1024
+    let pointerMiB = Double(largestBlock) / 4 / 1024 / 1024
     progress(
         .diagnostic(
             String(
@@ -640,17 +649,22 @@ func dtwCheckpointed(
     var endRow = n - 1
     var j = m - 1
     while endRow > 0 {
-        let startRow = ((endRow - 1) / block) * block
-        guard let checkpoint = checkpoints.first(where: { $0.row == startRow }) else {
-            throw AlignmentError.invalidInput("Missing DTW checkpoint at row \(startRow)")
+        guard let checkpoint = checkpoints.popLast() else {
+            throw AlignmentError.invalidInput("Missing DTW checkpoint before row \(endRow)")
         }
+        let startRow = checkpoint.row
+        guard startRow < endRow else { continue }
         var blockPrev = [Float](repeating: inf, count: m)
         var blockCur = [Float](repeating: inf, count: m)
         for offset in checkpoint.costs.indices { blockPrev[checkpoint.lower + offset] = checkpoint.costs[offset] }
         var blockPrevBand: (Int, Int)? = (band(startRow).lower, band(startRow).upper)
         var blockCurBand: (Int, Int)?
-        let rowCount = endRow - startRow
-        var back = [UInt8](repeating: 0, count: (rowCount * width + 3) / 4)
+        // Where the cells of every row begin.
+        var firstCells = [0]
+        for row in (startRow + 1)...endRow {
+            firstCells.append(firstCells[firstCells.count - 1] + band(row).upper - band(row).lower + 1)
+        }
+        var back = [UInt8](repeating: 0, count: (firstCells[firstCells.count - 1] + 3) / 4)
         for row in (startRow + 1)...endRow {
             if row & 255 == 0 { try Task.checkCancellation() }
             let b = band(row)
@@ -659,7 +673,7 @@ func dtwCheckpointed(
                 if stale.1 > b.upper { for k in max(stale.0, b.upper + 1)...stale.1 { blockCur[k] = inf } }
             }
             if b.lower > 0 { blockCur[b.lower - 1] = inf }
-            let localRow = row - startRow - 1
+            let firstCell = firstCells[row - startRow - 1]
             for k in b.lower...b.upper {
                 blockCur[k] = inf
                 let cost = distance(ref, row, src, k)
@@ -679,7 +693,7 @@ func dtwCheckpointed(
                 }
                 if best < inf {
                     blockCur[k] = best + cost
-                    let cell = localRow * width + (k - b.lower)
+                    let cell = firstCell + (k - b.lower)
                     let shift = (cell & 3) * 2
                     back[cell >> 2] = (back[cell >> 2] & ~(UInt8(3) << shift)) | (move << shift)
                 }
@@ -697,7 +711,7 @@ func dtwCheckpointed(
             guard j >= b.lower && j <= b.upper else {
                 throw AlignmentError.invalidInput("DTW checkpoint backtrace left its search band at row \(row)")
             }
-            let cell = (row - startRow - 1) * width + (j - b.lower)
+            let cell = firstCells[row - startRow - 1] + (j - b.lower)
             if (b.lower > 0 && j - b.lower <= 1) || (b.upper < m - 1 && b.upper - j <= 1) {
                 edgeSteps += 1
             }
@@ -988,8 +1002,13 @@ public struct PreparedAlignment {
             // them, the coarse pass finds the way through it.
             let affordable = rf.frameCount * (2 * max(2, Int(options.fineRadiusSeconds / fineHopSeconds)) + 1)
             if band.cellCount > affordable, let coarseReference = reference.coarse, let coarseSource = source.coarse {
-                coarseBand = band.coarser(
-                    by: 8, rows: coarseReference.frameCount, sourceFrames: coarseSource.frameCount)
+                let (rows, frames) = (coarseReference.frameCount, coarseSource.frameCount)
+                let line = lineThrough(anchors, rows: rf.frameCount, sourceFrames: sf.frameCount)
+                // Nor may the coarse pass cost more than both passes do without heard words.
+                let ordinary = rows * (2 * max(2, Int(options.coarseRadiusSeconds / 0.08)) + 1)
+                coarseBand = band.coarser(by: 8, rows: rows, sourceFrames: frames).limited(
+                    to: affordable + ordinary, around: (0..<rows).map { line[min(rf.frameCount - 1, $0 * 8)] / 8 },
+                    sourceFrames: frames)
             }
         }
         let path: [Int]

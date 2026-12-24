@@ -8,8 +8,8 @@ public enum RecognitionProgress: Equatable, Sendable {
     case listening(Double)
 }
 
-/// Hears the words of an audio file. Alignment only looks at what it returns: when it throws or returns nothing, the
-/// sound alone decides.
+/// Hears the words of an audio file. Alignment only looks at what it returns: when it throws, returns nothing or stops
+/// reporting progress, the sound alone decides.
 public typealias SpeechRecognizer =
     @Sendable (_ audio: URL, _ progress: @escaping @Sendable (RecognitionProgress) -> Void) async throws -> [HeardWord]
 
@@ -103,7 +103,35 @@ public struct BookAlignment {
         progress: @escaping @Sendable (RecognitionProgress) -> Void
     ) async -> [HeardWord] {
         guard let recognizer else { return [] }
-        return (try? await recognizer(audio, progress)) ?? []
+        // Two minutes without a word: a model may take a while to load, or its download to install.
+        let furthest = FurthestProgress()
+        let heard = try? await waitWhileMoving(patience: 120) { moved in
+            try await recognizer(audio) {
+                guard furthest.advances(to: $0) else { return }
+                moved()
+                progress($0)
+            }
+        }
+        return heard ?? []
+    }
+}
+
+/// Tells progress from a report that says the same again.
+final class FurthestProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var furthest: RecognitionProgress?
+
+    func advances(to progress: RecognitionProgress) -> Bool {
+        lock.withLock {
+            switch (furthest, progress) {
+            case (.downloadingModel(let old), .downloadingModel(let new)), (.listening(let old), .listening(let new)):
+                guard new > old else { return false }
+            case (.listening, .downloadingModel): return false
+            case (nil, _), (.downloadingModel, .listening): break
+            }
+            furthest = progress
+            return true
+        }
     }
 }
 

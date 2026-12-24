@@ -203,7 +203,8 @@ import Testing
             let (messages, continuation) = AsyncStream.makeStream(of: String.self)
             _ = try await runBook(in: folder) { audio, progress in
                 #expect(audio.lastPathComponent == "audio.m4a" && FileManager.default.fileExists(atPath: audio.path))
-                progress(.listening(1))
+                // What does not go further is not shown.
+                for share in [0.5, 0.4, 0.5, 1] { progress(.listening(share)) }
                 return "The old lighthouse keeper climbed the stairs Then he lit the great lamp and waited"
                     .split(separator: " ").enumerated().map {
                         HeardWord(text: String($0.element), start: Double($0.offset) * 0.3, end: 6)
@@ -218,7 +219,9 @@ import Testing
             }
             continuation.finish()
             let seen = await messages.reduce(into: []) { $0.append($1) }
-            #expect(seen == ["listening(1.0)", "[heard] 100 % of the text, 15 anchors"])
+            // The recognizer may be done before anyone waits for it: then only its last share is shown.
+            #expect(seen.last == "[heard] 100 % of the text, 15 anchors")
+            #expect([["listening(1.0)"], ["listening(0.5)", "listening(1.0)"]].contains(Array(seen.dropLast())))
         }
 
         @Test func cancellingStopsTheRecognizerToo() async throws {
