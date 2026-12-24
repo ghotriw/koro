@@ -29,7 +29,7 @@ struct LibraryView: View {
     @Environment(LibraryActivity.self) private var activity
     @Environment(FolderSyncController.self) private var folderSync
     @Query private var unorderedFolders: [Folder]
-    private var folders: [Folder] { unorderedFolders.inLibraryOrder() }
+    private var folders: [Folder] { unorderedFolders.byLastActivity() }
     @AppStorage("libraryDisplayMode") private var displayMode: DisplayMode = .grid
 
     @State private var showingAddFolder = false
@@ -152,11 +152,6 @@ struct LibraryView: View {
                         Label("Add", systemImage: "plus")
                     }
                 }
-                #if os(iOS)
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        EditButton()
-                    }
-                #endif
             }
             .overlay {
                 if folders.isEmpty {
@@ -285,7 +280,6 @@ struct LibraryView: View {
                     .tint(.orange)
                 }
             }
-            .onMove(perform: moveFolders)
         }
     }
 
@@ -315,17 +309,6 @@ struct LibraryView: View {
             }
         } catch {
             changeError = "The folder could not be deleted: \(error.localizedDescription)"
-        }
-    }
-
-    private func moveFolders(from source: IndexSet, to destination: Int) {
-        var revisedFolders = folders
-        revisedFolders.move(fromOffsets: source, toOffset: destination)
-
-        do {
-            try LibraryCommands.order(revisedFolders, in: modelContext)
-        } catch {
-            changeError = "The order could not be saved: \(error.localizedDescription)"
         }
     }
 }

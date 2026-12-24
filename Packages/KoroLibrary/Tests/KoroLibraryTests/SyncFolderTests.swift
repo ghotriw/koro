@@ -373,7 +373,7 @@ private func tombstones(_ ids: [UUID], at date: Date = Date(timeIntervalSinceRef
                     record: FolderRecord(
                         id: id, name: name, createdAt: .distantPast, version: version, observedVersion: 0,
                         updatedAt: Date(timeIntervalSinceReferenceDate: time), iconName: "",
-                        coverHash: nil, sortOrder: 0, continuousPlayback: true))
+                        coverHash: nil, sortOrder: 0, continuousPlayback: true, lastActivityAt: .distantPast))
             ]
             return manifest
         }

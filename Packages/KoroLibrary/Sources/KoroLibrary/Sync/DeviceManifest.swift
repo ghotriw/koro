@@ -115,7 +115,7 @@ nonisolated extension SyncManifest {
         func dates(_ record: FolderItem) -> [Date?] {
             [
                 record.continuousPlaybackUpdatedAt, record.lastEntryUpdatedAt, record.readingPlace?.updatedAt,
-                record.speechSettings?.updatedAt,
+                record.speechSettings?.updatedAt, record.lastActivityAt,
             ]
         }
         func dates(_ record: EntryItem) -> [Date?] {

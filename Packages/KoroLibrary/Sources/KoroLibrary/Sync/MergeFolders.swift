@@ -33,6 +33,7 @@ extension SyncEngine {
             awaitCover(of: l, from: deviceID, recordHash: r.coverHash)
             l.mergeContinuousPlayback(r.continuousPlayback, updatedAt: r.continuousPlaybackUpdatedAt)
             l.mergeLastEntry(r.lastEntryID, updatedAt: r.lastEntryUpdatedAt)
+            l.mergeActivity(r.lastActivityAt)
             l.mergeSpeechSettings(r.speechSettings)
             if r.bookDataHash != l.bookDataHash {
                 // A book's data is never merged: it stays as it is here.
@@ -166,6 +167,7 @@ extension SyncEngine {
         f.takeBookMetadata(of: r.record)
         f.lastEntryID = r.lastEntryID
         f.lastEntryUpdatedAt = r.lastEntryUpdatedAt
+        f.lastActivityAt = r.lastActivityAt
         f.mergeSpeechSettings(r.speechSettings)
 
         // Cover dedup on insert (plan §4 step 3).

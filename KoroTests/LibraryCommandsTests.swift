@@ -14,7 +14,7 @@ import Testing
 
     enum Command: CaseIterable {
         case deleteEntry, deleteFolder, editText, changeCover, removeCover, free, addSpokenEntry, addFolder,
-            useBookVoice, addNote, commentNote, deleteNote, orderFolders, orderEntries, markUnfinished, setSpeech,
+            useBookVoice, addNote, commentNote, deleteNote, orderEntries, markUnfinished, setSpeech,
             requestFetch
     }
 
@@ -93,8 +93,6 @@ import Testing
             #expect(after.notes == ["alpha: remark"])
         case .deleteNote:
             #expect(after.notes.isEmpty && after.tombstones == ["note"] && after.entries == before.entries)
-        case .orderFolders:
-            #expect(after.folders.map(\.order) == [0] && after.folders[0].version > before.folders[0].version)
         case .orderEntries:
             #expect(after.entries.map(\.order) == [0] && after.entries[0].version > before.entries[0].version)
         case .markUnfinished:
@@ -123,22 +121,17 @@ import Testing
         #expect(entry.renderedTextHash == entry.textIdentity.hash && entry.projectionVersion != nil)
     }
 
-    @Test func entriesAndFoldersAreStoredInTheOrderGiven() throws {
+    @Test func entriesAreStoredInTheOrderGiven() throws {
         let library = try Library()
         defer { library.cleanUp() }
         let (context, folder, first) = (library.context, try library.folder(), try library.entry())
         let second = Entry(title: "Second", body: "text")
         try LibraryCommands.add(second, to: folder, in: context)
-        try LibraryCommands.addFolder(
-            .init(name: "Added", icon: "book.fill", cover: nil, continuousPlayback: false), in: context)
-        let added = try #require(try context.fetch(FetchDescriptor<Folder>()).first { $0.name == "Added" })
 
         try LibraryCommands.order([second, first], in: context)
-        try LibraryCommands.order([added, folder], in: context)
 
         let stored = try library.snapshot()
         #expect(stored.entries.sorted { $0.order < $1.order }.map(\.title) == ["Second", "Entry"])
-        #expect(stored.folders.sorted { $0.order < $1.order }.map(\.name) == ["Added", "Folder"])
     }
 
     /// What is pending may be another screen's edit.
@@ -382,7 +375,6 @@ import Testing
                     in: context, save: save)
             case .commentNote: try LibraryCommands.setComment("remark", of: try note(), in: context, save: save)
             case .deleteNote: try DeletionService.delete(try note(), in: context, save: save)
-            case .orderFolders: try LibraryCommands.order([folder], in: context, save: save)
             case .orderEntries: try LibraryCommands.order([try entry()], in: context, save: save)
             case .markUnfinished: try LibraryCommands.markUnfinished(try entry(), in: context, save: save)
             case .setSpeech:

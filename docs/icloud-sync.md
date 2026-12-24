@@ -73,7 +73,7 @@ The same on every device, whichever merges first; `SyncConvergenceTests` runs th
   comes back. A merge takes a tombstone in the version it has.
 - **Folders** are deleted with everything in them, also what another device changed or added meanwhile. A folder that was
   changed after the deletion stays, with what is in it.
-- **Fields with a date of their own** (position, resume entry, voice, finished) merge by that date.
+- **Fields with a date of their own** (position, resume entry, last activity, voice, finished) merge by that date.
 - **A note's place** follows from the text and moves no version, so it never wins over a comment edited elsewhere. A place
   made in the very text a device has is taken as it is.
 - **Tombstones** are always written and never removed: an old manifest in the folder would bring back what was deleted.

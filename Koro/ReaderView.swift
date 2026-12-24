@@ -487,8 +487,7 @@ private struct ReaderScreen: View {
             return
         }
         show(offset)
-        session.readOn(to: BookPlace(chapter: entry.id, offset: offset))
-        session.settleReading()
+        session.carryReading(to: BookPlace(chapter: entry.id, offset: offset))
     }
 
     /// The user moved the paused audio after reading on: the text goes to its word.

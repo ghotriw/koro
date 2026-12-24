@@ -101,6 +101,7 @@ struct BackupMerge {
         try takeBook(of: item, for: folder)
         folder.mergeContinuousPlayback(item.continuousPlayback, updatedAt: item.continuousPlaybackUpdatedAt)
         folder.mergeLastEntry(item.lastEntryID, updatedAt: item.lastEntryUpdatedAt)
+        folder.mergeActivity(item.lastActivityAt)
         folder.mergeSpeechSettings(item.speechSettings)
     }
 

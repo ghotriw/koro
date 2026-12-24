@@ -68,18 +68,6 @@ public enum LibraryCommands {
         }
     }
 
-    /// Stores the order of the library's folders.
-    public static func order(
-        _ folders: [Folder], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
-    ) throws {
-        try LibraryTransaction.run(in: context, save: save) { _ in
-            for (index, folder) in folders.enumerated() {
-                folder.sortOrder = index
-                folder.markAsUpdated()
-            }
-        }
-    }
-
     /// Sets the voice and speed the book's audio is made with. Audio made with others becomes outdated.
     public static func setSpeech(
         voice: String, speed: Double, of folder: Folder, in context: ModelContext,
@@ -115,6 +103,7 @@ public enum LibraryCommands {
             entry.sortOrder = (folder.entries.map(\.sortOrder).max() ?? -1) + 1
             context.insert(entry)
             entry.folder = folder
+            folder.noteActivity()
             if let speech { try speech.install(in: entry, within: transaction) }
         }
     }

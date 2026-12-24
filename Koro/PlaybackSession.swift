@@ -356,6 +356,13 @@ final class PlaybackSession {
         take(offset, in: target, named: false)
     }
 
+    /// An edit moved the place read to with its text. The user read nothing, so the folder keeps its place in the library.
+    func carryReading(to place: BookPlace) {
+        cancelReading()
+        guard let target = entry(with: place.chapter) else { return }
+        take(place.offset, in: target, named: false, isActivity: false)
+    }
+
     /// The user named a place, such as a note or a contents item: it is the position at once, by the rule of `readOn`.
     func choosePlace(_ place: BookPlace) {
         cancelReading()
@@ -371,7 +378,7 @@ final class PlaybackSession {
         take(0, in: target, named: true, saves: false)
     }
 
-    private func take(_ offset: Int, in target: Entry, named: Bool, saves: Bool = true) {
+    private func take(_ offset: Int, in target: Entry, named: Bool, saves: Bool = true, isActivity: Bool = true) {
         guard !plays(target) else { return }
         cues[target.id] = nil
         let held = entryID
@@ -385,11 +392,12 @@ final class PlaybackSession {
             updateNowPlaying()
             return
         }
+        if isActivity { target.folder?.noteActivity() }
         if entryID == target.id, liveSpeech != nil || player != nil {
             // One position: the text place is the audio's.
             setBookPlace(chapter: target, offset: audioTextOffset(of: target, at: currentTime))
             // The place read to is also newer than one that arrived meanwhile.
-            savePosition(force: moved || target.positionStamp != knownStamp)
+            savePosition(force: moved || target.positionStamp != knownStamp, isActivity: isActivity)
         } else {
             let known = target.positionStamp == knownStamp
             // The end of the text would mean that the entry was played through.
@@ -869,6 +877,7 @@ final class PlaybackSession {
         load(id, keepingPlayback: true)
         hasPlayed = true
         noteListened(id)
+        noteActivity(of: id)
         // The user chose this chapter, also on a pause.
         enterBookPlace(of: id, whilePaused: true)
         notePausedMove()
@@ -904,7 +913,10 @@ final class PlaybackSession {
     /// - Parameter force: write even when the position did not move.
     /// - Parameter movesBookPlace: whether the save also moves the book's reading place; by default while the
     ///   session intends to play (`playWhenReady`). Streams use the offset of the last word heard.
-    func savePosition(generation expected: Int? = nil, force: Bool = false, movesBookPlace: Bool? = nil) {
+    /// - Parameter isActivity: whether the user did this, which brings the folder to the front of the library.
+    func savePosition(
+        generation expected: Int? = nil, force: Bool = false, movesBookPlace: Bool? = nil, isActivity: Bool = true
+    ) {
         if let expected, expected != generation { return }
         guard let entry else { return }
         if let liveSpeech {
@@ -922,6 +934,7 @@ final class PlaybackSession {
         if movesBookPlace ?? playWhenReady, let offset = entry.position.textOffset {
             setBookPlace(chapter: entry, offset: offset)
         }
+        if isActivity { entry.folder?.noteActivity() }
         knownStamp = entry.positionStamp
         // Not left to autosave: a killed app must not lose what was saved here.
         do {
@@ -1435,6 +1448,14 @@ final class PlaybackSession {
         defaults.set(id.uuidString, forKey: Self.lastEntryKey)
         setLastEntry(id, in: entry(with: id)?.folder)
         enterBookPlace(of: id)
+        // Paused, the session may only have followed an opened chapter or a place from another device.
+        if playWhenReady { noteActivity(of: id) }
+    }
+
+    private func noteActivity(of id: UUID) {
+        guard let folder = entry(with: id)?.folder else { return }
+        folder.noteActivity()
+        saveContext("the folder's activity")
     }
 
     /// Playback enters a chapter of a book: the book's reading place goes where the audio is in its text. Only while the session intends to play, unless the user chose the
@@ -1686,6 +1707,8 @@ final class PlaybackSession {
             target.readingPlace == offset
             ? target.startTime(words: { words }, text: { timings.text(of: target) }) : nil
         guard moveAudio(to: target, offset: offset, named: false, exact: exact) else { return }
+        // It is saved already, by the device it came from.
+        savedTime = currentTime
         forgetMoves()
         if target.id != held.id { noteListened(target.id) }
         notePausedMove()

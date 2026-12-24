@@ -2898,6 +2898,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
             carried("folderDescription", \.folderDescription), carried("lastEntryID", \.lastEntryID),
             carried("lastEntryUpdatedAt", \.lastEntryUpdatedAt), carried("speechVoice", \.speechVoice),
             carried("speechSpeed", \.speechSpeed), carried("speechUpdatedAt", \.speechUpdatedAt),
+            carried("lastActivityAt", \.lastActivityAt),
             carried("bookDataHash", \.bookDataHash), carried("readingEntryID", \.readingEntryID),
             carried("readingOffset", \.readingOffset),
             carried("readingProjectionVersion", \.readingProjectionVersion),
@@ -3001,6 +3002,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         book.folderDescription = "About"
         book.setSpeechSettings(voice: "bf_emma", speed: 1.25, now: date(1))
         book.setLastEntry(chapters[0].id, now: date(2))
+        book.noteActivity(now: date(3))
         book.setReadingPlace(chapter: chapters[0], offset: 3, now: date(3))
 
         let covers = LibraryFiles.current.documents.appending(path: "Covers")

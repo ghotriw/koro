@@ -2,6 +2,7 @@ import AVFoundation
 import BookImport
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 
 @testable import Koro
@@ -603,6 +604,36 @@ final class BookLibrary {
         library.session.noteReading(library.entries[1])
 
         #expect(library.folder.lastEntryID == library.entries[0].id)
+    }
+
+    @Test(arguments: [FolderKind.book, .collection])
+    func openingAnEntryIsNoActivityAndReadingOrPlayingIs(kind: FolderKind) throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: kind)
+        defer { library.cleanUp() }
+        let (session, folder, entry) = (library.session, library.folder, library.entries[1])
+        let added = folder.lastActivityAt
+
+        session.noteReading(entry)
+        session.prepare(entry.id)
+        session.openStart(of: entry.id)
+        session.sceneDidChange(to: .background)
+        #expect(folder.lastActivityAt == added)
+
+        session.readOn(to: BookPlace(chapter: entry.id, offset: 6))
+        session.settleReading()
+        let read = folder.lastActivityAt
+        #expect(read > added)
+
+        session.play(entry.id)
+        let played = folder.lastActivityAt
+        #expect(played > read)
+        session.pause()
+
+        // A chapter opened in the paused text moves the session, but nothing was read yet.
+        let paused = folder.lastActivityAt
+        session.openStart(of: library.entries[0].id)
+        #expect(folder.lastActivityAt == paused)
+        #expect(!library.context.hasChanges)
     }
 
     @Test func aNewFolderPlaysOnByDefault() async throws {

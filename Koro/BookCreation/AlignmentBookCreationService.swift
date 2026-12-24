@@ -150,6 +150,7 @@ final class AlignmentBookCreationService: ObservableObject {
                         title: artifact.title, body: artifact.body ?? "",
                         sortOrder: nextOrder, folder: folder)
                     modelContext.insert(entry)
+                    folder.noteActivity()
                 case .existing(let existing):
                     entry = existing
                 }

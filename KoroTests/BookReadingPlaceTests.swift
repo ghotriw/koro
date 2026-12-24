@@ -2,6 +2,7 @@ import AVFoundation
 import BookImport
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 
 @testable import Koro
@@ -750,6 +751,48 @@ private let wordOffsets = [0, 4, 8, 14]
 
         try arrive(entries[1], entries[1].projection.text.utf16.count, after: 120)
         #expect(session.entryID == entries[2].id)
+    }
+
+    /// It was read there, not here: only the sync of the folder's own date may move the book in the library.
+    @Test func aPlaceFromAnotherDeviceIsNoActivityHere() async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio])
+        defer { library.cleanUp() }
+        let (session, folder, entries) = (library.session, library.folder, library.entries)
+        try await paused(library)
+        let active = folder.lastActivityAt
+
+        for (index, entry) in entries.enumerated() {
+            let identity = entry.textIdentity
+            folder.mergeReadingPlace(
+                BookReadingPlace(
+                    entryID: entry.id, offset: wordOffsets[3], projectionVersion: identity.version,
+                    textHash: identity.hash, updatedAt: Date(timeIntervalSinceNow: Double(index + 1) * 60)))
+            try library.context.save()
+            #expect(session.audioTextPlace == BookPlace(chapter: entry.id, offset: wordOffsets[3]))
+            session.sceneDidChange(to: .background)
+            #expect(folder.lastActivityAt == active)
+        }
+    }
+
+    /// The reader carries the place it shows over an edit, made here or on another device.
+    @Test(arguments: [true, false])
+    func aPlaceCarriedOverAnEditIsSavedButIsNoActivity(isHeld: Bool) async throws {
+        let library = try BookLibrary(chapters: [.audio, .audio], kind: .collection)
+        defer { library.cleanUp() }
+        let (session, folder) = (library.session, library.folder)
+        try await paused(library)
+        let entry = library.entries[isHeld ? 0 : 1]
+        let place = BookPlace(chapter: entry.id, offset: wordOffsets[2])
+        let active = folder.lastActivityAt
+
+        session.carryReading(to: place)
+        session.sceneDidChange(to: .background)
+        #expect(entry.textOffset == place.offset)
+        #expect(folder.lastActivityAt == active)
+
+        session.readOn(to: BookPlace(chapter: entry.id, offset: wordOffsets[1]))
+        session.settleReading()
+        #expect(folder.lastActivityAt > active)
     }
 
     @Test func aPlaceFromAnotherDeviceTakesTheOpenTextThere() async throws {

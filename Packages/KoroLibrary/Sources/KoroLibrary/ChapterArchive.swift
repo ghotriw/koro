@@ -143,6 +143,7 @@ public enum ChapterArchive {
             entry.recordBodyIdentity()
             context.insert(entry)
             entry.folder = folder
+            folder.noteActivity()
             if let audio = contents.audio {
                 let destination = LibraryFiles.current.audio.appending(
                     path: "\(UUID().uuidString).\(audio.file.pathExtension)")

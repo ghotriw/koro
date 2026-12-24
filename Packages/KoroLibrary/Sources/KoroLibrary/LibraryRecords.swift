@@ -55,6 +55,7 @@ nonisolated struct FolderRecord: LibraryRecord {
     var folderDescription: String? = nil
     var lastEntryID: UUID? = nil
     var lastEntryUpdatedAt: Date? = nil
+    var lastActivityAt: Date
     /// A book's one reading place, whole; it carries its own date.
     var readingPlace: BookReadingPlace? = nil
     /// The hash of the book's shared data; nil for a folder that is not an imported book. A device without the
@@ -156,6 +157,7 @@ extension FolderRecord {
             folderDescription: f.folderDescription,
             lastEntryID: f.lastEntryID,
             lastEntryUpdatedAt: f.lastEntryUpdatedAt,
+            lastActivityAt: f.lastActivityAt,
             readingPlace: f.readingPlace,
             bookDataHash: f.bookDataHash,
             speechSettings: f.speechSettings

@@ -181,7 +181,8 @@ import Testing
                     record: FolderRecord(
                         id: folder.id, name: "Renamed", createdAt: folder.createdAt, version: 2, observedVersion: 2,
                         updatedAt: Date(timeIntervalSince1970: 200), iconName: "folder.fill",
-                        coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true))
+                        coverHash: "remote-cover", sortOrder: 0, continuousPlayback: true, lastActivityAt: .distantPast)
+                )
             ],
             entries: [], tombstones: [], notes: [])
         try engine.merge(published: remote, by: peer)

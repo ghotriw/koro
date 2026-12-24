@@ -78,6 +78,7 @@ Names are proposals. The target architecture, formats and versions are in [books
 | `credits`, `language`, `folderDescription` | shared metadata; a credit is a name and a role such as author |
 | `continuousPlayback` | play the next entry when one ends |
 | `lastEntryID`, `lastEntryUpdatedAt` | which entry to resume in a collection; a book uses its reading place instead |
+| `lastActivityAt` | when the user last read or listened in the folder, or added it or an entry; orders the library, latest first. Opening alone does not count. The later date wins between devices |
 | book reading place | a book's one reading place: chapter, offset in that chapter, the chapter's text identity, one date (see "A book's reading place") |
 | `contents` | tree of contents; targets point to an `Entry` and optionally an anchor in it |
 | `sourceDocumentID`, `sourceFormat`, `sourceHash`, `importerVersion` | provenance |
@@ -258,7 +259,8 @@ user pauses in chapter 11 and then reads chapter 3, "Resume" opens chapter 3.
 
 ### Order and contents
 
-- `sortOrder` defines the playback order. `contents` defines navigation.
+- The library shows folders and books by `lastActivityAt`; they are not ordered by hand. Entries in a folder are.
+- An entry's `sortOrder` defines the playback order. `contents` defines navigation.
 - Imported books are protected from reordering and removing single chapters. Deleting the whole book is allowed.
 - Contents targets use anchors, not offsets. Skip targets that point to a missing entry or anchor; the chapter list by `sortOrder` always works.
 

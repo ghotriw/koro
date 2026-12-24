@@ -45,6 +45,15 @@ nonisolated extension Sequence where Element: Orderable {
     }
 }
 
+nonisolated extension Sequence where Element == Folder {
+    /// The order of the library: what was read, listened to or added last comes first. Equal dates fall back to
+    /// `inLibraryOrder`.
+    public func byLastActivity() -> [Folder] {
+        let keyed = inLibraryOrder().enumerated().map { (date: $1.lastActivityAt, index: $0, folder: $1) }
+        return keyed.sorted { ($1.date, $0.index) < ($0.date, $1.index) }.map(\.folder)
+    }
+}
+
 // MARK: - Book vocabulary
 
 /// What a folder is. Decides the screen, progress, the default of continuous playback and the next-entry policy,
@@ -105,6 +114,9 @@ public nonisolated final class Folder: Versionable, Orderable {
     /// The chapter to resume, with the date the user last made it the one. Dated fields: see `mergeLastEntry`.
     public var lastEntryID: UUID?
     var lastEntryUpdatedAt: Date?
+    /// When the user last read or listened to something in the folder, or added it or an entry to it. Opening alone
+    /// does not count. Orders the library (`byLastActivity`); the later date wins between devices.
+    public internal(set) var lastActivityAt: Date = Date.distantPast
 
     /// The book's voice and speed with one date, stored as these fields; use `speechSettings`. Nil for a collection.
     var speechVoice: String?
@@ -142,6 +154,17 @@ public nonisolated final class Folder: Versionable, Orderable {
         self.sortOrder = sortOrder
         self.coverImageName = coverImageName
         self.iconName = iconName
+        self.lastActivityAt = createdAt
+    }
+
+    /// The user read, listened to or added something here.
+    public func noteActivity(now: Date = .now) {
+        mergeActivity(now)
+    }
+
+    /// Takes another copy's activity if it is later.
+    func mergeActivity(_ date: Date) {
+        if date > lastActivityAt { lastActivityAt = date }
     }
 
     /// The user's change. Dated after the stored date even when this clock is behind the device that set it, so
