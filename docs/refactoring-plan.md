@@ -222,7 +222,8 @@ highlighting, an interruption, the lock screen controls and the move to the next
 Independent of each other; any can go earlier when its code is touched anyway.
 
 - `TTSService`: separate loading the engines, making audio and installing it.
-- `ReaderView` and `BookReaderView`: share adding a note and exporting a chapter.
+- Done: `ReaderView` and `BookReaderView` share adding a note, opening a note reference and exporting a chapter
+  (`ReaderActions`).
 - Done: the audio, covers, books and chosen files' directories come from `LibraryFiles`; no other file works out
   Documents.
 - Done: an entry stores the name of its audio file (`audioFileName`), and `audioFileURL` works out where it is now.

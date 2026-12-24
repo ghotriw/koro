@@ -115,7 +115,7 @@ private struct ReaderScreen: View {
     @State private var didApplyStartRange = false
     @State private var noteNavigationID = 0
     @State private var noteNavigationRange: NSRange?
-    @State private var toast: ToastMessage?
+    @State private var actions = ReaderActions()
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
@@ -164,8 +164,6 @@ private struct ReaderScreen: View {
     @State private var readerSheet: ReaderSheet?
     /// Set while the user is asked whether generating may delete the entry's recording.
     @State private var recorded: Entry?
-    /// The text of the note reference the reader tapped, shown read-only.
-    @State private var noteSheet: NoteSheetContent?
 
     // Player settings
     @AppStorage("playerPlaybackRate") private var playbackRate: Double = 1.0
@@ -174,13 +172,8 @@ private struct ReaderScreen: View {
 
     // Generation
     @State private var showingAlignmentSheet = false
-    @State private var errorMessage: String?
 
-    // Edit / share
     @State private var showingEditSheet = false
-    @State private var isSharing = false
-    @State private var exportItems: [URL] = []
-    @State private var isExporting = false
 
     private var hasPlaybackSource: Bool { hasAudio || (session.entryID == entry.id && session.liveSpeech != nil) }
     private var showsPlayer: Bool { folderIsBook || hasPlaybackSource || viewModel.speaksText }
@@ -244,11 +237,11 @@ private struct ReaderScreen: View {
                             .disabled(ttsService.generatingEntryID == entry.id)
 
                             Button {
-                                exportData()
+                                actions.share(entry)
                             } label: {
                                 Label("Share…", systemImage: "square.and.arrow.up")
                             }
-                            .disabled(isExporting)
+                            .disabled(actions.isExporting)
                         } else if showsPlayer {
                             addAudioActions.disabled(hasNoText)
                         }
@@ -258,17 +251,7 @@ private struct ReaderScreen: View {
                 }
 
             }
-            .alert(
-                "Error",
-                isPresented: Binding(
-                    get: { errorMessage != nil },
-                    set: { if !$0 { errorMessage = nil } }
-                )
-            ) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+            .presents(actions)
             .task(id: fontDesign) {
                 let requested = fontDesign
                 unavailableFont = nil
@@ -315,10 +298,6 @@ private struct ReaderScreen: View {
                 }
                 .presentationDetents([.medium, .large])
             }
-            .sheet(item: $noteSheet) { content in
-                NoteReferenceSheet(content: content)
-                    .presentationDetents([.medium, .large])
-            }
             .sheet(isPresented: $showingEditSheet) {
                 NavigationStack {
                     EntryEditView(entry: entry)
@@ -328,9 +307,6 @@ private struct ReaderScreen: View {
                 NavigationStack {
                     BookCreationView(aligning: entry)
                 }
-            }
-            .sheet(isPresented: $isSharing) {
-                ShareSheet(activityItems: exportItems)
             }
             .sheet(isPresented: $showingPlayerSettings) {
                 PlayerSettingsView(playbackRate: $playbackRate, skipSeconds: $skipSeconds)
@@ -383,17 +359,9 @@ private struct ReaderScreen: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if let toast {
-                Text(toast.text)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: Capsule())
+            if let toast = actions.toast {
+                ToastText(message: toast) { actions.toast = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: toast) {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation { self.toast = nil }
-                    }
             }
             if ttsService.isGenerating || SpeechWork.shared.isWaiting(entry.id) {
                 SpeechProgress(entryID: entry.id)
@@ -420,7 +388,7 @@ private struct ReaderScreen: View {
             }
         }
         .padding(.bottom, showsPlayer ? 0 : 8)
-        .animation(.spring(duration: 0.3), value: toast)
+        .animation(.spring(duration: 0.3), value: actions.toast)
     }
 
     // MARK: - Transcript
@@ -476,16 +444,9 @@ private struct ReaderScreen: View {
         }
     }
 
-    /// A tap on a note reference opens its text, whatever its label holds; any other tap on a word seeks, as before.
-    /// Ordinary links do nothing. Returns whether the tap was a note reference.
+    /// A tap on a note reference opens its text; any other tap on a word seeks. Returns whether it was one.
     private func noteReferenceTapped(at offset: Int) -> Bool {
-        guard let tapped = TappedNoteReference(at: offset, in: entry), let document = try? entry.chapterDocument()
-        else { return false }
-        let text =
-            NoteReferenceText.resolve(tapped.reference, in: document, context: modelContext)
-            ?? "This note could not be found."
-        noteSheet = NoteSheetContent(label: tapped.reference.label, text: text)
-        return true
+        actions.openNoteReference(at: offset, in: entry, context: modelContext)
     }
 
     /// Where the text opens, before any word is spoken: the place read to, else nil with audio, whose word shows it.
@@ -557,17 +518,7 @@ private struct ReaderScreen: View {
     }
 
     private func addNote(range: NSRange, quote: String) {
-        do {
-            try LibraryCommands.addNote(
-                quote: quote, range: range, in: entry.textIdentity, to: entry.id, in: modelContext)
-        } catch {
-            errorMessage = "The note could not be added: \(error.localizedDescription)"
-            return
-        }
-        #if os(iOS)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        #endif
-        toast = ToastMessage("Added to Notes")
+        actions.addNote(quote: quote, range: range, in: entry.textIdentity, to: entry.id, context: modelContext)
     }
 
     /// Previous and next drive the session, so they apply while it holds this reader's entry and the folder has an
@@ -654,7 +605,7 @@ private struct ReaderScreen: View {
     }
 
     private func generateAudio(voice: String, speed: Double) {
-        errorMessage = nil
+        actions.errorMessage = nil
         LibraryActivity.shared.run {
             do {
                 try await ttsService.generateAudio(
@@ -663,22 +614,7 @@ private struct ReaderScreen: View {
                     speed: speed)
             } catch {
                 print("❌ UI: Generation failed: \(error)")
-                errorMessage = "Failed to generate audio: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func exportData() {
-        isExporting = true
-        errorMessage = nil
-        ChapterExport.export(entry) { result in
-            isExporting = false
-            switch result {
-            case .success(let url):
-                exportItems = [url]
-                isSharing = true
-            case .failure(let error):
-                errorMessage = error.localizedDescription
+                actions.errorMessage = "Failed to generate audio: \(error.localizedDescription)"
             }
         }
     }
@@ -941,37 +877,4 @@ struct PlayerSettingsView: View {
         }
     }
 
-}
-
-// MARK: - Notes of a book
-
-struct NoteSheetContent: Identifiable, Equatable {
-    let id = UUID()
-    let label: String
-    let text: String
-}
-
-/// A read-only sheet with the text of a note reference, whichever chapter holds the note.
-struct NoteReferenceSheet: View {
-    let content: NoteSheetContent
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                Text(content.text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-            }
-            .navigationTitle("Note \(content.label)")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: dialogConfirmationPlacement) { Button("Done") { dismiss() } }
-            }
-            #if os(macOS)
-                .frame(width: 480, height: 320)
-            #endif
-        }
-    }
 }

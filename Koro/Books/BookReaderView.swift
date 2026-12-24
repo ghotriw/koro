@@ -40,10 +40,8 @@ struct BookReaderView: View {
 
     @Query private var notes: [Note]
     @State private var showingNotes = false
-    @State private var toast: ToastMessage?
-    @State private var noteSheet: NoteSheetContent?
+    @State private var actions = ReaderActions()
     @State private var sessionEntry: Entry?
-    @State private var errorMessage: String?
 
     private enum ReaderSheet: Identifiable {
         case settings, audioSettings
@@ -53,9 +51,6 @@ struct BookReaderView: View {
 
     @State private var readerSheet: ReaderSheet?
     @State private var showingPlayerSettings = false
-    @State private var isSharing = false
-    @State private var exportItems: [URL] = []
-    @State private var isExporting = false
 
     // Reader appearance, as in the one-entry reader.
     @Environment(\.colorScheme) private var systemScheme
@@ -105,14 +100,7 @@ struct BookReaderView: View {
             .inlineTitle()
             .toolbar { toolbar }
             .confirmsChapterMove(in: session, shown: controlled.id, onMoved: confirmedMove)
-            .alert(
-                "Error",
-                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
-            ) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+            .presents(actions)
             .task(id: fontDesign) {
                 let requested = fontDesign
                 unavailableFont = nil
@@ -142,11 +130,6 @@ struct BookReaderView: View {
                 .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showingNotes) { notesSheet }
-            .sheet(item: $noteSheet) { content in
-                NoteReferenceSheet(content: content)
-                    .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $isSharing) { ShareSheet(activityItems: exportItems) }
             .sheet(isPresented: $showingPlayerSettings) {
                 PlayerSettingsView(playbackRate: $playbackRate, skipSeconds: $skipSeconds)
                     .presentationDetents([.medium])
@@ -270,11 +253,11 @@ struct BookReaderView: View {
                     Divider()
 
                     Button {
-                        exportData()
+                        actions.share(current)
                     } label: {
                         Label("Share…", systemImage: "square.and.arrow.up")
                     }
-                    .disabled(isExporting)
+                    .disabled(actions.isExporting)
                 }
             } label: {
                 Label("More", systemImage: "ellipsis")
@@ -308,17 +291,9 @@ struct BookReaderView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if let toast {
-                Text(toast.text)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: Capsule())
+            if let toast = actions.toast {
+                ToastText(message: toast) { actions.toast = nil }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: toast) {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation { self.toast = nil }
-                    }
             }
             if ttsService.isGenerating || SpeechWork.shared.isWaiting(current.id) {
                 SpeechProgress(entryID: current.id)
@@ -347,7 +322,7 @@ struct BookReaderView: View {
                     toggle: { togglePlayback(in: book?.map) })
             }
         }
-        .animation(.spring(duration: 0.3), value: toast)
+        .animation(.spring(duration: 0.3), value: actions.toast)
     }
 
     // MARK: - Loading and opening
@@ -606,46 +581,15 @@ struct BookReaderView: View {
     private func addNote(range: NSRange, quote: String, in map: BookTextMap) {
         // A note stays inside one chapter (decision 9).
         guard let place = map.chapterRange(of: range), let identity = map.identity(of: place.entryID) else { return }
-        do {
-            try LibraryCommands.addNote(
-                quote: quote, range: place.range, in: identity, to: place.entryID, in: modelContext)
-        } catch {
-            errorMessage = "The note could not be added: \(error.localizedDescription)"
-            return
-        }
-        #if os(iOS)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        #endif
-        toast = ToastMessage("Added to Notes")
+        actions.addNote(
+            quote: quote, range: place.range, in: identity, to: place.entryID, context: modelContext)
     }
 
     /// A tap on a note reference opens its text, in the chapter that holds it. Returns whether it was one.
     private func noteReferenceTapped(at offset: Int, in map: BookTextMap) -> Bool {
-        guard let place = map.chapterPlace(atCharacter: offset),
-            let entry = chapter(place.entryID),
-            let tapped = TappedNoteReference(at: place.offset, in: entry), let document = try? entry.chapterDocument()
-        else { return false }
-        let text =
-            NoteReferenceText.resolve(tapped.reference, in: document, context: modelContext)
-            ?? "This note could not be found."
-        noteSheet = NoteSheetContent(label: tapped.reference.label, text: text)
-        return true
-    }
-
-    // MARK: - Actions
-
-    private func exportData() {
-        isExporting = true
-        errorMessage = nil
-        ChapterExport.export(current) { result in
-            isExporting = false
-            switch result {
-            case .success(let url):
-                exportItems = [url]
-                isSharing = true
-            case .failure(let error):
-                errorMessage = error.localizedDescription
-            }
+        guard let place = map.chapterPlace(atCharacter: offset), let entry = chapter(place.entryID) else {
+            return false
         }
+        return actions.openNoteReference(at: place.offset, in: entry, context: modelContext)
     }
 }

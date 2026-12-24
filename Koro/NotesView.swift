@@ -357,23 +357,33 @@ struct ToastMessage: Equatable {
     init(_ text: String) { self.text = text }
 }
 
+/// Shows the message and calls `onEnd`, animated, when its time is over.
+struct ToastText: View {
+    let message: ToastMessage
+    let onEnd: () -> Void
+
+    var body: some View {
+        Text(message.text)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(in: Capsule())
+            .task(id: message) {
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation { onEnd() }
+            }
+    }
+}
+
 private struct ToastModifier: ViewModifier {
     @Binding var message: ToastMessage?
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let message {
-                Text(message.text)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: Capsule())
+                ToastText(message: message) { self.message = nil }
                     .padding(.bottom, 24)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .task(id: message) {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation { self.message = nil }
-                    }
             }
         }
         .animation(.spring(duration: 0.3), value: message)
