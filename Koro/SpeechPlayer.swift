@@ -6,7 +6,12 @@ final class SpeechPlayer {
     let buffer: SpeechBuffer
     private let engine: AVAudioEngine
     private let node = AVAudioPlayerNode()
-    private let pitch = AVAudioUnitTimePitch()
+    /// Changes the rate in the time domain, as `AVPlayer` does for saved audio. `AVAudioUnitTimePitch` works on the
+    /// spectrum and makes a voice sound hollow.
+    private let timeStretch = AVAudioUnitTimeEffect(
+        audioComponentDescription: AudioComponentDescription(
+            componentType: kAudioUnitType_FormatConverter, componentSubType: kAudioUnitSubType_AUiPodTimeOther,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     private let format = AVAudioFormat(standardFormatWithSampleRate: SpeechOutput.sampleRate, channels: 1)!
     private var origin = 0
     private var scheduled = 0
@@ -16,14 +21,16 @@ final class SpeechPlayer {
         self.engine = engine
         self.buffer = buffer
         engine.attach(node)
-        engine.attach(pitch)
-        try engine.connectNode(node, to: pitch, format: format)
-        try engine.connectNode(pitch, to: engine.mainMixerNode, format: format)
+        engine.attach(timeStretch)
+        try engine.connectNode(node, to: timeStretch, format: format)
+        try engine.connectNode(timeStretch, to: engine.mainMixerNode, format: format)
     }
 
     func setRate(_ rate: Float) {
-        pitch.rate = rate
-        buffer.setRate(Double(pitch.rate))
+        // The unit's only parameter, at address 0, is the rate.
+        let status = timeStretch.withAudioUnit { AudioUnitSetParameter($0, 0, kAudioUnitScope_Global, 0, rate, 0) }
+        assert(status == noErr, "The playback rate was not set: \(status)")
+        buffer.setRate(Double(rate))
     }
 
     private func updatePosition() {

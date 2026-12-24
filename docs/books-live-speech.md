@@ -99,7 +99,7 @@ refilling the buffer still need measurement. With the screen locked both engines
 ### Playing a stream in the session
 
 8. **`PlaybackSession` plays either a file or a stream.** `AVPlayer` stays for files. A stream plays through an
-   `AVAudioEngine` with an `AVAudioPlayerNode` and an `AVAudioUnitTimePitch` for the rate. In the device
+   `AVAudioEngine` with an `AVAudioPlayerNode` and a time-domain `AVAudioUnitTimeEffect` for the rate. In the device
    check, `AVQueuePlayer` took extra time between items at 1.5× and 2×. Keep the existing calls for play, pause, rate,
    time, seek and end. The audio session, interruptions, route changes, Now Playing and the chapter logic stay as
    they are.
