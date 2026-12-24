@@ -292,9 +292,8 @@ The scripts of the correction are in `transcriber/`. Buckeye comes from its own 
 ```sh
 cd experiments/alignment-languages
 swift build -c release -Xswiftc -enable-testing     # dump reads the features from inside the package
-swiftc -O -parse-as-library transcriber/transcribe.swift -o .build/transcribe
 python3 transcriber/buckeye.py <corpus>/s0901b runs/s0901b
-.build/transcribe en-US runs/s0901b/source.wav runs/s0901b/heard.json
+.build/release/AlignmentLanguages hear en-US runs/s0901b
 .build/release/AlignmentLanguages dump runs/s0901b
 .build/release/AlignmentLanguages heard runs/s0901b    # the same in Swift, to hybrid.json
 python3 transcriber/corridor.py runs/s0901b

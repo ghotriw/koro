@@ -1,7 +1,7 @@
 """Correct today's alignment with what SpeechTranscriber heard, and compare the ways to do it.
 
-Every run folder needs source.wav, text.txt, truth.json, heard.json (transcribe.swift) and the output of
-`AlignmentLanguages dump`. Without truth.json the starts of judge.json (judge.py) are the truth.
+Every run folder needs source.wav, text.txt, truth.json, heard.json (`AlignmentLanguages hear`) and
+the output of `AlignmentLanguages dump`. Without truth.json the starts of judge.json (judge.py) are the truth.
 """
 import argparse
 import difflib

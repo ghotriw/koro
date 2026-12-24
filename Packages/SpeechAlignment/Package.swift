@@ -5,6 +5,7 @@ let package = Package(
     name: "SpeechAlignment",
     platforms: [.iOS("18.2"), .macOS(.v15)],
     products: [
+        .library(name: "AppleTranscription", targets: ["AppleTranscription"]),
         .library(name: "AudioProcessing", targets: ["AudioProcessing"]),
         .library(name: "SpeechAlignmentCore", targets: ["SpeechAlignmentCore"]),
         .library(name: "SpeechAlignmentRuntime", targets: ["SpeechAlignmentRuntime"]),
@@ -12,6 +13,7 @@ let package = Package(
     targets: [
         .target(name: "AudioProcessing"),
         .target(name: "SpeechAlignmentCore"),
+        .target(name: "AppleTranscription", dependencies: ["SpeechAlignmentCore"]),
         .binaryTarget(
             // Built by Tools/ESpeakNG/build.sh. The release carries the source too.
             name: "ESpeakNG",
@@ -28,6 +30,9 @@ let package = Package(
             dependencies: [
                 "SpeechAlignmentCore", "AudioProcessing", "ESpeakBridge",
             ]),
+        .testTarget(
+            name: "AppleTranscriptionTests",
+            dependencies: ["AppleTranscription", "SpeechAlignmentCore", "SpeechAlignmentRuntime"]),
         .testTarget(name: "SpeechAlignmentCoreTests", dependencies: ["SpeechAlignmentCore"]),
         .testTarget(
             name: "SpeechAlignmentRuntimeTests",

@@ -6,7 +6,7 @@ Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. S
 
 `Packages/KoroLibrary/` holds the library: `Models.swift` for SwiftData models, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files, `LibraryCommands.swift` for the user’s changes to folders, entries and notes, `LibraryRecords.swift` for what sync and backup say about them, `Sync/` and `Backup/`. It knows nothing of screens, playback, speech engines or SwiftUI. Make `public` only what the app uses, and give public value types an explicit `Sendable`. Screens never save, insert or delete by themselves: every change is a command in a `LibraryTransaction`. Read [its README](Packages/KoroLibrary/README.md) before changing how the library is stored.
 
-`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
+`Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, on-device transcription, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 
 ## Setup, Build, and Run
 

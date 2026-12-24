@@ -1,4 +1,5 @@
 import AVFoundation
+import AppleTranscription
 import Foundation
 import SpeechAlignmentRuntime
 
@@ -11,6 +12,7 @@ import SpeechAlignmentRuntime
 //   AlignmentLanguages speak <Apple voice identifier> <text file> <output folder>
 //   AlignmentLanguages align <output folder> <eSpeak voice>...
 //   AlignmentLanguages words <text file>
+//   AlignmentLanguages hear <locale> <output folder>: what SpeechTranscriber hears, to heard.json
 //   AlignmentLanguages heard <output folder>: aligns with heard.json too, and writes the starts to hybrid.json
 //   AlignmentLanguages dump <output folder>: what transcriber/ needs, the features and today's starts
 
@@ -175,6 +177,15 @@ case "align":
             print(label, "FAILED: \(error.localizedDescription)", separator: "\t")
         }
     }
+case "hear":
+    let folder = URL(fileURLWithPath: arguments[2])
+    let locale = Locale(identifier: arguments[1])
+    try await AppleTranscriber.installModel(for: locale)
+    let clock = Date()
+    let heard = try await AppleTranscriber.transcribe(folder.appendingPathComponent("source.wav"), locale: locale)
+    let list: [[Any]] = heard.map { [$0.text, $0.start, $0.end] }
+    try JSONSerialization.data(withJSONObject: list).write(to: folder.appendingPathComponent("heard.json"))
+    print(folder.lastPathComponent, "\(heard.count) words", String(format: "%.1f s", Date().timeIntervalSince(clock)))
 case "heard":
     let folder = URL(fileURLWithPath: arguments[1])
     let text = try String(contentsOf: folder.appendingPathComponent("text.txt"), encoding: .utf8)
