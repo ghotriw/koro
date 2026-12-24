@@ -12,7 +12,7 @@ public final class LibraryActivity: Observable {
 
     public init() {}
 
-    public var isIdle: Bool { tasks.isEmpty }
+    var isIdle: Bool { tasks.isEmpty }
 
     /// Starts `work` on the main actor and tracks it until it finishes.
     @discardableResult

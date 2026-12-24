@@ -5,25 +5,25 @@ import SwiftData
 /// source file; `Books/Staging/<folder ID>/` holds an import that has not finished. See "Import on disk" in
 /// docs/books-library.md.
 public nonisolated struct BookStorage: Sendable {
-    public var root: URL
+    var root: URL
 
     public init(root: URL = LibraryFiles.current.books) {
         self.root = root
     }
 
-    public var staging: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
+    var staging: URL { root.appending(path: "Staging", directoryHint: .isDirectory) }
 
     public func directory(of folderID: UUID) -> URL {
         root.appending(path: folderID.uuidString, directoryHint: .isDirectory)
     }
 
-    public func stagingDirectory(of folderID: UUID) -> URL {
+    func stagingDirectory(of folderID: UUID) -> URL {
         staging.appending(path: folderID.uuidString, directoryHint: .isDirectory)
     }
 
     /// The file of a resource or the source: in the book's directory, or while the rename of an import that
     /// committed has not succeeded, in its staging directory. Nil when neither has it.
-    public func file(named name: String, of folderID: UUID) -> URL? {
+    func file(named name: String, of folderID: UUID) -> URL? {
         for directory in [directory(of: folderID), stagingDirectory(of: folderID)] {
             let url = directory.appending(path: name)
             if FileManager.default.fileExists(atPath: url.path) { return url }
@@ -32,7 +32,7 @@ public nonisolated struct BookStorage: Sendable {
     }
 
     /// Removes everything the book owns on disk. Only the two directories named by the folder's ID.
-    public func removeFiles(of folderID: UUID) {
+    func removeFiles(of folderID: UUID) {
         for url in [directory(of: folderID), stagingDirectory(of: folderID)] {
             try? FileManager.default.removeItem(at: url)
         }
@@ -42,11 +42,11 @@ public nonisolated struct BookStorage: Sendable {
 /// What launch did to the staging directories.
 public nonisolated struct StagingResolution: Equatable, Sendable {
     /// Imports that had committed: their directories were renamed to the book's own.
-    public var completed: [UUID] = []
+    var completed: [UUID] = []
     /// Directories of imports that never committed, removed.
-    public var removed: [String] = []
+    var removed: [String] = []
     /// Imports that committed whose rename failed again. They stay in staging, and the book reads from there.
-    public var failed: [UUID] = []
+    var failed: [UUID] = []
 }
 
 nonisolated extension BookStorage {

@@ -6,26 +6,26 @@ import ZIPFoundation
 /// A chapter shared as a ZIP: its text and, when it has audio, the file with the word timings. The manifest names the
 /// text, the audio and the timings by their hashes, so audio never comes in without the timings of its text.
 public enum ChapterArchive {
-    public nonisolated struct Failure: LocalizedError {
-        public var message: String
-        public var errorDescription: String? { message }
+    nonisolated struct Failure: LocalizedError {
+        var message: String
+        var errorDescription: String? { message }
     }
 
-    public nonisolated struct Manifest: Codable {
-        public var version = 1
-        public var title: String
-        public var textFilename: String
+    nonisolated struct Manifest: Codable {
+        var version = 1
+        var title: String
+        var textFilename: String
         /// The text is a book chapter's, not Markdown: what looks like Markdown in it is text.
         var textIsPlain: Bool
-        public var audio: Audio?
+        var audio: Audio?
 
-        public struct Audio: Codable {
-            public var filename: String
-            public var hash: String
+        struct Audio: Codable {
+            var filename: String
+            var hash: String
             var tokensFilename: String
-            public var tokensHash: String
-            public var projectionVersion: Int
-            public var textHash: String
+            var tokensHash: String
+            var projectionVersion: Int
+            var textHash: String
         }
     }
 
@@ -55,7 +55,7 @@ public enum ChapterArchive {
     }
 
     /// A Markdown body shown as exactly `text`: `text` itself when nothing in it is read as Markdown.
-    public nonisolated static func markdown(showing text: String) -> String {
+    nonisolated static func markdown(showing text: String) -> String {
         if MarkdownProjection.make(body: text).text == text { return text }
         // An address is made a link without any marks, and a link keeps backslashes as they are: ":", "@" and "www." are
         // escaped so that none is recognized.
@@ -70,14 +70,14 @@ public enum ChapterArchive {
     /// The chapter of an archive, checked and ready to be added.
     public nonisolated struct Contents: Sendable {
         public var title: String
-        public var body: String
-        public var audio: Audio?
+        var body: String
+        var audio: Audio?
 
-        public struct Audio: Sendable {
+        struct Audio: Sendable {
             /// In the unpacked archive.
-            public var file: URL
-            public var tokens: Data
-            public var hash: String
+            var file: URL
+            var tokens: Data
+            var hash: String
         }
     }
 
@@ -117,7 +117,7 @@ public enum ChapterArchive {
 
     /// Reads the chapter of an unpacked archive and checks everything: one whose audio lacks timings of its text is
     /// refused.
-    public nonisolated static func read(from directory: URL) throws -> Contents {
+    nonisolated static func read(from directory: URL) throws -> Contents {
         let manifestURL = directory.appending(path: "manifest.json")
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw Failure(message: "Manifest not found in archive")

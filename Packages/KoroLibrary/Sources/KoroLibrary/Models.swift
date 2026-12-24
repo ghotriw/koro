@@ -64,9 +64,9 @@ public nonisolated enum EntryContentKind: String, Codable, CaseIterable, Sendabl
 /// A name and a role such as author, editor or producer.
 public nonisolated struct Credit: Codable, Hashable, Sendable {
     public var name: String
-    public var role: String
+    var role: String
 
-    public init(name: String, role: String) {
+    init(name: String, role: String) {
         self.name = name
         self.role = role
     }
@@ -87,24 +87,24 @@ public nonisolated final class Folder: Versionable, Orderable {
     // Sync fields
     public var version: Int64 = 0
     public var observedVersion: Int64 = 0
-    public var coverHash: String?
+    var coverHash: String?
     /// The cover the folder's record names while its file has not arrived; the image here is an older one or none.
-    public var awaitedCoverHash: String?
+    var awaitedCoverHash: String?
 
     // Dated fields: synced by their own date, whatever the record's version.
     /// On for every folder, new or imported, until the user turns it off. The date merges it between devices.
     public var continuousPlayback: Bool = true
-    public var continuousPlaybackUpdatedAt: Date?
+    var continuousPlaybackUpdatedAt: Date?
 
     // Book metadata. Merged with the folder's version like `name`; `lastEntryID` is dated by its own date.
     public var kind: FolderKind = FolderKind.collection
     public var credits: [Credit] = []
     /// The default language, a BCP 47 tag.
-    public var language: String?
-    public var folderDescription: String?
+    var language: String?
+    var folderDescription: String?
     /// The chapter to resume, with the date the user last made it the one. Dated fields: see `mergeLastEntry`.
     public var lastEntryID: UUID?
-    public var lastEntryUpdatedAt: Date?
+    var lastEntryUpdatedAt: Date?
 
     /// The book's voice and speed with one date, stored as these fields; use `speechSettings`. Nil for a collection.
     var speechVoice: String?
@@ -114,7 +114,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     /// The hash of the book's shared data (`BookDataPayload`): contents, resources, source descriptor and the
     /// chapters' source references. What sync compares to tell whether a peer holds the same book, so a sync with no
     /// changes never loads `bookManifest`. Nil for a folder without an imported book.
-    public var bookDataHash: String?
+    var bookDataHash: String?
 
     /// A book's one reading place, stored as the fields of `BookReadingPlace`; use `readingPlace`. A collection
     /// does not use it.
@@ -131,7 +131,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     @Relationship(deleteRule: .cascade)
     public var bookManifest: BookManifest?
 
-    public init(
+    init(
         id: UUID = UUID(), name: String, createdAt: Date = .now, updatedAt: Date = .now, sortOrder: Int = 0,
         coverImageName: String? = nil, iconName: String = "folder.fill"
     ) {
@@ -153,7 +153,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     /// Applies the choice made in the folder's properties. Writes only when it differs from what the folder does
     /// now, so a new folder keeps its undated default unless the toggle is off. Returns whether it changed.
     @discardableResult
-    public func applyContinuousPlaybackChoice(_ value: Bool, now: Date = .now) -> Bool {
+    func applyContinuousPlaybackChoice(_ value: Bool, now: Date = .now) -> Bool {
         guard value != continuousPlayback else { return false }
         setContinuousPlayback(value, now: now)
         return true
@@ -165,7 +165,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     }
 
     /// Takes another copy's resume entry, including a cleared one, if it was set later.
-    public func mergeLastEntry(_ id: UUID?, updatedAt date: Date?) {
+    func mergeLastEntry(_ id: UUID?, updatedAt date: Date?) {
         guard let date, date > (lastEntryUpdatedAt ?? .distantPast) else { return }
         lastEntryID = id
         lastEntryUpdatedAt = date
@@ -214,7 +214,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     /// chapter is a primary chapter of this book and has the text identity the place was made in. Otherwise the
     /// local place stays. Returns whether it was taken.
     @discardableResult
-    public func mergeReadingPlace(_ other: BookReadingPlace?) -> Bool {
+    func mergeReadingPlace(_ other: BookReadingPlace?) -> Bool {
         guard let other, other.updatedAt > (readingUpdatedAt ?? .distantPast),
             let chapter = entries.first(where: { $0.id == other.entryID }), chapter.isPrimary,
             chapter.textIdentity == other.identity
@@ -224,7 +224,7 @@ public nonisolated final class Folder: Versionable, Orderable {
     }
 
     /// Takes another copy's setting if it was changed later. A copy without a date never set it.
-    public func mergeContinuousPlayback(_ value: Bool, updatedAt date: Date?) {
+    func mergeContinuousPlayback(_ value: Bool, updatedAt date: Date?) {
         guard let date, date > (continuousPlaybackUpdatedAt ?? .distantPast) else { return }
         continuousPlayback = value
         continuousPlaybackUpdatedAt = date
@@ -237,9 +237,9 @@ public nonisolated final class Folder: Versionable, Orderable {
 public nonisolated struct BookReadingPlace: Codable, Equatable, Sendable {
     public var entryID: UUID
     public var offset: Int
-    public var projectionVersion: Int
-    public var textHash: String
-    public var updatedAt: Date
+    var projectionVersion: Int
+    var textHash: String
+    var updatedAt: Date
 
     public var identity: TextIdentity { TextIdentity(version: projectionVersion, hash: textHash) }
 }
@@ -262,12 +262,12 @@ public nonisolated final class Entry: Versionable, Orderable {
     public var sortOrder: Int = 0
     public var lastPosition: TimeInterval?
     /// The name of its audio file on this device, in the library's audio directory.
-    public var audioFileName: String?
+    var audioFileName: String?
     /// What the audio was made with, JSON; use `audioOrigin`. Set in the same save as `audioHash`.
     public var audioOriginData: Data?
     /// Where the chapter's audio is meant to come from, with its own date (`mergeAudioSource`).
     public var audioSource: AudioSource = AudioSource.book
-    public var audioSourceUpdatedAt: Date?
+    var audioSourceUpdatedAt: Date?
     /// Whether this device has the file of `audioHash`. Never sent.
     public var localAudioState: LocalAudioState = LocalAudioState.none
 
@@ -275,26 +275,26 @@ public nonisolated final class Entry: Versionable, Orderable {
     public var version: Int64 = 0
     public var observedVersion: Int64 = 0
     public var audioHash: String?
-    public var bodyHash: String?
+    var bodyHash: String?
     public var fileSize: Int64?
     public var lastPositionUpdatedAt: Date?
 
     // The position's place in the text and the audio its seconds belong to; see `ReadingPosition`.
     public var textOffset: Int?
     public var textOffsetUpdatedAt: Date?
-    public var lastPositionAudioHash: String?
+    var lastPositionAudioHash: String?
 
     // Dated fields, as in `Folder`.
     /// When the entry was last finished; nil means not finished.
     public var finishedAt: Date?
-    public var finishedUpdatedAt: Date?
+    var finishedUpdatedAt: Date?
 
     // Content. `body` holds Markdown text; a document's bytes and the word timings live in `content`.
     public var contentKind: EntryContentKind = EntryContentKind.markdown
     /// Hash of the document's bytes. Nil without a document.
     public var documentHash: String?
     /// Source href and fragment ranges (JSON), kept with the document.
-    public var sourceRefs: Data?
+    var sourceRefs: Data?
     /// UTF-16 length of the main-flow projection, for progress without loading the chapter.
     public var renderedTextLength: Int?
     /// False for an auxiliary chapter: continuous playback skips it.
@@ -304,19 +304,19 @@ public nonisolated final class Entry: Versionable, Orderable {
 
     // Text identity: the projection version and `renderedTextHash`. The entry's own is that of its current main
     // flow; the others are the identity a coordinate was made in. Nil until a projection has produced one.
-    public var projectionVersion: Int?
-    public var renderedTextHash: String?
-    public var textOffsetProjectionVersion: Int?
-    public var textOffsetTextHash: String?
-    public var tokensProjectionVersion: Int?
-    public var tokensTextHash: String?
+    var projectionVersion: Int?
+    var renderedTextHash: String?
+    var textOffsetProjectionVersion: Int?
+    var textOffsetTextHash: String?
+    var tokensProjectionVersion: Int?
+    var tokensTextHash: String?
     /// The hash of the audio the timings were made for. Nil means unknown.
-    public var tokensAudioHash: String?
+    var tokensAudioHash: String?
 
     /// The recordings the user deleted or replaced, by hash, once for each time. Another copy of the entry gives up its
     /// recording, which may be the only one, only to a copy that deleted it once more than it knows of
     /// (`AudioLibrary.fateOfRecording`).
-    public var deletedRecordings: [String] = []
+    var deletedRecordings: [String] = []
 
     /// The last change of the text on this device, kept for re-anchoring notes after it. Not stored.
     @Transient var lastTextEdit: TextEdit?
@@ -355,7 +355,7 @@ public nonisolated final class Entry: Versionable, Orderable {
 
     /// Replaces the word timings together with the text and audio identity they were made in, so they never
     /// describe different things.
-    public func setTimings(_ data: Data?, projectionVersion: Int?, textHash: String?, audioHash: String? = nil) {
+    func setTimings(_ data: Data?, projectionVersion: Int?, textHash: String?, audioHash: String? = nil) {
         tokens = data
         tokensProjectionVersion = projectionVersion
         tokensTextHash = textHash
@@ -387,7 +387,7 @@ public nonisolated final class Entry: Versionable, Orderable {
     }
 
     /// Takes another copy's `finishedAt`, including a cleared one, if it was set or cleared later.
-    public func mergeFinished(at value: Date?, updatedAt date: Date?) {
+    func mergeFinished(at value: Date?, updatedAt date: Date?) {
         guard let date, date > (finishedUpdatedAt ?? .distantPast) else { return }
         finishedAt = value
         finishedUpdatedAt = date
@@ -399,11 +399,11 @@ public nonisolated final class Entry: Versionable, Orderable {
 @Model
 public nonisolated final class Tombstone {
     @Attribute(.unique) public var id: UUID
-    public var entityType: String  // "folder" | "entry" | "note"
-    public var deletedAt: Date
-    public var version: Int64
+    var entityType: String  // "folder" | "entry" | "note"
+    var deletedAt: Date
+    var version: Int64
 
-    public init(id: UUID, entityType: String, deletedAt: Date = .now, version: Int64) {
+    init(id: UUID, entityType: String, deletedAt: Date = .now, version: Int64) {
         self.id = id
         self.entityType = entityType
         self.deletedAt = deletedAt
@@ -442,19 +442,19 @@ public nonisolated final class Note: Versionable {
     public var quote: String
     public var comment: String = ""
     public var rangeLocation: Int
-    public var rangeLength: Int
+    var rangeLength: Int
     public var createdAt: Date
     public var updatedAt: Date
 
     /// The text identity the range was made or last re-anchored in. Nil until a projection has produced one.
-    public var projectionVersion: Int?
-    public var renderedTextHash: String?
+    var projectionVersion: Int?
+    var renderedTextHash: String?
 
     // Sync fields
     public var version: Int64 = 0
     public var observedVersion: Int64 = 0
 
-    public init(
+    init(
         id: UUID = UUID(), entryId: UUID, quote: String, comment: String = "", range: NSRange, createdAt: Date = .now,
         updatedAt: Date = .now
     ) {
@@ -491,14 +491,14 @@ public nonisolated final class EntryContent {
     public var tokens: Data?
 
     @Relationship(inverse: \Entry.content)
-    public var entry: Entry?
+    var entry: Entry?
 
-    public init(document: Data? = nil, tokens: Data? = nil) {
+    init(document: Data? = nil, tokens: Data? = nil) {
         self.document = document
         self.tokens = tokens
     }
 
-    public var isEmpty: Bool { document == nil && tokens == nil }
+    var isEmpty: Bool { document == nil && tokens == nil }
 }
 
 // MARK: - BookManifest
@@ -510,19 +510,19 @@ public nonisolated final class BookManifest {
     /// The contents tree: `[BookContentsItem]` as JSON.
     public var contents: Data?
     /// The book's resources: `[BookResourceRef]` as JSON. The bytes are files named by hash in `Books/<folder ID>/`.
-    public var resources: Data?
+    var resources: Data?
     /// The source descriptor.
-    public var sourceFormat: String?
-    public var sourceHash: String?
+    var sourceFormat: String?
+    var sourceHash: String?
     /// The name of the retained source file in the book's directory, when this device has it.
-    public var sourceFileName: String?
+    var sourceFileName: String?
     /// Informational; never refuses anything.
-    public var importerVersion: Int
+    var importerVersion: Int
 
     @Relationship(inverse: \Folder.bookManifest)
     public var folder: Folder?
 
-    public init(
+    init(
         contents: Data? = nil, resources: Data? = nil, sourceFormat: String? = nil, sourceHash: String? = nil,
         sourceFileName: String? = nil, importerVersion: Int
     ) {
@@ -542,7 +542,7 @@ public nonisolated struct BookContentsItem: Codable, Equatable, Sendable {
     public var anchor: String?
     public var children: [BookContentsItem] = []
 
-    public init(label: String, entryID: UUID? = nil, anchor: String? = nil, children: [BookContentsItem] = []) {
+    init(label: String, entryID: UUID? = nil, anchor: String? = nil, children: [BookContentsItem] = []) {
         self.label = label
         self.entryID = entryID
         self.anchor = anchor
@@ -551,12 +551,12 @@ public nonisolated struct BookContentsItem: Codable, Equatable, Sendable {
 }
 
 /// A resource of a book: a book-local ID, a media type and the hash that names its file.
-public nonisolated struct BookResourceRef: Codable, Equatable, Sendable {
-    public var id: String
-    public var mediaType: String
-    public var hash: String
+nonisolated struct BookResourceRef: Codable, Equatable, Sendable {
+    var id: String
+    var mediaType: String
+    var hash: String
 
-    public init(id: String, mediaType: String, hash: String) {
+    init(id: String, mediaType: String, hash: String) {
         self.id = id
         self.mediaType = mediaType
         self.hash = hash

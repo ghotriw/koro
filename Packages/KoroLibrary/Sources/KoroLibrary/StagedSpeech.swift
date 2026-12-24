@@ -7,14 +7,14 @@ import SwiftData
 public nonisolated struct StagedSpeech: Sendable {
     public let entryID: UUID
     public let directory: URL
-    public let audioURL: URL
+    let audioURL: URL
     public let tokens: Data
     public let audioHash: String
     /// The identity of the text the audio was made from, read when generation started.
     public let textIdentity: TextIdentity
     public let voice: String
     public let speed: Double
-    public let modelVersion: String
+    let modelVersion: String
 
     public init(
         entryID: UUID, directory: URL, audioURL: URL, tokens: Data, audioHash: String, textIdentity: TextIdentity,

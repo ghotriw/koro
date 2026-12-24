@@ -8,11 +8,11 @@ import Foundation
 /// Projections kept in memory by content kind, scope, content hash and projection version. Never stored. The bound
 /// covers the open chapter, the playing one and their neighbours.
 public nonisolated final class ProjectionCache: @unchecked Sendable {
-    public struct Key: Hashable, Sendable {
-        public var kind: EntryContentKind
+    struct Key: Hashable, Sendable {
+        var kind: EntryContentKind
         var scope: TextScope
         var contentHash: String
-        public var version: Int
+        var version: Int
     }
 
     public static let shared = ProjectionCache()
@@ -25,9 +25,9 @@ public nonisolated final class ProjectionCache: @unchecked Sendable {
     private(set) var hits = 0
     private(set) var misses = 0
 
-    public init(limit: Int = 8) { self.limit = limit }
+    init(limit: Int = 8) { self.limit = limit }
 
-    public func projection(for key: Key, build: () -> TextProjection) -> TextProjection {
+    func projection(for key: Key, build: () -> TextProjection) -> TextProjection {
         lock.lock()
         if let cached = projections[key] {
             hits += 1
@@ -52,7 +52,7 @@ public nonisolated final class ProjectionCache: @unchecked Sendable {
         return built
     }
 
-    public var count: Int {
+    var count: Int {
         lock.lock()
         defer { lock.unlock() }
         return projections.count
@@ -116,7 +116,7 @@ nonisolated extension Entry {
     }
 
     /// The current timings moved to an edited text, or nil when none of their words are left in it.
-    public func timings(carriedTo text: TextProjection) -> Data? {
+    func timings(carriedTo text: TextProjection) -> Data? {
         guard timingsAreCurrent else { return nil }
         let carried = WordToken.remapped(tokens, from: projection.text, to: text.text)
         let words = try? JSONDecoder().decode([WordToken].self, from: carried)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
 """Runs the LongBookBench scenarios 5 times each and prints medians as Markdown.
 
-    swift build -c release        (in this folder)
+    swift build -c release -Xswiftc -enable-testing        (in this folder)
     ./run.py /abs/path/book.epub
 
 Every run is a separate process of the release binary on a library in a fresh temporary folder, removed at the end.

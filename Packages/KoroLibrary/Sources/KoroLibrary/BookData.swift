@@ -5,16 +5,16 @@ import SwiftData
 /// chapters' source references. It travels as one resource in sync and as one file in a backup, named by its hash
 /// (`Folder.bookDataHash`). The source file is not part of it: it stays where it was imported, and
 /// `sourceFileName` is local.
-public nonisolated struct BookDataPayload: Codable, Equatable, Sendable {
-    public var contents: [BookContentsItem]
-    public var resources: [BookResourceRef]
-    public var sourceFormat: String?
-    public var sourceHash: String?
-    public var importerVersion: Int
+nonisolated struct BookDataPayload: Codable, Equatable, Sendable {
+    var contents: [BookContentsItem]
+    var resources: [BookResourceRef]
+    var sourceFormat: String?
+    var sourceHash: String?
+    var importerVersion: Int
     /// A chapter's `Entry.sourceRefs` by the entry's ID.
-    public var sourceRefs: [String: Data]
+    var sourceRefs: [String: Data]
 
-    public init(
+    init(
         contents: [BookContentsItem], resources: [BookResourceRef], sourceFormat: String? = nil,
         sourceHash: String? = nil, importerVersion: Int, sourceRefs: [String: Data]
     ) {
@@ -27,21 +27,21 @@ public nonisolated struct BookDataPayload: Codable, Equatable, Sendable {
     }
 
     /// Fixed key order, so the same book encodes to the same bytes on every device and the hash can be compared.
-    public func encoded() throws -> Data {
+    func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(self)
     }
 
-    public var hash: String { get throws { FileHashing.sha256(data: try encoded()) } }
+    var hash: String { get throws { FileHashing.sha256(data: try encoded()) } }
 
-    public static func decode(_ data: Data, expectedHash: String) throws -> BookDataPayload {
+    static func decode(_ data: Data, expectedHash: String) throws -> BookDataPayload {
         guard FileHashing.sha256(data: data) == expectedHash else { throw BookSyncError.hashMismatch("book data") }
         return try JSONDecoder().decode(BookDataPayload.self, from: data)
     }
 
     /// The chapters the contents point to.
-    public var chapterIDs: Set<UUID> {
+    var chapterIDs: Set<UUID> {
         func ids(_ items: [BookContentsItem]) -> Set<UUID> {
             items.reduce(into: Set<UUID>()) { result, item in
                 if let id = item.entryID { result.insert(id) }
@@ -52,7 +52,7 @@ public nonisolated struct BookDataPayload: Codable, Equatable, Sendable {
     }
 
     /// Every resource is named by a hash that is a file name: 64 hexadecimal digits, nothing that leads elsewhere.
-    public var resourceHashesAreFileNames: Bool {
+    var resourceHashesAreFileNames: Bool {
         resources.allSatisfy { Self.isFileNameHash($0.hash) }
     }
 
@@ -61,11 +61,11 @@ public nonisolated struct BookDataPayload: Codable, Equatable, Sendable {
     }
 }
 
-public nonisolated enum BookSyncError: Error, LocalizedError, Equatable {
+nonisolated enum BookSyncError: Error, LocalizedError, Equatable {
     case hashMismatch(String)
     case invalid(String)
 
-    public var errorDescription: String? {
+    var errorDescription: String? {
         switch self {
         case .hashMismatch(let what): "The \(what) does not match its hash."
         case .invalid(let what): "The \(what) is not valid."
@@ -76,7 +76,7 @@ public nonisolated enum BookSyncError: Error, LocalizedError, Equatable {
 @MainActor
 extension Folder {
     /// The book's shared data as stored now. Nil for a folder without an imported book.
-    public func bookDataPayload() throws -> BookDataPayload? {
+    func bookDataPayload() throws -> BookDataPayload? {
         guard let manifest = bookManifest else { return nil }
         let decoder = JSONDecoder()
         var refs: [String: Data] = [:]
@@ -91,7 +91,7 @@ extension Folder {
     }
 
     /// The manifest of a book that arrived: shared data only, and no source file.
-    public static func manifest(of payload: BookDataPayload) throws -> BookManifest {
+    static func manifest(of payload: BookDataPayload) throws -> BookManifest {
         BookManifest(
             contents: try JSONEncoder().encode(payload.contents),
             resources: try JSONEncoder().encode(payload.resources),
@@ -106,7 +106,7 @@ nonisolated extension BookStorage {
     /// against its hash and renames the directory with `finish` once the book is saved. Returns the files it made;
     /// removes them and throws when it cannot make one.
     @discardableResult
-    public func stage(_ files: [String: URL], of folderID: UUID) throws -> [URL] {
+    func stage(_ files: [String: URL], of folderID: UUID) throws -> [URL] {
         let fm = FileManager.default
         let directory = stagingDirectory(of: folderID)
         let existed = fm.fileExists(atPath: directory.path)
@@ -126,7 +126,7 @@ nonisolated extension BookStorage {
     }
 
     /// Removes files `stage` made, and the directory when it made that too and nothing else is in it.
-    public func unstage(_ made: [URL], of folderID: UUID, directoryExisted: Bool = true) {
+    func unstage(_ made: [URL], of folderID: UUID, directoryExisted: Bool = true) {
         let fm = FileManager.default
         for url in made { try? fm.removeItem(at: url) }
         let directory = stagingDirectory(of: folderID)
@@ -167,7 +167,7 @@ nonisolated extension BookStorage {
 
 nonisolated extension Entry {
     /// Replaces the chapter's document, keeping its word timings.
-    public func setDocument(_ data: Data) {
+    func setDocument(_ data: Data) {
         if let content {
             content.document = data
         } else {

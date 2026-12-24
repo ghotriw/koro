@@ -1,9 +1,10 @@
 import BookImport
 import Darwin
 import Foundation
-import KoroLibrary
 import SpeechAlignmentCore
 import SwiftData
+
+@testable import KoroLibrary
 
 // Usage (every command is one process; the library lives in $LONGBOOK_BENCH_DIR):
 //   LongBookBench import <epub>             fresh library, the app's importer; prints RESULT

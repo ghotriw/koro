@@ -252,10 +252,9 @@ and passes the tests on its own.
 - [x] Free the library code of screens, playback, speech engines and global services; `KoroApp` makes and passes them.
 - [x] Move the models and the file operations. Done: `Packages/KoroLibrary`; `BookSync` became `BookData`. A store made
       by the build before opens as it is. The package has no tests of its own yet: `KoroTests` imports it `@testable`.
-      Some of it is `public` only for the commands and the sync, which are still in the app: take that back when they
-      have moved.
 - [x] Move the library commands.
-- [ ] Move sync and backup.
+- [x] Move sync and backup. `public` was then set anew from the compiler's errors, by name: a few members
+      that share a name with a used one are open too.
 - [ ] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. The links of
       `test/Reader` are to the text views: decide then whether they are worth a package of their own.
 

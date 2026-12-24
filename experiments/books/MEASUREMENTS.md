@@ -209,7 +209,7 @@ screen seen in use can be measured with [LongBookBench/IPHONE.md](LongBookBench/
 Method: [LongBookBench](LongBookBench/). A release executable compiles the app's own sources from `Koro/` (the
 models, `BookImportService`, `BookScreen`, `BookText`, `SyncManifest`, `SyncEngine.merge`) with the real `BookImport`
 package; the only stand-in is `WordToken.remapped`, which no scenario calls. Each scenario is a separate process on a
-fresh library; 5 runs, medians, `phys_footprint` growth from before the store opens. Run `swift build -c release` and
+fresh library; 5 runs, medians, `phys_footprint` growth from before the store opens. Run `swift build -c release -Xswiftc -enable-testing` and
 `./run.py /abs/path/book.epub` in that folder. Spread between runs is 1 to 3% (the import 734 to 762 ms).
 Word timings were made synthetic: a word every 0.3 s over the chapter's projection, in two chapters of the book's
 median length and its longest length, next to the same chapters without timings.

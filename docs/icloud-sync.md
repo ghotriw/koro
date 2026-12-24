@@ -42,24 +42,26 @@ objects/ab/<SHA-256>      texts, documents, audio, timings, images
 
 ## Code
 
+In `Packages/KoroLibrary/Sources/KoroLibrary`, except the screen in `Koro/`.
+
 | File | Responsibility |
 |---|---|
-| `Koro/Sync/SyncFolder.swift` | Files of the folder: coordinated access with bounded waits, download, eviction |
-| `Koro/Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
-| `Koro/Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
-| `Koro/Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
-| `Koro/Sync/FolderCleanup.swift` | Deleting objects nobody needs |
-| `Koro/Sync/FolderSync.swift` | One whole sync |
-| `Koro/Sync/FolderSyncController.swift`, `FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
-| `Koro/Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
-| `Koro/Sync/SyncLog.swift` | The diagnostics log of the sync screen |
-| `Koro/SyncEngine.swift`, `SyncManifest.swift` | One run of the merge, and what a manifest holds |
-| `Koro/Sync/MergeFolders.swift`, `MergeBooks`, `MergeEntries`, `MergeArrivedEntries`, `MergeNotes` | The merge of each kind of record |
-| `Koro/LibraryRecords.swift` | The records of folders, entries and notes, which backups use too |
-| `Koro/Sync/AutomaticSync.swift`, `SyncSchedule.swift` | Automatic syncs, and when the next one is due |
-| `Koro/Sync/OwnSave.swift` | Tells a sync's own saves from changes |
-| `Koro/Sync/ItemsInUse.swift` | What screens show, which a sync does not delete |
-| `Koro/Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
+| `Sync/SyncFolder.swift` | Files of the folder: coordinated access with bounded waits, download, eviction |
+| `Sync/DeviceManifest.swift` | `library.json` and a device's manifest around `SyncManifest` |
+| `Sync/FolderMerge.swift` | Merging the other devices' manifests with objects from the folder |
+| `Sync/FolderPublisher.swift` | Publishing this device's objects and manifest |
+| `Sync/FolderCleanup.swift` | Deleting objects nobody needs |
+| `Sync/FolderSync.swift` | One whole sync |
+| `Sync/FolderSyncController.swift`, `Koro/FolderSyncSection.swift` | The app's side: choosing the folder, running a sync, showing its result |
+| `Sync/DeviceIdentity.swift` | This device's ID and name. The ID outlives updates and must not change: it names the manifest |
+| `Sync/SyncLog.swift` | The diagnostics log of the sync screen |
+| `Sync/SyncEngine.swift`, `SyncManifest.swift` | One run of the merge, and what a manifest holds |
+| `Sync/MergeFolders.swift`, `MergeBooks`, `MergeEntries`, `MergeArrivedEntries`, `MergeNotes` | The merge of each kind of record |
+| `LibraryRecords.swift` | The records of folders, entries and notes, which backups use too |
+| `Sync/AutomaticSync.swift`, `SyncSchedule.swift` | Automatic syncs, and when the next one is due |
+| `Sync/OwnSave.swift` | Tells a sync's own saves from changes |
+| `Sync/ItemsInUse.swift` | What screens show, which a sync does not delete |
+| `Sync/SyncFolderAccess.swift` | The bookmark, the connected library and the last published generation |
 
 ## Merge rules
 

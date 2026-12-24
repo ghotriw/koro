@@ -15,9 +15,9 @@ public enum LibraryCommands {
     /// What the user sets in a folder's properties.
     public struct FolderProperties {
         public var name: String
-        public var icon: String
+        var icon: String
         /// The name of the cover's file, already among the covers. If the command fails it is still the caller's.
-        public var cover: String?
+        var cover: String?
         public var continuousPlayback: Bool
 
         public init(name: String, icon: String, cover: String? = nil, continuousPlayback: Bool) {

@@ -37,7 +37,7 @@ public final class AudioLibrary {
     /// changed (realigned, regenerated, synced, removed or added) meanwhile: the new audio would overwrite a newer one.
     public nonisolated struct CurrentAudio: Equatable, Sendable {
         public var hash: String?
-        public var file: String?
+        var file: String?
 
         /// Nil when the entry has no audio.
         public init?(of entry: Entry) {
@@ -64,7 +64,7 @@ public final class AudioLibrary {
         NotificationCenter.default.post(change)
     }
 
-    public static func announceDeletion(of entryID: UUID) {
+    static func announceDeletion(of entryID: UUID) {
         supersede(entryID)
         NotificationCenter.default.post(EntryDeleted(entryID: entryID))
     }
@@ -175,7 +175,7 @@ public final class AudioLibrary {
     public nonisolated struct TimedText: Equatable, Sendable {
         public var identity: TextIdentity
         /// In UTF-16.
-        public var length: Int
+        var length: Int
 
         public init(identity: TextIdentity, length: Int) {
             self.identity = identity
@@ -187,10 +187,10 @@ public final class AudioLibrary {
         }
     }
 
-    public nonisolated enum UnusableTimings: LocalizedError {
+    nonisolated enum UnusableTimings: LocalizedError {
         case otherText, noWords
 
-        public var errorDescription: String? {
+        var errorDescription: String? {
             switch self {
             case .otherText: "The audio was made for another text, so it was not added."
             case .noWords: "The audio has no word timings that fit the text, so it was not added."
@@ -199,7 +199,7 @@ public final class AudioLibrary {
     }
 
     /// Throws unless `tokens` were made for `text` and place at least one word in it.
-    public nonisolated static func requireUsable(_ tokens: Data?, identity: TextIdentity?, for text: TimedText) throws {
+    nonisolated static func requireUsable(_ tokens: Data?, identity: TextIdentity?, for text: TimedText) throws {
         guard identity == text.identity else { throw UnusableTimings.otherText }
         guard let tokens, let words = try? JSONDecoder().decode([WordToken].self, from: tokens), !words.isEmpty,
             words.allSatisfy({
@@ -220,7 +220,7 @@ public final class AudioLibrary {
     /// are still there.
     /// - Parameter deletingRecording: the user agreed to delete a recording none of whose words are left; without it
     ///   such an edit throws and changes nothing.
-    public static func changeText(
+    static func changeText(
         of entry: Entry, to body: String, deletingRecording: Bool = false, within transaction: LibraryTransaction
     ) throws {
         let text = MarkdownProjection.make(body: body)
@@ -244,7 +244,7 @@ public final class AudioLibrary {
     // MARK: - Recordings
 
     /// What becomes of the entry's audio when another copy of the entry, from a peer or a backup, is taken.
-    public enum RecordingFate: Sendable {
+    enum RecordingFate: Sendable {
         /// The other copy's audio, or its lack of any, applies.
         case givesWay
         /// The recording stays, with these timings of the other copy's text.
@@ -262,7 +262,7 @@ public final class AudioLibrary {
     ///   - audioHash: the audio of the other copy, nil for none.
     ///   - audioIsRecording: that audio is here to be installed and is a recording too.
     ///   - deleted: the other copy's `deletedRecordings`.
-    public static func fateOfRecording(
+    static func fateOfRecording(
         of entry: Entry, text: @autoclosure () -> TextProjection, audioHash: String?, audioIsRecording: Bool,
         deleted: [String]
     ) -> RecordingFate {
@@ -277,14 +277,14 @@ public final class AudioLibrary {
 
     /// Deletes the entry's audio, or its record when the file is on another device. The seconds were measured in it,
     /// so they go with the timings; the place in the text stays.
-    public static func removeAudio(from entry: Entry, within transaction: LibraryTransaction) {
+    static func removeAudio(from entry: Entry, within transaction: LibraryTransaction) {
         guard entry.audioFileURL != nil || entry.audioHash != nil else { return }
         if let file = clearAudio(of: entry) { transaction.discards(file) }
         transaction.announces(Change(entryID: entry.id, kind: .removed))
     }
 
     /// As above, for a sync. `discard` is as in `install`.
-    public static func removeAudio(from entry: Entry, discard: (URL) -> Void) {
+    static func removeAudio(from entry: Entry, discard: (URL) -> Void) {
         guard entry.audioFileURL != nil || entry.audioHash != nil else { return }
         announceWillChange(entry.id)
         if let file = clearAudio(of: entry) { discard(file) }

@@ -12,9 +12,9 @@ public nonisolated final class ChapterDocumentCache: @unchecked Sendable {
     private var documents: [String: ChapterDocument] = [:]
     private var order: [String] = []
 
-    public init(limit: Int = 8) { self.limit = limit }
+    init(limit: Int = 8) { self.limit = limit }
 
-    public func document(hash: String, decode: () throws -> ChapterDocument) throws -> ChapterDocument {
+    func document(hash: String, decode: () throws -> ChapterDocument) throws -> ChapterDocument {
         lock.lock()
         if let cached = documents[hash] {
             if let index = order.firstIndex(of: hash) {
@@ -110,7 +110,7 @@ public nonisolated enum NoteReferenceText {
     }
 
     /// The text of the block that carries `anchor`, or of the text block at the anchor's place.
-    public static func block(anchored anchor: AnchorID, in projection: TextProjection) -> String? {
+    static func block(anchored anchor: AnchorID, in projection: TextProjection) -> String? {
         let text = projection.text as NSString
         func slice(_ range: UTF16Range) -> String? {
             range.length > 0 && range.upperBound <= text.length ? text.substring(with: range.nsRange) : nil

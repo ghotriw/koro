@@ -58,7 +58,7 @@ public enum DeletionService {
     ///   - tombstones: as in `delete`.
     ///   - discard: gets the files, to delete them once the context is saved.
     ///   - release: ends the work for an entry; a transaction does it once the deletion is stored.
-    public static func remove(
+    static func remove(
         _ folder: Folder, in context: ModelContext, tombstones: Bool, discard: (URL) -> Void,
         release: (UUID) -> Void = { AudioLibrary.announceDeletion(of: $0) }
     ) {
@@ -72,7 +72,7 @@ public enum DeletionService {
     }
 
     /// As above, for an entry.
-    public static func remove(
+    static func remove(
         _ entry: Entry, in context: ModelContext, tombstone: Bool, discard: (URL) -> Void,
         release: (UUID) -> Void = { AudioLibrary.announceDeletion(of: $0) }
     ) {
@@ -103,7 +103,7 @@ public enum DeletionService {
     }
 
     /// As above, for a note.
-    public static func remove(_ note: Note, in context: ModelContext, tombstone: Bool) {
+    static func remove(_ note: Note, in context: ModelContext, tombstone: Bool) {
         if tombstone { writeNoteTombstone(note, in: context) }
         context.delete(note)
     }

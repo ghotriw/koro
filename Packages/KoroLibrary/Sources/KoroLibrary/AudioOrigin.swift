@@ -14,7 +14,7 @@ import SwiftData
 public nonisolated struct BookSpeechSettings: Codable, Equatable, Sendable {
     public var voice: String
     public var speed: Double
-    public var updatedAt: Date
+    var updatedAt: Date
 
     public var engine: SpeechEngineKind { SpeechEngineKind(voiceID: voice) }
 
@@ -60,7 +60,7 @@ extension Folder {
 
     /// The user's choice, or the import's. Dated after the stored date even when this clock is behind the device
     /// that set it. The same choice again changes nothing.
-    public func setSpeechSettings(voice: String, speed: Double, now: Date = .now) {
+    func setSpeechSettings(voice: String, speed: Double, now: Date = .now) {
         if let stored = speechSettings, stored.voice == voice, stored.speed == speed { return }
         store(
             BookSpeechSettings(
@@ -69,7 +69,7 @@ extension Folder {
 
     /// Takes another copy's settings whole when they are newer. Returns whether it did.
     @discardableResult
-    public func mergeSpeechSettings(_ other: BookSpeechSettings?) -> Bool {
+    func mergeSpeechSettings(_ other: BookSpeechSettings?) -> Bool {
         guard let other else { return false }
         if let stored = speechSettings, !stored.isReplaced(by: other) { return false }
         store(other)
@@ -104,14 +104,14 @@ public nonisolated enum AudioOrigin: Codable, Equatable, Sendable {
         public var voice: String
         public var speed: Double
         /// The engine's model version: the revision of its model pack.
-        public var modelVersion: String
+        var modelVersion: String
         /// What the audio was made for; see `SpeechInput`.
         public var speechInputHash: String
 
         public var engine: SpeechEngineKind { SpeechEngineKind(voiceID: voice) }
     }
 
-    public var isUserFile: Bool {
+    var isUserFile: Bool {
         if case .userFile = self { return true }
         return false
     }
@@ -188,7 +188,7 @@ extension Entry {
 
     /// Brings `localAudioState` in line with what is here after a sync or a restore set `audioHash` without
     /// installing a file: no audio, the file is here, or it is missing. Freed audio stays freed.
-    @MainActor public func reconcileLocalAudioState() {
+    @MainActor func reconcileLocalAudioState() {
         guard audioHash != nil else {
             localAudioState = .none
             return
@@ -203,7 +203,7 @@ extension Entry {
     public var hasRecording: Bool { audioHash != nil && audioOrigin?.generated == nil }
 
     /// Takes the deletions another copy knows of; a recording deleted several times counts as often as either copy says.
-    public func mergeDeletedRecordings(_ other: [String]) {
+    func mergeDeletedRecordings(_ other: [String]) {
         var missing = other
         for hash in deletedRecordings {
             if let index = missing.firstIndex(of: hash) { missing.remove(at: index) }
@@ -219,7 +219,7 @@ extension Entry {
     }
 
     /// Takes another copy's source if it was set later. A copy without a date never set it.
-    public func mergeAudioSource(_ source: AudioSource, updatedAt date: Date?) {
+    func mergeAudioSource(_ source: AudioSource, updatedAt date: Date?) {
         guard let date, date > (audioSourceUpdatedAt ?? .distantPast) else { return }
         audioSource = source
         audioSourceUpdatedAt = date
@@ -262,7 +262,7 @@ public nonisolated final class ChosenAudioFile {
     public var fileID: UUID
     /// The file's name as the user knows it, for display.
     public var originalName: String
-    public var fileExtension: String
+    var fileExtension: String
     var chosenAt: Date
 
     public init(

@@ -47,7 +47,7 @@ nonisolated enum BookImportError: Error, LocalizedError, Equatable {
 public struct BookImportHooks {
     /// Runs after the models are inserted and before the save.
     var beforeSave: @MainActor () throws -> Void = {}
-    public var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+    var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
     public var move: (URL, URL) throws -> Void = BookStorage.move
 
     public init() {}
@@ -98,7 +98,7 @@ nonisolated struct BookSourceRef: Codable, Equatable {
 /// A failure or a cancellation before the save removes the staging directory at once. After the save the book
 /// exists: a failed rename keeps the directory, and the next launch finishes it (`BookStorage.resolveStaging`).
 public nonisolated enum BookImportService {
-    public static let sourceFileName = "source.epub"
+    static let sourceFileName = "source.epub"
 
     @MainActor
     public static func importBook(
@@ -230,7 +230,7 @@ public nonisolated enum BookImportService {
 
     /// Contents with entry IDs in place of the importer's chapter IDs. A target whose chapter is unknown keeps its
     /// label and loses the target (the importer reports none of these in a finished book).
-    public static func convert(_ items: [ContentsItem], entryIDs: [ChapterID: UUID]) -> [BookContentsItem] {
+    static func convert(_ items: [ContentsItem], entryIDs: [ChapterID: UUID]) -> [BookContentsItem] {
         items.map { item in
             BookContentsItem(
                 label: item.label, entryID: item.target.flatMap { entryIDs[$0.chapter] },

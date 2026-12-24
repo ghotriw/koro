@@ -43,7 +43,7 @@ public final class LibraryTransaction {
     }
 
     /// `file` was put in the library by this change: removed if the change is not stored.
-    public func adds(_ file: URL) { added.append(file) }
+    func adds(_ file: URL) { added.append(file) }
 
     /// The library names `file` no more: removed once the change is stored.
     public func discards(_ file: URL) { replaced.append(file) }

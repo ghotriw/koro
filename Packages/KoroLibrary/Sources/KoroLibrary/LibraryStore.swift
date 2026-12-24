@@ -73,7 +73,7 @@ public nonisolated struct LibraryFiles: Sendable {
     }
     /// The entries' audio, directly in Documents.
     public var audio: URL { documents }
-    public var covers: URL { documents.appending(path: Self.coversName, directoryHint: .isDirectory) }
+    var covers: URL { documents.appending(path: Self.coversName, directoryHint: .isDirectory) }
     /// The copies of the files chosen for chapters, next to the books' directory.
     var audioJobs: URL {
         books.deletingLastPathComponent().appending(path: "AudioJobs", directoryHint: .isDirectory)
@@ -113,8 +113,8 @@ nonisolated extension LibraryFiles {
 /// Opens the library's store, and recreates it only when the user has confirmed an incompatible format.
 /// A store that fails to open is reported, never deleted.
 public nonisolated struct LibraryStore: Sendable {
-    public let url: URL
-    public let format: Int
+    let url: URL
+    let format: Int
     public let files: LibraryFiles
 
     public init(url: URL, format: Int = FormatVersions.store, files: LibraryFiles) {

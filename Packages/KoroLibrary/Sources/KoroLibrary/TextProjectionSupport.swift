@@ -4,7 +4,7 @@ import Foundation
 /// The projection version and `renderedTextHash` of one scope's text: what a stored coordinate is made in.
 /// See "Text identity" in docs/books-data-model.md.
 public nonisolated struct TextIdentity: Equatable, Hashable, Sendable {
-    public var version: Int
+    var version: Int
     public var hash: String
 
     public init(version: Int, hash: String) {
@@ -23,7 +23,7 @@ nonisolated extension TextProjection {
     public var identity: TextIdentity { TextIdentity(version: Self.version, hash: textHash) }
 
     /// The projection of text with no structure: its length and identity are all a caller needs.
-    public static func plain(_ text: String) -> TextProjection {
+    static func plain(_ text: String) -> TextProjection {
         // Without ranges nothing can be invalid.
         (try? TextProjection(text: text)) ?? emptyProjection
     }
@@ -39,11 +39,19 @@ nonisolated extension TextProjection {
 /// counterpart. All in UTF-16.
 public nonisolated struct TextEdit: Equatable, Sendable {
     /// The identity of the text before the edit: only coordinates made in it can be mapped.
-    public var from: TextIdentity
+    var from: TextIdentity
     public var prefix: Int
     var oldLength: Int
     var newLength: Int
-    public var suffix: Int
+    var suffix: Int
+
+    public init(from: TextIdentity, prefix: Int, oldLength: Int, newLength: Int, suffix: Int) {
+        self.from = from
+        self.prefix = prefix
+        self.oldLength = oldLength
+        self.newLength = newLength
+        self.suffix = suffix
+    }
 
     public init(from identity: TextIdentity, old: String, new: String) {
         let before = Array(old.utf16)
@@ -63,7 +71,7 @@ public nonisolated struct TextEdit: Equatable, Sendable {
     }
 
     /// Where `range` of the old text is in the new one; nil when the edit touched it.
-    public func map(_ range: NSRange) -> NSRange? {
+    func map(_ range: NSRange) -> NSRange? {
         if NSMaxRange(range) <= prefix { return range }
         if range.location >= oldLength - suffix {
             return NSRange(location: range.location + newLength - oldLength, length: range.length)

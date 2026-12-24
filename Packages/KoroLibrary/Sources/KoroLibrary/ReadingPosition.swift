@@ -11,19 +11,19 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
     /// UTF-16 offset in the entry's projected text; the text's length is the end.
     public var textOffset: Int?
     public var textOffsetUpdatedAt: Date?
-    public var seconds: TimeInterval?
-    public var secondsUpdatedAt: Date?
+    var seconds: TimeInterval?
+    var secondsUpdatedAt: Date?
     /// The audio `seconds` were measured in:
     /// - a hash: that audio;
     /// - nil: the audio the entry has. Positions saved here before the field existed, or before the audio was
     ///   hashed; `nameAudio` replaces it before the entry takes other audio.
     /// - `unidentifiedAudio`: audio that cannot be named, so the seconds are used with none.
     /// Without seconds it means nothing and is nil.
-    public var audioHash: String?
+    var audioHash: String?
     /// The text identity `textOffset` was made in (projection version and `renderedTextHash`). It travels with the
     /// offset: taken, kept and cleared together with it. Nil where no projection has named it yet.
-    public var textProjectionVersion: Int? = nil
-    public var textHash: String? = nil
+    var textProjectionVersion: Int? = nil
+    var textHash: String? = nil
 
     public init(
         textOffset: Int? = nil, textOffsetUpdatedAt: Date? = nil, seconds: TimeInterval? = nil,
@@ -43,24 +43,24 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
 
     /// The audio of a peer's seconds. A peer built before positions named their audio means its record's
     /// audio; one that has not hashed it yet cannot name it, and nil would claim the audio here.
-    public static func audioHash(ofPeerPosition positionHash: String?, recordHash: String?) -> String {
+    static func audioHash(ofPeerPosition positionHash: String?, recordHash: String?) -> String {
         positionHash ?? recordHash ?? unidentifiedAudio
     }
 
     /// Whether `seconds` can be used with the audio that has this hash.
-    public func secondsBelong(to hash: String?) -> Bool {
+    func secondsBelong(to hash: String?) -> Bool {
         seconds != nil && audioHash != Self.unidentifiedAudio && (audioHash == nil || audioHash == hash)
     }
 
     /// Says which audio the seconds were measured in, while it is still the entry's.
-    public mutating func nameAudio(_ current: String?) {
+    mutating func nameAudio(_ current: String?) {
         if seconds != nil, audioHash == nil { audioHash = current ?? Self.unidentifiedAudio }
     }
 
     // MARK: - Choosing
 
     /// Where playback of the audio with `hash` starts; nil means the beginning.
-    public func start(audioHash hash: String?, isBook: Bool, words: () -> [WordToken], text: () -> TextProjection)
+    func start(audioHash hash: String?, isBook: Bool, words: () -> [WordToken], text: () -> TextProjection)
         -> TimeInterval?
     {
         let usable = secondsBelong(to: hash) ? seconds : nil
@@ -150,7 +150,7 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
 
     /// Before the audio with `hash` takes over: drops seconds that have no way into it, so that even older
     /// ones measured in it can be taken.
-    public mutating func dropSecondsThatCannotFollow(to hash: String) {
+    mutating func dropSecondsThatCannotFollow(to hash: String) {
         if audioHash != hash { clearSeconds() }
     }
 
@@ -159,7 +159,7 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
     ///   - takesText: the other copy's offset was made in the text identity this entry has now (`fits`), so it
     ///     means the same here.
     ///   - hash: the local audio's hash.
-    public mutating func merge(_ other: ReadingPosition, takesText: Bool, audioHash hash: String?) {
+    mutating func merge(_ other: ReadingPosition, takesText: Bool, audioHash hash: String?) {
         // Sync merges the pending record again when its audio is installed. Until then, keep the
         // current audio's exact seconds even if the peer has a newer position in different audio.
         if other.secondsBelong(to: hash), let date = other.secondsUpdatedAt {
@@ -181,7 +181,7 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
     }
 
     /// The identity of the text `textOffset` was made in; nil when it is unknown.
-    public var textIdentity: TextIdentity? { TextIdentity(version: textProjectionVersion, hash: textHash) }
+    var textIdentity: TextIdentity? { TextIdentity(version: textProjectionVersion, hash: textHash) }
 
     /// Whether `textOffset` was made in `identity`, so it can be applied to that text. An offset of an unknown
     /// identity fits nothing.
@@ -202,7 +202,7 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
         audioHash = nil
     }
 
-    public mutating func clearText() {
+    mutating func clearText() {
         textOffset = nil
         textOffsetUpdatedAt = nil
         nameTextIdentity(nil)
@@ -216,7 +216,7 @@ public nonisolated struct ReadingPosition: Equatable, Sendable {
 
     /// The text offset of the word spoken at `time`, or of the last one before it. Past the last word it is
     /// the end of the text, if the timings get that far.
-    public static func offset(at time: TimeInterval, in words: [WordToken], text: () -> TextProjection) -> Int? {
+    static func offset(at time: TimeInterval, in words: [WordToken], text: () -> TextProjection) -> Int? {
         guard let end = words.map(\.endTime).max() else { return nil }
         if time >= end {
             let text = text().text
@@ -338,12 +338,12 @@ nonisolated extension Entry {
 
     /// Brings the text position up to the seconds. Call only while the entry's audio, timings and text belong
     /// together: before the audio is replaced, and once new seconds or timings have arrived.
-    public func keepPlaceAsText() {
+    func keepPlaceAsText() {
         position.deriveText(audioHash: audioHash, words: { words }, text: { projection })
     }
 
     /// As `keepPlaceAsText`, after the timings of the same audio may have changed from `previous`.
-    public func keepPlaceAsText(previousTimings previous: Data?) {
+    func keepPlaceAsText(previousTimings previous: Data?) {
         position.deriveText(
             audioHash: audioHash, timingsChanged: previous != tokens, words: { words }, text: { projection })
     }

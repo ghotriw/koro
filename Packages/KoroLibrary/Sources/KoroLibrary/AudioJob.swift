@@ -93,7 +93,7 @@ public nonisolated final class AudioJob {
 public nonisolated struct AudioJobBasis: Equatable, Sendable {
     public var textIdentity: TextIdentity
     public var audio: AudioLibrary.CurrentAudio?
-    public var source: AudioSource
+    var source: AudioSource
     var sourceDate: Date?
     public var revision: Int
     public var chosenFileID: UUID?

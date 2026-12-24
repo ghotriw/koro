@@ -10,10 +10,10 @@ import OSLog
 /// signpost costs next to nothing while no tool records, and a line costs a few microseconds. Intervals that repeat
 /// are summed (`accumulate`) and written once. Phase 4 reuses this for the queue and generation.
 public nonisolated enum BooksPerf {
-    public static let subsystem = "com.koro.books"
-    public static let category = "books-perf"
+    static let subsystem = "com.koro.books"
+    static let category = "books-perf"
     static let signposter = OSSignposter(subsystem: subsystem, category: category)
-    public static let logger = Logger(subsystem: subsystem, category: category)
+    static let logger = Logger(subsystem: subsystem, category: category)
 
     /// An interval in progress. `end` writes its duration to the log and closes the signpost.
     public struct Interval: Sendable {
@@ -38,7 +38,7 @@ public nonisolated enum BooksPerf {
     }
 
     /// One line, for what has no duration.
-    public static func note(_ message: String) {
+    static func note(_ message: String) {
         logger.notice("\(message, privacy: .public)")
     }
 
