@@ -64,13 +64,12 @@ nonisolated struct WaitingStatus: Equatable, Sendable {
     /// One line for the mini-player, Now Playing and the reader.
     var text: String {
         switch decision {
-        case .play: return ""
+        case .play, .stream: return ""
         case .waitForJob:
             guard let fraction else { return "Waiting for other audio" }
             return "\(aligning ? "Aligning" : "Generating") · \(Int((fraction * 100).rounded())) %"
         case .blocked(let reason): return reason
         case .failed(let message): return "Failed: \(message)"
-        case .stream: return "Press Play to listen."
         case .align: return "This chapter has no audio yet."
         case .missing: return "The audio is not on this device. \(syncObstacle ?? "It comes with the next sync.")"
         case .freed: return "The audio was freed on this device." + (syncObstacle.map { " \($0)" } ?? "")

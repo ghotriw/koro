@@ -10,7 +10,6 @@ import SwiftUI
 struct BookReaderView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackSession.self) private var session
-    @ObservedObject private var ttsService = TTSService.shared
 
     private let folder: Folder
     /// How the reader was entered: the book's place, a chapter's start, a named place or the session's.
@@ -41,6 +40,9 @@ struct BookReaderView: View {
 
     @Query private var notes: [Note]
     @State private var showingNotes = false
+    #if os(macOS)
+        @State private var noticeHeight: CGFloat = 0
+    #endif
     @State private var actions = ReaderActions()
     @State private var sessionEntry: Entry?
 
@@ -136,6 +138,7 @@ struct BookReaderView: View {
                     .presentationDetents([.medium])
             }
             #if os(iOS)
+                .safeAreaInset(edge: .bottom, spacing: 0) { notices }
                 .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
                 .scrollEdgeEffectStyle(.hard, for: .bottom)
             #endif
@@ -222,7 +225,11 @@ struct BookReaderView: View {
                 handlesPlaybackKeys: hasPlaybackSource
             )
             #if os(macOS)
-                .withReaderBar { bottomBar.environment(session) }
+                .withReaderBar(noticeHeight: noticeHeight) {
+                    bottomBar.environment(session)
+                } notices: {
+                    notices
+                }
             #endif
         }
     }
@@ -290,28 +297,22 @@ struct BookReaderView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var notices: some View {
+        ReaderNotices(actions: actions, shownID: current.id, playerID: controlled.id)
+            .environment(\.colorScheme, readerScheme)
+            #if os(macOS)
+                .onPreferenceChange(ReaderNotices.NoticeHeight.self) { noticeHeight = $0 }
+            #endif
+    }
+
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if let toast = actions.toast {
-                ToastText(message: toast) { actions.toast = nil }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if ttsService.isGenerating || SpeechWork.shared.isWaiting(current.id) {
-                SpeechProgress(entryID: current.id)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .padding(.horizontal, 16)
-            }
             // Inside the book its own player bar is enough; only other playback has the mini-player here.
             if let playing = session.entryID, chapter(playing) == nil {
                 MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
                     #if os(iOS)
                         .environment(\.colorScheme, readerScheme)
                     #endif
-            }
-            if session.state == .waiting, session.entryID == controlled.id {
-                WaitingStatusView()
             }
             if let player = playback?.controlled {
                 PlayerBar(
@@ -323,7 +324,6 @@ struct BookReaderView: View {
                     toggle: { togglePlayback(in: book?.map) })
             }
         }
-        .animation(.spring(duration: 0.3), value: actions.toast)
     }
 
     // MARK: - Loading and opening

@@ -38,11 +38,11 @@ struct MiniPlayer: View {
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
                             } else if session.preparingSpeech {
-                                Text("Preparing speech…")
+                                PreparingSpeechLabel()
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                            } else if session.state == .waiting {
-                                Text(session.waitingStatus?.text ?? "No audio for this chapter yet")
+                            } else if let notice = session.waitingNotice {
+                                Text(notice.text)
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                                     .lineLimit(2)

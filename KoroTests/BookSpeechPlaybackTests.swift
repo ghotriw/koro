@@ -46,6 +46,15 @@ import Testing
         #expect(library.queue?.jobs().isEmpty == true)
     }
 
+    @Test func liveSpeechDoesNotMaskGenerationProgress() {
+        #expect(!WaitingStatus(decision: .stream).reportsAudioJob(liveSpeech: false))
+        let blocked = WaitingStatus(decision: .blocked("Missing model"))
+        #expect(!blocked.reportsAudioJob(liveSpeech: true))
+        #expect(blocked.reportsAudioJob(liveSpeech: false))
+        #expect(WaitingStatus(decision: .waitForJob).reportsAudioJob(liveSpeech: false))
+        #expect(WaitingStatus(decision: .failed("Error")).reportsAudioJob(liveSpeech: false))
+    }
+
     @Test func freedAudioIsOfferedOnlyWhenASyncCanBringIt() {
         var status = WaitingStatus(decision: .freed(.nothing))
         #expect(status.actions == [.fetch])
@@ -361,7 +370,7 @@ import Testing
         session.play(library.entries[0].id)
         let speech = try #require(session.liveSpeech)
         try await library.wait { queue.work.status(of: speech.key) == .blocked("Kokoro is not installed") }
-        #expect(session.waitingStatus?.decision == .blocked("Kokoro is not installed"))
+        #expect(session.waitingNotice?.decision == .blocked("Kokoro is not installed"))
         #expect(queue.jobs().isEmpty)
         queue.work.modelAvailable = { _ in true }
         queue.work.modelsChanged()
@@ -869,6 +878,7 @@ extension BookSpeechPlaybackTests {
         work.modelAvailable = { _ in true }
         work.modelsChanged()
         #expect(session.waitingStatus?.decision == .stream)
+        #expect(session.waitingNotice == nil)
         #expect(!session.playWhenReady)
         #expect(speech.buffer.available.isEmpty)
         #expect(work.isIdle)

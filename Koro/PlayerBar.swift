@@ -3,7 +3,6 @@ import SwiftUI
 /// The player of the reader's chapter: time, progress and the transport buttons. Shared by the reader of one entry
 /// and the continuous reader of a book.
 struct PlayerBar: View {
-    @Environment(PlaybackSession.self) private var session
     let viewModel: PlaybackViewModel
     let scheme: ColorScheme
     let hasSource: Bool
@@ -18,13 +17,6 @@ struct PlayerBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if session.entryID == viewModel.entryID {
-                if let message = session.failureMessage {
-                    Text(message).font(.caption).foregroundStyle(.red)
-                } else if session.preparingSpeech {
-                    Text("Preparing speech…").font(.caption).foregroundStyle(.secondary)
-                }
-            }
             PlayerProgress(viewModel: viewModel, hasSource: hasSource)
                 .id(viewModel.entryID)
 

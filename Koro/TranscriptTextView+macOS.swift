@@ -7,8 +7,38 @@
             withReaderBar { EmptyView() }
         }
 
-        func withReaderBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
-            ReaderController(transcript: self, bar: bar())
+        func withReaderBar<Bar: View>(noticeHeight: CGFloat = 0, @ViewBuilder _ bar: () -> Bar) -> some View {
+            ReaderController(transcript: self, bar: bar(), noticeHeight: noticeHeight)
+        }
+
+        func withReaderBar<Bar: View, Notices: View>(
+            noticeHeight: CGFloat, @ViewBuilder _ bar: () -> Bar, @ViewBuilder notices: () -> Notices
+        ) -> some View {
+            ReaderLayout(transcript: self, bar: bar(), notices: notices(), noticeHeight: noticeHeight)
+        }
+
+        private struct ReaderLayout<Bar: View, Notices: View>: View {
+            let transcript: TranscriptTextView
+            let bar: Bar
+            let notices: Notices
+            let noticeHeight: CGFloat
+            @State private var barHeight: CGFloat?
+
+            var body: some View {
+                transcript.withReaderBar(noticeHeight: noticeHeight) {
+                    bar.frame(maxWidth: .infinity)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            barHeight = $0
+                        }
+                }
+                .overlay(alignment: .bottom) {
+                    if let barHeight {
+                        notices.padding(.bottom, barHeight)
+                    }
+                }
+            }
         }
 
         /// The bar fills the width. The split view takes its width from the accessory's, so a bar that sizes to its
@@ -22,6 +52,7 @@
         private struct ReaderController<Bar: View>: NSViewControllerRepresentable {
             let transcript: TranscriptTextView
             let bar: Bar
+            let noticeHeight: CGFloat
 
             func makeCoordinator() -> Renderer { Renderer(transcript) }
 
@@ -46,12 +77,14 @@
                 else { return }
                 let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Wide<Bar>>
                 host?.rootView = Wide(content: bar)
+                scroll.noticeHeight = noticeHeight
                 transcript.update(scroll, renderer: context.coordinator, environment: context.environment)
             }
         }
 
         private func makeScrollView(renderer: Renderer) -> TranscriptScrollView {
             let scroll = TranscriptScrollView()
+            scroll.contentView = TranscriptClipView()
             scroll.hasVerticalScroller = true
             scroll.drawsBackground = false
 
@@ -126,8 +159,28 @@
             view.refreshHighlight()
         }
 
+        // Extending the safe area would move the scroll edge and the player divider above the notice.
+        private final class TranscriptClipView: NSClipView {
+            var noticeHeight: CGFloat = 0
+
+            override var documentRect: NSRect {
+                var rect = super.documentRect
+                rect.size.height += noticeHeight
+                return rect
+            }
+        }
+
         // SwiftUI may restore the word before AppKit has sized the document to the clip view.
         final class TranscriptScrollView: NSScrollView {
+            var noticeHeight: CGFloat = 0 {
+                didSet {
+                    guard oldValue != noticeHeight, let clip = contentView as? TranscriptClipView else { return }
+                    clip.noticeHeight = noticeHeight
+                    let bounds = clip.constrainBoundsRect(clip.bounds)
+                    if bounds.origin != clip.bounds.origin { clip.scroll(to: bounds.origin) }
+                    reflectScrolledClipView(clip)
+                }
+            }
             var pendingReveal: NSRange?
 
             var correction: Task<Void, Never>?
@@ -147,7 +200,7 @@
 
             private func revealOrigin(for rect: CGRect, in view: NSTextView) -> CGPoint {
                 var bounds = contentView.bounds
-                let height = max(0, bounds.height - contentInsets.top - contentInsets.bottom)
+                let height = max(0, bounds.height - contentInsets.top - contentInsets.bottom - noticeHeight)
                 bounds.origin.y = view.textContainerOrigin.y + rect.minY - contentInsets.top - height / 3
                 return contentView.constrainBoundsRect(bounds).origin
             }
@@ -178,7 +231,7 @@
                 // Keep TextKit's viewport correction only while the full line is clear of both bars.
                 if advancing && end < start {
                     let visibleTop = contentView.bounds.minY + contentInsets.top
-                    let visibleBottom = contentView.bounds.maxY - contentInsets.bottom
+                    let visibleBottom = contentView.bounds.maxY - contentInsets.bottom - noticeHeight
                     let originY = view.textContainerOrigin.y
                     if line.minY + originY >= visibleTop && line.maxY + originY <= visibleBottom { return }
                 }
@@ -354,7 +407,10 @@
             private func readingLineOffset() -> Int? {
                 guard let scroll = enclosingScrollView else { return nil }
                 let bounds = scroll.contentView.bounds
-                let height = max(0, bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
+                let height = max(
+                    0,
+                    bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+                        - ((scroll as? TranscriptScrollView)?.noticeHeight ?? 0))
                 let point = NSPoint(
                     x: textContainerOrigin.x + 1, y: bounds.minY + scroll.contentInsets.top + height / 3 + 1)
                 return nearestOffset(to: point) ?? word(at: point)?.location

@@ -1212,6 +1212,12 @@ final class PlaybackSession {
             aligning: job?.intent == .align, syncObstacle: syncObstacle())
     }
 
+    /// A chapter ready for live speech needs no prompt next to the Play button.
+    var waitingNotice: WaitingStatus? {
+        guard let status = waitingStatus, status.decision != .stream, status.decision != .play else { return nil }
+        return status
+    }
+
     private func decision(for entry: Entry, job: AudioJob?) -> PlayDecision {
         PlayDecision.decide(
             fileHere: hasPlayableFile(entry), audioHash: entry.audioHash, localState: entry.localAudioState,
@@ -1868,7 +1874,7 @@ final class PlaybackSession {
         guard nowPlaying.isClaimed else { return }
         if let entry {
             let author = entry.folder?.name ?? "Koro"
-            let status = preparingSpeech ? "Preparing speech…" : waitingStatus?.text
+            let status = preparingSpeech ? "Preparing speech…" : waitingNotice?.text
             nowPlaying.publish(
                 NowPlayingPublisher.Content(
                     id: entry.id,

@@ -290,17 +290,43 @@
         #expect(storage.isEqual(to: original))
     }
 
+    private struct NoticeMarker: NSViewRepresentable {
+        var isPlayer = false
+        func makeNSView(context: Context) -> NSView {
+            let view = Marker()
+            view.isPlayer = isPlayer
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
+        final class Marker: NSView { var isPlayer = false }
+    }
+
     private struct PlaybackScreen: View {
         var transcript: TranscriptTextView
+        var player: PlaybackViewModel?
         var progress = 0.0
+        var noticeHeight: CGFloat = 0
         var body: some View {
-            transcript.withReaderBar {
-                Capsule().scaleEffect(x: progress, y: 1, anchor: .leading).frame(height: 84)
-            }.ignoresSafeArea()
+            transcript.withReaderBar(noticeHeight: noticeHeight) {
+                if let player {
+                    PlayerBar(
+                        viewModel: player, scheme: .dark, hasSource: true, canPlay: true,
+                        canMove: { _ in true }, move: { _ in }, toggle: {}
+                    )
+                    .background { NoticeMarker(isPlayer: true) }
+                } else {
+                    Capsule().scaleEffect(x: progress, y: 1, anchor: .leading).frame(height: 84)
+                }
+            } notices: {
+                if noticeHeight > 0 {
+                    PreparingSpeechNotice().background { NoticeMarker() }.padding(.bottom, 12)
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 
-    private func playbackWindow() async throws -> (
+    private func playbackWindow(player: PlaybackViewModel? = nil) async throws -> (
         NSWindow, NSHostingView<PlaybackScreen>, NSScrollView, [NSTextCheckingResult]
     ) {
         _ = NSApplication.shared
@@ -317,7 +343,7 @@
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 403),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbar = NSToolbar(identifier: "Reader")
-        let host = NSHostingView(rootView: PlaybackScreen(transcript: model))
+        let host = NSHostingView(rootView: PlaybackScreen(transcript: model, player: player))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         func findScroll(in view: NSView) -> NSScrollView? {
@@ -331,6 +357,40 @@
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
         return (window, host, scroll, words)
+    }
+
+    @Test func persistentNoticesExtendTheScrollableEndAboveThePlayer() async throws {
+        let entry = Entry(title: "Chapter", body: "Hello", sortOrder: 0, folder: nil)
+        let (window, host, scroll, _) = try await playbackWindow(player: PlaybackViewModel(entry: entry))
+        defer { window.orderOut(nil) }
+        func marker(in view: NSView, player: Bool) -> NSView? {
+            if let marker = view as? NoticeMarker.Marker, marker.isPlayer == player { return marker }
+            for child in view.subviews {
+                if let found = marker(in: child, player: player) { return found }
+            }
+            return nil
+        }
+        let bar = try #require(marker(in: host, player: true))
+        let original = bar.convert(bar.bounds, to: nil)
+        let initial = scroll.contentInsets.bottom
+        #expect(original.height == 84)
+        for height: CGFloat in [56, 100, 0] {
+            host.rootView.noticeHeight = height
+            try await Task.sleep(for: .milliseconds(150))
+            host.layoutSubtreeIfNeeded()
+            #expect(scroll.contentInsets.bottom == initial)
+            var end = scroll.contentView.bounds
+            end.origin.y = 1_000_000
+            let limit = scroll.contentView.constrainBoundsRect(end)
+            let document = try #require(scroll.documentView)
+            #expect(abs(limit.maxY - document.frame.maxY - initial - height) < 1)
+            #expect(bar.convert(bar.bounds, to: nil) == original)
+            if height > 0 {
+                let notice = try #require(marker(in: host, player: false))
+                let frame = notice.convert(notice.bounds, to: nil)
+                #expect(frame.minY >= original.maxY + 12)
+            }
+        }
     }
 
     @Test func advancingWordBehindToolbarScrollsBackIntoView() async throws {

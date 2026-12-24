@@ -117,6 +117,9 @@ private struct ReaderScreen: View {
     @State private var didApplyStartRange = false
     @State private var noteNavigationID = 0
     @State private var noteNavigationRange: NSRange?
+    #if os(macOS)
+        @State private var noticeHeight: CGFloat = 0
+    #endif
     @State private var actions = ReaderActions()
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
@@ -315,6 +318,7 @@ private struct ReaderScreen: View {
                     .presentationDetents([.medium])
             }
             #if os(iOS)
+                .safeAreaInset(edge: .bottom, spacing: 0) { notices }
                 .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
                 .scrollEdgeEffectStyle(.hard, for: .bottom)
             #endif
@@ -359,27 +363,20 @@ private struct ReaderScreen: View {
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
     }
 
+    private var notices: some View {
+        ReaderNotices(actions: actions, shownID: entry.id, playerID: entry.id)
+            .environment(\.colorScheme, readerScheme)
+            #if os(macOS)
+                .onPreferenceChange(ReaderNotices.NoticeHeight.self) { noticeHeight = $0 }
+            #endif
+    }
+
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            if let toast = actions.toast {
-                ToastText(message: toast) { actions.toast = nil }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if ttsService.isGenerating || SpeechWork.shared.isWaiting(entry.id) {
-                SpeechProgress(entryID: entry.id)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .padding(.horizontal, 16)
-            }
             MiniPlayer(shownEntryID: entry.id) { sessionEntry = $0 }
                 #if os(iOS)
                     .environment(\.colorScheme, readerScheme)
                 #endif
-            if session.state == .waiting, session.entryID == entry.id {
-                // The session stopped on this chapter: there is nothing to play yet, and it will start by itself.
-                WaitingStatusView()
-            }
             if showsPlayer {
                 playerBar
             } else {
@@ -390,7 +387,6 @@ private struct ReaderScreen: View {
             }
         }
         .padding(.bottom, showsPlayer ? 0 : 8)
-        .animation(.spring(duration: 0.3), value: actions.toast)
     }
 
     // MARK: - Transcript
@@ -441,7 +437,11 @@ private struct ReaderScreen: View {
                 handlesPlaybackKeys: hasPlaybackSource
             )
             #if os(macOS)
-                .withReaderBar { bottomBar.environment(session) }
+                .withReaderBar(noticeHeight: noticeHeight) {
+                    bottomBar.environment(session)
+                } notices: {
+                    notices
+                }
             #endif
         }
     }
