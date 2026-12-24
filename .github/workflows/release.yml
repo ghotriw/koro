@@ -61,13 +61,12 @@ jobs:
       KORO_VERSION: ${{ needs.meta.outputs.bundle-version }}
       KORO_ADHOC_SIGN: '1'
     steps:
-      # Full history for the commit count; the eSpeak-NG submodule for SpeechAlignment.
+      # Full history for the commit count.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-          submodules: true
 
       - name: Select the newest Xcode 27
         run: |

@@ -5,16 +5,9 @@
 Use Xcode 27 or later. Koro requires iOS 27 or macOS 27 for the Core AI
 pronunciation fallback. Kokoro synthesizes audio with Core ML.
 
-1. From the repository root, initialize the pinned eSpeak-NG dependency before
-   opening Xcode.
-
-   ```sh
-   git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
-   ```
-
-2. Open `Koro.xcodeproj` and select the `Koro` scheme. In **Signing & Capabilities**,
+1. Open `Koro.xcodeproj` and select the `Koro` scheme. In **Signing & Capabilities**,
    select your development team and adjust the bundle identifier if needed.
-3. Select your connected iPhone or **My Mac** and press **⌘R**. To check
+2. Select your connected iPhone or **My Mac** and press **⌘R**. To check
    playback, generate speech for a short paragraph and tap or click a word
    while listening.
 
@@ -45,6 +38,22 @@ needs no launch arguments. The IPA is about 27 MB.
 The Mac Debug build uses a separate sandbox (`ghotriw.Koro.NativeDebug`).
 It does not import your Mac Catalyst library. To run the Release build,
 run `./build.sh mac` and open `dist/Koro.app`.
+
+## eSpeak-NG
+
+Alignment uses `ESpeakNG.xcframework`, which Swift Package Manager downloads from
+[its own release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.1) and checks by the checksum in
+`Packages/SpeechAlignment/Package.swift`. [Tools/ESpeakNG/build.sh](../Tools/ESpeakNG/build.sh) builds it
+from a pinned eSpeak-NG commit. It needs CMake (`brew install cmake`).
+
+To change it:
+
+1. Change the pin in the script and run it. The result is in `.tmp/espeak-ng/`. Compare speech and word
+   events with the previous framework, because they decide the word timings of aligned audio.
+2. Publish `ESpeakNG.xcframework.zip` and `ESpeakNG-source.tar.gz` together in a new **prerelease** with a tag
+   such as `espeak-ng-1.52.0-3a04c042-koro.1`. A tag that starts with `v` would release Koro, and the latest
+   release must stay the app's. Never replace the files of a published release.
+3. Put the new URL and checksum in `Package.swift`, and update [the notices](../THIRD_PARTY_NOTICES.md).
 
 ## Speech models
 
@@ -87,11 +96,10 @@ Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
 
 - carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA;
 - offer the source that matches the build: Koro at the release tag, its dependencies, and
-  eSpeak-NG with the scripts that built its framework;
+  eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.1);
 - link to that source in the release notes.
 
-The build scripts and the release workflow do not do this yet, and the exact source of the prebuilt
-eSpeak-NG framework is not confirmed. Resolve both before the next public release.
+The build scripts and the release workflow do not do this yet. Resolve it before the next public release.
 
 When a dependency, a bundled model or borrowed code changes, update
 [the third-party notices](../THIRD_PARTY_NOTICES.md) and the texts in [LICENSES](../LICENSES/).

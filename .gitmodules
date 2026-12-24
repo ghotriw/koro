@@ -1,3 +1,0 @@
-[submodule "Packages/SpeechAlignment/Dependencies/eSpeakNGSwift"]
-	path = Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
-	url = https://github.com/mlalma/eSpeakNGSwift.git

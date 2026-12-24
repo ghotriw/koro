@@ -12,7 +12,7 @@ if [[ -z "$SWIFT_FORMAT_BIN" ]]; then
     exit 1
 fi
 
-# App, app tests and local packages. Dependencies/ holds submodule checkouts, which stay as upstream wrote them.
+# App, app tests and local packages.
 TARGETS=(Koro KoroTests)
 for dir in Packages/*/Sources Packages/*/Tests; do
     [[ -d "$dir" ]] && TARGETS+=("$dir")

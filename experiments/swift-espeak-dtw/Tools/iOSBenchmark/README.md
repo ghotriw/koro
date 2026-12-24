@@ -25,9 +25,8 @@ device process launch` command. Tempo defaults to `1.0`; supported values are
 0.5–2.0. The eSpeak-NG iPhone full-cycle harness, shared core, and desktop CLI
 default to a 20-second fine radius unless a caller overrides it.
 
-The project depends on `mlalma/eSpeakNGSwift` 1.0.1 for its XCFramework. The
-benchmark calls the low-level C API through `Packages/SpeechAlignment/Sources/ESpeakBridge`; it does not
-use the package's phonemization wrapper. The XCFramework's minimum iOS version
+The project uses the eSpeak-NG XCFramework of `Packages/SpeechAlignment`. The
+benchmark calls the low-level C API through `Packages/SpeechAlignment/Sources/ESpeakBridge`. The XCFramework's minimum iOS version
 is 18.2, so the benchmark target uses that deployment target. The dependency is
 GPL-3.0; resolve licensing before including it in a distributed app.
 

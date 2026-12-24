@@ -16,7 +16,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: true
 
       # The image's default Xcode is not its newest; Core AI wants the newest SDK.
       - name: Select the newest Xcode 27

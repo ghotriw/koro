@@ -1,11 +1,9 @@
 # SpeechAlignment
 
-Run `git submodule update --init` from the repository root before opening Xcode.
-The submodule pins mlalma/eSpeakNGSwift 1.0.1. Only its ESpeakNG.xcframework is
-linked on iOS and native macOS. The macOS binary requires macOS 15 or later.
-Mac Catalyst has no matching slice. The Swift wrapper stays out of the dependency graph so upstream
-KokoroSwift uses Misaki without a local fork. See [third-party notices](../../THIRD_PARTY_NOTICES.md)
-before distribution.
+ESpeakNG.xcframework is linked on iOS and native macOS, on Apple silicon only. The macOS binary
+requires macOS 15 or later, and Mac Catalyst has no matching slice.
+[The development guide](../../docs/development.md#espeak-ng) says how it is built and changed. See
+[third-party notices](../../THIRD_PARTY_NOTICES.md) before distribution.
 
 SpeechAlignmentRuntime links eSpeak-NG, so an app that ships it is distributed under GPL-3.0.
 AudioProcessing and SpeechAlignmentCore do not depend on eSpeak-NG and can be used under

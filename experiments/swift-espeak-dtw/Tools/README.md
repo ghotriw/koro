@@ -62,7 +62,6 @@ outside the core so platform-specific synthesizers can provide those inputs.
 ## Build
 
 ```sh
-git submodule update --init
 swift build --package-path experiments/swift-espeak-dtw/Tools -c release
 swift test --package-path Packages/SpeechAlignment
 ```

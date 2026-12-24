@@ -12,8 +12,6 @@ fi
 
 unformatted=()
 while IFS= read -r file; do
-    # Submodule checkouts stay as upstream wrote them, as in format.sh.
-    [[ "$file" =~ (^|/)Dependencies/ ]] && continue
     # A staged symlink contains a target path, not Swift source.
     [[ "$(git ls-files --stage -- "$file")" == "120000 "* ]] && continue
     staged="$(git show ":$file")"

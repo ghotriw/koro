@@ -10,13 +10,7 @@ Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. S
 
 ## Setup, Build, and Run
 
-Run these commands from the repository root before opening Xcode.
-
-```sh
-git submodule update --init Packages/SpeechAlignment/Dependencies/eSpeakNGSwift
-```
-
-The command initializes the pinned eSpeak-NG dependency. The app downloads Kokoro and Phonon at runtime. Only model maintainers need `./models.sh prepare <kokoro|phonon>` and `./models.sh build <kokoro|phonon>`. See [the model publishing guide](Tools/ModelPublishing/README.md) for verification and publishing. Keep models out of Git.
+Swift Package Manager downloads the pinned eSpeak-NG framework, which `Tools/ESpeakNG/build.sh` builds. See [the development guide](docs/development.md#espeak-ng) before changing it. The app downloads Kokoro and Phonon at runtime. Only model maintainers need `./models.sh prepare <kokoro|phonon>` and `./models.sh build <kokoro|phonon>`. See [the model publishing guide](Tools/ModelPublishing/README.md) for verification and publishing. Keep models out of Git.
 
 - `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
 - `./run-simulator.sh` prompts for a simulator and build configuration.
