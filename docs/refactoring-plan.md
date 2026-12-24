@@ -28,7 +28,7 @@ one of the restore (step 2) has been reproduced by a test.
 - [x] 3. Small fixes in sync and import
 - [x] 4. One description of a record for sync and backup
 - [x] 5. An explicit sync merge session
-- [ ] 6. A smaller `PlaybackSession`
+- [x] 6. A smaller `PlaybackSession`
 - [x] 7. Local cleanups
 - [ ] 8. A library package
 
@@ -215,7 +215,8 @@ A failed read of the held entry is no longer taken for its deletion: the session
 the place nor show the entry, but the entry stays the last one played.
 
 **Done when** the three parts are types of their own and the existing playback tests pass unchanged. On a device: seeking, word
-highlighting, an interruption, the lock screen controls and the move to the next chapter.
+highlighting, an interruption, the lock screen controls and the move to the next chapter. All done;
+checked on an iPhone.
 
 ## 7. Local cleanups
 
@@ -233,8 +234,8 @@ Independent of each other; any can go earlier when its code is touched anyway.
 
 **Done when** each item is done or struck out here with the reason.
 
-Not checked on a device yet: making audio with Kokoro and with Phonon, live speech, switching the engine in the audio
-settings; adding a note, opening a note reference and sharing a chapter in both readers.
+Checked on an iPhone: making audio with Kokoro and with Phonon, live speech, switching the engine in the audio settings;
+adding a note, opening a note reference and sharing a chapter in both readers.
 
 ## 8. A library package
 
@@ -245,15 +246,60 @@ The number of `shared` objects is not the measure. The aim is that dependencies 
 without the app.
 
 **Change.** Make `Packages/KoroLibrary` with the models, files, library commands, sync and backup. Each part below builds
-and passes the tests on its own. Only the order is set now: steps 4 to 6 move the boundaries, so write the details here
-when they are done.
+and passes the tests on its own.
 
-- [ ] Set the boundary and the direction of the dependencies.
+- [x] Set the boundary and the direction of the dependencies.
 - [ ] Free the library code of screens, playback, speech engines and global services; `KoroApp` makes and passes them.
 - [ ] Move the models and the file operations.
 - [ ] Move the library commands.
 - [ ] Move sync and backup.
 - [ ] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. The links of
       `test/Reader` are to the text views: decide then whether they are worth a package of their own.
+
+### The boundary
+
+Found by compiling the files outside the app, as a package with stubs for what they lack; it builds for macOS and iOS.
+Each layer with only those above it builds too (macOS).
+
+`KoroLibrary` depends on `BookImport`, ZIPFoundation and the system. It knows nothing of `KoroModels`, the engines,
+playback, `SpeechAlignment` or SwiftUI. The app depends on it, never the other way. It is one module, filled in layers;
+the compiler does not hold the layers apart, so a file must not use a layer below its own in this table.
+
+| Layer | Files |
+| --- | --- |
+| Models and files | `Models`, `AudioOrigin`, `AudioJob`, `LibraryStore`, `LibraryTransaction`, `AudioLibrary`, `CoverImageManager`, `BookStorage`, `BookSync` (a book's shared data, not a sync: rename it), `BookProtection`, `ChapterReading`, `EntryProjection`, `TextProjectionSupport`, `NoteAnchoring`, `ReadingPosition`, `FormatVersions`, `FileHashing`, `FileSnapshot`, `BooksPerf` |
+| Commands | `LibraryCommands`, `DeletionService`, `StagedSpeech`, `BookImportService`, `ChapterArchive`, `ImportArchive`, `LibraryActivity` |
+| Sync and backup | `LibraryRecords`, `SyncEngine`, `SyncManifest`, `Backup*`, and `Sync/` without `FolderSyncSection` |
+
+These stay in the app, though they are near: the text of a book for the reader (`BookText`, `BookReadingRules`,
+`BookScreen`, `ImageDisplay`, `ReaderBlockStyle`, `EntryPresentation`), the choice of the next entry to play
+(`NextEntry`), the queue and the running of speech work (`AudioQueue`, `SpeechWork`), the audio screen's commands
+(`BookAudio`), `BookImportController` and `DebugTestBook`.
+
+The app uses the library through `public`, written type by type as the files move. No `@testable` or shared package name
+in place of it: they would hide the boundary again.
+
+### What to free first
+
+Everything the library takes from the app today:
+
+- `DeletionService` calls `AudioQueue`. Deleting an entry's job and chosen file is the library's own work: both are its
+  models. That the entry is gone is posted like the changes of `AudioLibrary`, and the queue stops its work.
+- `AudioJob` and `StagedSpeech` use `AlignmentBookCreationService.CurrentAudio`: move it next to `AudioLibrary`.
+- `SpeechEngineKind.modelVersion` asks `ModelStore`: it stays in the app, and the library keeps taking the version as a
+  parameter. `SpeechEngineKind`, `RememberedSpeech` and `SpeechPriority` move to the library, without the views and
+  voice lists around them; the prefix of Phonon's voice ids goes with them.
+- `WordToken.remapped` lives in `EntryView`, `NSRange.fits` in `TranscriptTextView`, `PlatformImage` in
+  `PlatformSupport`: move them. `test/Reader` links `TranscriptTextView`, so it needs `fits` from somewhere too.
+- The merges reach for `ItemsInUse.shared`, and the sync controller for `FolderSyncController.shared` and
+  `LibraryActivity.shared`: `KoroApp` makes one of each and passes it. The view modifier of `ItemsInUse` stays in the
+  app.
+- `AutomaticSync` takes a `ScenePhase`: the app translates it.
+- `LibraryFiles.app` is the real Documents by default. In the app's tests that is the sandbox, but a package's tests
+  have none, and the library deletes files there. So the package has no default place: `KoroApp` sets it before the
+  store opens, tests set a temporary one, and using it unset is a programming error.
+
+`shared` stays where nothing is reached behind anyone's back: the caches of texts and documents, the covers, which only
+follow `LibraryFiles`, and the sync log, which nothing reads but its screen.
 
 **Done when** the package builds and tests on its own and in CI, and the app target has no model, sync or backup code.
