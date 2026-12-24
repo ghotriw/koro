@@ -6,7 +6,7 @@ Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. S
 
 `Packages/KoroLibrary/` holds the library: `Models.swift` for SwiftData models, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files, `LibraryCommands.swift` for the user’s changes to folders, entries and notes, `LibraryRecords.swift` for what sync and backup say about them, `Sync/` and `Backup/`. It knows nothing of screens, playback, speech engines or SwiftUI. Make `public` only what the app uses, and give public value types an explicit `Sendable`. Screens never save, insert or delete by themselves: every change is a command in a `LibraryTransaction`. Read [its README](Packages/KoroLibrary/README.md) before changing how the library is stored.
 
-`Packages/SpeechAlignment/` finds when each word of a text is said in a recording. It is a library of its own: nothing in it may know of Koro. `SpeechAlignment` holds the algorithm and its public API, `SpeechAlignmentApple` the on-device recognizer and `SpeechAlignmentESpeak` the voice with the C bridge to eSpeak-NG. `Packages/KoroAlignment/` is Koro’s side of it: audio conversion, Markdown with its directives, and the preparation of a book’s audio. Each has its tests under `Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
+`Packages/ForcedAlignment/` finds when each word of a text is said in a recording. It is a library of its own: nothing in it may know of Koro. `ForcedAlignment` holds the algorithm and its public API, `ForcedAlignmentApple` the on-device recognizer and `ForcedAlignmentESpeak` the voice with the C bridge to eSpeak-NG. `Packages/KoroAlignment/` is Koro’s side of it: audio conversion, Markdown with its directives, and the preparation of a book’s audio. Each has its tests under `Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 
 ## Setup, Build, and Run
 
@@ -18,7 +18,7 @@ Swift Package Manager downloads the pinned eSpeak-NG framework, which `Tools/ESp
 
 ## Architecture and Compatibility
 
-Share business logic across iOS and macOS. Isolate UIKit and AppKit in platform-specific views and services. Keep reusable alignment algorithms in `SpeechAlignment`.
+Share business logic across iOS and macOS. Isolate UIKit and AppKit in platform-specific views and services. Keep reusable alignment algorithms in `ForcedAlignment`.
 
 Preserve upstream KokoroSwift compatibility. Change dependency declarations or pins in version-controlled files. Never edit generated checkouts under `build/SourcePackages/`.
 
@@ -30,7 +30,7 @@ Use four spaces for Swift indentation, UpperCamelCase for types, and lowerCamelC
 
 ## Testing
 
-Run `swift test --package-path Packages/SpeechAlignment`, and the same for `Packages/KoroAlignment` and `Packages/KoroLibrary`. The library’s tests have no sandbox: give every suite and free test that uses `LibraryFiles.current` the trait `.temporaryLibrary`, and never name the user’s own folders. Helpers in `Packages/KoroLibrary/Tests/KoroLibraryTests/Shared/` are compiled into the app’s tests too. Tests of app code live in `KoroTests/` (the folder is synchronized into the target): run `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'`. The iOS Simulator SDK has no Core AI, so simulator builds pronounce without the BART fallback; guard Core AI code with `#if canImport(CoreAI)`. Use Swift Testing with `@Test` and `#expect`. Name tests after observable behavior, such as `markdownRangesUseRenderedUTF16Coordinates`. Include Unicode and Markdown regression cases when changing transcript offsets. For playback changes, verify seeking and word highlighting on device.
+Run `swift test --package-path Packages/ForcedAlignment`, and the same for `Packages/KoroAlignment` and `Packages/KoroLibrary`. The library’s tests have no sandbox: give every suite and free test that uses `LibraryFiles.current` the trait `.temporaryLibrary`, and never name the user’s own folders. Helpers in `Packages/KoroLibrary/Tests/KoroLibraryTests/Shared/` are compiled into the app’s tests too. Tests of app code live in `KoroTests/` (the folder is synchronized into the target): run `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'`. The iOS Simulator SDK has no Core AI, so simulator builds pronounce without the BART fallback; guard Core AI code with `#if canImport(CoreAI)`. Use Swift Testing with `@Test` and `#expect`. Name tests after observable behavior, such as `markdownRangesUseRenderedUTF16Coordinates`. Include Unicode and Markdown regression cases when changing transcript offsets. For playback changes, verify seeking and word highlighting on device.
 
 Report build results separately from runtime checks. Verify speech generation on a physical iPhone.
 

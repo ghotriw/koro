@@ -1,5 +1,5 @@
+import ForcedAlignment
 import KoroAlignment
-import SpeechAlignment
 import Testing
 
 @testable import Koro

@@ -17,7 +17,7 @@ ESPEAK_DESCRIPTION=1.52.0-47-g3a04c042 # git describe --tags
 # A commit after the release. The release compiles some dictionaries differently on every run,
 # and has buffer overflows fixed since. Later commits change the Russian dictionary.
 ESPEAK_COMMIT=3a04c042e65b3ad994a3f55f713ca3ba42b322fe
-IOS_TARGET=18.2 # as in Packages/SpeechAlignment/Package.swift
+IOS_TARGET=18.2 # as in Packages/ForcedAlignment/Package.swift
 MACOS_TARGET=15.0
 
 if [ -d "$here/source" ]; then

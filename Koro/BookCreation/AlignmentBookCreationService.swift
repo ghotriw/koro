@@ -2,15 +2,18 @@ import AVFoundation
 import AudioProcessing
 import BookImport
 import Combine
+import ForcedAlignment
+import ForcedAlignmentApple
 import Foundation
 import KoroAlignment
 import KoroLibrary
-import SpeechAlignment
-import SpeechAlignmentApple
+import OSLog
 import SwiftData
 
 @MainActor
 final class AlignmentBookCreationService: ObservableObject {
+    private nonisolated static let log = Logger(subsystem: "com.koro.alignment", category: "creation")
+
     @Published private(set) var isRunning = false
     enum Stage: String {
         case idle = ""
@@ -321,6 +324,9 @@ final class AlignmentBookCreationService: ObservableObject {
                 source: audioURL, transcript: transcript,
                 directory: workingDirectory, tempo: tempo, encoding: encoding,
                 recognizer: AppleRecognizer(), progress: progress)
+            log.notice(
+                "Aligned \(run.words.count) words, recognition: \(String(describing: run.recognition), privacy: .public)"
+            )
             let finalAudioURL = run.audioURL
             let wordTokens = run.words.map { word in
                 WordToken(

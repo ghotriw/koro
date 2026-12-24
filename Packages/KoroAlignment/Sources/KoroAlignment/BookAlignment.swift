@@ -1,7 +1,7 @@
 import AudioProcessing
+import ForcedAlignment
+import ForcedAlignmentESpeak
 import Foundation
-import SpeechAlignment
-import SpeechAlignmentESpeak
 
 public enum BookProgress: Equatable, Sendable {
     case preparingAudio
@@ -13,6 +13,7 @@ public enum BookProgress: Equatable, Sendable {
 public struct BookAlignment: Sendable {
     public let words: [AlignedWord]
     public let audioURL: URL
+    public let recognition: RecognitionOutcome
 
     /// Trims, retimes and encodes the audio, then aligns the result. The caller owns a fresh working directory and
     /// removes it after consuming audioURL.
@@ -41,20 +42,20 @@ public struct BookAlignment: Sendable {
                 progress: { progress(.convertingAudio(fraction: $0)) })
         }
         try Task.checkCancellation()
-        var aligner = SpeechAligner(reference: ESpeakSynthesizer(), recognizer: recognizer)
+        var aligner = ForcedAligner(reference: ESpeakSynthesizer(), recognizer: recognizer)
         aligner.temporaryDirectory = directory
         do {
-            let words = try await aligner.align(
+            let result = try await aligner.align(
                 audio: audio, text: transcript.text,
                 ignoring: transcript.alignmentIgnoreRanges(tempo: tempo).map { $0.start..<$0.end }
             ) { progress(.alignment($0)) }
-            return Self(words: words, audioURL: audio)
+            return Self(words: result.words, audioURL: audio, recognition: result.recognition)
         } catch let error as AlignmentError {
             switch error {
             case .unreadText, .spelledOutText:
                 throw BookAlignmentError.invalidInput(
                     "\(error.localizedDescription) Alignment supports English only.")
-            case .noWords, .invalidInput: throw error
+            case .noWords, .invalidReference, .invalidInput: throw error
             }
         }
     }

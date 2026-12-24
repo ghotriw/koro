@@ -13,7 +13,7 @@ pronunciation fallback. Kokoro synthesizes audio with Core ML.
 
 ## Build and test
 
-Run these commands from the repository root. The SpeechAlignment package
+Run these commands from the repository root. The ForcedAlignment package
 requires macOS 15 or later for the bundled eSpeak-NG framework.
 
 | Command | Result |
@@ -21,7 +21,7 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | `swift test --package-path Packages/KoroKokoro` | Test Kokoro voice decoding, pronunciation resources and token timings. With `KORO_KOKORO_PACK=$PWD/.tmp/packs/kokoro`, also check the assembled pack. |
 | `swift test --package-path Packages/BookImport` | Test the EPUB importer, the chapter document and the text projection. |
 | `swift test --package-path Packages/KoroModels` | Test model manifests, downloading, verification and installation. |
-| `swift test --package-path Packages/SpeechAlignment` | Run the speech alignment package tests on the Mac. |
+| `swift test --package-path Packages/ForcedAlignment` | Run the speech alignment package tests on the Mac. |
 | `swift test --package-path Packages/KoroAlignment` | Run the tests of audio conversion, transcripts and book alignment. |
 | `swift test --package-path Packages/KoroLibrary` | Test the library without the app: models, commands, sync, backup and imports. |
 | `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'` | Run the app's `KoroTests` (Swift Testing, hosted in Koro.app) on the Mac. |
@@ -44,7 +44,7 @@ run `./build.sh mac` and open `dist/Koro.app`.
 
 Alignment uses `ESpeakNG.xcframework`, which Swift Package Manager downloads from
 [its own release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2) and checks by the checksum in
-`Packages/SpeechAlignment/Package.swift`. [Tools/ESpeakNG/build.sh](../Tools/ESpeakNG/build.sh) builds it
+`Packages/ForcedAlignment/Package.swift`. [Tools/ESpeakNG/build.sh](../Tools/ESpeakNG/build.sh) builds it
 from a pinned eSpeak-NG commit. It needs CMake (`brew install cmake`).
 
 To change it:
@@ -117,7 +117,7 @@ libraries of PhononCore.
 - [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
 - [BookImport](../Packages/BookImport/) imports EPUB into chapter documents and projects them into text.
 - [KoroModels](../Packages/KoroModels/) downloads, verifies and removes model packs.
-- [SpeechAlignment](../Packages/SpeechAlignment/README.md) finds when each word of a text is said in a
+- [ForcedAlignment](../Packages/ForcedAlignment/README.md) finds when each word of a text is said in a
   recording. It is a library of its own and knows nothing of Koro.
 - [KoroAlignment](../Packages/KoroAlignment/README.md) converts audio, reads Koro's Markdown and aligns books with
-  SpeechAlignment. The app and the [iOS benchmark](../experiments/swift-espeak-dtw/Tools/iOSBenchmark/) share it.
+  ForcedAlignment. The app and the [iOS benchmark](../experiments/swift-espeak-dtw/Tools/iOSBenchmark/) share it.

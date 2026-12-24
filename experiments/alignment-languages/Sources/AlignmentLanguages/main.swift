@@ -1,11 +1,11 @@
 import AVFoundation
 import AudioProcessing
+import ForcedAlignmentApple
+import ForcedAlignmentESpeak
 import Foundation
 import KoroAlignment
-import SpeechAlignmentApple
-import SpeechAlignmentESpeak
 
-@testable import SpeechAlignment
+@testable import ForcedAlignment
 
 // Speaks a text with an Apple voice, which reports when each word starts, and aligns that recording with the
 // eSpeak-NG voices given. The reported times are the truth the alignment is measured against.

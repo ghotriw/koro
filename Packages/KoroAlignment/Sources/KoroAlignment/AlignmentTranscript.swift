@@ -1,5 +1,5 @@
+import ForcedAlignment
 import Foundation
-import SpeechAlignment
 
 public struct AlignmentTimeRange: Equatable, Sendable {
     public let start: Double

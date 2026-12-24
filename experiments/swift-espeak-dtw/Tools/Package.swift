@@ -5,14 +5,14 @@ let package = Package(
     name: "AlignmentTools",
     platforms: [.macOS(.v15)],
     dependencies: [
-        .package(path: "../../../Packages/SpeechAlignment"), .package(path: "../../../Packages/KoroAlignment"),
+        .package(path: "../../../Packages/ForcedAlignment"), .package(path: "../../../Packages/KoroAlignment"),
     ],
     targets: [
         .executableTarget(
             name: "AlignmentCLI",
             dependencies: [
-                .product(name: "SpeechAlignment", package: "SpeechAlignment"),
-                .product(name: "SpeechAlignmentESpeak", package: "SpeechAlignment"),
+                .product(name: "ForcedAlignment", package: "ForcedAlignment"),
+                .product(name: "ForcedAlignmentESpeak", package: "ForcedAlignment"),
                 .product(name: "KoroAlignment", package: "KoroAlignment"),
             ])
     ]

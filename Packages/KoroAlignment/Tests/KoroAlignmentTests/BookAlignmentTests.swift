@@ -1,8 +1,8 @@
 import AudioProcessing
+import ForcedAlignment
+import ForcedAlignmentESpeak
 import Foundation
 import KoroAlignment
-import SpeechAlignment
-import SpeechAlignmentESpeak
 import Testing
 
 private struct Recognizer: SpeechRecognizer {

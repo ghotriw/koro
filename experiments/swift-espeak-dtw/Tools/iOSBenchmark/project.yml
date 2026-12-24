@@ -3,8 +3,8 @@ options:
   deploymentTarget:
     iOS: "18.2"
 packages:
-  SpeechAlignment:
-    path: ../../../../Packages/SpeechAlignment
+  ForcedAlignment:
+    path: ../../../../Packages/ForcedAlignment
   KoroAlignment:
     path: ../../../../Packages/KoroAlignment
 targets:
@@ -14,10 +14,10 @@ targets:
     sources:
       - Sources
     dependencies:
-      - package: SpeechAlignment
-        product: SpeechAlignment
-      - package: SpeechAlignment
-        product: SpeechAlignmentESpeak
+      - package: ForcedAlignment
+        product: ForcedAlignment
+      - package: ForcedAlignment
+        product: ForcedAlignmentESpeak
       - package: KoroAlignment
         product: KoroAlignment
     settings:

@@ -9,7 +9,7 @@ import Testing
 @testable import KoroLibrary
 
 /// Aligning a chapter to an audio file: its transcript is the chapter's own text, and the audio installs with that
-/// text's identity. The alignment itself (eSpeak and DTW) is covered in the KoroAlignment and SpeechAlignment packages.
+/// text's identity. The alignment itself (eSpeak and DTW) is covered in the KoroAlignment and ForcedAlignment packages.
 @MainActor
 private struct Chapter {
     let context: ModelContext

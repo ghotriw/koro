@@ -1,6 +1,6 @@
 # KoroAlignment
 
-Koro's side of alignment. The algorithm is in [SpeechAlignment](../SpeechAlignment/README.md) and knows nothing of Koro.
+Koro's side of alignment. The algorithm is in [ForcedAlignment](../ForcedAlignment/README.md) and knows nothing of Koro.
 
 - AudioProcessing encodes AAC and Opus, for speech Koro generates and for imported audio.
 - KoroAlignment reads Koro's Markdown and its header directives (`AlignmentTranscript`), makes the final audio (trim,

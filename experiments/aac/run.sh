@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p outputs
 src=../../Packages/KoroAlignment/Sources
-core=../../Packages/SpeechAlignment/Sources/SpeechAlignment
-sed '/^import AudioProcessing$/d; /^import SpeechAlignment$/d' \
+core=../../Packages/ForcedAlignment/Sources/ForcedAlignment
+sed '/^import AudioProcessing$/d; /^import ForcedAlignment$/d' \
     "$src"/KoroAlignment/{AudioPreparation,AlignmentTranscript,BookAlignmentError}.swift > outputs/Preparation.swift
 swiftc -O -swift-version 5 -module-cache-path "$(cd ../.. && pwd)/.tmp/swift-modulecache" -suppress-warnings \
     "$src"/AudioProcessing/*.swift "$core"/*.swift \

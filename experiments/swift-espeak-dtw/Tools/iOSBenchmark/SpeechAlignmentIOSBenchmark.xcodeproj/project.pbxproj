@@ -9,10 +9,10 @@
 /* Begin PBXBuildFile section */
 		0218490CFAA47782027C7DAF /* KoroAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = B282DAD8B7492F49CFD64CE4 /* KoroAlignment */; };
 		08181B6454DE09FC34D09A77 /* AudioDecodeProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */; };
-		2B0777ED9657A2BCB58C86B6 /* SpeechAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = 6ABE8F70C6FC052E89746D38 /* SpeechAlignment */; };
+		2B0777ED9657A2BCB58C86B6 /* ForcedAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = D6BFAFF6E2E821B78AE13A84 /* ForcedAlignment */; };
 		380BBD362AAE76BACF7A4231 /* SAFBookArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */; };
 		52C20BE20F6EE4F789D42AFF /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31789A5AD36C7F6C8AD31F26 /* ContentView.swift */; };
-		B96A57FFB063246FF6501542 /* SpeechAlignmentESpeak in Frameworks */ = {isa = PBXBuildFile; productRef = 740E980DF28B7ACDD4A187C3 /* SpeechAlignmentESpeak */; };
+		B96A57FFB063246FF6501542 /* ForcedAlignmentESpeak in Frameworks */ = {isa = PBXBuildFile; productRef = DAD7EE9442B1F4784B13CE63 /* ForcedAlignmentESpeak */; };
 		BB24E87FE8F23CE0B27D5FD1 /* SpeechAlignmentIOSBenchmarkApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */; };
 /* End PBXBuildFile section */
 
@@ -21,8 +21,8 @@
 		534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechAlignmentIOSBenchmarkApp.swift; sourceTree = "<group>"; };
 		76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDecodeProbe.swift; sourceTree = "<group>"; };
 		B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAFBookArchive.swift; sourceTree = "<group>"; };
-		B91FE5F3FABC53D31F1A5ADF /* SpeechAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SpeechAlignment; path = ../../../../Packages/SpeechAlignment; sourceTree = SOURCE_ROOT; };
 		BC1B76AAAD4E5AC7CCB7074F /* KoroAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KoroAlignment; path = ../../../../Packages/KoroAlignment; sourceTree = SOURCE_ROOT; };
+		EF0D0DD8A002FA451213A9F4 /* ForcedAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ForcedAlignment; path = ../../../../Packages/ForcedAlignment; sourceTree = SOURCE_ROOT; };
 		FC3981FE2F00D43A393608CA /* SpeechAlignmentIOSBenchmark.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SpeechAlignmentIOSBenchmark.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -31,8 +31,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				2B0777ED9657A2BCB58C86B6 /* SpeechAlignment in Frameworks */,
-				B96A57FFB063246FF6501542 /* SpeechAlignmentESpeak in Frameworks */,
+				2B0777ED9657A2BCB58C86B6 /* ForcedAlignment in Frameworks */,
+				B96A57FFB063246FF6501542 /* ForcedAlignmentESpeak in Frameworks */,
 				0218490CFAA47782027C7DAF /* KoroAlignment in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -54,8 +54,8 @@
 		51E7258B5F7C559BE057EA5F /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				EF0D0DD8A002FA451213A9F4 /* ForcedAlignment */,
 				BC1B76AAAD4E5AC7CCB7074F /* KoroAlignment */,
-				B91FE5F3FABC53D31F1A5ADF /* SpeechAlignment */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -93,8 +93,8 @@
 			);
 			name = SpeechAlignmentIOSBenchmark;
 			packageProductDependencies = (
-				6ABE8F70C6FC052E89746D38 /* SpeechAlignment */,
-				740E980DF28B7ACDD4A187C3 /* SpeechAlignmentESpeak */,
+				D6BFAFF6E2E821B78AE13A84 /* ForcedAlignment */,
+				DAD7EE9442B1F4784B13CE63 /* ForcedAlignmentESpeak */,
 				B282DAD8B7492F49CFD64CE4 /* KoroAlignment */,
 			);
 			productName = SpeechAlignmentIOSBenchmark;
@@ -122,8 +122,8 @@
 			mainGroup = B743EC96AE15286A6AA3BE1C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				886B1A5C37152A04C6A6E7F8 /* XCLocalSwiftPackageReference "../../../../Packages/ForcedAlignment" */,
 				BDE9149F0C864BC17BCD5528 /* XCLocalSwiftPackageReference "../../../../Packages/KoroAlignment" */,
-				AA4F3EAE0D54CD2E82A1EF44 /* XCLocalSwiftPackageReference "../../../../Packages/SpeechAlignment" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 9757D597C2A67EBB5FEC5D81 /* Products */;
@@ -333,9 +333,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		AA4F3EAE0D54CD2E82A1EF44 /* XCLocalSwiftPackageReference "../../../../Packages/SpeechAlignment" */ = {
+		886B1A5C37152A04C6A6E7F8 /* XCLocalSwiftPackageReference "../../../../Packages/ForcedAlignment" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../../../../Packages/SpeechAlignment;
+			relativePath = ../../../../Packages/ForcedAlignment;
 		};
 		BDE9149F0C864BC17BCD5528 /* XCLocalSwiftPackageReference "../../../../Packages/KoroAlignment" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -344,17 +344,17 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		6ABE8F70C6FC052E89746D38 /* SpeechAlignment */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = SpeechAlignment;
-		};
-		740E980DF28B7ACDD4A187C3 /* SpeechAlignmentESpeak */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = SpeechAlignmentESpeak;
-		};
 		B282DAD8B7492F49CFD64CE4 /* KoroAlignment */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KoroAlignment;
+		};
+		D6BFAFF6E2E821B78AE13A84 /* ForcedAlignment */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForcedAlignment;
+		};
+		DAD7EE9442B1F4784B13CE63 /* ForcedAlignmentESpeak */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForcedAlignmentESpeak;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

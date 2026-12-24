@@ -1,7 +1,7 @@
 # Swift + eSpeak DTW experiment
 
 Experimental Swift Package and macOS command-line tool for word-level audio
-alignment. The `SpeechAlignment` library owns feature extraction and DTW;
+alignment. The `ForcedAlignment` library owns feature extraction and DTW;
 the separate CLI invokes eSpeak to produce reference audio and word events.
 The previous monolithic implementation remains in `EspeakDTW.swift` as the
 baseline for parity comparisons.
@@ -16,7 +16,7 @@ sh experiments/swift-espeak-dtw/run.sh input.mp3 transcript.txt tokens.json en-u
 ```
 
 The script builds `Tools` and runs its `AlignmentCLI` product. For
-direct library use, see [the package documentation](../../Packages/SpeechAlignment/README.md).
+direct library use, see [the package documentation](../../Packages/ForcedAlignment/README.md).
 
 The voice defaults to `en-us`.
 The output is a JSON array with `word`, UTF-16 `nsRange`, `startTime`, and

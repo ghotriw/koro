@@ -210,7 +210,7 @@ and are not counted.
 
 ### In Swift
 
-`SpeechAlignment` takes the heard words from any `SpeechRecognizer` and knows nothing of who heard them. The
+`ForcedAlignment` takes the heard words from any `SpeechRecognizer` and knows nothing of who heard them. The
 results are those of the scripts: 1.72 % over 0.5 s on the 18 unseen Buckeye recordings (1.77 in Python), 2.55 % on
 Talking About Colours, 0.97 % on An Unexpected Party, 0.16 % on The Letters from No One. Alignment of the 56 minutes
 takes 10 s, features included, against 54 s; the transcriber needs its 51 s besides. Without heard words the output is

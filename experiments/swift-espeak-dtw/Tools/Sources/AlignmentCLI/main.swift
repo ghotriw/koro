@@ -1,8 +1,8 @@
 import Foundation
 import KoroAlignment
 
-@testable import SpeechAlignment
-@testable import SpeechAlignmentESpeak
+@testable import ForcedAlignment
+@testable import ForcedAlignmentESpeak
 
 private func fail(_ message: String) -> Never {
     fputs("error: \(message)\n", stderr)

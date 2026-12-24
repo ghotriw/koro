@@ -3,8 +3,8 @@ import KoroAlignment
 import SwiftUI
 import UniformTypeIdentifiers
 
-@testable import SpeechAlignment
-@testable import SpeechAlignmentESpeak
+@testable import ForcedAlignment
+@testable import ForcedAlignmentESpeak
 
 /// A word of `tokens.json`.
 private struct Token: Encodable {
