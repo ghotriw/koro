@@ -3,11 +3,10 @@ import SwiftData
 import Synchronization
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 @MainActor
-@Suite(.serialized) struct FolderSyncControllerTests {
+@Suite(.serialized, .temporaryLibrary) struct FolderSyncControllerTests {
     /// A device: its library, its settings and its controller.
     private final class Device {
         let context: ModelContext
@@ -337,7 +336,7 @@ import Testing
         let (device, folder) = (try Device(), try makeFolder())
         let entry = Entry(title: "Sound", body: "alpha beta gamma")
         entry.recordBodyIdentity()
-        let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data("speech".utf8).write(to: file)
         defer { for url in [folder, file] { try? FileManager.default.removeItem(at: url) } }
         entry.audioFileName = file.lastPathComponent
@@ -413,7 +412,7 @@ import Testing
     private func addSound(to device: Device, id: UUID = UUID(), bytes: String) throws -> (Entry, URL) {
         let entry = Entry(id: id, title: "Sound", body: "alpha beta gamma")
         entry.recordBodyIdentity()
-        let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data(bytes.utf8).write(to: file)
         entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
@@ -508,7 +507,7 @@ import Testing
 
 // MARK: - Automatic sync
 
-struct SyncScheduleTests {
+@Suite(.temporaryLibrary) struct SyncScheduleTests {
     private let start = ContinuousClock.now
 
     @Test func changesGoTogetherOnceTheyStopAndAreNotPutOffForEver() {
@@ -591,7 +590,7 @@ struct SyncScheduleTests {
 }
 
 @MainActor
-@Suite(.serialized) struct AutomaticSyncTests {
+@Suite(.serialized, .temporaryLibrary) struct AutomaticSyncTests {
     private final class Device {
         let context: ModelContext
         let controller: FolderSyncController
@@ -773,7 +772,7 @@ struct SyncScheduleTests {
 // MARK: - Space
 
 @MainActor
-struct SyncFolderSpaceTests {
+@Suite(.temporaryLibrary) struct SyncFolderSpaceTests {
     @Test func onlyCopiesThatICloudHasAreRemovedAndManifestsStay() async throws {
         let root = URL.temporaryDirectory.appending(path: "Space-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

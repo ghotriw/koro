@@ -2,11 +2,10 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 @MainActor
-@Suite struct LibraryTransactionTests {
+@Suite(.temporaryLibrary) struct LibraryTransactionTests {
     private struct Failure: Error {}
 
     private let container: ModelContainer

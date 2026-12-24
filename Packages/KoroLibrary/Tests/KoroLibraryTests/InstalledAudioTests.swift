@@ -4,7 +4,6 @@ import SwiftData
 import Testing
 import ZIPFoundation
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// ZIPFoundation has one too.
@@ -31,7 +30,7 @@ private final class Device {
         let entry = Entry(id: id, title: "Entry", body: "alpha beta gamma")
         entry.version = 1
         if hasFile {
-            let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+            let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
             try Data("A".utf8).write(to: file)
             files.append(file)
             entry.audioFileName = file.lastPathComponent
@@ -52,7 +51,7 @@ private final class Device {
     func replaceAudio(with bytes: String, recording: Bool) throws {
         let staged = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try Data(bytes.utf8).write(to: staged)
-        let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let destination = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         files.append(destination)
         try AudioLibrary.installTimed(
             staged, as: destination, in: entry, hash: FileHashing.sha256(data: Data(bytes.utf8)),
@@ -122,7 +121,7 @@ private final class Device {
 // MARK: - Installing
 
 @MainActor
-@Suite struct AudioInstallCheckTests {
+@Suite(.temporaryLibrary) struct AudioInstallCheckTests {
     private enum Fault: CaseIterable { case none, empty, otherText, outsideTheText, notTimings }
 
     @Test(arguments: [0, 1, 2, 3, 4]) func audioIsInstalledOnlyWithTimingsOfItsText(index: Int) throws {
@@ -130,7 +129,7 @@ private final class Device {
         let entry = Entry(title: "E", body: "alpha beta")
         entry.recordBodyIdentity()
         let staged = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")
-        let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let destination = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data("A".utf8).write(to: staged)
         defer { [staged, destination].forEach { try? FileManager.default.removeItem(at: $0) } }
         let far = WordToken(word: "x", nsRange: NSRange(location: 50, length: 3), startTime: 0, endTime: 1)
@@ -185,7 +184,7 @@ private final class Device {
         let version = entry.version
 
         func audioFiles() throws -> [String] {
-            try FileManager.default.contentsOfDirectory(atPath: URL.documentsDirectory.path)
+            try FileManager.default.contentsOfDirectory(atPath: LibraryFiles.current.documents.path)
                 .filter { $0.contains(entry.id.uuidString) }
         }
         let next = try staged(sameAudio ? "old" : "new")
@@ -262,7 +261,7 @@ private final class Device {
 // MARK: - Editing
 
 @MainActor
-@Suite struct TextEditAudioTests {
+@Suite(.temporaryLibrary) struct TextEditAudioTests {
     @Test(arguments: [true, false]) func generatedAudioGoesWithTheTextItSpoke(hasFile: Bool) throws {
         let device = try Device()
         defer { device.cleanUp() }
@@ -316,7 +315,7 @@ private final class Device {
 // MARK: - Sync
 
 @MainActor
-@Suite struct RecordingSyncTests {
+@Suite(.temporaryLibrary) struct RecordingSyncTests {
     private func pair(
         recording: Bool = true, otherHasFile: Bool = false
     ) throws -> (owner: Device, other: Device) {
@@ -539,7 +538,8 @@ private final class Device {
                 let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
                 try Data("B".utf8).write(to: url)
                 return url
-            }(), as: .documentsDirectory.appending(path: "\(UUID().uuidString).m4a"), in: other.entry, duration: 2,
+            }(), as: LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"), in: other.entry,
+            duration: 2,
             hash: FileHashing.sha256(data: Data((fault == "file" ? "C" : "B").utf8)))
         if fault == "timings" { other.entry.tokensTextHash = "another text" }
         other.entry.markAsUpdated()
@@ -556,7 +556,7 @@ private final class Device {
 // MARK: - Backup
 
 @MainActor
-@Suite struct RecordingBackupTests {
+@Suite(.temporaryLibrary) struct RecordingBackupTests {
     /// A backup of the entry as text only, newer than the device's copy.
     private func restoreText(_ body: String, over device: Device) async throws {
         let source = try Device()
@@ -630,7 +630,7 @@ private final class Device {
     @concurrent
     private nonisolated func copies(of text: String) async throws -> Int {
         try FileManager.default.contentsOfDirectory(
-            at: .documentsDirectory, includingPropertiesForKeys: [.fileSizeKey]
+            at: LibraryFiles.current.documents, includingPropertiesForKeys: [.fileSizeKey]
         )
         .count {
             (try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize == text.utf8.count
@@ -654,7 +654,7 @@ private final class Device {
         defer { source.cleanUp() }
         let archived = try source.addEntry(recording: true)
         let id = archived.id
-        let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data("A".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         do {
@@ -713,7 +713,7 @@ private final class Device {
 // MARK: - ZIP
 
 @MainActor
-@Suite struct ChapterArchiveTests {
+@Suite(.temporaryLibrary) struct ChapterArchiveTests {
     /// Writes an archive of a recorded entry and lets `change` damage it before it is read.
     private func roundTrip(change: (URL) throws -> Void = { _ in }) throws -> (Device, Folder, Result<Entry, any Error>)
     {
@@ -827,7 +827,7 @@ private final class Device {
     /// Timings of other audio can fit the text in every range and still be wrong.
     @Test func anArchiveWithForeignTimingsThatFitTheTextAddsNothing() throws {
         let (device, folder, result) = try roundTrip {
-            let foreign = BookLibrary.evenWords(of: "alpha beta gamma", duration: 30)
+            let foreign = TestAudio.evenWords(of: "alpha beta gamma", duration: 30)
             try JSONEncoder().encode(foreign).write(to: $0.appending(path: "Entry_tokens.json"))
         }
         defer { device.cleanUp() }
@@ -885,18 +885,5 @@ private final class Device {
         let added = try ChapterArchive.add(
             ChapterArchive.read(from: directory), to: folder, context: device.context)
         #expect(added.body == entry.body && added.audioHash == nil)
-    }
-}
-
-@Test func aTitleOfAnyLengthNamesAFile() throws {
-    #expect(ChapterExport.fileName(for: "Chapter 1: Начало") == "Chapter_1__Начало")
-    #expect(ChapterExport.fileName(for: "") == "Chapter")
-    for title in [
-        String(repeating: "word ", count: 60), String(repeating: "глава ", count: 60),
-        String(repeating: "章", count: 300),
-    ] {
-        let file = URL.temporaryDirectory.appending(path: ChapterExport.fileName(for: title) + "_tokens.json")
-        try Data().write(to: file)
-        try FileManager.default.removeItem(at: file)
     }
 }

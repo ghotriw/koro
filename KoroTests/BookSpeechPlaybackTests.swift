@@ -296,7 +296,7 @@ import Testing
             stream.completed(
                 .init(
                     source: 0..<11, frames: 0..<frames,
-                    words: BookLibrary.evenWords(of: "alpha beta", duration: 10)))
+                    words: TestAudio.evenWords(of: "alpha beta", duration: 10)))
             while !Task.isCancelled { try await Task.sleep(for: .seconds(1)) }
             throw CancellationError()
         }
@@ -843,7 +843,7 @@ extension BookSpeechPlaybackTests {
         let chapter = library.entries[0]
         let model = PlaybackViewModel(entry: chapter)
         model.bind(to: session)
-        model.wordTokens = BookLibrary.evenWords(of: chapter.projection.text, duration: 10)
+        model.wordTokens = TestAudio.evenWords(of: chapter.projection.text, duration: 10)
         chapter.recordReadingPlace(offset: 6)
         if prepared { session.prepare(chapter.id) }
         chapter.audioFileName = library.newFile().lastPathComponent

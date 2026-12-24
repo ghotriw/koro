@@ -3,7 +3,6 @@ import SQLite3
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 @MainActor
@@ -16,7 +15,7 @@ private func library() throws -> ModelContext {
 // MARK: - Word timings and the content model
 
 @MainActor
-@Test func wordTimingsLiveInTheEntrysContentModel() throws {
+@Test(.temporaryLibrary) func wordTimingsLiveInTheEntrysContentModel() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "one two")
     let timings = Data(#"[{"word":"one"}]"#.utf8)
@@ -31,7 +30,7 @@ private func library() throws -> ModelContext {
 }
 
 @MainActor
-@Test func clearingWordTimingsRemovesTheContentModelAndResetsTheHash() throws {
+@Test(.temporaryLibrary) func clearingWordTimingsRemovesTheContentModelAndResetsTheHash() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "one two")
     entry.tokens = Data("[]".utf8)
@@ -47,7 +46,7 @@ private func library() throws -> ModelContext {
 }
 
 @MainActor
-@Test func contentModelKeepsTheDocumentWhenWordTimingsAreCleared() throws {
+@Test(.temporaryLibrary) func contentModelKeepsTheDocumentWhenWordTimingsAreCleared() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "")
     entry.content = EntryContent(document: Data("doc".utf8), tokens: Data("[]".utf8))
@@ -60,7 +59,7 @@ private func library() throws -> ModelContext {
 }
 
 @MainActor
-@Test func deletingAFolderDeletesItsManifestEntriesAndTheirContent() throws {
+@Test(.temporaryLibrary) func deletingAFolderDeletesItsManifestEntriesAndTheirContent() throws {
     let context = try library()
     let folder = Folder(name: "Book")
     folder.bookManifest = BookManifest(importerVersion: 1)
@@ -80,7 +79,7 @@ private func library() throws -> ModelContext {
     #expect(try context.fetch(FetchDescriptor<EntryContent>()).isEmpty)
 }
 
-@Test func bookManifestStoresContentsAndResourcesAsJSON() throws {
+@Test(.temporaryLibrary) func bookManifestStoresContentsAndResourcesAsJSON() throws {
     let chapter = UUID()
     let contents = [
         BookContentsItem(
@@ -100,7 +99,7 @@ private func library() throws -> ModelContext {
 // MARK: - Sync manifest
 
 @MainActor
-@Test func syncManifestReportsTheStoredTokensHashWithoutHashingTheContent() throws {
+@Test(.temporaryLibrary) func syncManifestReportsTheStoredTokensHashWithoutHashingTheContent() throws {
     let context = try library()
     let withTimings = Entry(title: "With", body: "a")
     withTimings.tokens = Data("[1]".utf8)
@@ -120,7 +119,7 @@ private func library() throws -> ModelContext {
 }
 
 @MainActor
-@Test func newScalarFieldsSurviveTheSyncManifestAndLandOnTheOtherDevice() throws {
+@Test(.temporaryLibrary) func newScalarFieldsSurviveTheSyncManifestAndLandOnTheOtherDevice() throws {
     let source = try library()
     let folder = Folder(name: "Book")
     folder.kind = .book
@@ -206,13 +205,13 @@ private func header(
         syncProtocol: protocolVersion, documentSchema: schema, projection: projection)
 }
 
-@Test func aManifestWithEveryVersionEqualIsAccepted() throws {
+@Test(.temporaryLibrary) func aManifestWithEveryVersionEqualIsAccepted() throws {
     #expect(header().versionMismatch == nil)
     let decoded = try JSONDecoder().decode(DeviceManifest.Header.self, from: JSONEncoder().encode(header()))
     #expect(decoded.versionMismatch == nil)
 }
 
-@Test func eachMismatchedOrMissingVersionIsRefusedAndNamesTheFormat() {
+@Test(.temporaryLibrary) func eachMismatchedOrMissingVersionIsRefusedAndNamesTheFormat() {
     let mismatched: [(DeviceManifest.Header, String)] = [
         (header(protocolVersion: FormatVersions.syncProtocol + 1), "sync protocol"),
         (header(schema: FormatVersions.documentSchema + 1), "chapter document schema"),
@@ -230,11 +229,13 @@ private func header(
 // MARK: - Backup versions
 
 @MainActor
-@Test(arguments: [
-    (BackupManifest.Header(backupFormat: 99), "backup format"),
-    (BackupManifest.Header(documentSchema: 99), "chapter document schema"),
-    (BackupManifest.Header(projection: 99), "text projection"),
-])
+@Test(
+    .temporaryLibrary,
+    arguments: [
+        (BackupManifest.Header(backupFormat: 99), "backup format"),
+        (BackupManifest.Header(documentSchema: 99), "chapter document schema"),
+        (BackupManifest.Header(projection: 99), "text projection"),
+    ])
 func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header, format: String) async throws {
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
@@ -261,7 +262,7 @@ func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header,
 }
 
 @MainActor
-@Test func backupOfThePreviousBuildIsRefusedWithAMessage() async throws {
+@Test(.temporaryLibrary) func backupOfThePreviousBuildIsRefusedWithAMessage() async throws {
     // Version 1 and no document schema or projection.
     let fm = FileManager.default
     let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
@@ -279,7 +280,7 @@ func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header,
     #expect(error?.localizedDescription.contains("backup format") == true)
 }
 
-@Test func backupDeclaresEveryFormatItDependsOn() throws {
+@Test(.temporaryLibrary) func backupDeclaresEveryFormatItDependsOn() throws {
     let header = try BackupManifest.header(of: BackupManifest().encoded())
     #expect(header.backupFormat == FormatVersions.backupFormat)
     #expect(header.documentSchema == FormatVersions.documentSchema)
@@ -288,7 +289,7 @@ func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header,
 }
 
 @MainActor
-@Test func newFieldsAndWordTimingsSurviveABackupRoundTrip() async throws {
+@Test(.temporaryLibrary) func newFieldsAndWordTimingsSurviveABackupRoundTrip() async throws {
     let source = try library()
     let folder = Folder(name: "Book")
     folder.kind = .book
@@ -354,7 +355,7 @@ func backupIsRefusedWholeForEachMismatchedVersion(header: BackupManifest.Header,
 
 // MARK: - Store recreation
 
-@Test func storePlanOpensCurrentStoresAndAsksBeforeRecreatingOthers() {
+@Test(.temporaryLibrary) func storePlanOpensCurrentStoresAndAsksBeforeRecreatingOthers() {
     #expect(StoreLaunchPlan.plan(storeExists: true, recordedFormat: 1, currentFormat: 1) == .open)
     #expect(StoreLaunchPlan.plan(storeExists: false, recordedFormat: 1, currentFormat: 1) == .open)
     #expect(
@@ -384,7 +385,7 @@ private func temporaryStoreURL() -> URL {
 }
 
 @MainActor
-@Test func storeOfAnotherFormatIsKeptUntilTheUserConfirmsRecreation() throws {
+@Test(.temporaryLibrary) func storeOfAnotherFormatIsKeptUntilTheUserConfirmsRecreation() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
@@ -412,7 +413,7 @@ private func temporaryStoreURL() -> URL {
 }
 
 @MainActor
-@Test func storeThatFailsToOpenIsReportedAndNeverDeleted() throws {
+@Test(.temporaryLibrary) func storeThatFailsToOpenIsReportedAndNeverDeleted() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     let store = LibraryStore(url: url, format: 1, files: isolatedFiles(next: url))
@@ -456,7 +457,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func newerRecordKeepsTheLocalTextPositionAndItsIdentity() throws {
+@Test(.temporaryLibrary) func newerRecordKeepsTheLocalTextPositionAndItsIdentity() throws {
     let copies = try twoCopies(of: UUID())
     // The peer renamed the entry (higher version); its position is older than ours.
     copies.remote.title = "Renamed"
@@ -477,7 +478,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func newerPeerTextPositionBringsItsIdentity() throws {
+@Test(.temporaryLibrary) func newerPeerTextPositionBringsItsIdentity() throws {
     let copies = try twoCopies(of: UUID())
     copies.remote.textOffset = 9
     copies.remote.textOffsetUpdatedAt = Date(timeIntervalSince1970: 30)
@@ -497,7 +498,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func newerPeerTextPositionOfAnotherIdentityIsNotTaken() throws {
+@Test(.temporaryLibrary) func newerPeerTextPositionOfAnotherIdentityIsNotTaken() throws {
     let copies = try twoCopies(of: UUID())
     copies.remote.textOffset = 9
     copies.remote.textOffsetUpdatedAt = Date(timeIntervalSince1970: 30)
@@ -515,7 +516,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func timingsAreNamedAnewOnlyForTheTextAndAudioThatAreHere() throws {
+@Test(.temporaryLibrary) func timingsAreNamedAnewOnlyForTheTextAndAudioThatAreHere() throws {
     let copies = try twoCopies(of: UUID())
     let data = Data("[]".utf8)
     let text = copies.local.textIdentity
@@ -535,7 +536,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func peerWithAnUnknownIdentityDoesNotReplaceAKnownOne() throws {
+@Test(.temporaryLibrary) func peerWithAnUnknownIdentityDoesNotReplaceAKnownOne() throws {
     let copies = try twoCopies(of: UUID())
     let data = Data("[]".utf8)
     copies.local.setTimings(data, projectionVersion: 1, textHash: "text", audioHash: "audio")
@@ -549,7 +550,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func timingsKeepTheirIdentityWhenOnlyTheRecordIsNewer() throws {
+@Test(.temporaryLibrary) func timingsKeepTheirIdentityWhenOnlyTheRecordIsNewer() throws {
     let copies = try twoCopies(of: UUID())
     let timings = Data("[]".utf8)
     copies.remote.setTimings(timings, projectionVersion: 1, textHash: "remote timings")
@@ -564,7 +565,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func settingTheSameTimingsAgainKeepsTheirIdentityAndNewOnesLoseIt() throws {
+@Test(.temporaryLibrary) func settingTheSameTimingsAgainKeepsTheirIdentityAndNewOnesLoseIt() throws {
     let entry = Entry(title: "E", body: "t")
     entry.setTimings(Data("[1]".utf8), projectionVersion: 1, textHash: "h")
 
@@ -577,7 +578,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func backupWithoutTimingsLeavesTheLocalTimingsAndTheirIdentity() async throws {
+@Test(.temporaryLibrary) func backupWithoutTimingsLeavesTheLocalTimingsAndTheirIdentity() async throws {
     let id = UUID()
     let source = try library()
     let archived = Entry(id: id, title: "Archived", body: "text", updatedAt: Date(timeIntervalSince1970: 500))
@@ -603,7 +604,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func restoredTextPositionBringsItsIdentity() async throws {
+@Test(.temporaryLibrary) func restoredTextPositionBringsItsIdentity() async throws {
     let source = try library()
     let entry = Entry(title: "E", body: "text")
     entry.textOffset = 2
@@ -627,7 +628,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 // MARK: - Store record order
 
 @MainActor
-@Test func currentStoreThatLostItsFormatRecordIsOpenedNotRecreated() throws {
+@Test(.temporaryLibrary) func currentStoreThatLostItsFormatRecordIsOpenedNotRecreated() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     let store = LibraryStore(url: url, format: 1, files: isolatedFiles(next: url))
@@ -646,7 +647,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     #expect(store.recordedFormat == 1)
 }
 
-@Test func storeOfAnOldLayoutWithoutARecordStillAsksFirst() throws {
+@Test(.temporaryLibrary) func storeOfAnOldLayoutWithoutARecordStillAsksFirst() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -658,7 +659,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
     #expect(LibraryStore(url: url, format: 1, files: isolatedFiles(next: url)).plan == .askBeforeRecreating)
 }
 
-@Test func storeWithAnUnreadableFileAndNoRecordAsksFirst() throws {
+@Test(.temporaryLibrary) func storeWithAnUnreadableFileAndNoRecordAsksFirst() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -669,7 +670,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func formatIsRecordedBeforeANewStoreIsCreated() throws {
+@Test(.temporaryLibrary) func formatIsRecordedBeforeANewStoreIsCreated() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     // The record cannot be written: a directory sits where the file belongs.
@@ -683,7 +684,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func storeThatLostItsTablesDespiteTheRecordAsksBeforeRecreating() throws {
+@Test(.temporaryLibrary) func storeThatLostItsTablesDespiteTheRecordAsksBeforeRecreating() throws {
     let url = temporaryStoreURL()
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -702,7 +703,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 
 /// Everything here lives under a temporary directory: recreation deletes files, so no test may use the real ones.
 @MainActor
-@Test func recreationDeletesTheLibrarysFilesAndLeavesModelsAndOtherFiles() throws {
+@Test(.temporaryLibrary) func recreationDeletesTheLibrarysFilesAndLeavesModelsAndOtherFiles() throws {
     let root = URL.temporaryDirectory.appending(path: "library-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let fm = FileManager.default
@@ -736,7 +737,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func failureToOpenLeavesTheLibrarysFilesAlone() throws {
+@Test(.temporaryLibrary) func failureToOpenLeavesTheLibrarysFilesAlone() throws {
     let root = URL.temporaryDirectory.appending(path: "library-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -757,7 +758,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 // MARK: - Notes re-anchored in a new text
 
 @MainActor
-@Test func reanchoredNoteTakesTheEntrysCurrentTextIdentity() throws {
+@Test(.temporaryLibrary) func reanchoredNoteTakesTheEntrysCurrentTextIdentity() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 0, length: 6))
@@ -773,7 +774,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func reanchoredNoteTakesTheIdentityTheProjectionComputes() throws {
+@Test(.temporaryLibrary) func reanchoredNoteTakesTheIdentityTheProjectionComputes() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 0, length: 6))
@@ -789,7 +790,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func noteVerifiedAtItsRangeTakesTheEntrysIdentity() throws {
+@Test(.temporaryLibrary) func noteVerifiedAtItsRangeTakesTheEntrysIdentity() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 7, length: 6))
@@ -805,7 +806,7 @@ private func mergeManifest(of remote: ModelContext, into local: ModelContext) th
 }
 
 @MainActor
-@Test func noteMadeInTheEntrysIdentityIsLeftAlone() throws {
+@Test(.temporaryLibrary) func noteMadeInTheEntrysIdentityIsLeftAlone() throws {
     let context = try library()
     let entry = Entry(title: "E", body: "intro. target here")
     let note = Note(entryId: entry.id, quote: "target", range: NSRange(location: 7, length: 6))

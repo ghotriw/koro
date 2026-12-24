@@ -2,14 +2,13 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// Files are written and read off the main actor; what comes back must match what went in.
 @MainActor
-@Test func restoredBackupMatchesTheExportedLibrary() async throws {
+@Test(.temporaryLibrary) func restoredBackupMatchesTheExportedLibrary() async throws {
     let fm = FileManager.default
-    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let documents = LibraryFiles.current.documents
     let audioBytes = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 13) })
     let sourceAudio = documents.appending(path: "\(UUID().uuidString).m4a")
     try audioBytes.write(to: sourceAudio)
@@ -65,9 +64,9 @@ import Testing
 
 /// Only entries the backup updates are read; a newer local entry keeps its text and audio.
 @MainActor
-@Test func restoreLeavesNewerLocalEntriesAlone() async throws {
+@Test(.temporaryLibrary) func restoreLeavesNewerLocalEntriesAlone() async throws {
     let fm = FileManager.default
-    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let documents = LibraryFiles.current.documents
     let sourceAudio = documents.appending(path: "\(UUID().uuidString).m4a")
     try Data("archived audio".utf8).write(to: sourceAudio)
     var cleanup = [sourceAudio]
@@ -95,7 +94,7 @@ import Testing
 
 /// What cannot be read whole is refused whole: a record Koro would not write says the file was changed or damaged.
 @MainActor
-@Test(arguments: ["an entry twice", "no title", "no JSON", "no text", "a missing file"])
+@Test(.temporaryLibrary, arguments: ["an entry twice", "no title", "no JSON", "no text", "a missing file"])
 func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
     let fm = FileManager.default
     let dir = URL.temporaryDirectory.appending(path: "bad-\(UUID().uuidString)")
@@ -130,7 +129,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// A position carries its own date through a backup, so the next sync compares it fairly.
 @MainActor
-@Test func restoredPositionKeepsItsDate() async throws {
+@Test(.temporaryLibrary) func restoredPositionKeepsItsDate() async throws {
     let positionDate = Date(timeIntervalSince1970: 1_800_000_000)
     let source = try ModelContext(inMemoryContainer())
     let entry = Entry(title: "Entry", body: "body")
@@ -151,7 +150,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// The entry here is newer, so its text stays, but the backup's newer position still applies.
 @MainActor
-@Test func newerBackupPositionAppliesWhenTheLocalEntryIsNewer() async throws {
+@Test(.temporaryLibrary) func newerBackupPositionAppliesWhenTheLocalEntryIsNewer() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
     archived.lastPosition = 90
@@ -176,7 +175,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// The backup's entry is newer, but the position here is newer still: the position stays.
 @MainActor
-@Test func olderBackupPositionDoesNotReplaceANewerLocalOne() async throws {
+@Test(.temporaryLibrary) func olderBackupPositionDoesNotReplaceANewerLocalOne() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
     archived.lastPosition = 90
@@ -202,7 +201,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// A position without a date counts as of the entry's date, and only when the entry itself is restored.
 @MainActor
-@Test func anUndatedBackupPositionTakesTheEntryDate() async throws {
+@Test(.temporaryLibrary) func anUndatedBackupPositionTakesTheEntryDate() async throws {
     let source = try ModelContext(inMemoryContainer())
     let ids = [UUID(), UUID()]
     for id in ids {
@@ -230,7 +229,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// Seconds measured in other audio never move to this entry's audio.
 @MainActor
-@Test func backupPositionForOtherAudioIsIgnored() async throws {
+@Test(.temporaryLibrary) func backupPositionForOtherAudioIsIgnored() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
     archived.audioHash = "archived audio"
@@ -256,9 +255,9 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// Restoring other audio drops the local position measured in the old audio, and takes the backup's.
 @MainActor
-@Test func restoredAudioBringsItsOwnPosition() async throws {
+@Test(.temporaryLibrary) func restoredAudioBringsItsOwnPosition() async throws {
     let fm = FileManager.default
-    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let documents = LibraryFiles.current.documents
     let audioBytes = Data("archived audio".utf8)
     let sourceAudio = documents.appending(path: "\(UUID().uuidString).m4a")
     try audioBytes.write(to: sourceAudio)
@@ -296,7 +295,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// A position cleared when sync replaced the audio keeps its date, so an older position cannot return.
 @MainActor
-@Test func clearedPositionKeepsItsDateThroughABackup() async throws {
+@Test(.temporaryLibrary) func clearedPositionKeepsItsDateThroughABackup() async throws {
     let resetDate = Date(timeIntervalSince1970: 1_800_000_000)
     let source = try ModelContext(inMemoryContainer())
     let entry = Entry(title: "Entry", body: "body")
@@ -316,7 +315,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// A position cleared for other audio does not date this entry's position.
 @MainActor
-@Test func positionClearedForOtherAudioIsIgnored() async throws {
+@Test(.temporaryLibrary) func positionClearedForOtherAudioIsIgnored() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body", updatedAt: .now.addingTimeInterval(-60))
     archived.audioHash = "archived audio"
@@ -339,7 +338,7 @@ func aManifestThatKoroWouldNotWriteChangesNothing(fault: String) async throws {
 
 /// A new entry whose audio file was missing from the backup gets no seconds for that audio.
 @MainActor
-@Test func newEntryWithoutRestoredAudioGetsNoPositionForIt() async throws {
+@Test(.temporaryLibrary) func newEntryWithoutRestoredAudioGetsNoPositionForIt() async throws {
     let source = try ModelContext(inMemoryContainer())
     let archived = Entry(title: "Archived", body: "archived body")
     archived.audioFileName = "missing-\(UUID().uuidString).m4a"
@@ -378,7 +377,7 @@ private func inMemoryContainer() throws -> ModelContainer {
 
 /// Restore refuses an archive with a file missing, so such an archive must never be handed out.
 @MainActor
-@Test func aBackupThatCannotWriteAFileFails() async throws {
+@Test(.temporaryLibrary) func aBackupThatCannotWriteAFileFails() async throws {
     let source = try ModelContext(inMemoryContainer())
     source.insert(Entry(title: "Entry", body: "text"))
     try source.save()
@@ -390,7 +389,7 @@ private func inMemoryContainer() throws -> ModelContainer {
 
 /// Erasing the library cancels a restore: nothing of it may reach the library or its files.
 @MainActor
-@Test func aCancelledRestoreChangesNothing() async throws {
+@Test(.temporaryLibrary) func aCancelledRestoreChangesNothing() async throws {
     func library() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -412,7 +411,7 @@ private func inMemoryContainer() throws -> ModelContainer {
 
 /// Sync compares versions before dates: a restored record must not lose to what was published before its last edit.
 @MainActor
-@Test func aRestoredRecordKeepsItsVersionAndOneTakenOverALocalCopyOutranksIt() async throws {
+@Test(.temporaryLibrary) func aRestoredRecordKeepsItsVersionAndOneTakenOverALocalCopyOutranksIt() async throws {
     func library() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -464,7 +463,7 @@ private func inMemoryContainer() throws -> ModelContainer {
 }
 
 @MainActor
-@Test(arguments: [NSNumber(value: Int64.max), NSNumber(value: Int64(1) << 53), NSNumber(value: -1)])
+@Test(.temporaryLibrary, arguments: [NSNumber(value: Int64.max), NSNumber(value: Int64(1) << 53), NSNumber(value: -1)])
 func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     func library() throws -> ModelContext {
         ModelContext(
@@ -489,7 +488,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
 /// Dates must come back exactly: a record later than the one it was saved from would be taken as newer.
 @MainActor
-@Test func restoringOverTheSameLibraryChangesNothing() async throws {
+@Test(.temporaryLibrary) func restoringOverTheSameLibraryChangesNothing() async throws {
     let context = ModelContext(
         try ModelContainer(
             for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
@@ -519,7 +518,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
 /// The backup was made while the cover was on its way.
 @MainActor
-@Test func aCoverThatHadNotComeIsStillAwaitedAfterARestore() async throws {
+@Test(.temporaryLibrary) func aCoverThatHadNotComeIsStillAwaitedAfterARestore() async throws {
     func library() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -551,7 +550,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
 /// A restore refuses a backup with audio that is not what its record says, so a damaged file must not get into one.
 @MainActor
-@Test func aDamagedAudioFileIsLeftOutOfTheBackupAndTheRestIsRestored() async throws {
+@Test(.temporaryLibrary) func aDamagedAudioFileIsLeftOutOfTheBackupAndTheRestIsRestored() async throws {
     func library() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -563,7 +562,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
     for title in ["Whole", "Damaged"] {
         let entry = Entry(title: title, body: "alpha beta")
         entry.recordBodyIdentity()
-        let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data(title.utf8).write(to: file)
         files.append(file)
         entry.audioFileName = file.lastPathComponent
@@ -589,14 +588,14 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
 /// The backup is newer and has the same audio without its file, which is here.
 @MainActor
-@Test func aBackupWithoutTheAudioFileKeepsTheOneHere() async throws {
+@Test(.temporaryLibrary) func aBackupWithoutTheAudioFileKeepsTheOneHere() async throws {
     func library() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
                 for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
     }
     let bytes = UUID().uuidString
-    let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+    let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
     try Data(bytes.utf8).write(to: file)
     defer { try? FileManager.default.removeItem(at: file) }
     func addEntry(id: UUID, title: String, updatedAt: Date, file: URL?, to context: ModelContext) throws -> Entry {
@@ -622,7 +621,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 }
 
 @MainActor
-@Test func aNoteDeletedHereComesBackAndOutranksItsDeletion() async throws {
+@Test(.temporaryLibrary) func aNoteDeletedHereComesBackAndOutranksItsDeletion() async throws {
     let context = ModelContext(
         try ModelContainer(
             for: Schema(LibrarySchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
@@ -647,7 +646,7 @@ func aBackupWithAnImpossibleVersionIsRefused(version: NSNumber) async throws {
 
 /// A chapter that waited for its audio during a sync has the earliest date there is.
 @MainActor
-@Test func anEntryWithTheEarliestDateIsRestored() async throws {
+@Test(.temporaryLibrary) func anEntryWithTheEarliestDateIsRestored() async throws {
     let source = try ModelContext(inMemoryContainer())
     source.insert(Entry(title: "Entry", body: "text", updatedAt: .distantPast))
     try source.save()

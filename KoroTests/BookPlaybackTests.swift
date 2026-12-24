@@ -56,14 +56,14 @@ final class BookLibrary {
                             path: UUID().uuidString, directoryHint: .isDirectory)
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         let file = directory.appending(path: "speech.caf")
-                        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+                        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
                         return StagedSpeech(
                             entryID: id, directory: directory, audioURL: file, tokens: Data(),
                             audioHash: UUID().uuidString, textIdentity: identity, voice: settings.voice,
                             speed: settings.speed, modelVersion: "r")
                     },
                     installSpeech: { staged, entry in
-                        let words = BookLibrary.evenWords(of: entry.projection.text, duration: 1)
+                        let words = TestAudio.evenWords(of: entry.projection.text, duration: 1)
                         let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                             .appending(path: "\(UUID().uuidString).caf")
                         try AudioLibrary.install(
@@ -89,7 +89,7 @@ final class BookLibrary {
             stream.completed(
                 .init(
                     source: 0..<text.utf16.count, frames: 0..<frames,
-                    words: BookLibrary.evenWords(of: text, duration: 10)))
+                    words: TestAudio.evenWords(of: text, duration: 10)))
             return text.utf16.count
         }
         session.rate = 0.001
@@ -105,7 +105,7 @@ final class BookLibrary {
             entry.isPrimary = chapter != .auxiliary
             if chapter != .silent {
                 let file = newFile()
-                try FileManager.default.moveItem(at: try Self.silence(), to: file)
+                try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
                 entry.audioFileName = file.lastPathComponent
                 try entry.timeAudio()
             }
@@ -129,7 +129,7 @@ final class BookLibrary {
     func installAudio(in entry: Entry, words: [WordToken]? = nil, hash: String = UUID().uuidString) throws {
         let destination = newFile()
         try AudioLibrary.install(
-            try Self.silence(), as: destination, in: entry,
+            try TestAudio.silence(), as: destination, in: entry,
             tokens: try words.map { try JSONEncoder().encode($0) } ?? entry.evenTimings(),
             timingsIdentity: entry.textIdentity, hash: hash, update: { _ in },
             commit: { try context.save() })
@@ -137,34 +137,10 @@ final class BookLibrary {
 
     /// "alpha beta gamma delta" with a pause of `lead` seconds before the first word.
     static func wordsAfterPause(of text: String, lead: TimeInterval) -> [WordToken] {
-        evenWords(of: text, duration: 1 - lead).map {
+        TestAudio.evenWords(of: text, duration: 1 - lead).map {
             WordToken(
                 word: $0.word, nsRange: $0.nsRange, startTime: $0.startTime + lead, endTime: $0.endTime + lead)
         }
-    }
-
-    /// One word timing per word of `text`, each sharing `duration` equally.
-    static func evenWords(of text: String, duration: TimeInterval) -> [WordToken] {
-        let ns = text as NSString
-        var ranges: [NSRange] = []
-        ns.enumerateSubstrings(in: NSRange(location: 0, length: ns.length), options: .byWords) { _, range, _, _ in
-            ranges.append(range)
-        }
-        let share = duration / Double(max(ranges.count, 1))
-        return ranges.enumerated().map { index, range in
-            WordToken(
-                word: ns.substring(with: range), nsRange: range, startTime: Double(index) * share,
-                endTime: Double(index + 1) * share)
-        }
-    }
-
-    static func silence(seconds: Int = 1) throws -> URL {
-        let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).caf")
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(8000 * seconds)))
-        buffer.frameLength = AVAudioFrameCount(8000 * seconds)
-        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
-        return url
     }
 
     /// Sends the loaded item's end and waits until the session has moved on from it.
@@ -196,6 +172,20 @@ final class BookLibrary {
 
 @MainActor
 @Suite struct BookPlaybackTests {
+    @Test func regenerationDuringPlaybackKeepsThePlayersPlace() throws {
+        let library = try BookLibrary(chapters: [.audio])
+        defer { library.cleanUp() }
+        let (session, entry) = (library.session, library.entries[0])
+        session.prepare(entry.id)
+        session.seek(to: 0.6)
+
+        // Four times slower: "gamma", the third of four words, now starts at 2 seconds.
+        try library.installAudio(in: entry, words: TestAudio.evenWords(of: entry.projection.text, duration: 4))
+
+        #expect(entry.textOffset == 11)
+        #expect(session.currentTime == 2)
+    }
+
     @Test func continuousPlaybackSkipsAnAuxiliaryChapterInABook() async throws {
         let library = try BookLibrary(chapters: [.audio, .auxiliary, .audio])
         defer { library.cleanUp() }
@@ -558,7 +548,7 @@ final class BookLibrary {
         session.pause()
         // Audio lands with no notification the session saw: it was holding another chapter, say.
         let file = library.newFile()
-        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
         library.entries[1].audioFileName = file.lastPathComponent
         try library.entries[1].timeAudio()
 
@@ -593,7 +583,7 @@ final class BookLibrary {
         library.context.insert(podcast)
         let episode = Entry(title: "Episode", body: "body", folder: podcast)
         let file = library.newFile()
-        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
         episode.audioFileName = file.lastPathComponent
         try episode.timeAudio()
         library.context.insert(episode)

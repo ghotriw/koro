@@ -22,8 +22,8 @@ import Testing
         context.insert(entry)
         let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appending(path: "\(UUID().uuidString).caf")
-        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
-        let words = BookLibrary.evenWords(of: entry.projection.text, duration: 1)
+        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
+        let words = TestAudio.evenWords(of: entry.projection.text, duration: 1)
         try AudioLibrary.install(
             file, as: file, in: entry, tokens: try JSONEncoder().encode(words),
             timingsIdentity: entry.projection.identity, hash: "hash-1",

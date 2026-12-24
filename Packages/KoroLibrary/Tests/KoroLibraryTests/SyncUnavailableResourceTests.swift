@@ -2,10 +2,9 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
-@Suite struct SyncUnavailableResourceTests {
+@Suite(.temporaryLibrary) struct SyncUnavailableResourceTests {
     private static func inMemoryContext() throws -> ModelContext {
         ModelContext(
             try ModelContainer(
@@ -70,7 +69,7 @@ import Testing
     @MainActor
     @Test func textEditThatDroppedTheAudioIsAppliedAndRemovesOurs() throws {
         let fm = FileManager.default
-        let audio = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let audio = LibraryFiles.current.documents
             .appending(path: "\(UUID().uuidString).m4a")
         try Data("audio".utf8).write(to: audio)
         defer { try? fm.removeItem(at: audio) }
@@ -100,7 +99,7 @@ import Testing
     /// again.
     @MainActor
     @Test func unavailableAudioEndsTheWaitAndLeavesTheEntryAlone() throws {
-        let audio = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let audio = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         try Data("audio".utf8).write(to: audio)
         defer { try? FileManager.default.removeItem(at: audio) }
         let context = try Self.inMemoryContext()

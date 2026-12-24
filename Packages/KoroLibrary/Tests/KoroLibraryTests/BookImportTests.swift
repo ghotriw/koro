@@ -3,7 +3,6 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// Imports into an in-memory store and a temporary `Books` directory.
@@ -43,7 +42,7 @@ private struct Failure: Error {}
 // MARK: - Import
 
 @MainActor
-@Test func importCreatesTheFolderManifestEntriesAndFilesInTheBooksDirectory() async throws {
+@Test(.temporaryLibrary) func importCreatesTheFolderManifestEntriesAndFilesInTheBooksDirectory() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let outcome = try await library.importBook()
@@ -85,7 +84,9 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func importReplacesTemporaryIDsWithEntryIDsInDocumentsContentsAndSourceReferences() async throws {
+@Test(.temporaryLibrary) func importReplacesTemporaryIDsWithEntryIDsInDocumentsContentsAndSourceReferences()
+    async throws
+{
     var epub = TestEPUB.standard()
     epub.chapter("three.xhtml", "<p>Third.</p>", linear: false)
     let library = try Library()
@@ -117,7 +118,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func importedBookContentsPointAtEntryIDs() async throws {
+@Test(.temporaryLibrary) func importedBookContentsPointAtEntryIDs() async throws {
     let items = BookImportService.convert(
         [
             ContentsItem(label: "A", target: ContentsTarget(chapter: "c1", anchor: "x")),
@@ -137,7 +138,7 @@ private struct Failure: Error {}
 // MARK: - Atomicity
 
 @MainActor
-@Test func aCancelledImportLeavesNoBookAndNoStagingDirectory() async throws {
+@Test(.temporaryLibrary) func aCancelledImportLeavesNoBookAndNoStagingDirectory() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let url = try TestEPUB.standard().write()
@@ -153,7 +154,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func anUnreadableFileFailsWithItsMessageAndLeavesNothing() async throws {
+@Test(.temporaryLibrary) func anUnreadableFileFailsWithItsMessageAndLeavesNothing() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).epub")
@@ -170,7 +171,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func aFailedSaveRemovesStagingAndRollsTheModelsBack() async throws {
+@Test(.temporaryLibrary) func aFailedSaveRemovesStagingAndRollsTheModelsBack() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var hooks = BookImportHooks()
@@ -184,7 +185,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func aFailureJustBeforeTheSaveRemovesStagingToo() async throws {
+@Test(.temporaryLibrary) func aFailureJustBeforeTheSaveRemovesStagingToo() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var hooks = BookImportHooks()
@@ -195,7 +196,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func aFailedRenameAfterTheSaveKeepsStagingAndTheBookReadsFromIt() async throws {
+@Test(.temporaryLibrary) func aFailedRenameAfterTheSaveKeepsStagingAndTheBookReadsFromIt() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var hooks = BookImportHooks()
@@ -216,7 +217,7 @@ private struct Failure: Error {}
 // MARK: - Staging at launch
 
 @MainActor
-@Test func launchFinishesTheRenameOfAnImportThatCommitted() async throws {
+@Test(.temporaryLibrary) func launchFinishesTheRenameOfAnImportThatCommitted() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var hooks = BookImportHooks()
@@ -232,7 +233,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func launchRemovesAnImportThatNeverCommittedAndNothingElse() throws {
+@Test(.temporaryLibrary) func launchRemovesAnImportThatNeverCommittedAndNothingElse() throws {
     let library = try Library()
     defer { library.cleanUp() }
     let fm = FileManager.default
@@ -254,7 +255,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func aRenameThatFailsAgainAtLaunchKeepsTheStagingDirectory() async throws {
+@Test(.temporaryLibrary) func aRenameThatFailsAgainAtLaunchKeepsTheStagingDirectory() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var hooks = BookImportHooks()
@@ -268,7 +269,7 @@ private struct Failure: Error {}
 // MARK: - Reading
 
 @MainActor
-@Test func aChapterWhoseDocumentIsDamagedShowsAnErrorAndTheOthersOpen() async throws {
+@Test(.temporaryLibrary) func aChapterWhoseDocumentIsDamagedShowsAnErrorAndTheOthersOpen() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     _ = try await library.importBook()
@@ -300,7 +301,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func aNoteReferenceOpensItsTextFromTheSameChapterAndFromAnother() async throws {
+@Test(.temporaryLibrary) func aNoteReferenceOpensItsTextFromTheSameChapterAndFromAnother() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     _ = try await library.importBook()
@@ -327,7 +328,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func theProjectionOfAnImportedChapterIsItsHeadingsAndParagraphsInReadingOrder() async throws {
+@Test(.temporaryLibrary) func theProjectionOfAnImportedChapterIsItsHeadingsAndParagraphsInReadingOrder() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     _ = try await library.importBook()
@@ -342,7 +343,7 @@ private struct Failure: Error {}
 // MARK: - Protection
 
 @MainActor
-@Test func protectionFollowsTheManifestNotTheKind() async throws {
+@Test(.temporaryLibrary) func protectionFollowsTheManifestNotTheKind() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     _ = try await library.importBook()
@@ -365,7 +366,7 @@ private struct Failure: Error {}
 }
 
 @MainActor
-@Test func deletingABookRemovesItsFilesManifestAndEntriesAndLeavesTombstonesForPeers() async throws {
+@Test(.temporaryLibrary) func deletingABookRemovesItsFilesManifestAndEntriesAndLeavesTombstonesForPeers() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let outcome = try await library.importBook()
@@ -404,59 +405,7 @@ private let imageChapter = """
     """
 
 @MainActor
-@Test func anImageShowsItsAltTextOrANeutralMarkWithoutChangingTheProjection() async throws {
-    let (entry, library) = try await importedChapter(imageChapter)
-    defer { library.cleanUp() }
-    let projection = entry.projection
-    let placements = entry.imagePlacements
-    #expect(placements.map(\.label) == ["Map of the town", "Image"])
-
-    let map = DisplayMap(placements, textLength: projection.text.utf16.count)
-    let shown = map.decorate(NSAttributedString(string: projection.text)).string
-    #expect(shown.contains("Map of the town") && shown.contains("Image"))
-    // The projection holds none of it, and its hash is the identity import recorded.
-    #expect(!projection.text.contains("Map of the town"))
-    #expect(projection.identity == entry.textIdentity)
-    #expect(entry.renderedTextLength == projection.text.utf16.count)
-    // Reading order: the line sits between the paragraphs.
-    let order = ["before", "Map of the town", "After", "Image"].compactMap {
-        (shown as NSString).range(of: $0).location
-    }
-    #expect(order == order.sorted())
-}
-
-@MainActor
-@Test func offsetsBeforeAndAfterAnImageKeepTheirMeaningThroughTheDisplay() async throws {
-    let (entry, library) = try await importedChapter(imageChapter)
-    defer { library.cleanUp() }
-    let projection = entry.projection
-    let text = projection.text as NSString
-    let map = DisplayMap(entry.imagePlacements, textLength: text.length)
-    let shown = map.decorate(NSAttributedString(string: projection.text)).string as NSString
-
-    // Every projection offset survives the round trip.
-    for offset in 0...text.length {
-        #expect(map.projectionOffset(map.displayOffset(offset)) == offset)
-    }
-    // A range of text, before and after the image, covers the same characters when displayed.
-    for word in ["Ünï 👋🏽", "before", "After 👋🏽 the"] {
-        let range = text.range(of: word)
-        #expect(range.location != NSNotFound)
-        let displayed = map.display(range)
-        #expect(shown.substring(with: displayed) == word)
-        #expect(map.projection(displayed) == range)
-    }
-    // A selection that runs across an image line becomes projected text only.
-    let across = NSRange(location: 0, length: shown.length)
-    #expect(map.projection(across) == NSRange(location: 0, length: text.length))
-    // A position inside an image line has no projection offset.
-    let line = shown.range(of: "Map of the town")
-    #expect(map.projectionOffset(line.location + 2) == nil)
-    #expect(map.clampedProjectionOffset(line.location + 2) == map.projection(line).location)
-}
-
-@MainActor
-@Test func aNoteReferenceIsFoundAtItsLabelWhateverTheLabelHolds() async throws {
+@Test(.temporaryLibrary) func aNoteReferenceIsFoundAtItsLabelWhateverTheLabelHolds() async throws {
     let (entry, library) = try await importedChapter(imageChapter)
     defer { library.cleanUp() }
     let projection = entry.projection
@@ -483,7 +432,7 @@ private let imageChapter = """
 // MARK: - Review fixes
 
 @MainActor
-@Test func aFailedImportLeavesTheCallersUnsavedChangesAlone() async throws {
+@Test(.temporaryLibrary) func aFailedImportLeavesTheCallersUnsavedChangesAlone() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let mine = Folder(name: "Mine")
@@ -508,7 +457,7 @@ private let imageChapter = """
 }
 
 @MainActor
-@Test func aProjectionIsBuiltAgainOnceAChapterDocumentBecomesReadable() async throws {
+@Test(.temporaryLibrary) func aProjectionIsBuiltAgainOnceAChapterDocumentBecomesReadable() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     _ = try await library.importBook()
@@ -534,7 +483,7 @@ private let imageChapter = """
 }
 
 @MainActor
-@Test func aFailedSaveOfABookDeletionLeavesItsFilesInPlace() async throws {
+@Test(.temporaryLibrary) func aFailedSaveOfABookDeletionLeavesItsFilesInPlace() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     let outcome = try await library.importBook()
@@ -585,7 +534,7 @@ private let imageChapter = """
 }
 
 @MainActor
-@Test func aBookWithoutATitleIsNamedAfterItsFile() async throws {
+@Test(.temporaryLibrary) func aBookWithoutATitleIsNamedAfterItsFile() async throws {
     let library = try Library()
     defer { library.cleanUp() }
     var epub = TestEPUB.standard()

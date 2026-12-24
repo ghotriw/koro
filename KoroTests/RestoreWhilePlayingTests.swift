@@ -100,7 +100,7 @@ import Testing
         session.pause()
         #expect(session.state == .waiting)
 
-        let staged = try BookLibrary.silence()
+        let staged = try TestAudio.silence()
         try LibraryTransaction.run(in: library.context, changingAudioOf: [entry.id]) {
             try AudioLibrary.install(
                 staged, as: library.newFile(), in: entry, tokens: entry.evenTimings(),
@@ -129,9 +129,9 @@ import Testing
 
         let body = "**Нове** 👋🏽 слово, alpha beta gamma delta"
         let text = MarkdownProjection.make(body: body)
-        let words = BookLibrary.evenWords(of: text.text, duration: 1)
+        let words = TestAudio.evenWords(of: text.text, duration: 1)
         let gamma = try #require(words.first { $0.word == "gamma" })
-        let staged = try BookLibrary.silence()
+        let staged = try TestAudio.silence()
         try LibraryTransaction.run(in: library.context, changingAudioOf: [entry.id]) {
             try AudioLibrary.install(
                 staged, as: library.newFile(), in: entry, tokens: try JSONEncoder().encode(words),
@@ -174,7 +174,7 @@ import Testing
         session.play(held.id)
         session.pause()
 
-        let staged = try BookLibrary.silence()
+        let staged = try TestAudio.silence()
         try LibraryTransaction.run(in: library.context, changingAudioOf: [held.id]) {
             try AudioLibrary.install(
                 staged, as: library.newFile(), in: held, tokens: held.evenTimings(),

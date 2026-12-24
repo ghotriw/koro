@@ -84,7 +84,7 @@ requires macOS 15 or later for the bundled eSpeak-NG framework.
 | `swift test --package-path Packages/BookImport` | Test the EPUB importer, the chapter document and the text projection. |
 | `swift test --package-path Packages/KoroModels` | Test model manifests, downloading, verification and installation. |
 | `swift test --package-path Packages/SpeechAlignment` | Run the speech alignment package tests on the Mac. |
-| `swift test --package-path test/Reader` | Test transcript highlighting, scrolling and note ranges on macOS. |
+| `swift test --package-path Packages/KoroLibrary` | Test the library without the app: models, commands, sync, backup and imports. |
 | `xcodebuild test -project Koro.xcodeproj -scheme Koro -destination 'platform=macOS'` | Run the app's `KoroTests` (Swift Testing, hosted in Koro.app) on the Mac. |
 | `./build.sh ios` | Build an unsigned Release IPA at `dist/Koro.ipa`. Use Xcode for a signed device run. |
 | `./build.sh mac` | Build native macOS Release and replace `dist/Koro.app` only after a successful build and copy. |

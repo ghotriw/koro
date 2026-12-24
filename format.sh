@@ -14,7 +14,7 @@ fi
 
 # App, app tests and local packages. Dependencies/ holds submodule checkouts, which stay as upstream wrote them.
 TARGETS=(Koro KoroTests)
-for dir in Packages/*/Sources Packages/*/Tests test/*/Tests; do
+for dir in Packages/*/Sources Packages/*/Tests; do
     [[ -d "$dir" ]] && TARGETS+=("$dir")
 done
 

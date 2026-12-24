@@ -2,14 +2,13 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// Phase 4a, step 1: the book's speech settings, the chapter's source, what its audio was made with, and the
 /// local state. See docs/books-speech.md.
 @MainActor
-@Suite struct AudioOriginTests {
-    private let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+@Suite(.temporaryLibrary) struct AudioOriginTests {
+    private let documents = LibraryFiles.current.documents
     private let early = Date(timeIntervalSince1970: 1_000)
     private let late = Date(timeIntervalSince1970: 2_000)
 

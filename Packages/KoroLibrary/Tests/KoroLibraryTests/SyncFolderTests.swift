@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// A sync folder in a temporary directory, outside iCloud: downloading and eviction are checked on devices only (see
@@ -37,7 +36,7 @@ private func tombstones(_ ids: [UUID], at date: Date = Date(timeIntervalSinceRef
         tombstones: ids.map { .init(id: $0, entityType: "entry", version: 1, deletedAt: date) }, notes: [])
 }
 
-struct SyncFolderTests {
+@Suite(.temporaryLibrary) struct SyncFolderTests {
     // MARK: Library
 
     @Test func anEmptyFolderHasNoLibraryUntilOneIsCreated() async throws {
@@ -480,7 +479,7 @@ struct SyncFolderTests {
 }
 
 @MainActor
-struct SyncFolderAccessTests {
+@Suite(.temporaryLibrary) struct SyncFolderAccessTests {
     private let suite = "SyncFolderAccess-\(UUID().uuidString)"
 
     private func access(_ defaults: UserDefaults) -> SyncFolderAccess {

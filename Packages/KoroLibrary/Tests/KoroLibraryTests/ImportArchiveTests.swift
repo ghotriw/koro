@@ -3,15 +3,16 @@ import SwiftData
 import Testing
 import ZIPFoundation
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// A crafted name or link must not pull the app's own files into an entry or a cover.
 @MainActor
-@Test(arguments: [
-    ("text", "../../secret"), ("tokens", "../../secret"), ("audio", "../../secret"), ("cover", "../../secret"),
-    ("audio", "link"), ("audio", "link outside"),
-])
+@Test(
+    .temporaryLibrary,
+    arguments: [
+        ("text", "../../secret"), ("tokens", "../../secret"), ("audio", "../../secret"), ("cover", "../../secret"),
+        ("audio", "link"), ("audio", "link outside"),
+    ])
 func restoreRejectsFilesOutsideTheArchive(kind: String, name: String) async throws {
     let fm = FileManager.default
     let root = URL.temporaryDirectory.appending(path: "escape-\(UUID().uuidString)")

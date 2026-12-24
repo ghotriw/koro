@@ -604,7 +604,7 @@ private let wordOffsets = [0, 4, 8, 14]
         library.context.insert(other)
         let chapter = Entry(title: "Other", body: "", sortOrder: 0, folder: other)
         let file = library.newFile()
-        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
         chapter.audioFileName = file.lastPathComponent
         try chapter.timeAudio()
         library.context.insert(chapter)
@@ -720,7 +720,7 @@ private let wordOffsets = [0, 4, 8, 14]
         session.readOn(to: BookPlace(chapter: entry.id, offset: 11))
         session.settleReading()
 
-        try library.installAudio(in: entry, words: BookLibrary.evenWords(of: entry.projection.text, duration: 1))
+        try library.installAudio(in: entry, words: TestAudio.evenWords(of: entry.projection.text, duration: 1))
 
         #expect(session.audioTextPlace == BookPlace(chapter: entry.id, offset: 11))
         #expect(!session.playWhenReady)
@@ -1037,7 +1037,7 @@ private let wordOffsets = [0, 4, 8, 14]
         library.context.insert(podcast)
         let episode = Entry(title: "Episode", body: "body", folder: podcast)
         let file = library.newFile()
-        try FileManager.default.moveItem(at: try BookLibrary.silence(), to: file)
+        try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
         episode.audioFileName = file.lastPathComponent
         try episode.timeAudio()
         library.context.insert(episode)

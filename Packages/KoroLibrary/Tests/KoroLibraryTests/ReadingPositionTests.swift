@@ -3,12 +3,11 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// The rules of "Position and progress" in docs/books-plan.md, and the ways audio and text change.
 @MainActor
-@Suite struct ReadingPositionTests {
+@Suite(.temporaryLibrary) struct ReadingPositionTests {
     @Test func newAudioContinuesAtTheSameWordAndKeepsTheDate() throws {
         let device = try Device()
         defer { device.cleanUp() }
@@ -144,19 +143,6 @@ import Testing
         #expect(ReadingPosition.time(of: 2, in: words) == 1)
         #expect(ReadingPosition.time(of: 5, in: words) == 1)
         #expect(Entry(title: "", body: "📖 **мир**").projection.text.utf16.count == 6)
-    }
-
-    @Test func regenerationDuringPlaybackKeepsThePlayersPlace() throws {
-        let device = try Device()
-        defer { device.cleanUp() }
-        let session = PlaybackSession(context: device.context, publishesNowPlaying: false)
-        session.prepare(device.entry.id)
-        session.seek(to: 2.4)
-
-        try device.install("B", speed: 0.25)
-
-        #expect(device.entry.textOffset == 8)
-        #expect(session.currentTime == 0.5)
     }
 
     // MARK: - Partial timings
@@ -531,7 +517,7 @@ private struct Device {
         try context.save()
     }
 
-    private static func newFile() -> URL { .documentsDirectory.appending(path: "\(UUID().uuidString).m4a") }
+    private static func newFile() -> URL { LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a") }
 
     func listen(to seconds: TimeInterval, at date: Date) {
         entry.recordPosition(seconds: seconds, duration: nil, at: date)

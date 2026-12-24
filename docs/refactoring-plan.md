@@ -30,7 +30,7 @@ one of the restore (step 2) has been reproduced by a test.
 - [x] 5. An explicit sync merge session
 - [x] 6. A smaller `PlaybackSession`
 - [x] 7. Local cleanups
-- [ ] 8. A library package
+- [x] 8. A library package
 
 ## 1. Tests on every push
 
@@ -255,8 +255,10 @@ and passes the tests on its own.
 - [x] Move the library commands.
 - [x] Move sync and backup. `public` was then set anew from the compiler's errors, by name: a few members
       that share a name with a used one are open too.
-- [ ] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. The links of
-      `test/Reader` are to the text views: decide then whether they are worth a package of their own.
+- [x] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. Done: 382
+      tests run without the app. `LibraryCommandsTests` and `AudioFreeingTests` stay in `KoroTests`, since they also run
+      the commands of the audio screen and the queue. Of `LongBookBench` only links to the reader's files are left.
+      `test/Reader` is gone: its 13 tests are in `KoroTests`, which tests the text views anyway.
 
 ### The boundary
 
@@ -290,8 +292,8 @@ Everything the library took from the app when the boundary was set:
 - Done: `CurrentAudio` is in `AudioLibrary`; `SpeechEngineKind`, `SpeechPriority` and what `RememberedSpeech` stores are in
   `SpeechChoice`; the version of an engine's model stays in the app (`ModelStore+Shared`), and the library takes it as a
   parameter.
-- Done: `WordToken.remapped` has a file of its own, `NSRange.fits` is in `TextProjectionSupport`, which `test/Reader` links
-  too, and `PlatformImage` in `CoverImageManager`. The benchmark needs no stubs any more.
+- Done: `WordToken.remapped` has a file of its own, `NSRange.fits` is in `TextProjectionSupport`, and `PlatformImage` in
+  `CoverImageManager`. The benchmark needs no stubs any more.
 - Done: `KoroApp` makes the sync controller, `ItemsInUse` and `LibraryActivity` and passes them; the merges get what is in
   use from the controller, the screens take all three from the environment. The view modifier is in `KeepsInLibrary`.
 - Done: `LibraryLauncher` translates the `ScenePhase` for `AutomaticSync`, which does not import SwiftUI.

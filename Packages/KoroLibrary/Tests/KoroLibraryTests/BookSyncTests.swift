@@ -3,7 +3,6 @@ import SwiftData
 import Testing
 import ZIPFoundation
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// A device: an in-memory store and a `Books` directory of its own.
@@ -154,7 +153,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 // MARK: - Sync
 
 @MainActor
-@Suite(.serialized) struct BookSyncTests {
+@Suite(.serialized, .temporaryLibrary) struct BookSyncTests {
     @Test func aBookArrivesWholeWithItsDocumentsResourcesAndNoSourceFile() async throws {
         let a = try Device()
         let b = try Device()
@@ -465,7 +464,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
     @Test func aChapterOfABookTakesItsTimingsWithTheBookAndItsAudioAfterIt() async throws {
         let fm = FileManager.default
-        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documents = LibraryFiles.current.documents
         let a = try Device()
         let b = try Device()
         let audio = documents.appending(path: "\(UUID().uuidString).m4a")
@@ -506,7 +505,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
     @Test func aChapterWhoseTimingsDoNotComeKeepsAnOlderVersionSoTheNextSyncAsksAgain() async throws {
         let fm = FileManager.default
-        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documents = LibraryFiles.current.documents
         let a = try Device()
         let b = try Device()
         let audio = documents.appending(path: "\(UUID().uuidString).m4a")
@@ -621,7 +620,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 // MARK: - Backup
 
 @MainActor
-@Suite(.serialized) struct BookBackupTests {
+@Suite(.serialized, .temporaryLibrary) struct BookBackupTests {
     /// A library with a book that has notes, positions, a reading place and its source file.
     private func library() async throws -> (Device, Folder, [KoroLibrary.Entry], Note) {
         let a = try Device()
@@ -898,7 +897,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 /// Decision 19 of docs/books-speech.md: whether a device fetches the file of audio both records name does not
 /// depend on which record is newer. The device that wants it says so in its manifest; the other sends it.
 @MainActor
-@Suite(.serialized) struct AudioFetchSyncTests {
+@Suite(.serialized, .temporaryLibrary) struct AudioFetchSyncTests {
     private let bytes = Data((0..<2_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
 
     /// Two devices that hold the same book, the first chapter of which has generated audio on both.
@@ -910,7 +909,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         let hash = FileHashing.sha256(data: bytes)
         let chapter = try #require(try a.entries().first)
         let file = a.track(
-            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            LibraryFiles.current.documents
                 .appending(path: "\(UUID().uuidString).m4a"))
         try bytes.write(to: file)
         try AudioLibrary.installTimed(
@@ -1059,7 +1058,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         let regenerated = Data("regenerated audio".utf8)
         let source = try #require(try a.entries().first)
         let file = a.track(
-            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            LibraryFiles.current.documents
                 .appending(path: "\(UUID().uuidString).m4a"))
         try regenerated.write(to: file)
         try AudioLibrary.installTimed(
@@ -1125,7 +1124,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 /// Three devices that change the same library apart, then sync in every order. Each reads whole manifests of the
 /// others, as from a sync folder.
 @MainActor
-@Suite(.serialized) struct SyncConvergenceTests {
+@Suite(.serialized, .temporaryLibrary) struct SyncConvergenceTests {
     private static let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
 
     private struct Library {
@@ -1372,7 +1371,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
 /// Merging what other devices published in a folder: objects come late, one by one or not at all.
 @MainActor
-@Suite(.serialized) struct FolderMergeTests {
+@Suite(.serialized, .temporaryLibrary) struct FolderMergeTests {
     /// A device's manifest and its objects, by hash, as it would publish them.
     private struct Published {
         var device: DeviceManifest
@@ -1459,7 +1458,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     }
 
     private func setAudio(_ bytes: String, of entry: KoroLibrary.Entry, on device: Device) throws {
-        let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+        let file = device.track(LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"))
         try Data(bytes.utf8).write(to: file)
         entry.audioFileName = file.lastPathComponent
         entry.localAudioState = .available
@@ -1649,7 +1648,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 
     @Test func aCoverThatComesLateIsAskedForAgainAndTheOldOneStaysMeanwhile() async throws {
         let (a, b, shared) = (try Device(), try Device(), try Shared())
-        let covers = URL.documentsDirectory.appending(path: "Covers")
+        let covers = LibraryFiles.current.documents.appending(path: "Covers")
         try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
         defer { for device in [a, b] { device.cleanUp() } }
         func cover(_ bytes: String, of folder: Folder, on device: Device) throws {
@@ -1711,7 +1710,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         try a.context.save()
         let mine = try addEntry(to: b, id: theirs.id, audio: "old")
         // The name audio from the folder gets.
-        let old = b.track(URL.documentsDirectory.appending(path: "\(theirs.id.uuidString).m4a"))
+        let old = b.track(LibraryFiles.current.documents.appending(path: "\(theirs.id.uuidString).m4a"))
         try Data("old".utf8).write(to: old)
         mine.audioFileName = old.lastPathComponent
         try b.context.save()
@@ -1733,7 +1732,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         #expect(bytes(of: entry) == "new" && entry.version == 3)
         #expect(!FileManager.default.fileExists(atPath: old.path))
         // Nor is the file of the run that was not saved left over: nothing would ever name it.
-        let files = try FileManager.default.contentsOfDirectory(atPath: URL.documentsDirectory.path)
+        let files = try FileManager.default.contentsOfDirectory(atPath: LibraryFiles.current.documents.path)
             .filter { $0.contains(entry.id.uuidString) }
         #expect(files == [entry.audioFileURL?.lastPathComponent])
     }
@@ -2039,7 +2038,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 // MARK: - Whole syncs through a folder
 
 @MainActor
-@Suite(.serialized) struct FolderSyncTests {
+@Suite(.serialized, .temporaryLibrary) struct FolderSyncTests {
     /// Devices that share one folder. Each remembers the generation it published, as the app does.
     private final class Group {
         let root = URL.temporaryDirectory.appending(path: "Sync-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -2113,7 +2112,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         entry.recordBodyIdentity()
         entry.version = 1
         if let audio {
-            let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+            let file = device.track(LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"))
             try Data(audio.utf8).write(to: file)
             entry.audioFileName = file.lastPathComponent
             entry.localAudioState = .available
@@ -2518,7 +2517,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         for index in [1, 0] { try await group.sync(index) }
         let mine = try #require(try mac.entries().first)
         for (copy, bytes, device) in [(entry, "phone", phone), (mine, "mac", mac)] {
-            let file = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+            let file = device.track(LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"))
             try Data(bytes.utf8).write(to: file)
             copy.audioFileName = file.lastPathComponent
             copy.localAudioState = .available
@@ -2761,7 +2760,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
     /// The sender names a cover it still waits for itself, with the file name of an older one or none.
     @Test func aCoverThisDeviceHasIsTakenUnderItsOwnName() async throws {
         let group = try await Group(2)
-        let covers = URL.documentsDirectory.appending(path: "Covers")
+        let covers = LibraryFiles.current.documents.appending(path: "Covers")
         try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
         defer { group.cleanUp() }
         let (sender, receiver) = (group.devices[0], group.devices[1])
@@ -2853,7 +2852,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
 /// Every stored field, by model: a new one belongs here, and says how it travels. One that does is compared after a sync
 /// and after a restore.
 @MainActor
-@Suite(.serialized) struct CarriedFieldTests {
+@Suite(.serialized, .temporaryLibrary) struct CarriedFieldTests {
     private struct Field<Model> {
         let name: String
         let syncs: Bool
@@ -3004,7 +3003,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         book.setLastEntry(chapters[0].id, now: date(2))
         book.setReadingPlace(chapter: chapters[0], offset: 3, now: date(3))
 
-        let covers = URL.documentsDirectory.appending(path: "Covers")
+        let covers = LibraryFiles.current.documents.appending(path: "Covers")
         try FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
         let cover = device.track(covers.appending(path: "\(UUID().uuidString).jpg"))
         try Data("cover".utf8).write(to: cover)
@@ -3023,7 +3022,7 @@ private func isBookData(_ resource: SyncEngine.Resource) -> Bool {
         let entry = Entry(
             title: "Entry", body: "alpha *beta* gamma", createdAt: date(7), updatedAt: date(8), sortOrder: 9,
             folder: folder)
-        let audio = device.track(URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+        let audio = device.track(LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"))
         try Data("audio".utf8).write(to: audio)
         entry.audioFileName = audio.lastPathComponent
         entry.fileSize = 5

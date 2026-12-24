@@ -2,13 +2,12 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// Revisions are kept per entry id, so tests with their own entries don't interfere.
 @MainActor
-@Suite struct AudioLibraryTests {
-    private let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+@Suite(.temporaryLibrary) struct AudioLibraryTests {
+    private let documents = LibraryFiles.current.documents
 
     private func staged(_ text: String) throws -> URL {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).m4a")

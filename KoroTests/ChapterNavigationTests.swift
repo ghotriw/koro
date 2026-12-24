@@ -244,7 +244,7 @@ import Testing
             stream.completed(
                 .init(
                     source: first..<text.utf16.count, frames: 0..<(10 * SpeechBuffer.hz),
-                    words: BookLibrary.evenWords(of: text, duration: 10).filter { $0.nsRange.location >= first }))
+                    words: TestAudio.evenWords(of: text, duration: 10).filter { $0.nsRange.location >= first }))
             return text.utf16.count
         }
         let (player, _) = try await previewPausedStream(.contents, from: 11, in: library)

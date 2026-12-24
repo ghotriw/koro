@@ -26,11 +26,15 @@ jobs:
 
       - name: Test packages
         run: |
-          for package in Packages/SpeechAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro test/Reader; do
+          for package in Packages/SpeechAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro; do
             echo "::group::$package"
             swift test --package-path "$package"
             echo "::endgroup::"
           done
+
+      # One at a time, for the reason below.
+      - name: Test the library
+        run: swift test --package-path Packages/KoroLibrary --no-parallel
 
       # One at a time: started together, the tests share the main actor, and those that wait time out on this runner.
       - name: Test the app

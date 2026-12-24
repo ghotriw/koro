@@ -3,41 +3,9 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
-#if os(macOS)
-    import AppKit
-#elseif os(iOS)
-    import UIKit
-#endif
-
-/// Markdown that exercises the offsets: surrogate pairs, combining marks, right-to-left text, emoji sequences and
-/// nested or unusual formatting.
-private nonisolated let markdownFixtures = [
-    "",
-    "plain text",
-    "**bold** and *italic* and ***both***",
-    "**bold *nested* more**",
-    "📖 **мир**",
-    "𝄞 **clef** 😀 *smile*",
-    "e\u{301} *e\u{301}* **a\u{308}**",
-    "**مرحبا** بالعالم\nשלום *עולם*",
-    "👨‍👩‍👧 *family* 🇺🇦 **flag**",
-    "line one\n\nline *two*\n  indented",
-    "\\*escaped\\* and `code` and [link](https://example.com)",
-    "**unclosed and [broken",
-    "   leading and trailing   ",
-    "~~struck~~ ^super^ _under_",
-]
-
-@Suite struct MarkdownProjectionTests {
-    @Test(arguments: markdownFixtures)
-    func projectionTextEqualsCleanText(markdown: String) {
-        let projection = MarkdownProjection.make(body: markdown)
-        #expect(projection.text.utf16.elementsEqual(MarkdownTextHelper.cleanText(from: markdown).utf16))
-    }
-
+@Suite(.temporaryLibrary) struct MarkdownProjectionTests {
     @Test(arguments: markdownFixtures)
     func rangesFollowTheTextWithoutGaps(markdown: String) {
         let projection = MarkdownProjection.make(body: markdown)
@@ -68,44 +36,9 @@ private nonisolated let markdownFixtures = [
         #expect(plain != formatted)
         #expect(plain.textHash != MarkdownProjection.make(body: "one three").textHash)
     }
-
-    @Test(arguments: markdownFixtures)
-    func theReadersAttributedStringEqualsTheProjection(markdown: String) {
-        let projection = MarkdownProjection.make(body: markdown)
-        let rendered = MarkdownTextHelper.attributedString(
-            from: projection, fontSize: 18, fontDesign: .standard, lineSpacing: 1.5, textOpacity: 1)
-        #expect(rendered.string.utf16.elementsEqual(projection.text.utf16))
-        let fromMarkdown = MarkdownTextHelper.attributedString(
-            from: markdown, fontSize: 18, fontDesign: .standard, lineSpacing: 1.5, textOpacity: 1)
-        // The same styling through both entry points. Colors are dynamic and never compare equal.
-        #expect(fromMarkdown.string == rendered.string)
-        var index = 0
-        while index < rendered.length {
-            var range = NSRange(location: 0, length: 0)
-            let font = rendered.attribute(.font, at: index, effectiveRange: &range)
-            #expect(
-                (fromMarkdown.attribute(.font, at: index, effectiveRange: nil) as AnyObject?)?.isEqual(font) == true)
-            index = NSMaxRange(range)
-        }
-    }
-
-    #if os(macOS)
-        @Test @MainActor
-        func theTranscriptStorageEqualsTheProjection() {
-            for markdown in markdownFixtures {
-                let projection = MarkdownProjection.make(body: markdown)
-                let view = TranscriptTextView(
-                    projection: projection, activeRange: nil, fontSize: 18, lineSpacing: 1.5, fontDesign: .standard,
-                    textOpacity: 1, highlightColor: .yellow, onWordTapped: { _ in })
-                let storage = NSTextStorage()
-                view.render(in: storage, coordinator: TranscriptTextView.Renderer(view)) { _, _ in }
-                #expect(storage.string.utf16.elementsEqual(projection.text.utf16))
-            }
-        }
-    #endif
 }
 
-@Suite struct ProjectionCacheTests {
+@Suite(.temporaryLibrary) struct ProjectionCacheTests {
     private func key(_ hash: String, kind: EntryContentKind = .markdown, version: Int = 1) -> ProjectionCache.Key {
         .init(kind: kind, scope: .main, contentHash: hash, version: version)
     }
@@ -179,7 +112,7 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         })
 }
 
-@Suite struct TextIdentityTests {
+@Suite(.temporaryLibrary) struct TextIdentityTests {
     @Test func theEntryNamesItsIdentityWhereItSetsTheBody() {
         let entry = Entry(title: "E", body: "one **two**")
         entry.recordBodyIdentity()
@@ -388,7 +321,6 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         ) { _ in }
         #expect(entry.tokensAudioHash == "H")
         #expect(entry.timingsAreCurrent)
-
     }
 
     // MARK: Note duplicates
@@ -533,32 +465,6 @@ private func words(_ entries: [(String, Int, Int, Double)]) throws -> Data {
         #expect(edit.map(NSRange(location: 8, length: 5)) == NSRange(location: 6, length: 5))
         #expect(edit.map(NSRange(location: 4, length: 3)) == nil)
     }
-
-    #if os(macOS)
-        @Test @MainActor
-        func theReadingLineFindsTheNearestCharacterOnEmptyLines() throws {
-            let view = TranscriptTextView.TranscriptView(usingTextLayoutManager: true)
-            view.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
-            let text = "first\n\n\nlast"
-            try #require(view.textStorage).setAttributedString(
-                MarkdownTextHelper.attributedString(
-                    from: text, fontSize: 18, fontDesign: .standard, lineSpacing: 1.5, textOpacity: 1))
-            let manager = try #require(view.textLayoutManager)
-            manager.ensureLayout(for: manager.documentRange)
-            let origin = view.textContainerOrigin
-            let length = (text as NSString).length
-            var seen: [Int] = []
-            for y in stride(from: 1.0, to: 120.0, by: 10.0) {
-                let offset = try #require(view.nearestOffset(to: NSPoint(x: origin.x + 2, y: origin.y + y)))
-                #expect(offset >= 0 && offset <= length)
-                seen.append(offset)
-            }
-            // Moving down never moves back, and every line, empty ones too, answers.
-            #expect(seen == seen.sorted())
-            #expect(seen.first == 0)
-            #expect(seen.contains { $0 > 5 })
-        }
-    #endif
 
     // MARK: Reading without audio
 

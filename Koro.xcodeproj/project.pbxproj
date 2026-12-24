@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = D307AE1C2FB3D71F00851C23 /* ZIPFoundation */; };
 		E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* SpeechAlignmentCore */; };
 		E10100000000000000000002 /* SpeechAlignmentRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* SpeechAlignmentRuntime */; };
 		E10100000000000000000011 /* AudioProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000015 /* AudioProcessing */; };
@@ -71,6 +70,12 @@
 			path = KoroTests;
 			sourceTree = "<group>";
 		};
+		F30000000000000000000101 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Shared;
+			path = Packages/KoroLibrary/Tests/KoroLibraryTests/Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -79,7 +84,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				E3C8E0CF2FB3345700A84A55 /* MisakiCoreAIFallback in Frameworks */,
-				D307AE1D2FB3D71F00851C23 /* ZIPFoundation in Frameworks */,
 				E10100000000000000000001 /* SpeechAlignmentCore in Frameworks */,
 				E20200000000000000000001 /* KoroKokoro in Frameworks */,
 				E20300000000000000000001 /* KoroModels in Frameworks */,
@@ -107,6 +111,7 @@
 				D33C21282FB30E77005B18F8 /* Koro */,
 				D33C21272FB30E77005B18F8 /* Products */,
 				F30000000000000000000001 /* KoroTests */,
+				F30000000000000000000101 /* Shared */,
 			);
 			sourceTree = "<group>";
 		};
@@ -142,7 +147,6 @@
 			name = Koro;
 			packageProductDependencies = (
 				E3C8E0CE2FB3345700A84A55 /* MisakiCoreAIFallback */,
-				D307AE1C2FB3D71F00851C23 /* ZIPFoundation */,
 				E10100000000000000000005 /* SpeechAlignmentCore */,
 				E20200000000000000000005 /* KoroKokoro */,
 				E20300000000000000000005 /* KoroModels */,
@@ -171,6 +175,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				F30000000000000000000001 /* KoroTests */,
+				F30000000000000000000101 /* Shared */,
 			);
 			name = KoroTests;
 			productName = KoroTests;
@@ -207,7 +212,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */,
-				D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
 				E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */,
 				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
@@ -654,14 +658,6 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/weichsel/ZIPFoundation";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.9.20;
-			};
-		};
 		E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/ghotriw/MisakiKit";
@@ -683,11 +679,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		D307AE1C2FB3D71F00851C23 /* ZIPFoundation */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D307AE1B2FB3D71F00851C23 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
-			productName = ZIPFoundation;
-		};
 		E10100000000000000000005 /* SpeechAlignmentCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "Packages/SpeechAlignment" */;

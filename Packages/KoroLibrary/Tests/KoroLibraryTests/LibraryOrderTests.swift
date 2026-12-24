@@ -1,11 +1,10 @@
 import Foundation
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 @MainActor
-struct LibraryOrderTests {
+@Suite(.temporaryLibrary) struct LibraryOrderTests {
     private func entry(_ id: String, sortOrder: Int, createdAt: TimeInterval) -> Entry {
         Entry(
             id: UUID(uuidString: id)!, title: id, body: "", createdAt: Date(timeIntervalSince1970: createdAt),

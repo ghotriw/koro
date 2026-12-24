@@ -2,7 +2,6 @@ import BookImport
 import Foundation
 import SwiftData
 
-@testable import Koro
 @testable import KoroLibrary
 
 /// Installed audio always has word timings of its text (`AudioLibrary.install`), so the audio of a test does too.
@@ -23,7 +22,7 @@ extension Entry {
     static func evenTimings(of text: String, duration: TimeInterval = 1) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return try encoder.encode(BookLibrary.evenWords(of: text, duration: duration))
+        return try encoder.encode(TestAudio.evenWords(of: text, duration: duration))
     }
 
     /// Timings of `projection` and of the audio the entry has now.

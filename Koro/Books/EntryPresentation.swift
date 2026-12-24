@@ -2,8 +2,6 @@ import BookImport
 import Foundation
 import KoroLibrary
 
-// Kept apart from `ImageDisplay` and `ReaderBlockStyle`, which `test/Reader` compiles without the SwiftData models.
-
 nonisolated extension Entry {
     /// The image blocks of the chapter in reading order, with their alternative text. Empty for other entries and for
     /// a chapter that cannot be read.

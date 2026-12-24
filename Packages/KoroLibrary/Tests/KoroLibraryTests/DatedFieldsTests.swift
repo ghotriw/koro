@@ -2,7 +2,6 @@ import Foundation
 import SwiftData
 import Testing
 
-@testable import Koro
 @testable import KoroLibrary
 
 private let earlier = Date(timeIntervalSince1970: 1_700_000_000)
@@ -10,7 +9,7 @@ private let later = Date(timeIntervalSince1970: 1_800_000_000)
 private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 
 @MainActor
-@Suite struct DatedFieldsSyncTests {
+@Suite(.temporaryLibrary) struct DatedFieldsSyncTests {
     @Test func newerRemoteValuesAreTaken() throws {
         let local = try Library(continuous: false, finishedAt: earlier, updatedAt: earlier)
         let remote = try Library(continuous: true, finishedAt: later, updatedAt: later, sharing: local)
@@ -141,7 +140,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
 }
 
 @MainActor
-@Suite struct DatedFieldsBackupTests {
+@Suite(.temporaryLibrary) struct DatedFieldsBackupTests {
     @Test func backupRestoresDatedFields() async throws {
         let source = try Library(continuous: true, finishedAt: earlier, updatedAt: later)
         let archive = try await BackupManager.shared.createBackup(modelContext: source.context)
@@ -182,7 +181,7 @@ private let edited = Date(timeIntervalSince1970: 1_600_000_000)
     }
 }
 
-@Test func equalSortOrdersAreOrderedByCreationDateThenID() {
+@Test(.temporaryLibrary) func equalSortOrdersAreOrderedByCreationDateThenID() {
     let first = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     let second = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
     let entries = [
@@ -244,7 +243,7 @@ private func emptyContext() throws -> ModelContext {
 }
 
 @MainActor
-struct FolderPropertiesTests {
+@Suite(.temporaryLibrary) struct FolderPropertiesTests {
     @Test func newFolderKeepsItsDefaultWhenContinuousPlaybackIsOn() {
         let folder = Folder(name: "New")
 
