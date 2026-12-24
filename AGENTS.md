@@ -2,9 +2,9 @@
 
 ## Project Structure
 
-Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `PlaybackSession.swift` for playback, `LibraryCommands.swift` for the user’s changes to folders, entries and notes, `LibraryRecords.swift` for what sync and backup say about them, and `ReaderView.swift` for transcript interaction. Book creation lives in `Koro/BookCreation/`.
+Open `Koro.xcodeproj` and select the `Koro` scheme. App code lives in `Koro/`. Start with `KoroApp.swift` for startup, `PlaybackSession.swift` for playback, `LibraryRecords.swift` for what sync and backup say about folders, entries and notes, and `ReaderView.swift` for transcript interaction. Book creation lives in `Koro/BookCreation/`.
 
-`Packages/KoroLibrary/` holds the library: `Models.swift` for SwiftData models, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files. It knows nothing of screens, playback, speech engines or SwiftUI. Make `public` only what the app uses, and give public value types an explicit `Sendable`.
+`Packages/KoroLibrary/` holds the library: `Models.swift` for SwiftData models, `AudioLibrary.swift` for every change of an entry’s audio file, `LibraryTransaction.swift` for storing a change together with its files, `LibraryCommands.swift` for the user’s changes to folders, entries and notes. It knows nothing of screens, playback, speech engines or SwiftUI. Make `public` only what the app uses, and give public value types an explicit `Sendable`.
 
 `Packages/SpeechAlignment/Sources/` contains audio processing, alignment algorithms, runtime integration, and the C bridge to eSpeak-NG. Package tests live under `Packages/SpeechAlignment/Tests/`. Keep UI assets in `Koro/Assets.xcassets/`. Model pack sources live in `ModelPacks/`, published packs are listed in `Koro/ModelManifests/`, and `Packages/KoroModels/` downloads them.
 

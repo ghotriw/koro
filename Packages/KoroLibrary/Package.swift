@@ -8,12 +8,14 @@ let package = Package(
         .library(name: "KoroLibrary", targets: ["KoroLibrary"])
     ],
     dependencies: [
-        .package(path: "../BookImport")
+        .package(path: "../BookImport"),
+        // The version the app pins (see Koro.xcodeproj Package.resolved).
+        .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20"),
     ],
     targets: [
         .target(
             name: "KoroLibrary",
-            dependencies: ["BookImport"],
+            dependencies: ["BookImport", .product(name: "ZIPFoundation", package: "ZIPFoundation")],
             // As the app target is built.
             swiftSettings: [
                 .defaultIsolation(MainActor.self),

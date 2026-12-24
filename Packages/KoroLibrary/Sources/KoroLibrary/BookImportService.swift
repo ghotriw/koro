@@ -1,6 +1,5 @@
 import BookImport
 import Foundation
-import KoroLibrary
 import SwiftData
 
 #if os(macOS)
@@ -10,21 +9,26 @@ import SwiftData
 #endif
 
 /// How far an import has come, for the progress shown while it runs.
-nonisolated struct BookImportProgress: Equatable, Sendable {
-    var message: String
+public nonisolated struct BookImportProgress: Equatable, Sendable {
+    public var message: String
     /// 0 to 1.
-    var fraction: Double
+    public var fraction: Double
+
+    public init(message: String, fraction: Double) {
+        self.message = message
+        self.fraction = fraction
+    }
 }
 
 /// What an import produced, for the report shown afterwards.
-nonisolated struct BookImportOutcome: Sendable {
-    var folderID: UUID
-    var title: String
-    var chapterCount: Int
-    var report: ImportReport
+public nonisolated struct BookImportOutcome: Sendable {
+    public var folderID: UUID
+    public var title: String
+    public var chapterCount: Int
+    public var report: ImportReport
     /// The book is saved but its files are still in `Books/Staging/`: the rename failed, the book reads from there
     /// and the next launch retries.
-    var filesInStaging: Bool
+    public var filesInStaging: Bool
 }
 
 nonisolated enum BookImportError: Error, LocalizedError, Equatable {
@@ -40,11 +44,13 @@ nonisolated enum BookImportError: Error, LocalizedError, Equatable {
 }
 
 /// Seams for tests: each step that can fail on its own.
-struct BookImportHooks {
+public struct BookImportHooks {
     /// Runs after the models are inserted and before the save.
     var beforeSave: @MainActor () throws -> Void = {}
-    var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
-    var move: (URL, URL) throws -> Void = BookStorage.move
+    public var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+    public var move: (URL, URL) throws -> Void = BookStorage.move
+
+    public init() {}
 }
 
 /// One chapter, ready to become an entry.
@@ -64,7 +70,7 @@ nonisolated struct PreparedBook: Sendable {
     var folderID: UUID
     var title: String
     var language: String?
-    var credits: [KoroLibrary.Credit]
+    var credits: [Credit]
     var chapters: [PreparedChapter]
     var contents: [BookContentsItem]
     var resources: [BookResourceRef]
@@ -91,11 +97,11 @@ nonisolated struct BookSourceRef: Codable, Equatable {
 /// 3. the staging directory is renamed to `Books/<folder ID>/`.
 /// A failure or a cancellation before the save removes the staging directory at once. After the save the book
 /// exists: a failed rename keeps the directory, and the next launch finishes it (`BookStorage.resolveStaging`).
-nonisolated enum BookImportService {
-    static let sourceFileName = "source.epub"
+public nonisolated enum BookImportService {
+    public static let sourceFileName = "source.epub"
 
     @MainActor
-    static func importBook(
+    public static func importBook(
         from url: URL, into context: ModelContext, storage: BookStorage = BookStorage(),
         hooks: BookImportHooks = BookImportHooks(), speech: BookSpeechSettings = .lastSelected(),
         progress: @escaping @Sendable (BookImportProgress) -> Void = { _ in }
@@ -215,7 +221,7 @@ nonisolated enum BookImportService {
 
         return PreparedBook(
             folderID: folderID, title: book.metadata.title, language: book.metadata.language,
-            credits: book.metadata.credits.map { KoroLibrary.Credit(name: $0.name, role: $0.role) }, chapters: chapters,
+            credits: book.metadata.credits.map { Credit(name: $0.name, role: $0.role) }, chapters: chapters,
             contents: convert(book.contents, entryIDs: entryIDs),
             resources: book.resources.map { BookResourceRef(id: $0.id, mediaType: $0.mediaType, hash: $0.hash) },
             coverFile: book.cover.flatMap { resourceFiles[$0] }, sourceHash: book.source.fileHash,
@@ -224,7 +230,7 @@ nonisolated enum BookImportService {
 
     /// Contents with entry IDs in place of the importer's chapter IDs. A target whose chapter is unknown keeps its
     /// label and loses the target (the importer reports none of these in a finished book).
-    static func convert(_ items: [ContentsItem], entryIDs: [ChapterID: UUID]) -> [BookContentsItem] {
+    public static func convert(_ items: [ContentsItem], entryIDs: [ChapterID: UUID]) -> [BookContentsItem] {
         items.map { item in
             BookContentsItem(
                 label: item.label, entryID: item.target.flatMap { entryIDs[$0.chapter] },

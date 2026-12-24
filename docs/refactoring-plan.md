@@ -254,7 +254,7 @@ and passes the tests on its own.
       by the build before opens as it is. The package has no tests of its own yet: `KoroTests` imports it `@testable`.
       Some of it is `public` only for the commands and the sync, which are still in the app: take that back when they
       have moved.
-- [ ] Move the library commands.
+- [x] Move the library commands.
 - [ ] Move sync and backup.
 - [ ] Move the tests and benchmarks to the package, without symbolic links to library code, and add it to CI. The links of
       `test/Reader` are to the text views: decide then whether they are worth a package of their own.

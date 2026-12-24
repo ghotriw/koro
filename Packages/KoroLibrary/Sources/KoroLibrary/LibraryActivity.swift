@@ -7,14 +7,16 @@ import Observation
 ///
 /// Nothing in it is observed: `Observable` is for the environment, from which the screens take it.
 @MainActor
-final class LibraryActivity: Observable {
+public final class LibraryActivity: Observable {
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    var isIdle: Bool { tasks.isEmpty }
+    public init() {}
+
+    public var isIdle: Bool { tasks.isEmpty }
 
     /// Starts `work` on the main actor and tracks it until it finishes.
     @discardableResult
-    func run(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    public func run(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let id = UUID()
         let task = Task { @MainActor [weak self] in
             await work()
@@ -26,7 +28,7 @@ final class LibraryActivity: Observable {
 
     /// Cancels everything that runs and returns once all of it has finished. Work that ignores cancellation is
     /// waited for, so nothing writes into the library afterwards.
-    func cancelAllAndWait() async {
+    public func cancelAllAndWait() async {
         while !tasks.isEmpty {
             let running = Array(tasks.values)
             running.forEach { $0.cancel() }

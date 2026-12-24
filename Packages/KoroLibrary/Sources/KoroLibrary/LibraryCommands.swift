@@ -1,10 +1,9 @@
 import Foundation
-import KoroLibrary
 import SwiftData
 
 /// The user's changes to folders, entries and notes. Each is stored whole or not at all (`LibraryTransaction`), so a screen only
 /// calls it and shows its error. Deletions are in `DeletionService`.
-enum LibraryCommands {
+public enum LibraryCommands {
     struct CoverUnreadable: LocalizedError {
         var errorDescription: String? { "The cover image could not be read." }
     }
@@ -14,18 +13,25 @@ enum LibraryCommands {
     }
 
     /// What the user sets in a folder's properties.
-    struct FolderProperties {
-        var name: String
-        var icon: String
+    public struct FolderProperties {
+        public var name: String
+        public var icon: String
         /// The name of the cover's file, already among the covers. If the command fails it is still the caller's.
-        var cover: String?
-        var continuousPlayback: Bool
+        public var cover: String?
+        public var continuousPlayback: Bool
+
+        public init(name: String, icon: String, cover: String? = nil, continuousPlayback: Bool) {
+            self.name = name
+            self.icon = icon
+            self.cover = cover
+            self.continuousPlayback = continuousPlayback
+        }
     }
 
     // MARK: - Folders
 
     @discardableResult
-    static func addFolder(
+    public static func addFolder(
         _ properties: FolderProperties, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws -> Folder {
@@ -42,7 +48,7 @@ enum LibraryCommands {
         }
     }
 
-    static func change(
+    public static func change(
         _ folder: Folder, to properties: FolderProperties, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -63,7 +69,7 @@ enum LibraryCommands {
     }
 
     /// Stores the order of the library's folders.
-    static func order(
+    public static func order(
         _ folders: [Folder], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try LibraryTransaction.run(in: context, save: save) { _ in
@@ -75,7 +81,7 @@ enum LibraryCommands {
     }
 
     /// Sets the voice and speed the book's audio is made with. Audio made with others becomes outdated.
-    static func setSpeech(
+    public static func setSpeech(
         voice: String, speed: Double, of folder: Folder, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -93,13 +99,13 @@ enum LibraryCommands {
     // MARK: - Entries
 
     /// A sync can delete the folder while the audio of its new entry is made.
-    static func requireInLibrary(_ folder: Folder) throws {
+    public static func requireInLibrary(_ folder: Folder) throws {
         guard folder.modelContext != nil, !folder.isDeleted else { throw FolderDeleted() }
     }
 
     /// Adds `entry`, which is in no library yet, at the end of `folder`, with the speech made for it.
     /// - Parameter speech: removed by the caller if this fails.
-    static func add(
+    public static func add(
         _ entry: Entry, to folder: Folder, speech: StagedSpeech? = nil, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -116,7 +122,7 @@ enum LibraryCommands {
     /// Changes an entry's title or text; nil leaves it as it is. The audio follows the text (`AudioLibrary.changeText`).
     /// - Parameter deletingRecording: without the user's consent an edit that would cost a recording throws
     ///   `AudioLibrary.RecordingWouldBeLost`.
-    static func edit(
+    public static func edit(
         _ entry: Entry, title: String?, body: String?, deletingRecording: Bool = false, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -132,7 +138,7 @@ enum LibraryCommands {
     }
 
     /// Stores the order of a folder's entries.
-    static func order(
+    public static func order(
         _ entries: [Entry], in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try LibraryTransaction.run(in: context, save: save) { _ in
@@ -143,7 +149,7 @@ enum LibraryCommands {
         }
     }
 
-    static func markUnfinished(
+    public static func markUnfinished(
         _ entry: Entry, in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try LibraryTransaction.run(in: context, save: save) { _ in entry.markUnfinished() }
@@ -152,7 +158,7 @@ enum LibraryCommands {
     // MARK: - Notes
 
     /// - Parameter identity: the text `range` was chosen in, the one on screen.
-    static func addNote(
+    public static func addNote(
         quote: String, range: NSRange, in identity: TextIdentity, to entryID: UUID, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -165,7 +171,7 @@ enum LibraryCommands {
         }
     }
 
-    static func setComment(
+    public static func setComment(
         _ comment: String, of note: Note, in context: ModelContext,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {

@@ -1,11 +1,10 @@
 import Foundation
-import KoroLibrary
 import SwiftData
 
 /// Central deletion utility. Always use this instead of calling modelContext.delete directly.
 /// Ensures files are cleaned up and tombstones are written. They are written whether or not the device syncs and are
 /// kept for good: a device that was away, or its old manifest, would otherwise bring back what was deleted.
-enum DeletionService {
+public enum DeletionService {
 
     // MARK: - The user's deletions
 
@@ -13,7 +12,7 @@ enum DeletionService {
     /// after the save: a save that fails, or a kill before it, leaves the folder with its files.
     /// - Parameter tombstones: those of another device, when the deletion comes from it: they are stored with the deletion
     ///   as they are. One written here would be of a higher version and win over an edit the deletion must lose to.
-    static func delete(
+    public static func delete(
         _ folder: Folder, in context: ModelContext, books: BookStorage = BookStorage(), tombstones: [Tombstone]? = nil,
         save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
@@ -24,26 +23,26 @@ enum DeletionService {
             for entry in folder.entries { load(entry) }
             remove(
                 folder, in: context, tombstones: tombstones == nil, discard: transaction.discards,
-                release: { id in transaction.afterStoring { release(id) } })
+                release: { id in transaction.afterStoring { AudioLibrary.announceDeletion(of: id) } })
             for tombstone in tombstones ?? [] { context.insert(tombstone) }
             if isBook { transaction.afterStoring { books.removeFiles(of: id) } }
         }
     }
 
     /// Deletes an entry with its files, stored whole or not at all.
-    static func delete(
+    public static func delete(
         _ entry: Entry, in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try LibraryTransaction.run(in: context, save: save) { transaction in
             load(entry)
             remove(
                 entry, in: context, tombstone: true, discard: transaction.discards,
-                release: { id in transaction.afterStoring { release(id) } })
+                release: { id in transaction.afterStoring { AudioLibrary.announceDeletion(of: id) } })
         }
     }
 
     /// Deletes a note.
-    static func delete(
+    public static func delete(
         _ note: Note, in context: ModelContext, save: (ModelContext) throws -> Void = { try $0.save() }
     ) throws {
         try LibraryTransaction.run(in: context, save: save) { _ in remove(note, in: context, tombstone: true) }
@@ -59,9 +58,9 @@ enum DeletionService {
     ///   - tombstones: as in `delete`.
     ///   - discard: gets the files, to delete them once the context is saved.
     ///   - release: ends the work for an entry; a transaction does it once the deletion is stored.
-    static func remove(
+    public static func remove(
         _ folder: Folder, in context: ModelContext, tombstones: Bool, discard: (URL) -> Void,
-        release: (UUID) -> Void = { release($0) }
+        release: (UUID) -> Void = { AudioLibrary.announceDeletion(of: $0) }
     ) {
         for entry in folder.entries {
             // The folder's cascade deletes the entry itself, but writes no tombstone and knows of no files.
@@ -73,17 +72,12 @@ enum DeletionService {
     }
 
     /// As above, for an entry.
-    static func remove(
+    public static func remove(
         _ entry: Entry, in context: ModelContext, tombstone: Bool, discard: (URL) -> Void,
-        release: (UUID) -> Void = { release($0) }
+        release: (UUID) -> Void = { AudioLibrary.announceDeletion(of: $0) }
     ) {
         removeBelongings(of: entry, in: context, tombstone: tombstone, discard: discard, release: release)
         context.delete(entry)
-    }
-
-    /// Ends what still runs for a deleted entry, and drops the results of what reads its audio.
-    private static func release(_ entryID: UUID) {
-        AudioLibrary.announceDeletion(of: entryID)
     }
 
     private static func removeBelongings(
@@ -109,7 +103,7 @@ enum DeletionService {
     }
 
     /// As above, for a note.
-    static func remove(_ note: Note, in context: ModelContext, tombstone: Bool) {
+    public static func remove(_ note: Note, in context: ModelContext, tombstone: Bool) {
         if tombstone { writeNoteTombstone(note, in: context) }
         context.delete(note)
     }
