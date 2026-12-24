@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Host side of the row-folded generator (the Neural Engine generator).
 ///
 /// The Neural Engine rejects any tensor axis over 16,384, and the generator's

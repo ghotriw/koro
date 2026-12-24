@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Multifunction Core ML packages for the bucketed stages.
 ///
 /// A multifunction `mlprogram` (coremltools 8+, macOS 15) holds one fixed-shape

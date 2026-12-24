@@ -44,7 +44,7 @@ Report build results separately from runtime checks. Verify speech generation on
 
 Follow the history’s short, imperative subjects, such as “Add interactive simulator launch script”. Describe the user-visible change, link relevant issues, and report commands run and devices tested. Include screenshots for UI changes and flag any unverified behavior.
 
-Update README.md when features or supported platforms change, and [the development guide](docs/development.md) when build commands or dependencies change.
+Update README.md when features or supported platforms change, and [the development guide](docs/development.md) when build commands or dependencies change. When a dependency, a bundled model or borrowed code changes, update [the third-party notices](THIRD_PARTY_NOTICES.md) and `LICENSES/`.
 
 ## Agent Instructions
 

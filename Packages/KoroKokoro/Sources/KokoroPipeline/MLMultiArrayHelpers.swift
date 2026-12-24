@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Helpers for CoreML MLMultiArray construction, matrix operations,
 /// and zero-padding to bucket geometry.
 ///

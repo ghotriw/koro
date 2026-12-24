@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Compiles `.mlpackage` files, optionally keeping the compiled bundles across launches.
 ///
 /// `MLModel.compileModel` writes into a temporary directory the system may

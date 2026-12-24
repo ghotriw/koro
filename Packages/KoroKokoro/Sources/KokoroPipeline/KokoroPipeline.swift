@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Kokoro TTS pipeline orchestrator: chains CoreML models + Swift DSP.
 ///
 /// Replaces the Python ``extract_vocoder_inputs()`` + ``build_decoder_har_post_inputs_np()``

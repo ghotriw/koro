@@ -81,6 +81,27 @@ versions, the minor version for features and new model pack revisions, and the p
 version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
 `KORO_BUILD`, and `KORO_ADHOC_SIGN=1` for the Mac app.
 
+### Licenses in a release
+
+Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
+
+- carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA;
+- offer the source that matches the build: Koro at the release tag, its dependencies, and
+  eSpeak-NG with the scripts that built its framework;
+- link to that source in the release notes.
+
+The build scripts and the release workflow do not do this yet, and the exact source of the prebuilt
+eSpeak-NG framework is not confirmed. Resolve both before the next public release.
+
+The published Kokoro and Phonon packs have no license files yet. Add them in the
+assemble scripts: `check_bundle.py --exact` rejects files it does not know, and `publish_model.sh`
+lists every file except `README.md` in the manifest the app downloads by.
+
+When a dependency, a bundled model or borrowed code changes, update
+[the third-party notices](../THIRD_PARTY_NOTICES.md) and the texts in [LICENSES](../LICENSES/).
+[PhononCore-Rust.txt](../LICENSES/PhononCore-Rust.txt) names the command that lists the Rust
+libraries of PhononCore.
+
 ## Project layout
 
 - [Koro](../Koro/) contains the SwiftUI, UIKit and AppKit interface, playback and speech

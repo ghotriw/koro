@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Native Swift implementation of the hn-nsf harmonic source generation path.
 ///
 /// Replaces the PyTorch ``SourceModuleHnNSF`` / ``SineGen`` + STFT pipeline

@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Hybrid generator: Neural Engine convolutions + Metal AdaIN/Snake.
 ///
 /// On the ANE an elementwise pass costs about as much as a whole k=11 conv,

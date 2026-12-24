@@ -45,15 +45,14 @@ Speech models are not included in the app. Download Kokoro or Phonon under the v
 
 See [the development guide](docs/development.md) for building Koro from source, running tests and publishing releases.
 
-## License and distribution
+## License
 
-Koro is licensed under MIT. The alignment runtime includes GPL-3.0-licensed
-eSpeak-NG. The downloaded Kokoro models and voices are Apache-2.0, from
-[hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and
-[mattmireles/kokoro-coreml](https://huggingface.co/mattmireles/kokoro-coreml).
-The downloaded Phonon models are a Core ML export of
-[gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en), licensed under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which forbids
-commercial use. Its voices, from
-[gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices), are Apache-2.0. Distribution review is pending. Read the
-[third-party notices](Packages/SpeechAlignment/THIRD_PARTY_NOTICES.md) before shipping a build.
+Copyright 2026 Andrii Honcharov. Koro's source code is licensed under the [Apache License 2.0](LICENSE).
+
+Release builds include eSpeak-NG and are distributed under the
+[GNU General Public License v3.0](LICENSES/GPL-3.0.txt).
+
+Speech models are downloaded separately and have their own licenses. Phonon models are restricted
+to non-commercial use.
+
+See [third-party notices](THIRD_PARTY_NOTICES.md) for details.

@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 // SplitDuration.swift: the duration and F0Ntrain models as two Core ML programs each.
 //
 // Front: the PL-BERT (ALBERT) encoder and the text-encoder CNN, exported in an

@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// Language-neutral tensor dump writer for audio parity debugging.
 ///
 /// Writes ``tensor_manifest.json`` plus little-endian raw ``.f32`` / ``.i32``

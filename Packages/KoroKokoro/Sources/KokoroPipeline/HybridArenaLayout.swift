@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 // Compiled only with -DKOKORO_E5, off by default: the private e5rt path names
 // private frameworks (Espresso), which App Store builds must not contain.
 // Benchmarks: swift build -c release --package-path swift -Xswiftc -DKOKORO_E5,

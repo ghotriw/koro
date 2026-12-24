@@ -1,3 +1,5 @@
+// Changed in Koro from kokoro-coreml at 6b3bbac (Apache-2.0). See LICENSE-KokoroPipeline.
+
 /// When the hybrid generator may run, and what happens when it fails.
 ///
 /// The SDK and app path treat the hybrid as an optimization: the first hybrid
