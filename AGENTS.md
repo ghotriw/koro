@@ -20,7 +20,7 @@ The command initializes the pinned eSpeak-NG dependency. The app downloads Kokor
 
 - `./build.sh ios` builds an unsigned Release IPA at `dist/Koro.ipa`.
 - `./run-simulator.sh` prompts for a simulator and build configuration.
-- `./build.sh mac` builds the Mac app. See [README.md](README.md) for platform limitations.
+- `./build.sh mac` builds the Mac app. See [the development guide](docs/development.md) for platform limitations.
 
 ## Architecture and Compatibility
 
@@ -44,7 +44,7 @@ Report build results separately from runtime checks. Verify speech generation on
 
 Follow the history’s short, imperative subjects, such as “Add interactive simulator launch script”. Describe the user-visible change, link relevant issues, and report commands run and devices tested. Include screenshots for UI changes and flag any unverified behavior.
 
-Update README.md when build commands, dependencies or supported platforms change.
+Update README.md when features or supported platforms change, and [the development guide](docs/development.md) when build commands or dependencies change.
 
 ## Agent Instructions
 

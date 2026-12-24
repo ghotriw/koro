@@ -1,7 +1,7 @@
 # Publish a model pack
 
 Run commands from the Koro repository root. For a normal app build, follow
-[Run on an iPhone or Mac](../../README.md#run-on-an-iphone-or-mac).
+[Build from source](../../docs/development.md#build-from-source).
 The app downloads Kokoro and Phonon at runtime. Most of this guide covers Kokoro.
 For Phonon, see [Phonon](#phonon).
 
