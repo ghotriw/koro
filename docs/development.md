@@ -105,7 +105,7 @@ libraries of PhononCore.
 - [KoroLibrary](../Packages/KoroLibrary/README.md) holds the SwiftData models, the library's
   files, the commands that change it, the import of books and chapters, sync and backup.
 - [KoroKokoro](../Packages/KoroKokoro/README.md) runs the Core ML pipeline with
-  [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.2.x and its bundled English part-of-speech model.
+  [MisakiKit](https://github.com/ghotriw/MisakiKit) 1.3.x and its bundled English part-of-speech model.
 - [PhononTTS](https://github.com/ghotriw/xn-ptts/releases/tag/v0.10.0-koro.3) provides Phonon speech, word timings and resumable source ranges.
 - [BookImport](../Packages/BookImport/) imports EPUB into chapter documents and projects them into text.
 - [KoroModels](../Packages/KoroModels/) downloads, verifies and removes model packs.

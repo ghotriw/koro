@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ghotriw/MisakiKit",
       "state" : {
-        "revision" : "c7dc28330fb09016a5006375de288387a076a3c1",
-        "version" : "1.2.1"
+        "revision" : "9f48bacfc4703948b1b894c47a92d36664450fec",
+        "version" : "1.3.0"
       }
     },
     {

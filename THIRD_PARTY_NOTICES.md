@@ -13,7 +13,7 @@ terms.
 | Component | Version | License |
 | --- | --- | --- |
 | [eSpeak-NG](https://github.com/espeak-ng/espeak-ng), built without changes, in [swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment) 0.1.0 ([Apache-2.0](LICENSE)) | `3a04c042`, after 1.52.0. [Source and build](https://github.com/ghotriw/swift-forced-alignment/releases/tag/espeak-ng-1.52.0-3a04c042.1) | [GPL-3.0-or-later](LICENSES/GPL-3.0.txt), with parts under [BSD-2-Clause](LICENSES/eSpeak-NG-BSD-2-Clause.txt) and the [Unicode license](LICENSES/eSpeak-NG-Unicode.txt) |
-| [MisakiKit](https://github.com/ghotriw/MisakiKit), based on [MisakiSwift](https://github.com/mlalma/MisakiSwift) and [Misaki](https://github.com/hexgrad/misaki) | 1.2.1 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| [MisakiKit](https://github.com/ghotriw/MisakiKit), based on [MisakiSwift](https://github.com/mlalma/MisakiSwift) and [Misaki](https://github.com/hexgrad/misaki) | 1.3.0 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [English part-of-speech tagger](https://github.com/sloria/textblob-aptagger) from NLTK data, in MisakiKit. Copyright 2013 Matthew Honnibal | `averaged_perceptron_tagger_eng` | [MIT](LICENSES/averaged-perceptron-tagger-MIT.txt) |
 | BART pronunciation models for [US](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us) and [GB](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb) English by PeterReid, converted to Core AI for Koro | From MisakiSwift 1.0.5 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [kokoro-coreml](https://github.com/mattmireles/kokoro-coreml) by mattmireles, the source of `Packages/KoroKokoro/Sources/KokoroPipeline` | `6b3bbac` | [Apache-2.0](LICENSES/Apache-2.0.txt). Changed files say so at the top |
@@ -29,7 +29,7 @@ terms.
   at `a5631b2` (SHA-256 `dc4a02e62d4fcb4bb4097ecf00db89b8e1a12a549a52ab6adfbba220b80a55c5`) and
   [graphemes_to_phonemes_en_gb](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb/tree/d8357d5067fa26a5c34134d6bbcf4bbf000c0ac8)
   at `d8357d5` (SHA-256 `4994f474bb6f4584076a4e98189caaec11aa3f773a0d82d5bc263a03dd07e703`).
-  MisakiKit 1.2.1 carries the same bytes as `us_bart.safetensors` and `gb_bart.safetensors`.
+  MisakiKit 1.3.0 carries the same bytes as `us_bart.safetensors` and `gb_bart.safetensors`.
   [The KoroKokoro README](https://github.com/ghotriw/koro/blob/main/Packages/KoroKokoro/README.md#pipeline) describes the export to Core AI.
 - **Part-of-speech tagger.** The source is `averaged_perceptron_tagger_eng.weights.json` of NLTK data
   (SHA-256 `789e8e35f6fac656d9b7eccea29ba4e8a137cbb5b525dd31f39e4291a9e80832`), packed by
