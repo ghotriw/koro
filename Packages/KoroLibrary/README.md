@@ -60,3 +60,7 @@ sync compares versions, a restore is the user's deliberate act and compares date
 `LibraryFiles` is the only place that knows. It has no default, because the library deletes files there and the tests
 of a package have no sandbox. `KoroApp` calls `LibraryFiles.use` before the store opens; the tests get a temporary
 folder from the trait `.temporaryLibrary`. Without either, `LibraryFiles.current` stops the process.
+
+Large files of one use, such as a backup to share or one being restored, go into a `ScratchFolder`: the next launch
+removes what is left there. Do not prepare files beside the library's audio: after a crash nothing tells them from audio
+whose store was lost, which must not be deleted.

@@ -47,12 +47,7 @@ struct CoverArtwork: View {
     let isFolder: Bool
     let iconName: String?
 
-    private var uiImage: PlatformImage? {
-        if let imageName, let url = CoverImageManager.shared.getURL(for: imageName) {
-            return PlatformImage(contentsOfFile: url.path)
-        }
-        return nil
-    }
+    private var uiImage: PlatformImage? { CoverImageManager.shared.image(named: imageName) }
 
     private var color: Color {
         var hash: UInt32 = 0

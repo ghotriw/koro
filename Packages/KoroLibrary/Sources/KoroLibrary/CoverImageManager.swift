@@ -9,6 +9,13 @@
 public struct CoverImageManager {
     public static let shared = CoverImageManager()
 
+    /// Decoded covers by file name, up to 64 MB. A name is never given to another cover.
+    private static let decoded: NSCache<NSString, PlatformImage> = {
+        let cache = NSCache<NSString, PlatformImage>()
+        cache.totalCostLimit = 64 << 20
+        return cache
+    }()
+
     private var coversDirectoryURL: URL {
         let url = LibraryFiles.current.covers
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -61,6 +68,7 @@ public struct CoverImageManager {
         guard let name = name else { return }
         let fileURL = coversDirectoryURL.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: fileURL)
+        Self.decoded.removeObject(forKey: name as NSString)
     }
 
     public func getURL(for name: String?) -> URL? {
@@ -69,9 +77,21 @@ public struct CoverImageManager {
         return FileManager.default.fileExists(atPath: fileURL.path) ? fileURL : nil
     }
 
+    /// The cover, read once and then kept while memory allows. Nil without a file or when it is not an image.
+    public func image(named name: String?) -> PlatformImage? {
+        guard let name else { return nil }
+        if let image = Self.decoded.object(forKey: name as NSString) { return image }
+        guard let url = getURL(for: name), let image = PlatformImage(contentsOfFile: url.path) else { return nil }
+        Self.decoded.setObject(image, forKey: name as NSString, cost: Int(image.size.width * image.size.height) * 4)
+        return image
+    }
+
     #if os(iOS)
         private func prepareImage(_ image: PlatformImage, size: CGSize) -> PlatformImage? {
-            let renderer = UIGraphicsImageRenderer(size: size)
+            // In pixels: by default the image gets the scale of the screen.
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
             return renderer.image { context in
                 let aspectWidth = size.width / image.size.width
                 let aspectHeight = size.height / image.size.height

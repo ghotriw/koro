@@ -25,9 +25,8 @@ nonisolated struct BackupArchive: Sendable {
     @concurrent
     static func read(_ archive: URL) async throws -> BackupArchive {
         let fm = FileManager.default
-        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = try ScratchFolder.make()
         do {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             try fm.unzipItem(at: archive, to: directory)
             let items = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             let root = items.count == 1 && items[0].hasDirectoryPath ? items[0] : directory

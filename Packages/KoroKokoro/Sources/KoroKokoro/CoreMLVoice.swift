@@ -35,8 +35,13 @@ extension TextChunk {
 /// Confined to the synthesis actor for the lifetime of a chapter.
 public final class CoreMLVoice {
     private struct Weights: Decodable {
-        let linear_weights: [Float]
-        let linear_bias: Float
+        let linearWeights: [Float]
+        let linearBias: Float
+
+        enum CodingKeys: String, CodingKey {
+            case linearWeights = "linear_weights"
+            case linearBias = "linear_bias"
+        }
     }
     private struct Config: Decodable { let vocab: [String: Int32] }
 
@@ -79,7 +84,7 @@ public final class CoreMLVoice {
         self.voice = voice
         pipeline = try KokoroPipeline(
             modelsDirectory: pack.appendingPathComponent("coreml"),
-            linearWeights: weights.linear_weights, linearBias: weights.linear_bias,
+            linearWeights: weights.linearWeights, linearBias: weights.linearBias,
             compiledModelCache: compiledModelCache)
         guard !pipeline.availableBucketSeconds().isEmpty else { throw PipelineError.noBucketAvailable }
         // Reserve BOS and EOS, including on installations with only the original t128 pair.

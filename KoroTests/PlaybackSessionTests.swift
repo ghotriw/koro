@@ -1506,7 +1506,7 @@ private final class Library {
     }
 
     func newFile() -> URL {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = LibraryFiles.current.documents
             .appending(path: "\(UUID().uuidString).caf")
         files.append(url)
         return url

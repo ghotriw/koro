@@ -67,8 +67,8 @@ git tag -a v1.0.0 -m "Koro 1.0.0"
 git push origin v1.0.0
 ```
 
-[The CI workflow](../.github/workflows/ci.yml) runs the package and app tests on every push
-to a branch and on pull requests from forks.
+[The CI workflow](../.github/workflows/ci.yml) runs the linter, the package and app tests
+and an unsigned iOS build on every push to a branch and on pull requests from forks.
 
 [The release workflow](../.github/workflows/release.yml) runs the same tests and builds on
 GitHub's Xcode 27 runner: an ad-hoc signed Mac app and an unsigned IPA. It then

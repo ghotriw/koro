@@ -601,5 +601,11 @@ final class AudioQueue {
             .first
     }
 
-    private func save() { try? context?.save() }
+    private func save() {
+        do {
+            try context?.save()
+        } catch {
+            print("❌ AudioQueue: couldn't save the queue: \(error)")
+        }
+    }
 }

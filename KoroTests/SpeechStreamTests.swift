@@ -63,6 +63,61 @@ struct SpeechStreamTests {
         }
     }
 
+    /// A chapter can have a word with a typographic apostrophe and, much later, the same word with a straight one.
+    @Test(arguments: ["", " “She didn't,” I said.", " It was \"so\"."])
+    func wordsWithMixedQuotationMarksKeepTheirPlaces(ending: String) throws {
+        let g2p = try KokoroText.phonemizer(british: false, fallback: nil)
+        let text = "\n" + String(repeating: "“I didn’t,” said Zoë. It wasn’t ‘so’ easy!Then\n", count: 20) + ending
+        let normalized = KokoroText.normalize(text)
+        var source = KokoroSource(text: text, normalized: normalized)
+        var places = KokoroWordPlaces(text: text)
+        var last = 0
+        for chunk in KokoroText.splitIntoParagraphs(normalized) {
+            let tokens = KokoroText.tokens(chunk, g2p: g2p)
+            let ends = try source.ends(in: chunk, tokens: tokens)
+            // Passes of a few words, as the engine makes them.
+            for pass in stride(from: 0, to: tokens.count, by: 5).map({ $0..<min($0 + 5, tokens.count) }) {
+                let words = tokens[pass].map(\.text)
+                for (word, place) in zip(words, places.place(words, endingAt: ends[pass.upperBound - 1])) {
+                    let range = try #require(place, "\(word) has no place")
+                    #expect(KokoroText.normalize((text as NSString).substring(with: range)) == word)
+                    // Only spaces and line breaks are between two words.
+                    let gap = (text as NSString).substring(with: NSRange(location: last, length: range.location - last))
+                    #expect(gap.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(gap) was skipped")
+                    last = NSMaxRange(range)
+                }
+            }
+        }
+        #expect(last == text.trimmingCharacters(in: .newlines).utf16.count + 1)
+    }
+
+    @Test func aMarkOnAnInsertedSpaceDoesNotShiftTheEnds() throws {
+        let g2p = try KokoroText.phonemizer(british: false, fallback: nil)
+        let text = "Stop!\u{301} Go on."
+        let normalized = KokoroText.normalize(text)
+        var source = KokoroSource(text: text, normalized: normalized)
+        let ends = try source.ends(in: normalized, tokens: KokoroText.tokens(normalized, g2p: g2p))
+        #expect(ends.last == text.utf16.count)
+    }
+
+    /// A combining mark, a joiner or a variation selector becomes one character with the space before it.
+    @Test(arguments: ["\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{93F}"])
+    func aParagraphThatBeginsWithAMarkAfterASpaceIsFound(mark: String) throws {
+        let g2p = try KokoroText.phonemizer(british: false, fallback: nil)
+        let text = "One.\n \(mark)Two.\nThree."
+        let normalized = KokoroText.normalize(text)
+        var source = KokoroSource(text: text, normalized: normalized)
+        var places = KokoroWordPlaces(text: text)
+        var found: [String] = []
+        for chunk in KokoroText.splitIntoParagraphs(normalized) {
+            let tokens = KokoroText.tokens(chunk, g2p: g2p)
+            let end = try #require(try source.ends(in: chunk, tokens: tokens).last)
+            found += places.place(tokens.map(\.text), endingAt: end).compactMap { $0 }
+                .map { (text as NSString).substring(with: $0) }
+        }
+        #expect(found.contains("One") && found.contains("Three"))
+    }
+
     @Test func fileConsumerPreservesSamplesAndTokensAcrossPasses() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }

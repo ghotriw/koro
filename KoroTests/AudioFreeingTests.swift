@@ -20,7 +20,7 @@ import Testing
         let entry = Entry(title: "Chapter", body: "alpha beta gamma delta")
         entry.version = 3
         context.insert(entry)
-        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let file = LibraryFiles.current.documents
             .appending(path: "\(UUID().uuidString).caf")
         try FileManager.default.moveItem(at: try TestAudio.silence(), to: file)
         let words = TestAudio.evenWords(of: entry.projection.text, duration: 1)

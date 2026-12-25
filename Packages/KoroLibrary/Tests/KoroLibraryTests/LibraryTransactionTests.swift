@@ -71,7 +71,7 @@ import Testing
         var ran = false
 
         #expect(throws: Failure.self) {
-            try LibraryTransaction.run(in: context, save: { _ in throw Failure() }) { _ in ran = true }
+            try LibraryTransaction.run(in: context, save: { _ in throw Failure() }, { _ in ran = true })
         }
 
         #expect(!ran)

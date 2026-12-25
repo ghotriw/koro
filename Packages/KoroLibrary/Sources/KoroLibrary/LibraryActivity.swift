@@ -31,7 +31,7 @@ public final class LibraryActivity: Observable {
     public func cancelAllAndWait() async {
         while !tasks.isEmpty {
             let running = Array(tasks.values)
-            running.forEach { $0.cancel() }
+            for task in running { task.cancel() }
             for task in running { await task.value }  // each removes itself when it ends
         }
     }

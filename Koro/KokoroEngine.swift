@@ -76,36 +76,28 @@ actor KokoroEngine {
         #endif
 
         let base = output.end
-        var searchStartIndex = cleanText.startIndex
         var source = KokoroSource(text: cleanText, normalized: normalized)
+        var places = KokoroWordPlaces(text: cleanText)
 
         func write(_ audio: [Float], _ words: [TimedWord], _ end: Int) throws {
             let currentAudioTime = Double(output.frames) / SpeechOutput.sampleRate
             try output.append(audio)
-            var tokens: [WordToken] = []
-            let limit = output.stream == nil ? cleanText.endIndex : String.Index(utf16Offset: end, in: cleanText)
-            for mark in words where !mark.text.isEmpty {
-                let word = mark.text
-                guard let range = Self.findRange(for: word, in: cleanText, startingAt: searchStartIndex, until: limit)
-                else {
-                    continue
-                }
-                var chapterRange = NSRange(range, in: cleanText)
-                chapterRange.location += base
-                tokens.append(
+            let spoken = words.filter { !$0.text.isEmpty }
+            let tokens = zip(spoken, places.place(spoken.map(\.text), endingAt: end)).compactMap { mark, range in
+                range.map {
                     WordToken(
-                        word: word, nsRange: chapterRange,
-                        startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime))
-                searchStartIndex = range.upperBound
+                        word: mark.text, nsRange: NSRange(location: $0.location + base, length: $0.length),
+                        startTime: mark.start + currentAudioTime, endTime: mark.end + currentAudioTime)
+                }
             }
-            if output.stream != nil { searchStartIndex = limit } else { reportProgress() }
+            if output.stream == nil { reportProgress(end) }
             if !output.complete(to: base + end, words: tokens) { throw Filled() }
         }
 
         // After every model pass: a paragraph can hold hundreds of them (text without line breaks).
-        func reportProgress() {
+        func reportProgress(_ end: Int) {
             guard totalUTF16 > 0 else { return }
-            let done = Double(searchStartIndex.utf16Offset(in: cleanText)) / Double(totalUTF16)
+            let done = Double(end) / Double(totalUTF16)
             let elapsed = Date().timeIntervalSince(startTime)
             let remaining: TimeInterval? = done > 0 && done < 1 ? elapsed * (1 - done) / done : nil
             Task { @MainActor in
@@ -120,9 +112,8 @@ actor KokoroEngine {
                 try Task.checkCancellation()
                 try autoreleasepool {
                     let tokens = KokoroText.tokens(chunk, g2p: g2p)
-                    let ends = output.stream == nil ? nil : try source.ends(in: chunk, tokens: tokens)
-                    let words = tokens.enumerated().map { index, token in
-                        TextChunk.Word(token.text, token.phonemes ?? "", token.whitespace, sourceEnd: ends?[index] ?? 0)
+                    let words = zip(tokens, try source.ends(in: chunk, tokens: tokens)).map { token, end in
+                        TextChunk.Word(token.text, token.phonemes ?? "", token.whitespace, sourceEnd: end)
                     }
                     do {
                         try coreML.renderPasses(words, speed: speed, permitsHybrid: hybridAllowed, emit: write)
@@ -161,34 +152,4 @@ actor KokoroEngine {
             ]
         }
     #endif
-
-    nonisolated private static func findRange(
-        for word: String, in text: String, startingAt index: String.Index, until limit: String.Index
-    )
-        -> Range<String.Index>?
-    {
-        // 1. Try direct match first (fastest)
-        if let range = text.range(
-            of: word, options: [.caseInsensitive, .diacriticInsensitive], range: index..<limit)
-        {
-            return range
-        }
-
-        // 2. Try regex-based matching to account for smart quotes and hyphens
-        let escapedWord = NSRegularExpression.escapedPattern(for: word)
-        let pattern =
-            escapedWord
-            .replacingOccurrences(of: "'", with: "['’‘]")
-            .replacingOccurrences(of: "\"", with: "[\"“”«»]")
-            .replacingOccurrences(of: " ", with: "[\\s\\-]")
-
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let searchRange = NSRange(index..<limit, in: text)
-            if let match = regex.firstMatch(in: text, options: [], range: searchRange) {
-                return Range(match.range, in: text)
-            }
-        }
-
-        return nil
-    }
 }

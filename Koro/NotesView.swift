@@ -154,11 +154,7 @@ struct NotesView: View {
     }
 
     private func row(for note: Note) -> some View {
-        NoteRow(note: note)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if canOpen(note) { open(note) }
-            }
+        openingRow(for: note)
             .contextMenu {
                 Button {
                     copy(note.quote, message: "Copied")
@@ -199,6 +195,23 @@ struct NotesView: View {
                 }
                 .tint(.blue)
             }
+    }
+
+    /// A button only where a tap does something.
+    @ViewBuilder
+    private func openingRow(for note: Note) -> some View {
+        if canOpen(note) {
+            Button {
+                open(note)
+            } label: {
+                NoteRow(note: note)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            NoteRow(note: note)
+        }
     }
 
     // MARK: - Actions
@@ -293,6 +306,8 @@ struct NoteCommentEditor: View {
     /// What the user started from: a sync may bring another comment meanwhile.
     @State private var started: String
     @State private var saveError: String?
+    @State private var confirmsDiscarding = false
+    private var hasChanges: Bool { text != started }
 
     init(note: Note) {
         self.note = note
@@ -319,9 +334,10 @@ struct NoteCommentEditor: View {
         .keepsInLibrary([note.id, note.entryId])
         .navigationTitle("Comment")
         .inlineTitle()
+        .asksBeforeDiscarding(hasChanges, isAsking: $confirmsDiscarding) { dismiss() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { if hasChanges { confirmsDiscarding = true } else { dismiss() } }
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)

@@ -85,7 +85,7 @@ private struct ReaderActionsPresentation: ViewModifier {
                 NoteReferenceSheet(content: content)
                     .presentationDetents([.medium, .large])
             }
-            .sheet(isPresented: $actions.isSharing) { ShareSheet(activityItems: actions.exported) }
+            .sheet(isPresented: $actions.isSharing) { ShareSheet(archives: actions.exported) }
     }
 }
 

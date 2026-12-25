@@ -124,7 +124,7 @@ private struct Chapter {
     @Test func installingAlignedAudioMakesTheChapterTimingsCurrentWithoutTouchingItsBody() async throws {
         let chapter = try await Chapter("<p>One two three.</p>")
         defer { chapter.cleanUp() }
-        let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let destination = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: destination) }
         let entry = chapter.entry
 
@@ -142,7 +142,7 @@ private struct Chapter {
         let chapter = try await Chapter("<p>One two three.</p>")
         defer { chapter.cleanUp() }
         let entry = chapter.entry
-        let destination = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let destination = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: destination) }
         try chapter.install("a", hash: "A", at: destination)
         let before = AudioLibrary.CurrentAudio(of: entry)
@@ -153,7 +153,7 @@ private struct Chapter {
 
         // Realigned, regenerated or synced meanwhile: the result would overwrite newer audio.
         try chapter.install(
-            "b", hash: "B", at: URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a"))
+            "b", hash: "B", at: LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a"))
         #expect(throws: BookAlignmentError.self) {
             try AlignmentBookCreationService.requireUnchanged(
                 entry, markdown: "", chapter: entry.projection, audio: before, in: chapter.context)
@@ -170,8 +170,8 @@ private struct Chapter {
         let chapter = try await Chapter("<p>One two three four.</p>")
         defer { chapter.cleanUp() }
         let entry = chapter.entry
-        let first = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
-        let second = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let first = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
+        let second = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         defer { [first, second].forEach { try? FileManager.default.removeItem(at: $0) } }
         try chapter.install("a", hash: "A", at: first)
         entry.recordPosition(seconds: 2.5, duration: nil, at: Date(timeIntervalSince1970: 100))
@@ -191,8 +191,8 @@ private struct Chapter {
         let chapter = try await Chapter("<p>One two three four.</p>")
         defer { chapter.cleanUp() }
         let entry = chapter.entry
-        let first = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
-        let second = URL.documentsDirectory.appending(path: "\(UUID().uuidString).m4a")
+        let first = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
+        let second = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).m4a")
         defer { [first, second].forEach { try? FileManager.default.removeItem(at: $0) } }
         try chapter.install("a", hash: "A", at: first)
         // In "three", which spans 2 to 3 seconds.

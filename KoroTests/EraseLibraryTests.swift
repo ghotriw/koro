@@ -12,6 +12,8 @@ private struct Sandbox {
     var support: URL { root.appending(path: "Support") }
     var books: URL { support.appending(path: "Books") }
     var models: URL { support.appending(path: "Koro/Models") }
+    private let suite = "erase-\(UUID().uuidString)"
+    var defaults: UserDefaults { UserDefaults(suiteName: suite)! }
     var storeURL: URL { support.appending(path: "default.store") }
 
     init() throws {
@@ -41,6 +43,7 @@ private struct Sandbox {
         // A failure test leaves a directory read-only.
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: support.path)
         try? FileManager.default.removeItem(at: root)
+        defaults.removePersistentDomain(forName: suite)
     }
 
     func contents(of directory: URL) -> [String] {
@@ -56,7 +59,8 @@ private struct Failure: Error, CustomStringConvertible {
 extension LibraryLauncher {
     fileprivate convenience init(_ sandbox: Sandbox) {
         self.init(
-            store: sandbox.store, publishesNowPlaying: false, activity: LibraryActivity(), itemsInUse: ItemsInUse())
+            store: sandbox.store, publishesNowPlaying: false, defaults: sandbox.defaults, activity: LibraryActivity(),
+            itemsInUse: ItemsInUse())
     }
 }
 
@@ -87,6 +91,36 @@ extension LibraryLauncher {
         // Models and settings stay.
         #expect(FileManager.default.fileExists(atPath: sandbox.models.appending(path: "kokoro/model.bin").path))
         #expect(UserDefaults.standard.string(forKey: defaultsKey) == "grid")
+    }
+
+    /// The tests and the developer's app have the same standard defaults.
+    @MainActor
+    @Test func anotherLibraryDoesNotForgetWhatPlayedLastInTheApp() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let key = PlaybackSession.lastEntryKey
+        let before = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let played = UUID().uuidString
+        UserDefaults.standard.set(played, forKey: key)
+
+        _ = LibraryLauncher(sandbox)
+
+        #expect(UserDefaults.standard.string(forKey: key) == played)
+    }
+
+    /// Lost with the store: the audio can still be put back with it, so no launch deletes it.
+    @MainActor
+    @Test func audioStaysWhenTheStoreIsMissing() throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let files = sandbox.contents(of: sandbox.documents)
+
+        for _ in 0..<2 {
+            guard case .ready = LibraryLauncher(sandbox).state else { throw Failure("the library did not open") }
+        }
+
+        #expect(sandbox.contents(of: sandbox.documents) == files)
     }
 
     @MainActor
@@ -181,8 +215,8 @@ extension LibraryLauncher {
             access: access, deviceID: { [id = UUID()] in id }, defaults: defaults, activity: activity,
             itemsInUse: itemsInUse)
         let launcher = LibraryLauncher(
-            store: sandbox.store, publishesNowPlaying: false, activity: activity, itemsInUse: itemsInUse,
-            folderSync: sync)
+            store: sandbox.store, publishesNowPlaying: false, defaults: defaults, activity: activity,
+            itemsInUse: itemsInUse, folderSync: sync)
         guard case .ready(let old, _) = launcher.state else { throw Failure("the library did not open") }
         old.mainContext.insert(Folder(name: "Shared"))
         await sync.choose(folder)

@@ -463,7 +463,8 @@ public final class HybridGenerator {
         e.dispatchThreadgroups(
             MTLSize(width: x.channels, height: x.rows, depth: 1),
             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        if residual != nil { e.memoryBarrier(scope: .buffers) }  // apply reads the x stats_add wrote (arena buffers are untracked)
+        // apply reads the x stats_add wrote (arena buffers are untracked)
+        if residual != nil { e.memoryBarrier(scope: .buffers) }
         e.setComputePipelineState(finalizePipe)
         e.setBuffer(partial, offset: 0, index: 0)
         e.setBuffer(gb, offset: 0, index: 1)
@@ -845,12 +846,12 @@ public final class HybridGenerator {
                 chains: chains, accumulator: own, parallel: parallel, body: body,
                 claim: { y in
                     if let r = takeDeferred(y) { self.join(r, nil, zm: zm, out: y, mode: 1) }
-                }
-            ) { y, acc, mode in
-                // A deferred last residual is added in the same pass (join modes 4-6).
-                let r = takeDeferred(y)
-                self.join(y, r, zm: zm, out: acc, mode: r == nil ? mode : mode + 4, scale: 1.0 / 3.0)
-            }
+                },
+                add: { y, acc, mode in
+                    // A deferred last residual is added in the same pass (join modes 4-6).
+                    let r = takeDeferred(y)
+                    self.join(y, r, zm: zm, out: acc, mode: r == nil ? mode : mode + 4, scale: 1.0 / 3.0)
+                })
         }
 
         // Stage-2 noise branch: depends only on har, so it runs during all of stage 1.

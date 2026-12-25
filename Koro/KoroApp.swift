@@ -21,18 +21,31 @@ struct KoroApp: App {
     @State private var library: LibraryLauncher
 
     init() {
-        let files = LibraryFiles(
-            documents: .documentsDirectory, books: .applicationSupportDirectory.appending(path: "Books"))
+        let place = LibraryPlace.current
+        let files = place.files
         LibraryFiles.use(files)
+        // What an earlier run was making or sharing when it ended. The tests may run beside the app.
+        if !place.isOfTests { ScratchFolder.removeAll() }
         let activity = LibraryActivity()
         let itemsInUse = ItemsInUse()
         let folderSync = FolderSyncController(
-            access: SyncFolderAccess(), deviceID: { DeviceIdentity.id }, activity: activity, itemsInUse: itemsInUse)
-        // Where SwiftData keeps a store by default.
-        let store = LibraryStore(url: ModelConfiguration(schema: Schema(LibrarySchema.models)).url, files: files)
-        _library = State(
-            initialValue: LibraryLauncher(
-                store: store, activity: activity, itemsInUse: itemsInUse, folderSync: folderSync))
+            access: SyncFolderAccess(defaults: place.defaults), deviceID: { DeviceIdentity.id },
+            defaults: place.defaults, activity: activity, itemsInUse: itemsInUse)
+        let store = LibraryStore(url: place.store, files: files)
+        let library = LibraryLauncher(
+            store: store, defaults: place.defaults, activity: activity, itemsInUse: itemsInUse, folderSync: folderSync)
+        _library = State(initialValue: library)
+        #if os(iOS)
+            // Copies of opened files that an earlier run had no time to use. The one this launch was asked to open is
+            // among them, and is only known once there is a scene.
+            let copies = OpenedFile.copies()
+            if !copies.isEmpty {
+                Task {
+                    try? await Task.sleep(for: .seconds(30))
+                    OpenedFile.discard(copies, except: library.receivedFiles)
+                }
+            }
+        #endif
 
         // Picks up model downloads the system kept running.
         _ = ModelStore.shared
@@ -41,13 +54,11 @@ struct KoroApp: App {
             // Category only; the session is activated lazily on first Play (see AudioSessionController).
             AudioSessionController.shared.configure()
         #endif
-        // Print the documents directory path for easier debugging on Mac/Simulator
-        print("📂 DATA PATH: \(files.documents.path)")
-        if let appSupportPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .path
-        {
-            print("🗄️ DATABASE DIR: \(appSupportPath)")
-        }
+        #if DEBUG
+            // For debugging on the Mac and in the simulator.
+            print("📂 DATA PATH: \(files.documents.path)")
+            print("🗄️ DATABASE: \(place.store.path)")
+        #endif
     }
 
     /// One window on every platform: the app has one library and one player, so a second window would only
@@ -64,9 +75,50 @@ struct KoroApp: App {
         #else
             WindowGroup {
                 LibraryRootView(library: library)
+                    .onOpenURL { library.open([$0]) }
             }
         #endif
     }
+}
+
+/// Where the library of this run is.
+private struct LibraryPlace {
+    let files: LibraryFiles
+    let store: URL
+    /// Hold the connection to the sync folder and the entry that played last.
+    let defaults: UserDefaults
+    var isOfTests = false
+
+    static var current: LibraryPlace {
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return ofTests }
+        #endif
+        return LibraryPlace(
+            files: LibraryFiles(
+                documents: .documentsDirectory, books: .applicationSupportDirectory.appending(path: "Books")),
+            // Where SwiftData keeps a store by default.
+            store: ModelConfiguration(schema: Schema(LibrarySchema.models)).url, defaults: .standard)
+    }
+
+    #if DEBUG
+        /// Tests run inside the app: it starts with an empty library of its own and is connected to no folder, so that they
+        /// neither see nor change the developer's.
+        private static var ofTests: LibraryPlace {
+            let suite = "koro.tests"
+            guard let root = try? ScratchFolder.make(), let defaults = UserDefaults(suiteName: suite) else {
+                fatalError("No place for the library of the tests")
+            }
+            defaults.removePersistentDomain(forName: suite)
+            let files = LibraryFiles(documents: root.appending(path: "Documents"), books: root.appending(path: "Books"))
+            do {
+                try FileManager.default.createDirectory(at: files.documents, withIntermediateDirectories: true)
+            } catch {
+                fatalError("No place for the library of the tests: \(error)")
+            }
+            return LibraryPlace(
+                files: files, store: root.appending(path: "default.store"), defaults: defaults, isOfTests: true)
+        }
+    #endif
 }
 
 /// Opens the store at launch. An incompatible store waits for the user's confirmation; a store that fails to open
@@ -85,7 +137,12 @@ final class LibraryLauncher {
     }
 
     private(set) var state: State
+    /// Files that another app opened in Koro, until the library takes them.
+    private(set) var openedFiles: [URL] = []
+    /// All of them in this run.
+    @ObservationIgnored private(set) var receivedFiles: [URL] = []
     private let store: LibraryStore
+    private let defaults: UserDefaults
     private let publishesNowPlaying: Bool
     let activity: LibraryActivity
     let itemsInUse: ItemsInUse
@@ -93,14 +150,16 @@ final class LibraryLauncher {
     @ObservationIgnored private var automaticSync: AutomaticSync?
 
     /// - Parameters:
+    ///   - defaults: hold the entry that played last. Another library must not use the same: it would forget the entry.
     ///   - activity: the work that erasing the library waits for; `folderSync` runs in it too.
     ///   - itemsInUse: what the screens show, which `folderSync` does not delete.
     ///   - folderSync: the sync to run while the library is open, and to disconnect when it is erased.
     init(
-        store: LibraryStore, publishesNowPlaying: Bool = true, activity: LibraryActivity, itemsInUse: ItemsInUse,
-        folderSync: FolderSyncController? = nil
+        store: LibraryStore, publishesNowPlaying: Bool = true, defaults: UserDefaults, activity: LibraryActivity,
+        itemsInUse: ItemsInUse, folderSync: FolderSyncController? = nil
     ) {
         self.store = store
+        self.defaults = defaults
         self.activity = activity
         self.itemsInUse = itemsInUse
         self.folderSync = folderSync
@@ -148,6 +207,17 @@ final class LibraryLauncher {
         }
     }
 
+    /// Another app opened `files` in Koro.
+    func open(_ files: [URL]) {
+        openedFiles += files
+        receivedFiles += files
+    }
+
+    func takeOpenedFiles() -> [URL] {
+        defer { if !openedFiles.isEmpty { openedFiles = [] } }
+        return openedFiles
+    }
+
     func sceneDidChange(to phase: ScenePhase) {
         switch phase {
         case .active: automaticSync?.appDidBecomeActive()
@@ -172,7 +242,8 @@ final class LibraryLauncher {
             // A failure here removes nothing and changes no book.
             _ = try? BookStorage(root: store.files.books).resolveStaging(in: container.mainContext)
             let playback = PlaybackSession(
-                context: container.mainContext, publishesNowPlaying: publishesNowPlaying, queue: .shared,
+                context: container.mainContext, publishesNowPlaying: publishesNowPlaying, defaults: defaults,
+                queue: .shared,
                 synthesize: { text, start, settings, stream in
                     try await TTSService.shared.stream(
                         text: text, from: start, voiceName: settings.voice, speed: settings.speed, to: stream)

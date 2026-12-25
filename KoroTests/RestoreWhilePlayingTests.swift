@@ -240,7 +240,7 @@ import Testing
         /// The audio files in the library's folder that are of this suite: only it uses their extension.
         func libraryFiles() throws -> Set<String> {
             let files = try FileManager.default.contentsOfDirectory(
-                at: .documentsDirectory, includingPropertiesForKeys: nil)
+                at: LibraryFiles.current.documents, includingPropertiesForKeys: nil)
             return Set(files.filter { $0.pathExtension == Self.fileExtension }.map(\.lastPathComponent))
         }
 
@@ -258,7 +258,7 @@ import Testing
         }
 
         private static func addAudio(to entry: Entry, seconds: Int) throws {
-            let file = URL.documentsDirectory.appending(path: "\(UUID().uuidString).\(fileExtension)")
+            let file = LibraryFiles.current.documents.appending(path: "\(UUID().uuidString).\(fileExtension)")
             let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
             let frames = AVAudioFrameCount(8000 * seconds)
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))

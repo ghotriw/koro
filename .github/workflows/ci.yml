@@ -1,6 +1,7 @@
 name: CI
 
-# Tests every push to a branch and every pull request from a fork. A tag is tested by release.yml.
+# Tests every push to a branch and every pull request from a fork, and builds the app for iOS: the tests run on the Mac
+# and do not compile the code for iOS. release.yml tests and builds a tag.
 on:
   push:
     branches:
@@ -21,3 +22,21 @@ jobs:
     # A pull request from a branch of this repository was tested when the branch was pushed.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     uses: ./.github/workflows/test.yml
+
+  ios:
+    name: Build for iOS
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the newest Xcode 27
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+          xcodebuild -version
+
+      - name: Build
+        run: ./build.sh ios

@@ -44,7 +44,7 @@ struct GenerationSheet: View {
 
 /// Packs a chapter with its audio, text and timings into a zip for sharing.
 enum ChapterExport {
-    struct Failure: LocalizedError {
+    nonisolated struct Failure: LocalizedError {
         var message: String
         var errorDescription: String? { message }
     }
@@ -61,42 +61,46 @@ enum ChapterExport {
         return name.isEmpty ? "Chapter" : name
     }
 
-    /// Calls `completion` on the main actor with the archive or the reason it could not be made.
+    /// Calls `completion` on the main actor with the archive, in a `ScratchFolder`, or the reason it could not be made.
     @MainActor
     static func export(_ entry: Entry, completion: @escaping @MainActor (Result<URL, Failure>) -> Void) {
         let fm = FileManager.default
-        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
-
         let safeTitle = fileName(for: entry.title)
-        let folderURL = tempDir.appendingPathComponent(safeTitle)
+        let folderURL: URL
+        let archive: URL
         do {
-            try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
-            try ChapterArchive.write(entry, named: safeTitle, to: folderURL)
+            let scratch = try ScratchFolder.make()
+            folderURL = scratch.appendingPathComponent(safeTitle)
+            archive = scratch.appendingPathComponent("\(safeTitle).zip")
+            do {
+                try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+                try ChapterArchive.write(entry, named: safeTitle, to: folderURL)
+            } catch {
+                ScratchFolder.remove(containing: archive)
+                throw error
+            }
         } catch {
             completion(.failure(Failure(message: "Failed to create archive: \(error.localizedDescription)")))
             return
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let coordinator = NSFileCoordinator()
-            var coordinatorError: NSError?
-            let fm = FileManager.default
-            coordinator.coordinate(readingItemAt: folderURL, options: .forUploading, error: &coordinatorError) {
-                zipURL in
-                let finalZipURL = tempDir.appendingPathComponent("\(safeTitle).zip")
-                do {
-                    try fm.copyItem(at: zipURL, to: finalZipURL)
-                    DispatchQueue.main.async { completion(.success(finalZipURL)) }
-                } catch {
-                    let message = "Failed to copy archive: \(error.localizedDescription)"
-                    DispatchQueue.main.async { completion(.failure(Failure(message: message))) }
-                }
-            }
-            if let error = coordinatorError {
-                let message = "Failed to create archive: \(error.localizedDescription)"
-                DispatchQueue.main.async { completion(.failure(Failure(message: message))) }
-            }
+            let result = Result { try zip(folderURL, to: archive) }
+                .mapError { Failure(message: "Failed to create archive: \($0.localizedDescription)") }
+            if case .failure = result { ScratchFolder.remove(containing: archive) }
+            DispatchQueue.main.async { completion(result.map { archive }) }
         }
+    }
+
+    /// Zips `folder` and removes it.
+    private nonisolated static func zip(_ folder: URL, to archive: URL) throws {
+        var coordinatorError: NSError?
+        var copying = Result<Void, any Error>.success(())
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordinatorError) { zip in
+            copying = Result { try FileManager.default.copyItem(at: zip, to: archive) }
+        }
+        if let coordinatorError { throw coordinatorError }
+        try copying.get()
+        try? FileManager.default.removeItem(at: folder)
     }
 }

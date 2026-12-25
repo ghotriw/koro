@@ -23,6 +23,9 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
           xcodebuild -version
 
+      - name: Lint
+        run: ./format.sh lint
+
       - name: Test packages
         run: |
           for package in Packages/KoroAlignment Packages/BookImport Packages/KoroModels Packages/KoroKokoro; do

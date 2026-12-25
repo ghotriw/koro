@@ -282,7 +282,9 @@ import Testing
 
         init(recording: Bool = false, freed: Bool = false) throws {
             let fm = FileManager.default
-            for directory in [store, .documentsDirectory.appending(path: "Covers"), ChosenAudioFile.directory] {
+            for directory in [
+                store, LibraryFiles.current.documents.appending(path: "Covers"), ChosenAudioFile.directory,
+            ] {
                 try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             }
             func open(_ store: URL) throws -> ModelContainer {
@@ -335,7 +337,7 @@ import Testing
         private func url(_ name: String) -> URL {
             if name == chosenName { return ChosenAudioFile.directory.appending(path: name) }
             let isCover = name.hasSuffix(".jpg")
-            return .documentsDirectory.appending(path: isCover ? "Covers/\(name)" : name)
+            return LibraryFiles.current.documents.appending(path: isCover ? "Covers/\(name)" : name)
         }
 
         func run(_ command: Command, save: (ModelContext) throws -> Void) throws {
@@ -390,7 +392,7 @@ import Testing
             var files: [String: Data] = [:]
             let names =
                 [audioName, coverName, newCoverName, chosenName]
-                + (try FileManager.default.contentsOfDirectory(atPath: URL.documentsDirectory.path))
+                + (try FileManager.default.contentsOfDirectory(atPath: LibraryFiles.current.documents.path))
                 .filter { name in entries.contains { name.contains($0.id.uuidString) } }
             for name in names { files[name] = try? Data(contentsOf: url(name)) }
             return Snapshot(

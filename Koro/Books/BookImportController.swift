@@ -4,50 +4,104 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The state of the one import the library can run at a time, for the banner that shows it.
+/// Imports books one after another, for the banner that shows it. A file that comes meanwhile waits for its turn.
 @MainActor
 @Observable
 final class BookImportController {
+    /// What became of one file.
+    struct Ended: Identifiable {
+        struct Failure: Error { let message: String }
+
+        let id = UUID()
+        let fileName: String
+        let result: Result<BookImportOutcome, Failure>
+    }
+
     enum State {
         case idle
         case running(BookImportProgress)
-        case finished(BookImportOutcome)
-        case failed(String)
+        /// Every file since the import started, in their order.
+        case ended([Ended])
     }
 
     private(set) var state: State = .idle
+    /// The files that ended since the import started, and those still to come after the one that runs.
+    private var ended: [Ended] = []
+    private var waiting: [URL] = []
     private var task: Task<Void, Never>?
+    private var isCancelledByUser = false
 
     var isRunning: Bool {
         if case .running = state { return true }
         return false
     }
 
-    /// Starts importing the EPUB at `url`. Ignored while another import runs.
+    /// The running file's number and how many there are. Nil when there is only one.
+    var place: (number: Int, total: Int)? {
+        let total = ended.count + 1 + waiting.count
+        return isRunning && total > 1 ? (ended.count + 1, total) : nil
+    }
+
+    /// Imports the EPUB files at `urls`, after those that run or wait already.
     func start(
-        _ url: URL, context: ModelContext, activity: LibraryActivity, storage: BookStorage = BookStorage()
+        _ urls: [URL], context: ModelContext, activity: LibraryActivity, storage: BookStorage = BookStorage()
     ) {
-        guard !isRunning else { return }
-        state = .running(BookImportProgress(message: "Starting", fraction: 0))
-        task = activity.run { [weak self] in
-            do {
-                let outcome = try await BookImportService.importBook(
-                    from: url, into: context, storage: storage,
-                    progress: { progress in
-                        Task { @MainActor in self?.update(progress) }
-                    })
-                self?.state = .finished(outcome)
-            } catch is CancellationError {
-                self?.state = .idle
-            } catch {
-                self?.state = .failed(error.localizedDescription)
+        waiting += urls
+        guard !isRunning, !waiting.isEmpty else { return }
+        ended = []
+        importWaiting(into: context, activity: activity, storage: storage)
+    }
+
+    private func importWaiting(into context: ModelContext, activity: LibraryActivity, storage: BookStorage) {
+        var next: URL? = waiting.removeFirst()
+        isCancelledByUser = false
+        state = .running(Self.starting)
+        task = activity.run {
+            while let url = next {
+                do {
+                    let outcome = try await BookImportService.importBook(
+                        from: url, into: context, storage: storage,
+                        progress: { progress in
+                            Task { @MainActor in self.update(progress) }
+                        })
+                    self.ended.append(Ended(fileName: url.lastPathComponent, result: .success(outcome)))
+                } catch is CancellationError {
+                    // The loop ends too.
+                } catch {
+                    let failure = Ended.Failure(message: error.localizedDescription)
+                    self.ended.append(Ended(fileName: url.lastPathComponent, result: .failure(failure)))
+                }
+                OpenedFile.discard(url)
+                guard !Task.isCancelled, !self.waiting.isEmpty else { break }
+                next = self.waiting.removeFirst()
+                self.state = .running(Self.starting)
             }
-            self?.task = nil
+            self.task = nil
+            // Files that came after the user cancelled. When the library is erased, they are dropped too.
+            if self.isCancelledByUser, !self.waiting.isEmpty {
+                self.importWaiting(into: context, activity: activity, storage: storage)
+                return
+            }
+            self.dropWaiting()
+            self.state = self.ended.isEmpty ? .idle : .ended(self.ended)
         }
     }
 
-    /// Stops the import. Nothing of it is kept: the staging directory is removed and no book is saved.
-    func cancel() { task?.cancel() }
+    private static let starting = BookImportProgress(message: "Starting", fraction: 0)
+
+    /// Stops the import, also of the files that wait. Nothing of the running one is kept: the staging directory is removed
+    /// and no book is saved. Books imported before it stay, and a file that comes later is imported.
+    func cancel() {
+        guard isRunning else { return }
+        dropWaiting()
+        isCancelledByUser = true
+        task?.cancel()
+    }
+
+    private func dropWaiting() {
+        for url in waiting { OpenedFile.discard(url) }
+        waiting = []
+    }
 
     func dismiss() {
         if !isRunning { state = .idle }
@@ -63,7 +117,7 @@ final class BookImportController {
     }
 }
 
-/// What the import is doing, or what it did, above the mini-player.
+/// What the import is doing, or what it did, under every screen.
 struct BookImportBanner: View {
     let controller: BookImportController
     @State private var showingReport = false
@@ -76,39 +130,43 @@ struct BookImportBanner: View {
             HStack(spacing: 12) {
                 ProgressView(value: progress.fraction)
                     .frame(maxWidth: 120)
-                Text(progress.message)
-                    .font(.subheadline)
+                Text(
+                    controller.place.map { "Book \($0.number) of \($0.total): \(progress.message)" } ?? progress.message
+                )
+                .font(.subheadline)
                 Spacer()
                 Button("Cancel", role: .cancel) { controller.cancel() }
             }
             .padding(12)
             .background(.bar)
-        case .finished(let outcome):
+        case .ended(let ended):
+            let imported = ended.compactMap { try? $0.result.get() }
             HStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                if imported.count == ended.count {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+                }
                 VStack(alignment: .leading) {
-                    Text("Imported \(outcome.title)").font(.subheadline.bold())
-                    Text(summary(of: outcome)).font(.caption).foregroundStyle(.secondary)
+                    if ended.count > 1 {
+                        Text("Imported \(imported.count) of \(ended.count) books").font(.subheadline.bold())
+                    } else if let outcome = imported.first {
+                        Text("Imported \(outcome.title)").font(.subheadline.bold())
+                        Text(summary(of: outcome)).font(.caption).foregroundStyle(.secondary)
+                    } else if case .failure(let failure)? = ended.first?.result {
+                        Text("The book was not imported").font(.subheadline.bold())
+                        Text(failure.message).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
-                Button("Details") { showingReport = true }
+                if ended.count > 1 || !imported.isEmpty {
+                    Button("Details") { showingReport = true }
+                }
                 Button("OK") { controller.dismiss() }
             }
             .padding(12)
             .background(.bar)
-            .sheet(isPresented: $showingReport) { BookImportReportView(outcome: outcome) }
-        case .failed(let message):
-            HStack(spacing: 12) {
-                Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-                VStack(alignment: .leading) {
-                    Text("The book was not imported").font(.subheadline.bold())
-                    Text(message).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("OK") { controller.dismiss() }
-            }
-            .padding(12)
-            .background(.bar)
+            .sheet(isPresented: $showingReport) { BookImportReportView(ended: ended) }
         }
     }
 
@@ -122,30 +180,26 @@ struct BookImportBanner: View {
     }
 }
 
-/// The import report: what the book had that the result does not, and what was repaired.
+/// The import report: what each book had that the result does not, and what was repaired; and why a file is no book here.
 struct BookImportReportView: View {
-    let outcome: BookImportOutcome
+    let ended: [BookImportController.Ended]
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                if outcome.filesInStaging {
-                    Section {
-                        Label(
-                            "The book is saved, but its files are not in their final place yet. Koro moves them at the next launch.",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .foregroundStyle(.orange)
+                ForEach(ended) { file in
+                    switch file.result {
+                    case .success(let outcome): report(outcome)
+                    case .failure(let failure):
+                        Section(file.fileName) {
+                            Label("Not imported. \(failure.message)", systemImage: "xmark.octagon")
+                                .foregroundStyle(.red)
+                        }
                     }
                 }
-                section("Lost", outcome.report.losses)
-                section("Repaired", outcome.report.warnings)
-                if outcome.report.losses.isEmpty && outcome.report.warnings.isEmpty {
-                    Text("Nothing was lost or repaired.").foregroundStyle(.secondary)
-                }
             }
-            .navigationTitle(outcome.title)
+            .navigationTitle(title)
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: dialogConfirmationPlacement) { Button("Done") { dismiss() } }
@@ -153,6 +207,33 @@ struct BookImportReportView: View {
             #if os(macOS)
                 .frame(minWidth: 460, minHeight: 360)
             #endif
+        }
+    }
+
+    private var title: String {
+        if ended.count == 1, case .success(let outcome)? = ended.first?.result { return outcome.title }
+        return "Imported Books"
+    }
+
+    @ViewBuilder private func report(_ outcome: BookImportOutcome) -> some View {
+        if ended.count > 1 {
+            Section {
+                Text(outcome.title).font(.headline)
+            }
+        }
+        if outcome.filesInStaging {
+            Section {
+                Label(
+                    "The book is saved, but its files are not in their final place yet. Koro moves them at the next launch.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .foregroundStyle(.orange)
+            }
+        }
+        section("Lost", outcome.report.losses)
+        section("Repaired", outcome.report.warnings)
+        if outcome.report.losses.isEmpty && outcome.report.warnings.isEmpty {
+            Text("Nothing was lost or repaired.").foregroundStyle(.secondary)
         }
     }
 

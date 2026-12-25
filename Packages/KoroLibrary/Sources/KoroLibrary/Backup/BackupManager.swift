@@ -38,6 +38,7 @@ public class BackupManager {
     }
 
     /// Reads the library and snapshots its files on the main actor; writing and zipping run off it.
+    /// The archive is in a `ScratchFolder`: the caller removes it, or the next launch does.
     /// - Parameter leftOut: told the titles of entries whose audio file is damaged. The rest is in the backup, and a
     ///   restore takes such audio for missing; with the file in it, the whole backup would be refused.
     public func createBackup(
@@ -52,7 +53,7 @@ public class BackupManager {
     /// cover as soon as the main actor is free.
     func prepareBackup(modelContext: ModelContext, books: BookStorage = BookStorage()) throws -> PreparedBackup {
         let fm = FileManager.default
-        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let tempDir = try ScratchFolder.make()
         do {
             return try prepareBackup(modelContext: modelContext, books: books, in: tempDir)
         } catch {
@@ -234,8 +235,9 @@ public class BackupManager {
         }
 
         // Exports from two windows can run at once and share the minute-precision name.
-        let outputDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        let outputDir = try ScratchFolder.make()
+        var isMade = false
+        defer { if !isMade { try? fm.removeItem(at: outputDir) } }
         let finalZipURL = outputDir.appendingPathComponent(backup.name)
 
         let coordinator = NSFileCoordinator()
@@ -256,6 +258,7 @@ public class BackupManager {
             throw NSError(domain: "Backup", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create archive"])
         }
 
+        isMade = true
         return (finalResult, damaged.map(\.title))
     }
 

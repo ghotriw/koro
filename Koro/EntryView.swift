@@ -15,6 +15,8 @@ struct EntryEditView: View {
     @State private var bodyText: String
     @State private var confirmsDeletingRecording = false
     @State private var saveError: String?
+    @State private var confirmsDiscarding = false
+    private var hasChanges: Bool { title != started.title || bodyText != started.body }
 
     init(entry: Entry) {
         self.entry = entry
@@ -47,9 +49,10 @@ struct EntryEditView: View {
         .keepsInLibrary([entry.id])
         .navigationTitle("Edit Entry")
         .inlineTitle()
+        .asksBeforeDiscarding(hasChanges, isAsking: $confirmsDiscarding) { dismiss() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { if hasChanges { confirmsDiscarding = true } else { dismiss() } }
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") { save() }

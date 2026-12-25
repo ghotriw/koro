@@ -21,8 +21,13 @@ func renderFixedInputsWithOneModelSet() throws {
         Config.self, from: Data(contentsOf: pack.appendingPathComponent("kokoro-vocab.json"))
     ).vocab
     struct Weights: Decodable {
-        let linear_weights: [Float]
-        let linear_bias: Float
+        let linearWeights: [Float]
+        let linearBias: Float
+
+        enum CodingKeys: String, CodingKey {
+            case linearWeights = "linear_weights"
+            case linearBias = "linear_bias"
+        }
     }
     let weights = try JSONDecoder().decode(
         Weights.self, from: Data(contentsOf: pack.appendingPathComponent("hnsf_weights.json")))
@@ -33,8 +38,8 @@ func renderFixedInputsWithOneModelSet() throws {
     let cases: [(repeats: Int, speed: Float)] = [(1, 1), (2, 1), (3, 1), (3, 0.5)]
     for hybrid in [true, false] {
         let pipeline = try KokoroPipeline(
-            modelsDirectory: models, linearWeights: weights.linear_weights,
-            linearBias: weights.linear_bias, compiledModelCache: cache)
+            modelsDirectory: models, linearWeights: weights.linearWeights,
+            linearBias: weights.linearBias, compiledModelCache: cache)
         pipeline.permitsHybrid = hybrid
         for (repeats, speed) in cases {
             let phonemes = String(String(repeating: sentence, count: repeats).dropLast())

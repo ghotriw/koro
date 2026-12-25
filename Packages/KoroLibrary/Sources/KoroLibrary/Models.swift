@@ -74,11 +74,6 @@ public nonisolated enum EntryContentKind: String, Codable, CaseIterable, Sendabl
 public nonisolated struct Credit: Codable, Hashable, Sendable {
     public var name: String
     var role: String
-
-    init(name: String, role: String) {
-        self.name = name
-        self.role = role
-    }
 }
 
 // MARK: - Folder
@@ -578,10 +573,4 @@ nonisolated struct BookResourceRef: Codable, Equatable, Sendable {
     var id: String
     var mediaType: String
     var hash: String
-
-    init(id: String, mediaType: String, hash: String) {
-        self.id = id
-        self.mediaType = mediaType
-        self.hash = hash
-    }
 }

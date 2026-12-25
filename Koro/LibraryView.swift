@@ -28,6 +28,7 @@ struct LibraryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(LibraryActivity.self) private var activity
     @Environment(FolderSyncController.self) private var folderSync
+    @Environment(LibraryLauncher.self) private var launcher: LibraryLauncher?
     @Query private var unorderedFolders: [Folder]
     private var folders: [Folder] { unorderedFolders.byLastActivity() }
     @AppStorage("libraryDisplayMode") private var displayMode: DisplayMode = .grid
@@ -41,6 +42,8 @@ struct LibraryView: View {
     @State private var bookImport = BookImportController()
     @State private var showingBookImporter = false
     @State private var changeError: String?
+    @State private var openedBackups = OpenedBackups()
+    @State private var restore = BackupRestoreController()
     /// The entry the mini-player opened.
     @State private var sessionEntry: Entry?
 
@@ -48,7 +51,24 @@ struct LibraryView: View {
         GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20)
     ]
 
+    /// A file can be opened while any screen is shown, so what comes of it is outside the stack.
     var body: some View {
+        VStack(spacing: 0) {
+            library
+            BookImportBanner(controller: bookImport)
+        }
+        .onChange(of: launcher?.openedFiles, initial: true) { takeOpenedFiles() }
+        .onChange(of: restore.isRunning) { showWaitingBackups() }
+        .sheet(
+            isPresented: $showingSettings,
+            onDismiss: showWaitingBackups,
+            content: {
+                LibrarySettingsView(openedBackups: $openedBackups, restore: restore)
+                    .presentationDetents([.medium, .large])
+            })
+    }
+
+    private var library: some View {
         NavigationStack {
             Group {
                 if displayMode == .grid {
@@ -58,10 +78,7 @@ struct LibraryView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    BookImportBanner(controller: bookImport)
-                    MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
-                }
+                MiniPlayer(shownEntryID: nil) { sessionEntry = $0 }
             }
             .alert(
                 "Couldn’t Change the Library",
@@ -73,24 +90,20 @@ struct LibraryView: View {
             }
             .fileImporter(isPresented: $showingBookImporter, allowedContentTypes: [.epub]) { result in
                 switch result {
-                case .success(let url): bookImport.start(url, context: modelContext, activity: activity)
-                case .failure: break
+                case .success(let url): bookImport.start([url], context: modelContext, activity: activity)
+                case .failure(let error): changeError = error.localizedDescription
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard let url = BookImportController.epubs(in: urls).first else { return false }
-                bookImport.start(url, context: modelContext, activity: activity)
-                return true
+                let books = BookImportController.epubs(in: urls)
+                bookImport.start(books, context: modelContext, activity: activity)
+                return !books.isEmpty
             }
             .navigationDestination(item: $sessionEntry) { ReaderView(entry: $0) }
             .navigationTitle("Library")
             .onAppear {
                 BooksPerf.close("library.open", "\(unorderedFolders.count) folders")
                 BooksPerf.memory("library shown")
-            }
-            .sheet(isPresented: $showingSettings) {
-                LibrarySettingsView()
-                    .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showingSync) {
                 SyncView()
@@ -161,6 +174,19 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    /// Imports the books, and lets the settings ask about the backups and restore them.
+    private func takeOpenedFiles() {
+        guard let files = launcher?.takeOpenedFiles(), !files.isEmpty else { return }
+        bookImport.start(BookImportController.epubs(in: files), context: modelContext, activity: activity)
+        openedBackups.add(files)
+        showWaitingBackups()
+    }
+
+    /// Not while one is being restored: the user may have closed the settings meanwhile.
+    private func showWaitingBackups() {
+        if !openedBackups.waiting.isEmpty, !restore.isRunning { showingSettings = true }
     }
 
     #if DEBUG
@@ -239,10 +265,7 @@ struct LibraryView: View {
             ForEach(folders) { folder in
                 NavigationLink(destination: FolderView(folder: folder)) {
                     HStack(spacing: 12) {
-                        if let imageName = folder.coverImageName,
-                            let url = CoverImageManager.shared.getURL(for: imageName),
-                            let uiImage = PlatformImage(contentsOfFile: url.path)
-                        {
+                        if let uiImage = CoverImageManager.shared.image(named: folder.coverImageName) {
                             Image(platformImage: uiImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
@@ -336,12 +359,10 @@ struct FolderEditView: View {
         "graduationcap.fill", "briefcase.fill", "heart.fill",
     ]
 
-    #if os(macOS)
-        private let iconNames = [
-            "Folder", "Book", "Books", "Newspaper", "Document", "Globe",
-            "Microphone", "Broadcast", "AirPods", "Graduation Cap", "Briefcase", "Heart",
-        ]
-    #endif
+    private let iconNames = [
+        "Folder", "Book", "Books", "Newspaper", "Document", "Globe",
+        "Microphone", "Broadcast", "AirPods", "Graduation Cap", "Briefcase", "Heart",
+    ]
 
     private let folder: Folder?
     private var isEditing: Bool { folder != nil }
@@ -441,15 +462,20 @@ struct FolderEditView: View {
                 #if os(iOS)
                     Section("Icon") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 20) {
-                            ForEach(icons, id: \.self) { icon in
-                                Image(systemName: icon)
-                                    .font(.title2)
-                                    .padding(8)
-                                    .background(selectedIcon == icon ? Color.accentColor.opacity(0.2) : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .onTapGesture {
-                                        selectedIcon = icon
-                                    }
+                            ForEach(Array(zip(icons, iconNames)), id: \.0) { icon, name in
+                                Button {
+                                    selectedIcon = icon
+                                } label: {
+                                    Image(systemName: icon)
+                                        .font(.title2)
+                                        .padding(8)
+                                        .background(selectedIcon == icon ? Color.accentColor.opacity(0.2) : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                }
+                                // Without a style of its own a tap anywhere in the row presses every button in it.
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(name)
+                                .accessibilityAddTraits(selectedIcon == icon ? .isSelected : [])
                             }
                         }
                         .padding(.vertical, 8)
@@ -460,11 +486,7 @@ struct FolderEditView: View {
                 .formStyle(.grouped)
                 .frame(width: 460, height: 480)
             #endif
-            #if os(macOS)
-                .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
-            #else
-                .navigationTitle(name.isEmpty ? "New Folder" : "Edit Folder")
-            #endif
+            .navigationTitle(isEditing ? "Edit Folder" : "New Folder")
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -515,16 +537,19 @@ struct FolderEditView: View {
                     } else {
                         coverError = true
                     }
-                case .failure(let error):
-                    print("File import failed: \(error.localizedDescription)")
+                case .failure:
+                    coverError = true
                 }
             }
             .onChange(of: selectedItem) { _, newItem in
+                guard let newItem else { return }
                 Task {
-                    if let data = try? await newItem?.loadTransferable(type: Data.self),
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
                         let image = PlatformImage(data: data)
                     {
                         updateCoverImage(image)
+                    } else {
+                        coverError = true
                     }
                 }
             }
@@ -548,6 +573,8 @@ struct FolderEditView: View {
 }
 
 struct LibrarySettingsView: View {
+    @Binding var openedBackups: OpenedBackups
+    let restore: BackupRestoreController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(LibraryActivity.self) private var activity
@@ -568,7 +595,6 @@ struct LibrarySettingsView: View {
     @State private var damagedAudio: [String]?
 
     @State private var showingImporter = false
-    @State private var isImporting = false
     @State private var actionError: String?
 
     var body: some View {
@@ -608,18 +634,18 @@ struct LibrarySettingsView: View {
                             }
                         }
                     }
-                    .disabled(isExporting || isImporting)
+                    .disabled(isExporting || restore.isRunning)
 
                     Button(action: { showingImporter = true }) {
                         HStack {
                             Label("Import Full Backup", systemImage: "square.and.arrow.down")
                             Spacer()
-                            if isImporting {
+                            if restore.isRunning {
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(isExporting || isImporting)
+                    .disabled(isExporting || restore.isRunning)
                 }
 
                 if !ModelStore.shared.packs.isEmpty {
@@ -632,7 +658,7 @@ struct LibrarySettingsView: View {
 
                 Section {
                     Button("Erase Library…", role: .destructive) { confirmingErase = true }
-                        .disabled(isExporting || isImporting || launcher == nil)
+                        .disabled(isExporting || restore.isRunning || launcher == nil)
                 }
             }
             #if os(macOS)
@@ -649,7 +675,7 @@ struct LibrarySettingsView: View {
                 }
             }
             .sheet(isPresented: $isSharing) {
-                ShareSheet(activityItems: exportItems)
+                ShareSheet(archives: exportItems)
             }
             .sheet(isPresented: $confirmingErase) {
                 EraseLibraryConfirmation {
@@ -671,21 +697,55 @@ struct LibrarySettingsView: View {
                 presenting: damagedAudio
             ) { _ in
                 Button("Save the Backup") { isSharing = true }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) {
+                    for archive in exportItems { ScratchFolder.remove(containing: archive) }
+                }
             } message: { titles in
                 Text(
                     "The audio files of these entries are damaged on this device, so the backup does not have them: "
                         + titles.prefix(5).joined(separator: ", ")
                         + (titles.count > 5 ? " and \(titles.count - 5) more." : ".") + " Everything else is in it.")
             }
-            .alert("Error", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                if let actionError {
-                    Text(actionError)
+            .alert(
+                "Restore This Backup?",
+                isPresented: Binding(
+                    get: { openedBackups.asked != nil }, set: { if !$0 { openedBackups.answered() } }),
+                presenting: openedBackups.asked
+            ) { url in
+                Button("Restore") { importBackup(from: url) }
+                Button("Cancel", role: .cancel) { OpenedFile.discard(url) }
+            } message: { url in
+                Text("What “\(url.lastPathComponent)” has is added to the library. Newer changes on this device stay.")
+            }
+            .onChange(of: restore.isRunning) {
+                // A failure is shown here, and so is the question about the next one.
+                if !restore.isRunning, restore.error == nil, openedBackups.waiting.isEmpty, openedBackups.asked == nil {
+                    dismiss()
                 }
             }
+            .task(id: canAskAboutBackup) {
+                // The question before it, or its error, has to close first.
+                guard canAskAboutBackup, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+                openedBackups.askAboutNext()
+            }
+            .alert(
+                "Error",
+                isPresented: Binding(
+                    get: { shownError != nil },
+                    set: { if !$0 { (actionError, restore.error) = (nil, nil) } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(shownError ?? "")
+            }
         }
+    }
+
+    private var shownError: String? { actionError ?? restore.error }
+
+    private var canAskAboutBackup: Bool {
+        !openedBackups.waiting.isEmpty && openedBackups.asked == nil && !isExporting && !restore.isRunning && !isSharing
+            && damagedAudio == nil && shownError == nil && !confirmingErase && !showingImporter
     }
 
     private func exportBackup() {
@@ -712,24 +772,8 @@ struct LibrarySettingsView: View {
     }
 
     private func importBackup(from url: URL) {
-        isImporting = true
         actionError = nil
-
-        // Library work, so that erasing the library stops it and waits for its end, also after this screen is closed.
-        activity.run {
-            do {
-                try await BackupManager.shared.restoreBackup(from: url, modelContext: modelContext)
-                await MainActor.run {
-                    self.isImporting = false
-                    dismiss()
-                }
-            } catch {
-                await MainActor.run {
-                    self.actionError = error.localizedDescription
-                    self.isImporting = false
-                }
-            }
-        }
+        restore.start(url, context: modelContext, activity: activity)
     }
 }
 

@@ -157,6 +157,7 @@ public func sineGen(
     linearBias: Float,
     seed: UInt64? = nil
 ) -> [Float] {
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     let L = f0Upsampled.count
     let dim = HarmonicConstants.harmonicDim  // 9
     let sr = HarmonicConstants.sampleRate  // 24000.0
@@ -331,6 +332,7 @@ public func sineGenFromF0Frames(
 ) -> [Float] {
     let frameCount = f0Frames.count
     let scale = HarmonicConstants.upsampleScale
+    // swift-format-ignore: AlwaysUseLowerCamelCase
     let L = frameCount * scale
     let dim = HarmonicConstants.harmonicDim
     let sr = HarmonicConstants.sampleRate

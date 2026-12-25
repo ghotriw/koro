@@ -202,11 +202,9 @@ struct BackupMerge {
         // A sync made it newer while the files were prepared, it holds another document, or the backup's copy would cost
         // a recording that may be the only one.
         guard item.updatedAt > entry.updatedAt, !hasOtherDocument, !isBlocked else {
-            staging.giveBack(contents.audio)
             mergePosition(of: item.record, recordIsNewer: false, restoredHash: nil, into: entry)
             return
         }
-        if keepsRecording { staging.giveBack(contents.audio) }
         let audio = keepsRecording ? nil : contents.audio
         let takesDocument = contents.document != nil && entry.documentHash == nil
         if entry.body != contents.body || takesDocument { entriesToReanchor.insert(entry.id) }
@@ -241,8 +239,9 @@ struct BackupMerge {
         if let audio, let tokens = contents.tokens,
             let identity = TextIdentity(version: item.tokensProjectionVersion, hash: item.tokensTextHash)
         {
+            let file = LibraryFiles.current.audio.appending(path: "\(UUID().uuidString).\(audio.url.pathExtension)")
             try AudioLibrary.install(
-                audio.url, as: audio.url, in: entry, tokens: tokens, timingsIdentity: identity,
+                audio.url, as: file, in: entry, tokens: tokens, timingsIdentity: identity,
                 text: AudioLibrary.TimedText(identity: identity, length: .max), hash: audio.hash, within: transaction
             ) { entry in
                 entry.audioOrigin = item.audioOrigin

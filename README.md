@@ -7,7 +7,7 @@ the text.
 
 ![Koro on macOS in dark mode with the current word highlighted in green](docs/screenshot.webp)
 
-- **Read** a whole EPUB as one continuous scroll, with its contents, images and footnotes.
+- **Read** a whole EPUB as one continuous scroll, with its contents, images and footnotes. Import it in Koro, or open it from Files, Finder or Mail.
 - **Listen from any word.** Tap or click a word to play from it. Once a speech model is downloaded, nothing has to be generated in advance.
 - **Keep the audio** of a chapter or a whole book, or use your own recording.
 - **Add notes** to any passage: select it, then choose **Add to Notes**.

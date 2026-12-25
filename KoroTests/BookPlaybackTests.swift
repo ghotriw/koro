@@ -65,7 +65,7 @@ final class BookLibrary {
                     },
                     installSpeech: { staged, entry in
                         let words = TestAudio.evenWords(of: entry.projection.text, duration: 1)
-                        let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                        let destination = LibraryFiles.current.documents
                             .appending(path: "\(UUID().uuidString).caf")
                         try AudioLibrary.install(
                             staged.audioURL, as: destination, in: entry, tokens: try JSONEncoder().encode(words),
@@ -119,7 +119,7 @@ final class BookLibrary {
     func cleanUp() { files.forEach { try? FileManager.default.removeItem(at: $0) } }
 
     func newFile() -> URL {
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = LibraryFiles.current.documents
             .appending(path: "\(UUID().uuidString).caf")
         files.append(url)
         return url
