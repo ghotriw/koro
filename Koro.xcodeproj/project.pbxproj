@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F50000000000000000000011 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000001 /* LICENSE */; };
+		F50000000000000000000012 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000002 /* THIRD_PARTY_NOTICES.md */; };
+		F50000000000000000000013 /* LICENSES in Resources */ = {isa = PBXBuildFile; fileRef = F50000000000000000000003 /* LICENSES */; };
 		E10100000000000000000001 /* ForcedAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000005 /* ForcedAlignment */; };
 		E10100000000000000000021 /* ForcedAlignmentApple in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000025 /* ForcedAlignmentApple */; };
 		E10100000000000000000002 /* KoroAlignment in Frameworks */ = {isa = PBXBuildFile; productRef = E10100000000000000000006 /* KoroAlignment */; };
@@ -43,6 +46,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F50000000000000000000001 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		F50000000000000000000002 /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
+		F50000000000000000000003 /* LICENSES */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LICENSES; sourceTree = "<group>"; };
 		D33C21262FB30E77005B18F8 /* Koro.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Koro.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F30000000000000000000002 /* KoroTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KoroTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -114,6 +120,9 @@
 				D33C21272FB30E77005B18F8 /* Products */,
 				F30000000000000000000001 /* KoroTests */,
 				F30000000000000000000101 /* Shared */,
+				F50000000000000000000001 /* LICENSE */,
+				F50000000000000000000002 /* THIRD_PARTY_NOTICES.md */,
+				F50000000000000000000003 /* LICENSES */,
 			);
 			sourceTree = "<group>";
 		};
@@ -239,6 +248,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F50000000000000000000011 /* LICENSE in Resources */,
+				F50000000000000000000012 /* THIRD_PARTY_NOTICES.md in Resources */,
+				F50000000000000000000013 /* LICENSES in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

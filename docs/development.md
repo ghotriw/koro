@@ -87,10 +87,11 @@ version for fixes. `build.sh` reads the same overrides locally: `KORO_VERSION`,
 
 Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
 
-- carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA;
+- carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA. They are resources
+  of the app target, and the release workflow checks them;
 - offer the source that matches the build: Koro at the release tag, its dependencies, and
   eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/swift-forced-alignment/releases/tag/espeak-ng-1.52.0-3a04c042.1);
-- link to that source in the release notes.
+- link to that source in the release notes. The workflow writes the links and takes the one of eSpeak-NG from the notices.
 
 When a dependency, a bundled model or borrowed code changes, update
 [the third-party notices](../THIRD_PARTY_NOTICES.md) and the texts in [LICENSES](../LICENSES/).

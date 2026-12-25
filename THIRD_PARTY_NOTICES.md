@@ -16,7 +16,7 @@ terms.
 | [MisakiKit](https://github.com/ghotriw/MisakiKit), based on [MisakiSwift](https://github.com/mlalma/MisakiSwift) and [Misaki](https://github.com/hexgrad/misaki) | 1.2.1 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [English part-of-speech tagger](https://github.com/sloria/textblob-aptagger) from NLTK data, in MisakiKit. Copyright 2013 Matthew Honnibal | `averaged_perceptron_tagger_eng` | [MIT](LICENSES/averaged-perceptron-tagger-MIT.txt) |
 | BART pronunciation models for [US](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us) and [GB](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb) English by PeterReid, converted to Core AI for Koro | From MisakiSwift 1.0.5 | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| [kokoro-coreml](https://github.com/mattmireles/kokoro-coreml) by mattmireles, the source of `Packages/KoroKokoro/Sources/KokoroPipeline` | `6b3bbac` | [Apache-2.0](Packages/KoroKokoro/LICENSE-KokoroPipeline). Changed files say so at the top |
+| [kokoro-coreml](https://github.com/mattmireles/kokoro-coreml) by mattmireles, the source of `Packages/KoroKokoro/Sources/KokoroPipeline` | `6b3bbac` | [Apache-2.0](LICENSES/Apache-2.0.txt). Changed files say so at the top |
 | [PhononTTS and PhononCore](https://github.com/ghotriw/xn-ptts), a fork of [gradium-ai/xn-ptts](https://github.com/gradium-ai/xn-ptts) | 0.10.0-koro.3 | [MIT](LICENSES/xn-ptts-MIT.txt) or [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Rust libraries linked into PhononCore | [List](LICENSES/PhononCore-Rust.txt) | MIT, Apache-2.0, Zlib, Unicode-3.0 and BSD, as listed |
 | [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) by Thomas Zoechling | 0.9.20 | [MIT](LICENSES/ZIPFoundation-MIT.txt) |
@@ -30,7 +30,7 @@ terms.
   [graphemes_to_phonemes_en_gb](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb/tree/d8357d5067fa26a5c34134d6bbcf4bbf000c0ac8)
   at `d8357d5` (SHA-256 `4994f474bb6f4584076a4e98189caaec11aa3f773a0d82d5bc263a03dd07e703`).
   MisakiKit 1.2.1 carries the same bytes as `us_bart.safetensors` and `gb_bart.safetensors`.
-  [The KoroKokoro README](Packages/KoroKokoro/README.md#pipeline) describes the export to Core AI.
+  [The KoroKokoro README](https://github.com/ghotriw/koro/blob/main/Packages/KoroKokoro/README.md#pipeline) describes the export to Core AI.
 - **Part-of-speech tagger.** The source is `averaged_perceptron_tagger_eng.weights.json` of NLTK data
   (SHA-256 `789e8e35f6fac656d9b7eccea29ba4e8a137cbb5b525dd31f39e4291a9e80832`), packed by
   `Tools/POS/pack_weights.py` of MisakiKit.

@@ -21,6 +21,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       bundle-version: ${{ steps.meta.outputs.bundle-version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      espeak-source: ${{ steps.meta.outputs.espeak-source }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,10 +38,14 @@ jobs:
             project="$(sed -nE 's/.*MARKETING_VERSION = ([^;]+);.*/\1/p' Koro.xcodeproj/project.pbxproj | head -n 1)"
             version="$project-dev.${GITHUB_SHA::7}"
           fi
+          # The notices name the release with the source of the eSpeak-NG that is linked.
+          espeak="$(grep -oE 'https://github.com/ghotriw/[a-z-]+/releases/tag/espeak-ng-[^)]+' THIRD_PARTY_NOTICES.md)"
+          [ "$(wc -l <<< "$espeak")" -eq 1 ] || { echo "expected one eSpeak-NG source: $espeak"; exit 1; }
           [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version: $version"; exit 1; }
           {
             echo "version=$version"
             echo "bundle-version=${BASH_REMATCH[1]}"
+            echo "espeak-source=$espeak"
             echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
           echo "Koro $version (bundle ${BASH_REMATCH[1]})"
@@ -83,17 +88,20 @@ jobs:
           if [ "${{ matrix.platform }}" = mac ]; then
             codesign --verify --deep --strict dist/Koro.app
             plist=dist/Koro.app/Contents/Info.plist
+            resources=dist/Koro.app/Contents/Resources
             asset="Koro-$VERSION-macos.zip"
             ditto -c -k --keepParent dist/Koro.app "release/$asset"
           else
             unzip -q dist/Koro.ipa -d "$RUNNER_TEMP/ipa"
             plist="$RUNNER_TEMP/ipa/Payload/Koro.app/Info.plist"
+            resources="$RUNNER_TEMP/ipa/Payload/Koro.app"
             asset="Koro-$VERSION-ios.ipa"
             cp dist/Koro.ipa "release/$asset"
           fi
           short="$(plutil -extract CFBundleShortVersionString raw "$plist")"
           echo "Built $short ($(plutil -extract CFBundleVersion raw "$plist"))"
           [ "$short" = "$KORO_VERSION" ]
+          for file in LICENSE THIRD_PARTY_NOTICES.md LICENSES; do diff -r "$file" "$resources/$file"; done
           cd release
           shasum -a 256 "$asset" > "$asset.sha256"
 
@@ -115,6 +123,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.meta.outputs.version }}
       PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+      ESPEAK_SOURCE: ${{ needs.meta.outputs.espeak-source }}
     steps:
       - name: Collect the apps
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -124,6 +133,8 @@ jobs:
           path: release
 
       - name: Write install notes
+        env:
+          REPO: ${{ github.server_url }}/${{ github.repository }}
         run: |
           cat > notes.md <<'EOF'
           **macOS** (Apple silicon, macOS 27+): `brew install --cask ghotriw/tap/koro`. The app is ad-hoc signed,
@@ -134,6 +145,13 @@ jobs:
           your Apple ID (SideStore, AltStore).
 
           Koro downloads its speech models (Kokoro and Phonon) on first use.
+          EOF
+          cat >> notes.md <<EOF
+
+          **License and source.** The apps contain eSpeak-NG and are distributed under the GNU GPL v3.0. The license
+          texts are inside the apps. The complete source is [Koro at this release]($REPO/tree/$GITHUB_REF_NAME), the
+          packages pinned in its \`Package.resolved\`, and [eSpeak-NG with its build script]($ESPEAK_SOURCE).
+          [Third-party notices]($REPO/blob/$GITHUB_REF_NAME/THIRD_PARTY_NOTICES.md) list every component.
           EOF
 
       # gh uploads the files to a draft and publishes it after, which immutable releases need.
