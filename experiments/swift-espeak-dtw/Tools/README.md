@@ -1,6 +1,6 @@
 # ForcedAlignment
 
-Experimental macOS CLI using the local packages in `../swift-forced-alignment` and
+Experimental macOS CLI using swift-forced-alignment and the local package
 `Packages/KoroAlignment`. It requires macOS 15 or later and Swift tools 6.2 and builds in
 Swift 6 language mode. It reaches into the algorithm's settings with `@testable`, so a
 release build needs `-Xswiftc -enable-testing`. The CLI owns the macOS `Process` adapter
@@ -46,5 +46,4 @@ outside the core so platform-specific synthesizers can provide those inputs.
 
 ```sh
 swift build --package-path experiments/swift-espeak-dtw/Tools -c release -Xswiftc -enable-testing
-swift test --package-path ../swift-forced-alignment
 ```

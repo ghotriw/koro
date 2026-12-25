@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "AudioProcessing", targets: ["AudioProcessing"]),
         .library(name: "KoroAlignment", targets: ["KoroAlignment"]),
     ],
-    dependencies: [.package(path: "../../../swift-forced-alignment")],
+    dependencies: [.package(url: "https://github.com/ghotriw/swift-forced-alignment", exact: "0.1.0")],
     targets: [
         .target(name: "AudioProcessing"),
         .target(

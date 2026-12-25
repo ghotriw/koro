@@ -5,7 +5,8 @@ let package = Package(
     name: "AlignmentTools",
     platforms: [.macOS(.v15)],
     dependencies: [
-        .package(path: "../../../../swift-forced-alignment"), .package(path: "../../../Packages/KoroAlignment"),
+        .package(url: "https://github.com/ghotriw/swift-forced-alignment", exact: "0.1.0"),
+        .package(path: "../../../Packages/KoroAlignment"),
     ],
     targets: [
         .executableTarget(

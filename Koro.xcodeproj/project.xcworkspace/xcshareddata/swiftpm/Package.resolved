@@ -1,5 +1,5 @@
 {
-  "originHash" : "29c4bd50523aef4e9d957c25bb7662919625b374c594927e8f6212b8b2e30d3b",
+  "originHash" : "ae41dc825ae080e6e4086acc9245bca1bc80a54062dbb72cf1fb9a7eb4af8daf",
   "pins" : [
     {
       "identity" : "misakikit",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "c7dc28330fb09016a5006375de288387a076a3c1",
         "version" : "1.2.1"
+      }
+    },
+    {
+      "identity" : "swift-forced-alignment",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ghotriw/swift-forced-alignment",
+      "state" : {
+        "revision" : "26f7ffc525ac466d6512544a2f442aa615da671e",
+        "version" : "0.1.0"
       }
     },
     {

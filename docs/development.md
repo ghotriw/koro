@@ -42,15 +42,11 @@ run `./build.sh mac` and open `dist/Koro.app`.
 ## Alignment
 
 The word times of audiobooks come from [swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment), which
-also brings eSpeak-NG. Koro takes it from a folder next to its own:
+also brings eSpeak-NG. Swift Package Manager downloads both. Its README says how to change them.
 
-```sh
-cd ..
-git clone https://github.com/ghotriw/swift-forced-alignment
-swift-forced-alignment/Tools/ESpeakNG/build.sh    # once; needs CMake (brew install cmake)
-```
-
-Its README says how to change the library and eSpeak-NG.
+To try a change of the library in Koro, drag its folder into the Xcode project: Xcode takes the folder instead of the
+released version. Remove it before committing. For a new version change `exact:` in `Packages/KoroAlignment/Package.swift`
+and the version in `Koro.xcodeproj`, and compare the word times of a few recordings.
 
 ## Speech models
 
@@ -93,7 +89,7 @@ Release builds link eSpeak-NG and are distributed under GPL-3.0. A release must:
 
 - carry `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` inside both the Mac app and the IPA;
 - offer the source that matches the build: Koro at the release tag, its dependencies, and
-  eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/koro/releases/tag/espeak-ng-1.52.0-3a04c042-koro.2);
+  eSpeak-NG with the script that built its framework, which are in [its release](https://github.com/ghotriw/swift-forced-alignment/releases/tag/espeak-ng-1.52.0-3a04c042.1);
 - link to that source in the release notes.
 
 When a dependency, a bundled model or borrowed code changes, update

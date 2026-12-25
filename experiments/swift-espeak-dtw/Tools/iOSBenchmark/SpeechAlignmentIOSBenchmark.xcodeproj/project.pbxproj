@@ -20,7 +20,6 @@
 		31789A5AD36C7F6C8AD31F26 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		534BD9CA5020F12654AB22D6 /* SpeechAlignmentIOSBenchmarkApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechAlignmentIOSBenchmarkApp.swift; sourceTree = "<group>"; };
 		76AFA37CAC5270246AC9130C /* AudioDecodeProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDecodeProbe.swift; sourceTree = "<group>"; };
-		8588C400F9FE76A4BF18697B /* swift-forced-alignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "swift-forced-alignment"; path = "../../../../../swift-forced-alignment"; sourceTree = SOURCE_ROOT; };
 		B4A406D415288A9B8DFBF5D2 /* SAFBookArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SAFBookArchive.swift; sourceTree = "<group>"; };
 		BC1B76AAAD4E5AC7CCB7074F /* KoroAlignment */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KoroAlignment; path = ../../../../Packages/KoroAlignment; sourceTree = SOURCE_ROOT; };
 		FC3981FE2F00D43A393608CA /* SpeechAlignmentIOSBenchmark.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SpeechAlignmentIOSBenchmark.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -55,7 +54,6 @@
 			isa = PBXGroup;
 			children = (
 				BC1B76AAAD4E5AC7CCB7074F /* KoroAlignment */,
-				8588C400F9FE76A4BF18697B /* swift-forced-alignment */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -122,7 +120,7 @@
 			mainGroup = B743EC96AE15286A6AA3BE1C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				47E91A98E8E618B88888DDFE /* XCLocalSwiftPackageReference "../../../../../swift-forced-alignment" */,
+				0695953637C783EC9962B293 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */,
 				BDE9149F0C864BC17BCD5528 /* XCLocalSwiftPackageReference "../../../../Packages/KoroAlignment" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -333,15 +331,22 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		47E91A98E8E618B88888DDFE /* XCLocalSwiftPackageReference "../../../../../swift-forced-alignment" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "../../../../../swift-forced-alignment";
-		};
 		BDE9149F0C864BC17BCD5528 /* XCLocalSwiftPackageReference "../../../../Packages/KoroAlignment" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../../../Packages/KoroAlignment;
 		};
 /* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		0695953637C783EC9962B293 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ghotriw/swift-forced-alignment";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		B282DAD8B7492F49CFD64CE4 /* KoroAlignment */ = {
@@ -350,10 +355,12 @@
 		};
 		D6BFAFF6E2E821B78AE13A84 /* ForcedAlignment */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = 0695953637C783EC9962B293 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */;
 			productName = ForcedAlignment;
 		};
 		DAD7EE9442B1F4784B13CE63 /* ForcedAlignmentESpeak */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = 0695953637C783EC9962B293 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */;
 			productName = ForcedAlignmentESpeak;
 		};
 /* End XCSwiftPackageProductDependency section */

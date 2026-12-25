@@ -4,7 +4,8 @@ options:
     iOS: "18.2"
 packages:
   ForcedAlignment:
-    path: ../../../../../swift-forced-alignment
+    url: https://github.com/ghotriw/swift-forced-alignment
+    exactVersion: 0.1.0
   KoroAlignment:
     path: ../../../../Packages/KoroAlignment
 targets:

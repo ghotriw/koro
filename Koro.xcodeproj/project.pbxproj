@@ -216,7 +216,7 @@
 			packageReferences = (
 				E3C8E0CD2FB3345700A84A55 /* XCRemoteSwiftPackageReference "MisakiKit" */,
 				F2010000000000000000000E /* XCRemoteSwiftPackageReference "xn-ptts" */,
-				E10100000000000000000008 /* XCLocalSwiftPackageReference "../swift-forced-alignment" */,
+				E10100000000000000000008 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */,
 				E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */,
 				E20200000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroKokoro" */,
 				E20300000000000000000008 /* XCLocalSwiftPackageReference "Packages/KoroModels" */,
@@ -639,10 +639,6 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		E10100000000000000000008 /* XCLocalSwiftPackageReference "../swift-forced-alignment" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "../swift-forced-alignment";
-		};
 		E10100000000000000000009 /* XCLocalSwiftPackageReference "Packages/KoroAlignment" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/KoroAlignment;
@@ -684,17 +680,25 @@
 				version = "0.10.0-koro.3";
 			};
 		};
+		E10100000000000000000008 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ghotriw/swift-forced-alignment";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		E10100000000000000000005 /* ForcedAlignment */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "../swift-forced-alignment" */;
+			package = E10100000000000000000008 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */;
 			productName = ForcedAlignment;
 		};
 		E10100000000000000000025 /* ForcedAlignmentApple */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E10100000000000000000008 /* XCLocalSwiftPackageReference "../swift-forced-alignment" */;
+			package = E10100000000000000000008 /* XCRemoteSwiftPackageReference "swift-forced-alignment" */;
 			productName = ForcedAlignmentApple;
 		};
 		E10100000000000000000006 /* KoroAlignment */ = {
