@@ -1,0 +1,22 @@
+//! Books: import, chapter documents and the text they give. It writes no file but the ones it is told to.
+
+mod book;
+mod codec;
+mod document;
+mod epub;
+mod markdown;
+mod projection;
+mod report;
+mod stack;
+#[cfg(test)]
+mod tests;
+mod transcript;
+
+pub use book::*;
+pub use codec::{DocumentError, SCHEMA_VERSION};
+pub use document::*;
+pub use epub::{BookArchive, IMPORTER_VERSION, ImportOptions, ImportedBook, import_epub};
+pub use markdown::markdown_document;
+pub use projection::*;
+pub use report::*;
+pub use transcript::{TimeRange, Transcript, TranscriptError, decode_text, header_title};

@@ -1,6 +1,7 @@
 # Koro on a Rust core: the plan
 
-Draft, 26 December 2026. Nothing is built yet.
+Draft of 26 December 2026. Phase 0 is done ([results](phase-0.md)), and phase 1 too, except for the developer's look at
+some entries in Markdown ([results](phase-1.md)).
 
 Koro becomes one Rust core with two native apps: SwiftUI for iOS and macOS, Jetpack Compose for Android. The behaviour
 comes from [koro-swift](../../koro-swift), which stays the reference until the new app replaces it. Alignment comes from
@@ -138,8 +139,8 @@ than small changes of the fork.
   but not spoken, such as `{unspoken}` and lines in brackets. They are taken from the source before Markdown is read. Their
   use with sound comes in phase 4.
 - The identity of a text, as koro-swift has it: SHA-256 of the projected text and the projection version. Places, notes,
-  timings and generated audio name the text they were made for. What happens to each after an edit is ported with its
-  tests. A change of formatting that leaves the projected text as it was, such as bold, keeps the audio; one that changes
+  timings and generated audio name the text they were made for. Here: the identity, and the mapping of ranges across an
+  edit. What happens to each of them after an edit is in phase 2a. A change of formatting that leaves the projected text as it was, such as bold, keeps the audio; one that changes
   it, such as a new list number, does not.
 - New here: the Markdown parser is ours, so an update of it can change the projected text. Its version is pinned, and a
   set of texts with known hashes fails when an update changes one. Such a change is a change of the projection.
@@ -164,6 +165,8 @@ must choose explicitly at every `count`, `==` and character test.
 - After a crash the library is whole. Tests end the process after a file is written but before the commit, and after the
   commit but before the old file is deleted; another runs out of space. Files that nothing names are removed at launch
   only when the store opened and was read: audio whose store is lost must not be deleted.
+- What an edit of an entry does to its positions, notes, timings and audio, ported from koro-swift with its tests: a note
+  that the edit touched is found again by its words, or kept without a place.
 - Change notices for the screens.
 - Apple: library, book screen, reader and notes on the new core. Android: list, import, and a reader that scrolls through
   a whole book as one text, as the Apple one does.

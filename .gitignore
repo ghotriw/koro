@@ -8,3 +8,4 @@
 /android/build
 /apple/*.xcodeproj
 /apple/generated
+/tools/swift-import/.build

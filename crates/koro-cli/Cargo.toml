@@ -1,0 +1,11 @@
+[package]
+name = "koro-cli"
+description = "Koro's core from a terminal, for checks without an app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+koro-book.workspace = true
