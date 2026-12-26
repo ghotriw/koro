@@ -110,6 +110,12 @@ class MainActivity : Activity() {
             val place = text.substring(it.word.startOffset.toInt(), it.word.endOffset.toInt())
             say("  %.2f %.2f %s".format(it.word.start, it.word.end, place))
         }
+        val chapter = File(files, "chapter.txt").readText()
+        start = System.nanoTime()
+        val all = aligner.align(File(files, "chapter.mp3").path, chapter, object : AlignmentListener {
+            override fun heard(seconds: Double) = true
+        })
+        say("chapter: ${all.size} words, ${all.count { it.spoken }} spoken, in %.1f s".format(seconds()))
         try {
             aligner.align(recording, text, object : AlignmentListener {
                 override fun heard(seconds: Double) = false
@@ -123,7 +129,7 @@ class MainActivity : Activity() {
     }
 
     private fun memory() {
-        File("/proc/self/status").readLines().filter { it.startsWith("VmHWM") || it.startsWith("VmRSS") }.forEach(::say)
+        File("/proc/self/status").readLines().filter { it.startsWith("VmHWM") || it.startsWith("Rss") }.forEach(::say)
     }
 }
 
@@ -140,8 +146,6 @@ private class Player {
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
     private val worker = thread {
-        // Measured, not listened to.
-        track.setVolume(0f)
         track.play()
         var first = true
         while (!ended) {

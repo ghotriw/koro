@@ -9,7 +9,7 @@ comes from [koro-swift](../../koro-swift), which stays the reference until the n
 | Source | Commit this plan was written against |
 |---|---|
 | koro-swift | `30613f1`, branch `nested-folders`: 7 commits ahead of `main` and only on this Mac |
-| xn-ptts | `cdc43e1`, branch `feat/cpu-speech-groups` |
+| xn-ptts | `cdc43e1`, in the branch `koro-integration` |
 | speech-align | `23d9c7c` |
 
 Systems: iOS 27 and macOS 27, as koro-swift, since its screens are reused. Android 13, the system of the test phone.
@@ -36,8 +36,8 @@ Rules for the interface between the languages:
   records changed, and the app asks again.
 - **UTF-16 offsets.** Swift's `NSRange` and Kotlin's `String` both count in UTF-16, and so do the stored places of
   koro-swift. The core converts from its UTF-8 inside; no byte offset leaves it.
-- **Blocking work runs on the core's own threads.** Long work reports progress, can be cancelled, and never calls the app
-  while it holds a lock.
+- **Long work blocks the thread it is called on,** and the app calls it from one of its own. It reports progress, can be
+  cancelled, and never calls the app while it holds a lock. An engine that is in use answers `Busy`.
 
 ## What exists
 
@@ -196,7 +196,9 @@ holds no player and no clock.
 Until phase 4 makes audio in the app, `koro-cli` aligns a recording and puts it into a test library.
 
 **3b. Speech on the fly.** Phonon: sentences, stream, lead of 1 to 2 minutes, seeking, words for highlighting.
-`AVAudioEngine` and `AudioTrack`.
+`AVAudioEngine` and `AudioTrack`. The lead is the limit of the buffer. The first loading of Phonon on an iPhone takes about
+10 s, later ones 1 s: the app loads it before Play is pressed, or says what it is doing. Memory on the Redmi is measured again here, with
+the reader open.
 
 **3c. Away from the screen.** Background, Now Playing and MediaSession, headphones, interruptions.
 

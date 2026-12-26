@@ -89,6 +89,11 @@ enum Probe {
             let range = NSRange(Int(found.word.startOffset)..<Int(found.word.endOffset))
             say("  \(found.word.start) \(found.word.end) \((text as NSString).substring(with: range))")
         }
+        let chapter = try String(contentsOf: files.appending(path: "chapter.txt"), encoding: .utf8)
+        start = clock.now
+        let all = try aligner.align(
+            recording: files.appending(path: "chapter.mp3").path, text: chapter, listener: Heard(goesOn: true))
+        say("chapter: \(all.count) words, \(all.count(where: \.spoken)) spoken, in \(clock.now - start)")
         do {
             _ = try aligner.align(recording: recording, text: text, listener: Heard(goesOn: false))
             say("NOT cancelled")

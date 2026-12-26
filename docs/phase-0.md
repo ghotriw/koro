@@ -43,18 +43,20 @@ In the test app `android/app`, one run:
 
 ## iPhone 14 Pro
 
-26 December 2026, the test app `apple/Probe` with Core ML, one run.
+27 December 2026, the test app `apple/Probe` with Core ML, run twice: right after an installation and again.
 
 | | |
 |---|---|
-| Loading Phonon, first use after an installation | 9.6 to 10.7 s |
+| Loading Phonon, first use after an installation | 9.6 s |
+| Loading Phonon, the app started again | 1.0 s |
 | First sound of a chapter of 47,000 characters | 0.42 s; the whole chapter is planned first |
-| Speed | 24× real time |
+| Speed | 26× real time |
 | Return after a stop from inside the callback | 8 ms |
-| Sound to the app | 1,121 blocks in 25 s of work, the first of 0.08 s, the others of up to 0.5 s |
-| Loading the alignment model | 4.1 s |
-| Aligning 166 words | 0.37 s, all found |
-| Peak memory | 162 MB |
+| Sound to the app | 1,213 blocks in 25 s of work, the first of 0.08 s, the others of up to 0.5 s |
+| Loading the alignment model, first use and again | 4.0 s and 0.1 s |
+| Aligning 166 words | 0.38 s, all found |
+| Aligning a chapter of 56 minutes | 10.1 s, 8,757 of 8,775 words found |
+| Peak memory | 171 MB |
 
 The code that UniFFI makes compiles with the strict concurrency of Swift 6 without a warning.
 
@@ -65,6 +67,7 @@ The code that UniFFI makes compiles with the strict concurrency of Swift 6 witho
   interface on all systems and cuts no text itself.
 - **One library** holds Phonon, speech-align and the interface: 29 MB for Android, with ONNX Runtime inside. The app for
   iPhone has an executable of 9 MB.
+- **No lock is held while the app is called back.** A call takes the engine out, and another one meanwhile gets `Busy`.
 - **No field named `message` in an error:** Kotlin's exceptions have one, and the bindings do not compile.
 
 - **Blocks of sound grow,** each up to twice the one before it, from 0.08 to 0.5 s. With 0.5 s right after the first one the
@@ -74,5 +77,5 @@ The code that UniFFI makes compiles with the strict concurrency of Swift 6 witho
 
 - **A jump to another place on the Redmi** costs the stop and the first sound, about 1.4 s together. Phase 3b sees to it.
 - **The app for Android needs the alignment model:** the test app gets it by `adb`. It is downloaded like Phonon, in phase 4.
-- **The fork's branch `feat/cpu-speech-groups`** is still to be merged into `koro-integration`. A push there publishes a
-  release of the framework for Swift.
+- **Again on the Redmi,** with the first real app for Android in phase 2: the start of the sound by ear, the memory, and a
+  whole chapter aligned.
