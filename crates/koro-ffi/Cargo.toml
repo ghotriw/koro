@@ -1,0 +1,26 @@
+[package]
+name = "koro-ffi"
+description = "The interface of Koro's core for Swift and Kotlin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "koro"
+# Static for Apple systems, shared for Android and for making the bindings.
+crate-type = ["staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+koro-speech.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true

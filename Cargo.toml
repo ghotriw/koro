@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+koro-speech = { path = "crates/koro-speech" }
+# Phonon: the branch feat/cpu-speech-groups of the fork.
+ptts-ffi = { git = "https://github.com/ghotriw/xn-ptts", rev = "cdc43e1ab10d1e7a58013fe831dfc10aab670998" }
+speech-align = { git = "https://github.com/ghotriw/speech-align", rev = "23d9c7ccb9d69256dbefa847bfeefcb2e2d963fc", default-features = false }
+thiserror = "2"
+uniffi = "0.33"
+
+[profile.release]
+debug = "line-tables-only"

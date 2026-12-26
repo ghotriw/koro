@@ -1,0 +1,10 @@
+/target
+/.tmp
+.DS_Store
+/android/generated
+/android/.gradle
+/android/.kotlin
+/android/app/build
+/android/build
+/apple/*.xcodeproj
+/apple/generated

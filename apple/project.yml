@@ -1,0 +1,28 @@
+name: Koro
+options:
+  deploymentTarget:
+    iOS: "27.0"
+targets:
+  Probe:
+    type: application
+    platform: iOS
+    sources:
+      - Probe
+      # scripts/build-apple.sh writes it.
+      - generated/koro.swift
+    dependencies:
+      - framework: generated/KoroCore.xcframework
+        embed: false
+      - sdk: CoreML.framework
+      - sdk: Accelerate.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ghotriw.koro.probe
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        OTHER_LDFLAGS: -lc++
+        TARGETED_DEVICE_FAMILY: "1"

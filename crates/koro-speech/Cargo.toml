@@ -1,0 +1,18 @@
+[package]
+name = "koro-speech"
+description = "Speech of Koro: engines and alignment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ptts-ffi.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+speech-align = { workspace = true, features = ["core-ml"] }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+speech-align = { workspace = true, features = ["onnx"] }
