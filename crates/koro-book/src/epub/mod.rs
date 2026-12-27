@@ -15,7 +15,7 @@ use std::path::Path;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-pub use archive::BookArchive;
+pub use archive::{BookArchive, hash_of_file};
 pub(crate) use converter::{append_run, is_known_scheme, scheme};
 #[cfg(test)]
 pub(crate) use {archive::EpubArchive, converter::is_hidden, xml::Element, xml::Node, xml::parse as parse_xml};
@@ -31,7 +31,7 @@ use split::MAX_COPIES;
 use crate::book::*;
 use crate::document::*;
 use crate::report::*;
-use crate::stack::with_stack;
+use crate::stack::on_deep_thread;
 
 /// Raised when the conversion changes. It never makes a book unreadable.
 pub const IMPORTER_VERSION: u32 = 1;
@@ -58,7 +58,7 @@ pub fn import_epub(
     options: ImportOptions,
     progress: &mut dyn FnMut(f64) -> ControlFlow<()>,
 ) -> Result<ImportedBook, ImportError> {
-    with_stack(|| import(path, options, progress))
+    on_deep_thread(|progress| import(path, options, progress), progress)?
 }
 
 fn import(

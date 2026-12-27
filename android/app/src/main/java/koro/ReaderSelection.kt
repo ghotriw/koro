@@ -1,0 +1,207 @@
+package koro
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/**
+ * Selection across the blocks of a list. Compose's own keeps only what is on the screen, and a selection here can begin
+ * chapters away. It is a range of the whole text; each block draws its part.
+ */
+class Selector(private val text: ReaderText, private val list: LazyListState) {
+    private var area: LayoutCoordinates? = null
+
+    /** The finger, in the list; none when nothing is dragged. */
+    var finger by mutableStateOf<Offset?>(null)
+        private set
+    /** What stays selected while the finger moves: the word it began on, or the other end. */
+    private var fixed = TextRange.Zero
+    private var byWords = false
+
+    fun placed(coordinates: LayoutCoordinates) { area = coordinates }
+
+    fun begin(at: Offset): Boolean {
+        val offset = offsetAt(at) ?: return false
+        fixed = text.wordAt(offset)
+        if (fixed.collapsed) return false
+        byWords = true
+        finger = at
+        text.selection = fixed
+        return true
+    }
+
+    /** Takes one end by its handle. */
+    fun beginHandle(isStart: Boolean, at: Offset) {
+        val selection = text.selection ?: return
+        fixed = TextRange(if (isStart) selection.max else selection.min)
+        byWords = false
+        finger = at
+    }
+
+    fun move(by: Offset) {
+        finger = finger?.plus(by)
+        extend()
+    }
+
+    fun end() { finger = null }
+
+    fun extend() {
+        val offset = finger?.let(::offsetAt) ?: return
+        val reached = if (byWords) text.wordAt(offset) else TextRange(offset)
+        val range = TextRange(minOf(fixed.min, reached.min), maxOf(fixed.max, reached.max))
+        if (!range.collapsed) text.selection = range
+    }
+
+    /** How far to scroll in a frame while the finger is near an edge. */
+    fun scrollStep(): Float {
+        val y = finger?.y ?: return 0f
+        val height = list.layoutInfo.viewportSize.height
+        val edge = height / 8f
+        return when {
+            y < edge -> (y - edge) / 8
+            y > height - edge -> (y - height + edge) / 8
+            else -> 0f
+        }
+    }
+
+    /** The offset in the text under a point of the list. */
+    private fun offsetAt(point: Offset): Int? {
+        val items = list.layoutInfo.visibleItemsInfo
+        val item = items.lastOrNull { it.offset <= point.y } ?: items.firstOrNull() ?: return null
+        val block = text.blocks[item.index]
+        val shown = text.shown[item.index] ?: return block.start.toInt()
+        val origin = originOf(item.index) ?: return null
+        return block.start.toInt() + shown.layout.getOffsetForPosition(point - origin)
+    }
+
+    /** Where the text of a block begins in the list. */
+    fun originOf(index: Int): Offset? {
+        val area = area?.takeIf { it.isAttached } ?: return null
+        val own = text.shown[index]?.coordinates?.takeIf { it.isAttached } ?: return null
+        return area.localPositionOf(own, Offset.Zero)
+    }
+
+    /** The bottom of the line at the start or the end of the selection; none when it is not on the screen. */
+    fun handleAt(offset: Int, isStart: Boolean): Offset? {
+        // Read so that a scroll moves the handle.
+        val items = list.layoutInfo.visibleItemsInfo
+        val index = text.blockAt(if (isStart) offset else offset - 1)
+        if (items.none { it.index == index }) return null
+        val layout = text.shown[index]?.layout ?: return null
+        val origin = originOf(index) ?: return null
+        val inside = (offset - text.blocks[index].start.toInt()).coerceIn(0, layout.layoutInput.text.length)
+        val cursor = layout.getCursorRect(inside)
+        return origin + Offset(cursor.left, cursor.bottom)
+    }
+}
+
+@Composable
+fun Modifier.selectable(text: ReaderText, selector: Selector): Modifier {
+    val haptics = LocalHapticFeedback.current
+    return onPlaced(selector::placed)
+        .pointerInput(text) { detectTapGestures { text.selection = null } }
+        .pointerInput(text) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                if (!selector.begin(press.position)) return@awaitEachGesture
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                try {
+                    do {
+                        // Before the list gets it, which would scroll.
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == press.id }
+                        if (change != null) {
+                            if (change.pressed) selector.move(change.positionChange())
+                            change.consume()
+                        }
+                    } while (change?.pressed == true)
+                } finally {
+                    selector.end()
+                }
+            }
+        }
+}
+
+/** The handles of the selection, and the scrolling while one is dragged to an edge. */
+@Composable
+fun Handles(text: ReaderText, list: LazyListState, selector: Selector) {
+    LaunchedEffect(selector.finger != null) {
+        while (selector.finger != null) {
+            withFrameNanos { }
+            val step = selector.scrollStep()
+            if (step != 0f) {
+                list.scrollBy(step)
+                selector.extend()
+            }
+        }
+    }
+    if (text.selection == null) return
+    for (isStart in listOf(true, false)) Handle(text, selector, isStart)
+}
+
+@Composable
+private fun Handle(text: ReaderText, selector: Selector, isStart: Boolean) {
+    val color = MaterialTheme.colorScheme.primary
+    fun place() = text.selection?.let { selector.handleAt(if (isStart) it.min else it.max, isStart) }
+    Canvas(
+        Modifier
+            .offset {
+                // Out of sight when its line is.
+                val at = place() ?: Offset(-1000f, -1000f)
+                IntOffset(at.x.roundToInt() - (SIZE / 2).roundToPx(), at.y.roundToInt())
+            }
+            .size(SIZE)
+            .pointerInput(text) {
+                detectDragGestures(
+                    // The finger is below the line it moves.
+                    onDragStart = { place()?.let { at -> selector.beginHandle(isStart, at - Offset(0f, 8.dp.toPx())) } },
+                    onDragEnd = selector::end,
+                    onDragCancel = selector::end,
+                ) { change, amount ->
+                    change.consume()
+                    selector.move(amount)
+                }
+            }
+    ) { drawCircle(color, 9.dp.toPx(), Offset(size.width / 2, 9.dp.toPx())) }
+}
+
+private val SIZE = 40.dp
+
+/** The part of the selection that is in the block. */
+fun DrawScope.drawSelection(text: ReaderText, index: Int, color: Color) {
+    val selection = text.selection ?: return
+    val block = text.blocks[index]
+    val layout = text.shown[index]?.layout ?: return
+    val start = maxOf(selection.min, block.start.toInt()) - block.start.toInt()
+    val end = minOf(selection.max, block.end.toInt(), block.start.toInt() + layout.layoutInput.text.length) - block.start.toInt()
+    if (start < end) drawPath(layout.getPathForRange(start, end), color)
+}

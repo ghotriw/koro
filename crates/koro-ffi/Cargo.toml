@@ -21,6 +21,8 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+koro-book.workspace = true
+koro-library.workspace = true
 koro-speech.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true

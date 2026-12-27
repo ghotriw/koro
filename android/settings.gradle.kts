@@ -5,4 +5,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Koro"
-include(":app")
+// The probe is the test app of phase 0: speech and alignment.
+include(":app", ":probe")

@@ -9,3 +9,4 @@ publish.workspace = true
 
 [dependencies]
 koro-book.workspace = true
+koro-library.workspace = true

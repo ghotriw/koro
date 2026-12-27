@@ -1,0 +1,78 @@
+//! A library in a folder, for checks without an app.
+
+use std::path::Path;
+use std::time::Instant;
+
+use koro_book::Transcript;
+use koro_library::*;
+
+use crate::Result;
+
+/// Goes on to the end. A cover needs a system that can make its image small.
+struct Silent;
+
+impl ImportObserver for Silent {
+    fn progress(&self, _: ImportStep, _: f64) -> bool {
+        true
+    }
+    fn cover(&self, _: &Path) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+pub fn list(folder: &Path) -> Result<()> {
+    let started = Instant::now();
+    let library = Library::open(folder)?;
+    let folders = library.folders()?;
+    println!("opened and read in {:.1} ms", milliseconds(started));
+    for folder in folders {
+        let started = Instant::now();
+        let entries = library.entries(folder.id)?;
+        let characters: u64 = entries.iter().map(|entry| u64::from(entry.text_length)).sum();
+        let listed = milliseconds(started);
+        let started = Instant::now();
+        let blocks = library.book_text(folder.id)?.blocks.len();
+        println!(
+            "{}  {}: {} entries, {characters} characters, listed in {listed:.1} ms, {blocks} blocks read in {:.0} ms",
+            folder.id,
+            folder.name,
+            entries.len(),
+            milliseconds(started)
+        );
+    }
+    Ok(())
+}
+
+pub fn add(folder: &Path, files: &[&str]) -> Result<()> {
+    let library = Library::open(folder)?;
+    let mut texts = library.folders()?.into_iter().find(|folder| folder.name == "Texts").map(|folder| folder.id);
+    for file in files.iter().map(Path::new) {
+        let started = Instant::now();
+        let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        if file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("epub")) {
+            let request = ImportRequest { file: file.into(), file_name: None, parent: None, speech: None };
+            match library.import_book(request, &Silent) {
+                Ok(book) => {
+                    println!("{}: {} chapters in {:.0} ms", book.title, book.chapter_count, milliseconds(started))
+                }
+                Err(error) => println!("{name}: {error}"),
+            }
+            continue;
+        }
+        let text = Transcript::parse(&koro_book::decode_text(&std::fs::read(file)?)?)?;
+        let folder = match texts {
+            Some(folder) => folder,
+            None => {
+                let new =
+                    FolderProperties { name: "Texts".into(), icon: "folder.fill".into(), continuous_playback: true };
+                *texts.insert(library.add_folder(new, None, None)?)
+            }
+        };
+        library.add_entry(folder, text.title.unwrap_or(name), &text.markdown)?;
+    }
+    Ok(())
+}
+
+fn milliseconds(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
+}

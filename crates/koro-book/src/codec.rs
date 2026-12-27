@@ -32,19 +32,25 @@ impl ChapterDocument {
     }
 
     pub fn from_json(json: &[u8]) -> Result<Self, DocumentError> {
+        if nesting(json) > MAX_NESTING {
+            return Err(serde_json::Error::custom("nested too deeply").into());
+        }
         #[derive(Deserialize)]
         struct Header {
             version: i64,
         }
-        if nesting(json) > MAX_NESTING {
-            return Err(serde_json::Error::custom("nested too deeply").into());
-        }
-        // The version first, so a document of another one says so and not that a field is wrong.
-        let Header { version } = with_stack(|| unlimited(json))?;
-        if version != SCHEMA_VERSION {
-            return Err(DocumentError::UnsupportedVersion(version));
-        }
-        Ok(with_stack(|| unlimited(json))?)
+        with_stack(|| {
+            let error = match unlimited::<Versioned>(json) {
+                Ok(Versioned { version: SCHEMA_VERSION, document }) => return Ok(document),
+                Ok(Versioned { version, .. }) => return Err(DocumentError::UnsupportedVersion(version)),
+                Err(error) => error,
+            };
+            // A document of another version says so, and not that a field is wrong.
+            match unlimited::<Header>(json) {
+                Ok(Header { version }) if version != SCHEMA_VERSION => Err(DocumentError::UnsupportedVersion(version)),
+                _ => Err(error.into()),
+            }
+        })
     }
 }
 
@@ -225,16 +231,22 @@ impl Serialize for NoteTarget {
 
 // Reading: the fields of every kind together, then what the kind needs.
 
-impl<'de> Deserialize<'de> for ChapterDocument {
+struct Versioned {
+    version: i64,
+    document: ChapterDocument,
+}
+
+impl<'de> Deserialize<'de> for Versioned {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Wire {
+            version: i64,
             language: Option<String>,
             blocks: Vec<Block>,
             notes: Option<BTreeMap<String, Vec<Block>>>,
         }
-        let Wire { language, blocks, notes } = Wire::deserialize(deserializer)?;
-        Ok(Self { language, blocks, notes: notes.unwrap_or_default() })
+        let Wire { version, language, blocks, notes } = Wire::deserialize(deserializer)?;
+        Ok(Self { version, document: ChapterDocument { language, blocks, notes: notes.unwrap_or_default() } })
     }
 }
 

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::document::*;
@@ -119,7 +120,7 @@ pub struct TextProjection {
 }
 
 /// What a stored coordinate is made in: the projection version and the hash of the text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TextIdentity {
     pub version: u32,
     pub hash: String,
@@ -267,7 +268,8 @@ pub(crate) fn utf16_length(text: &str) -> u32 {
     text.encode_utf16().count().try_into().expect("a text has fewer than 2^32 units")
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// SHA-256 as lowercase hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 

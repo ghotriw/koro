@@ -5,6 +5,7 @@
 /android/.gradle
 /android/.kotlin
 /android/app/build
+/android/probe/build
 /android/build
 /apple/*.xcodeproj
 /apple/generated

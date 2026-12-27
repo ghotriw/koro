@@ -1,7 +1,11 @@
 //! `koro-cli import FILE` shows what an import makes of a book or a text. With `--dump` it writes everything in lines, to
 //! be compared with those of `tools/swift-import`.
+//!
+//! `koro-cli library FOLDER` lists the library in a folder, and `koro-cli library FOLDER add FILE...` puts books and texts
+//! into it. Not for the library of an app that is running.
 
 mod dump;
+mod library;
 
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -17,8 +21,10 @@ fn main() -> ExitCode {
     let done = match arguments[..] {
         ["import", file] => import(Path::new(file), false),
         ["import", "--dump", file] => import(Path::new(file), true),
+        ["library", folder] => library::list(Path::new(folder)),
+        ["library", folder, "add", ref files @ ..] => library::add(Path::new(folder), files),
         _ => {
-            eprintln!("usage: koro-cli import [--dump] FILE");
+            eprintln!("usage: koro-cli import [--dump] FILE\n       koro-cli library FOLDER [add FILE...]");
             return ExitCode::from(2);
         }
     };

@@ -1,6 +1,8 @@
 //! What the apps see of the core. Every call here blocks the thread it is made on: call from a background thread. It
 //! holds no lock while it calls the app back.
 
+mod library;
+
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};

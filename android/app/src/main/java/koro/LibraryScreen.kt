@@ -1,0 +1,105 @@
+package koro
+
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.koro.Entry
+import uniffi.koro.Folder
+import uniffi.koro.FolderKind
+
+/** What is in a folder, or at the top. A book opens to be read. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(folderId: String?, enter: (String) -> Unit, read: (String) -> Unit) {
+    val folders = LibraryModel.folders
+    val folder = folders?.find { it.id == folderId }
+    var entries by remember(folderId) { mutableStateOf(listOf<Entry>()) }
+    LaunchedEffect(folderId, LibraryModel.revision) {
+        if (folderId != null) LibraryModel.attempt { entries = LibraryModel.ask { it.entries(folderId) } }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) LibraryModel.importBook(uri, folderId)
+    }
+    Scaffold(
+        topBar = { TopAppBar(title = { Text(folder?.name ?: "Koro") }) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton({ pick.launch(arrayOf("application/epub+zip")) }) { Text("Import a book") }
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            LazyColumn {
+                items(folders.orEmpty().filter { it.parent == folderId }, key = { it.id }) { item ->
+                    ListItem(
+                        headlineContent = { Text(item.name) },
+                        supportingContent = { Text(about(item)) },
+                        leadingContent = { Cover(item.cover) },
+                        modifier = Modifier.clickable { if (item.kind == FolderKind.BOOK) read(item.id) else enter(item.id) },
+                    )
+                }
+                items(entries, key = { it.id }) { entry ->
+                    ListItem(headlineContent = { Text(entry.title) }, modifier = Modifier.clickable { read(entry.id) })
+                }
+            }
+            LibraryModel.import?.let { (step, share) ->
+                ListItem(
+                    headlineContent = { Text(step) },
+                    supportingContent = { LinearProgressIndicator({ share }, Modifier.fillMaxWidth()) },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun about(folder: Folder): String =
+    if (folder.kind == FolderKind.BOOK) folder.credits.filter { it.role == "author" }.joinToString { it.name }
+    else "${folder.itemCount} items"
+
+@Composable
+private fun Cover(path: String?) {
+    val image by produceState<ImageBitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) {
+            path?.let { BitmapFactory.decodeFile(it, BitmapFactory.Options().apply { inSampleSize = 4 }) }?.asImageBitmap()
+        }
+    }
+    val shape = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+    when (val shown = image) {
+        null -> Box(shape.background(MaterialTheme.colorScheme.surfaceVariant))
+        else -> Image(shown, null, shape, contentScale = ContentScale.Crop)
+    }
+}

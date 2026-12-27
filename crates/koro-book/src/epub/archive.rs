@@ -229,7 +229,8 @@ impl BookArchive {
     }
 }
 
-fn hash_of_file(file: &mut File) -> std::io::Result<String> {
+/// SHA-256 of what is left to read of the file, as lowercase hex.
+pub fn hash_of_file(file: &mut File) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];
     loop {

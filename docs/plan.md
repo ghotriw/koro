@@ -1,7 +1,7 @@
 # Koro on a Rust core: the plan
 
 Draft of 26 December 2026. Phase 0 is done ([results](phase-0.md)), and phase 1 too, except for the developer's look at
-some entries in Markdown ([results](phase-1.md)).
+some entries in Markdown ([results](phase-1.md)). Phase 2a is in work ([state](phase-2.md)).
 
 Koro becomes one Rust core with two native apps: SwiftUI for iOS and macOS, Jetpack Compose for Android. The behaviour
 comes from [koro-swift](../../koro-swift), which stays the reference until the new app replaces it. Alignment comes from
@@ -248,7 +248,7 @@ After this phase the Apple app can replace koro-swift for a user with one device
 | Porting the library quietly changes a sync or deletion rule | Tests are ported before the code they test; rules are taken from its README and `icloud-sync.md` |
 | The playback state machine comes out harder than the Swift class | Design page first. Fallback: only the decisions live in the core and each app has its own session |
 | Slow Android phones cannot speak in real time | Measured in phase 0. They can still play aligned audio, or audio generated ahead |
-| Compose cannot show a whole book as one text, with selection across paragraphs | Tried with the largest book at the start of phase 2a |
+| Compose cannot show a whole book as one text, with selection across paragraphs | It can: tried with the largest book in an emulator. Scrolling on the Redmi is still to be seen |
 | Sentence splitting differs from Apple's `NLTokenizer` | One splitter in the core for all systems, compared on real chapters |
 | Three toolchains for one developer | One script per system, the same in CI. No generated code is edited by hand |
 

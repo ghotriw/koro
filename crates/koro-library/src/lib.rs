@@ -1,0 +1,37 @@
+//! The library: folders, books, entries, notes and places. SQLite holds what they say, files hold audio, covers and the
+//! books' images.
+//!
+//! Every call blocks the thread it is made on. A change is stored whole or not at all, its files included.
+
+mod audio;
+mod change;
+mod commands;
+mod delete;
+mod error;
+mod files;
+mod hierarchy;
+mod import;
+mod library;
+mod lock;
+mod notes;
+mod position;
+mod reading;
+mod records;
+mod store;
+#[cfg(test)]
+mod tests;
+mod time;
+mod timings;
+
+pub use audio::{AudioOrigin, AudioSource, NewAudio};
+pub use change::{Changes, Observer};
+pub use commands::{FolderProperties, NewNote};
+pub use error::{Error, Result};
+pub use hierarchy::Contents;
+pub use import::{ImportObserver, ImportOutcome, ImportRequest, ImportStep};
+pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace};
+pub use reading::{Marker, ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingSpan, ReadingText, SpanKind};
+pub use records::{ContentKind, ContentsItem, Credit, FolderKind, ResourceRef, Speech};
+pub use time::Time;
+pub use timings::WordTiming;
+pub use uuid::Uuid;
