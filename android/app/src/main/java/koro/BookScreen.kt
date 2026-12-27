@@ -30,43 +30,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import uniffi.koro.ContentsItem
-import uniffi.koro.Entry
-import uniffi.koro.Folder
-import uniffi.koro.KoroLibraryInterface
-
-/** A line of the contents. One without an entry is the title of a group. */
-private class Row(val label: String, val entry: Entry?, val anchor: String?, val depth: Int)
-
-/** `resumed` is the chapter the book is opened in. */
-private class Book(val folder: Folder, val rows: List<Row>, val progress: Float, val resumed: Entry?)
-
-private fun load(library: KoroLibraryInterface, id: String): Book {
-    val folder = library.folder(id)
-    val entries = library.entries(id)
-    val chapters = entries.associateBy { it.id }
-    var rows = rows(library.contents(id), chapters)
-    if (rows.none { it.entry != null }) rows = entries.map { Row(it.title, it, null, 0) }
-    val resumed = folder.readingPlace?.let { chapters[it.entry] } ?: entries.find { it.isPrimary }
-    return Book(folder, rows, library.bookProgress(id).toFloat(), resumed)
-}
-
-/** The contents as rows. An item that leads nowhere stays only above items that lead somewhere. */
-private fun rows(items: List<ContentsItem>, chapters: Map<String, Entry>, depth: Int = 0): List<Row> = items.flatMap { item ->
-    val inside = rows(item.children, chapters, depth + 1)
-    val entry = chapters[item.entry]
-    if (entry == null && inside.isEmpty()) emptyList()
-    else listOf(Row(item.label.ifEmpty { "Untitled" }, entry, item.anchor, depth)) + inside
-}
+import uniffi.koro.BookPage
 
 /** A book: its cover, how much is read, "Resume", and its contents, or its chapters when it has none. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookScreen(id: String, open: (Opening) -> Unit, close: () -> Unit) {
     val library = LocalLibrary.current
-    var book by remember(id) { mutableStateOf<Book?>(null) }
+    var book by remember(id) { mutableStateOf<BookPage?>(null) }
     LaunchedEffect(id, library.revision) {
-        library.attempt { book = library.ask { load(it, id) } }
+        library.attempt { book = library.ask { it.book(id) } }
     }
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(close) }) }) { padding ->
         val shown = book ?: return@Scaffold
@@ -74,20 +47,22 @@ fun BookScreen(id: String, open: (Opening) -> Unit, close: () -> Unit) {
             item { Header(shown) { open(Opening(id, isBook = true)) } }
             // Labels repeat, so a row is known by its place.
             items(shown.rows) { row ->
-                val label = Modifier.padding(start = (row.depth * 16).dp)
-                if (row.entry == null) {
+                val label = Modifier.padding(start = (row.depth.toInt() * 16).dp)
+                val text = row.label.ifEmpty { "Untitled" }
+                val entry = row.chapter?.let { shown.chapters[it.toInt()] }
+                if (entry == null) {
                     ListItem(
                         headlineContent = {
-                            Text(row.label, label, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
+                            Text(text, label, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall)
                         },
                     )
                 } else {
                     ListItem(
-                        headlineContent = { Text(row.label, label) },
-                        trailingContent = if (row.entry.finishedAt == null) null else ({ Icon(painterResource(R.drawable.check), "Finished") }),
+                        headlineContent = { Text(text, label) },
+                        trailingContent = if (entry.finishedAt == null) null else ({ Icon(painterResource(R.drawable.check), "Finished") }),
                         // Where the item leads, whatever place the chapter had. An auxiliary chapter opens on its own.
                         modifier = Modifier.clickable {
-                            open(Opening.of(row.entry, shown.folder, Opening.Place.Chapter(row.entry.id, row.anchor)))
+                            open(Opening.of(entry, Opening.Place.Chapter(entry.id, row.anchor)))
                         },
                     )
                 }
@@ -97,18 +72,19 @@ fun BookScreen(id: String, open: (Opening) -> Unit, close: () -> Unit) {
 }
 
 @Composable
-private fun Header(book: Book, resume: () -> Unit) {
+private fun Header(book: BookPage, resume: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
         Cover(book.folder.cover, 180.dp)
         Text(book.folder.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         val authors = book.folder.authors
         if (authors.isNotEmpty()) Text(authors, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        LinearProgressIndicator({ book.progress }, Modifier.fillMaxWidth())
+        LinearProgressIndicator({ book.progress.toFloat() }, Modifier.fillMaxWidth())
         Text("${(book.progress * 100).roundToInt()}% read", style = MaterialTheme.typography.bodySmall)
-        if (book.resumed != null) Button(resume, Modifier.fillMaxWidth()) {
+        val resumed = book.resumed?.let { book.chapters[it.toInt()] }
+        if (resumed != null) Button(resume, Modifier.fillMaxWidth()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (book.folder.readingPlace == null) "Read" else "Resume")
-                Text(book.resumed.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(resumed.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

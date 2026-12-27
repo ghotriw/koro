@@ -9,15 +9,15 @@ import uniffi.koro.AudioSource
 import uniffi.koro.AudioState
 import uniffi.koro.Changes
 import uniffi.koro.ContentKind
-import uniffi.koro.Contents
 import uniffi.koro.Entry
 import uniffi.koro.EntryNote
 import uniffi.koro.Folder
-import uniffi.koro.FolderKind
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryObserver
 import uniffi.koro.Marker
 import uniffi.koro.NewNote
+import uniffi.koro.OpenText
+import uniffi.koro.OpeningPlace
 import uniffi.koro.ReadingBlock
 import uniffi.koro.ReadingBlockKind
 import uniffi.koro.ReadingChapter
@@ -50,7 +50,6 @@ class FakeCore : KoroLibraryInterface by nothing {
     /** How many of the next places are not saved. */
     var failures = 0
     var folderReads = 0
-    var folderNotes = listOf<EntryNote>()
     var entries = listOf<Entry>()
     var text = book(listOf("Text"))
     /** Why a text cannot be read. */
@@ -61,10 +60,10 @@ class FakeCore : KoroLibraryInterface by nothing {
     override fun targetAt(id: String, offset: UInt) = target
     override fun entries(folder: String) = entries
     override fun entry(id: String) = entries.first { it.id == id }
-    override fun folder(id: String) = folder
-    override fun bookText(book: String): ReadingText { unreadable?.let { throw it }; return text }
-    override fun resources(book: String) = emptyMap<String, String>()
-    override fun folderNotes(folder: String) = folderNotes
+    override fun openBook(id: String, place: OpeningPlace): OpenText {
+        unreadable?.let { throw it }
+        return OpenText("Book", id, null, text, null, emptyMap())
+    }
     override fun addNote(new: NewNote): String { notes += new; return "note" }
     override fun saveReadingPlace(id: String, offset: UInt, text: TextIdentity) {
         // An error of the core asks its library for its text, which is not here.
@@ -90,18 +89,14 @@ fun unreadable(book: ReadingText, chapter: Int): ReadingText {
     return book.copy(blocks = blocks, chapters = book.chapters.map { if (it == broken) it.copy(text = null) else it })
 }
 
-private val folder = Folder(
-    "book", null, "Book", "book.fill", FolderKind.BOOK, true, 0, null, true, emptyList(), null, null,
-    Contents(0u, 0u, 4u), 0uL, 4u, 0, null, null, null,
-)
-
 /** A chapter of the book. An auxiliary one is not in its flow. */
 fun chapter(id: String, isPrimary: Boolean = true) = Entry(
-    id, "book", "Chapter $id", ContentKind.DOCUMENT, isPrimary, 0, null, "", TextIdentity(1u, id), 10u, null,
+    id, "book", "Chapter $id", ContentKind.DOCUMENT, isPrimary, isPrimary, 0, null, "", TextIdentity(1u, id), 10u, null,
     AudioState.None, null, null, null, AudioSource.FILE,
 )
 
-fun note(id: String, entry: String, range: TextRange?, comment: String = "") = EntryNote(id, entry, "Quote $id", comment, range, 0)
+fun note(id: String, entry: String, range: TextRange?, comment: String = "") =
+    EntryNote(id, entry, "Quote $id", comment, range, TextIdentity(1u, entry), 0)
 
 fun changes(folders: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
     Changes(folders, entries, places, emptySet())

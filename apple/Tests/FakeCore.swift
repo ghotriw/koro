@@ -76,7 +76,6 @@ final class FakeCore: KoroLibraryProtocol {
     let textCalls = Calls<String, ReadingText> { _ in .sample }
     let noteCalls = Calls<String, [EntryNote]> { _ in [] }
     let targetCalls = Calls<UInt32, TextTarget?> { _ in nil }
-    let anchorCalls = Calls<String, UInt32> { _ in 0 }
     let placeCalls = Calls<ReadingPlace, Void> { _ in }
     let importCalls = Calls<String, ImportOutcome> { _ in throw Broken() }
     private let observer = Mutex<(any LibraryObserver)?>(nil)
@@ -89,14 +88,26 @@ final class FakeCore: KoroLibraryProtocol {
     func folders() throws -> [Folder] { try folderCalls.call(()) }
     func folder(id: String) throws -> Folder { .sample(id) }
     func entry(id: String) throws -> Entry { try entryCalls.call(id) }
-    func entryText(id: String) throws -> ReadingText { try textCalls.call(id) }
-    func bookText(book: String) throws -> ReadingText { try textCalls.call(book) }
-    func resources(book: String) throws -> [String: String] { [:] }
-    func folderNotes(folder: String) throws -> [EntryNote] { try noteCalls.call(folder) }
-    func notes(entry: String) throws -> [EntryNote] { try noteCalls.call(entry) }
+    func openBook(id: String, place: OpeningPlace) throws -> OpenText {
+        OpenText(title: id, book: id, entry: nil, text: try textCalls.call(id), place: nil, images: [:])
+    }
+    func openEntry(id: String, place: OpeningPlace) throws -> OpenText {
+        let entry = try entryCalls.call(id)
+        return OpenText(title: id, book: nil, entry: entry, text: try textCalls.call(id), place: nil, images: [:])
+    }
+    func reopenEntry(id: String, offset: UInt32, madeIn: TextIdentity) throws -> OpenText {
+        var open = try openEntry(id: id, place: .saved)
+        open.place = ReadingPlace(entry: id, offset: offset)
+        return open
+    }
+    func notes(scope: NotesScope) throws -> [NoteSection] {
+        let id = switch scope {
+        case .entry(let id), .book(let id): id
+        case .all: ""
+        }
+        return [NoteSection(id: "a", entry: nil, book: nil, notes: try noteCalls.call(id))]
+    }
     func targetAt(id: String, offset: UInt32) throws -> TextTarget? { try targetCalls.call(offset) }
-    func anchorOffset(id: String, anchor: String) throws -> UInt32 { try anchorCalls.call(anchor) }
-    func currentOffset(id: String, offset: UInt32, madeIn: TextIdentity) throws -> UInt32? { offset }
     func saveReadingPlace(id: String, offset: UInt32, text: TextIdentity) throws {
         try placeCalls.call(ReadingPlace(entry: id, offset: offset))
     }
@@ -109,10 +120,8 @@ final class FakeCore: KoroLibraryProtocol {
     func addFolder(new: FolderProperties, cover: Data?, parent: String?) throws -> String { throw Broken() }
     func addNote(new: NewNote) throws -> String { throw Broken() }
     func addTextFile(folder: String, file: String, name: String) throws -> String { throw Broken() }
-    func allNotes() throws -> [EntryNote] { throw Broken() }
-    func bookProgress(id: String) throws -> Double { throw Broken() }
+    func book(id: String) throws -> BookPage { throw Broken() }
     func changeFolder(id: String, from: FolderProperties, to: FolderProperties, cover: CoverChange?) throws { throw Broken() }
-    func contents(book: String) throws -> [ContentsItem] { throw Broken() }
     func deleteEntry(id: String) throws { throw Broken() }
     func deleteFolder(id: String, agreed: UInt64) throws { throw Broken() }
     func deleteNote(id: String) throws { throw Broken() }
@@ -122,7 +131,6 @@ final class FakeCore: KoroLibraryProtocol {
     func moveEntry(id: String, folder: String) throws { throw Broken() }
     func moveFolder(id: String, parent: String?) throws { throw Broken() }
     func orderEntries(folder: String, order: [String]) throws { throw Broken() }
-    func readsInBook(id: String) throws -> Bool { throw Broken() }
     func setComment(id: String, comment: TextChange) throws { throw Broken() }
     func setFinished(id: String, isFinished: Bool) throws { throw Broken() }
     func setSpeech(id: String, speech: Speech) throws { throw Broken() }
@@ -150,7 +158,7 @@ extension Folder {
 extension Entry {
     static func sample(_ id: String, source: String = "1") -> Entry {
         Entry(
-            id: id, folder: "book", title: id, kind: .markdown, isPrimary: true, createdAt: 0, finishedAt: nil, sourceHash: source,
+            id: id, folder: "book", title: id, kind: .markdown, isPrimary: true, readsInBook: false, createdAt: 0, finishedAt: nil, sourceHash: source,
             text: TextIdentity(version: 1, hash: id), textLength: 10, place: nil, audio: .none, audioHash: nil, audioOrigin: nil,
             audioSize: nil, audioSource: .file)
     }
@@ -178,7 +186,8 @@ extension ReadingText {
 }
 
 extension EntryNote {
-    static func sample(_ start: UInt32, _ end: UInt32) -> EntryNote {
-        EntryNote(id: "note", entry: "a", quote: "", comment: "", range: TextRange(start: start, end: end), createdAt: 0)
+    static func sample(_ start: UInt32, _ end: UInt32, text: String = "a") -> EntryNote {
+        EntryNote(id: "note", entry: "a", quote: "", comment: "", range: TextRange(start: start, end: end),
+            text: TextIdentity(version: 1, hash: text), createdAt: 0)
     }
 }

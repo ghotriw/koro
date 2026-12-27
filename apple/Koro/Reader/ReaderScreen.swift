@@ -17,6 +17,8 @@ final class ReaderModel {
     /// In the text, as ranges of it.
     private(set) var notes: [NSRange] = []
     private(set) var entry: Entry?
+    /// The one the text is, or is a part of. Of a chapter that is read on its own it is known once that is open.
+    private(set) var book: String?
     private(set) var isGone = false
     /// Why the text could not be opened.
     private(set) var failure: String?
@@ -52,16 +54,10 @@ final class ReaderModel {
         build: @escaping Build = { ShownText($0, images: $1, style: $2) }
     ) {
         self.opening = opening
+        book = opening.isBook ? opening.id : nil
         self.library = library
         self.window = window
         self.build = build
-    }
-
-    private nonisolated struct Loaded: Sendable {
-        var text: ReadingText
-        var images: [String: String]
-        var entry: Entry?
-        var folder: Folder
     }
 
     func open(style: ReaderStyle) async {
@@ -73,35 +69,23 @@ final class ReaderModel {
         let started = ContinuousClock.now
         do {
             // After the changes before: the last one can be the place of this text.
-            let loaded = try await library.inOrder { [id = opening.id, isBook = opening.isBook] core in
-                if isBook {
-                    let folder = try core.folder(id: id)
-                    return Loaded(text: try core.bookText(book: id), images: try core.resources(book: id), folder: folder)
-                }
-                let entry = try core.entry(id: id)
-                try core.setLastEntry(id: id)
-                return Loaded(
-                    text: try core.entryText(id: id), images: try core.resources(book: entry.folder), entry: entry,
-                    folder: try core.folder(id: entry.folder))
+            let loaded = try await library.inOrder { [opening] core in
+                if opening.isBook { return try core.openBook(id: opening.id, place: opening.asked) }
+                try core.setLastEntry(id: opening.id)
+                return try core.openEntry(id: opening.id, place: opening.asked)
             }
             images = loaded.images
             entry = loaded.entry
+            book = loaded.book
             let text = await make(loaded.text)
+            var place = loaded.place
             switch opening.place {
-            case .saved:
-                let place = loaded.folder.readingPlace
-                offset = opening.isBook
-                    ? place.flatMap { text.offset(entry: $0.entry, $0.offset) } ?? 0 : Int(loaded.entry?.place ?? 0)
-            case .chapter(let id): offset = text.offset(entry: id, 0) ?? 0
-            case .section(let id, let anchor):
-                let place = try await library.ask { try $0.anchorOffset(id: id, anchor: anchor) }
-                offset = text.offset(entry: id, place) ?? 0
-            case .offset(let id, let place), .link(let id, let place): offset = text.offset(entry: id, place) ?? 0
+            case .offset(let id, let chosen), .link(let id, let chosen): place = ReadingPlace(entry: id, offset: chosen)
+            case .saved, .chapter, .section: break
             }
+            offset = place.flatMap { text.offset(entry: $0.entry, $0.offset) } ?? 0
             show(text)
             if case .offset = opening.place { save() }
-            // The user can have chosen another style while the place was looked up.
-            await restyle(self.style)
         } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted {
             isGone = true
             return
@@ -173,17 +157,15 @@ final class ReaderModel {
                 return
             }
             let place = UInt32(max(0, offset))
-            let loaded = try await library.find { core in
-                (try core.entryText(id: entry.id), try core.currentOffset(id: entry.id, offset: place, madeIn: old))
-            }
-            guard let (source, moved) = loaded else { return }
+            guard let loaded = try await library.find({ try $0.reopenEntry(id: entry.id, offset: place, madeIn: old) })
+            else { return }
             await inTurn { [self] in
                 guard number == refreshes else { return }
-                let text = await make(source)
+                let text = await make(loaded.text)
                 guard number == refreshes else { return }
-                offset = Int(moved ?? 0)
+                offset = Int(loaded.place?.offset ?? 0)
                 // Only with its text: after a failed read the next change must find that the text is an old one.
-                self.entry = now
+                self.entry = loaded.entry
                 show(text)
             }
         }
@@ -197,17 +179,14 @@ final class ReaderModel {
         noteLoads += 1
         let number = noteLoads
         await latest({ number == self.noteLoads }) { [self] in
-            let all = try await library.ask { [id = opening.id, isBook = opening.isBook] core in
-                try isBook ? core.folderNotes(folder: id) : core.notes(entry: id)
-            }
+            let scope: NotesScope = opening.isBook ? .book(opening.id) : .entry(opening.id)
+            let sections = try await library.ask { try $0.notes(scope: scope) }
             // One that was asked for later knows more, and may have come already.
             guard number == noteLoads, let shown else { return }
             let chapters = Dictionary(shown.source.chapters.map { ($0.entry, $0) }, uniquingKeysWith: { first, _ in first })
-            notes = all.compactMap { note in
-                // A chapter that cannot be read has notes with places, and no text to underline.
-                guard let chapter = chapters[note.entry], chapter.text != nil, let range = note.range,
-                    range.end <= chapter.end - chapter.start
-                else { return nil }
+            notes = sections.flatMap(\.notes).compactMap { note in
+                // Not in a chapter that cannot be read, nor in the text as it was before an edit.
+                guard let chapter = chapters[note.entry], chapter.text == note.text, let range = note.range else { return nil }
                 return NSRange(location: Int(chapter.start + range.start), length: Int(range.end - range.start))
             }
         }
@@ -285,16 +264,12 @@ final class ReaderModel {
         await library.attempt(in: window) {
             switch try await library.find({ try $0.targetAt(id: chapter.entry, offset: place) }) ?? nil {
             case .url(let address)?:
-                // A book is someone else's: only what a browser or a mail program opens.
-                if let url = URL(string: address), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
-                    openURL(url)
-                }
+                if let url = URL(string: address) { openURL(url) }
             case .place(let place)?:
                 guard !follow(entry: place.entry, place.offset) else { return }
                 // From the flow of the book to a chapter outside it, or back.
                 if let entry = try await library.find({ try $0.entry(id: place.entry) }) {
-                    let folder = library.folder(entry.folder)
-                    onward = .entry(entry, in: folder, at: .link(entry: entry.id, place.offset))
+                    onward = .entry(entry, at: .link(entry: entry.id, place.offset))
                 }
             case .note(let label, let text)?: note = NoteText(label: label, text: text)
             case nil: break
@@ -442,9 +417,7 @@ private struct Reader: View {
 
     /// Those of the whole book, also in a chapter that is read on its own.
     private var notesScope: NotesScreen.Scope {
-        let folder = library.folder(opening.isBook ? opening.id : model.entry?.folder)
-        guard let folder, folder.kind == .book else { return .entry(opening.id) }
-        return .book(folder.id, current: model.chapter?.entry)
+        model.book.map { .book($0, current: model.chapter?.entry) } ?? .entry(opening.id)
     }
 
     private var notes: some View {

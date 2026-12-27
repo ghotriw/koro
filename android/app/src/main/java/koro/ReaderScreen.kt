@@ -163,7 +163,7 @@ private fun Reader(
     KeepPlace(list, model, shown.offset)
     LaunchedEffect(text, library.noteRevision) {
         library.attempt {
-            text.noted = text.places(library.ask { if (opening.isBook) it.folderNotes(opening.id) else it.notes(opening.id) })
+            text.noted = text.places(library.ask { loadNotes(it, opening.id, opening.isBook) }.flatMap { it.notes })
         }
     }
 
@@ -228,7 +228,6 @@ private fun Reader(
 /** Says whether an app opened the address. A book is someone else's: only what a browser or a mail program opens. */
 private fun browse(context: Context, address: String): Boolean {
     val uri = address.toUri().normalizeScheme()
-    if (uri.scheme !in listOf("http", "https", "mailto")) return true
     val action = if (uri.scheme == "mailto") Intent.ACTION_SENDTO else Intent.ACTION_VIEW
     try {
         context.startActivity(Intent(action, uri))

@@ -170,7 +170,7 @@ struct FolderScreen: View {
         Button("Delete", systemImage: "trash", role: .destructive) { deleted = entry }
     }
 
-    private func open(_ entry: Entry) { open(.reader(.entry(entry, in: folder))) }
+    private func open(_ entry: Entry) { open(.reader(.entry(entry))) }
 
     private func edit(_ entry: Entry) {
         Task {

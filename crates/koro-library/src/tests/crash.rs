@@ -97,7 +97,10 @@ fn an_import_that_was_killed_is_there_whole_or_not_at_all() {
         assert_eq!(library.file_names().len(), if is_there { 5 } else { 2 }, "{place}");
         assert_eq!(library.count("entries"), if is_there { 4 } else { 1 }, "{place}");
         if let Some(book) = library.folders().unwrap().into_iter().find(|folder| folder.is_imported_book) {
-            assert!(book.cover.unwrap().exists() && library.resources(book.id).unwrap().len() == 1);
+            assert!(
+                book.cover.unwrap().exists()
+                    && library.open_book(book.id, OpeningPlace::Saved).unwrap().images.len() == 1
+            );
         }
     }
 }

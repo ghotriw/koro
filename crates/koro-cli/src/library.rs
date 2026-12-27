@@ -30,7 +30,7 @@ pub fn list(folder: &Path) -> Result<()> {
         let characters: u64 = entries.iter().map(|entry| u64::from(entry.text_length)).sum();
         let listed = milliseconds(started);
         let started = Instant::now();
-        let blocks = library.book_text(folder.id)?.blocks.len();
+        let blocks = library.open_book(folder.id, OpeningPlace::Saved)?.text.blocks.len();
         println!(
             "{}  {}: {} entries, {characters} characters, listed in {listed:.1} ms, {blocks} blocks read in {:.0} ms",
             folder.id,

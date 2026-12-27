@@ -8,7 +8,7 @@ fn slice(text: &ReadingText, start: u32, end: u32) -> String {
 fn read(markdown: &str) -> ReadingText {
     let library = library();
     let entry = library.new_entry(library.new_folder("Mine", None), markdown);
-    library.entry_text(entry).unwrap()
+    library.open_entry(entry, OpeningPlace::Saved).unwrap().text
 }
 
 #[test]
@@ -16,7 +16,7 @@ fn a_book_is_one_text_of_its_primary_chapters() {
     let library = library();
     let book = library.import(None).unwrap().folder;
     let chapters = library.entries(book).unwrap();
-    let text = library.book_text(book).unwrap();
+    let OpenText { text, images, .. } = library.open_book(book, OpeningPlace::Saved).unwrap();
     let texts: Vec<_> =
         chapters[..2].iter().map(|c| library.document(c.id).unwrap().projection().text().to_owned()).collect();
     assert_eq!(text.text, texts.join("\n"));
@@ -30,13 +30,13 @@ fn a_book_is_one_text_of_its_primary_chapters() {
     let image = text.blocks.iter().find(|block| matches!(block.kind, ReadingBlockKind::Image { .. })).unwrap();
     let ReadingBlockKind::Image { resource, description } = &image.kind else { unreachable!() };
     assert_eq!((image.start, description.as_deref()), (image.end, Some("Map")));
-    assert!(library.resources(book).unwrap().contains_key(resource));
+    assert!(images.contains_key(resource));
     let notes: Vec<_> = text.spans.iter().filter(|span| span.kind == SpanKind::NoteReference).collect();
     assert_eq!(notes.iter().map(|span| slice(&text, span.start, span.end)).collect::<Vec<_>>(), ["1", "7"]);
 
     let auxiliary = chapters[2].id;
-    assert_eq!(library.entry_text(auxiliary).unwrap().text, "Third.");
-    assert!(library.reads_in_book(chapters[0].id).unwrap() && !library.reads_in_book(auxiliary).unwrap());
+    assert_eq!(library.open_entry(auxiliary, OpeningPlace::Saved).unwrap().text.text, "Third.");
+    assert!(chapters[0].reads_in_book && !chapters[2].reads_in_book);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn a_chapter_that_cannot_be_read_says_so_and_the_others_stay() {
     let book = library.import(None).unwrap().folder;
     let one = library.entries(book).unwrap()[0].id;
     library.change(|change| Ok(change.execute("DELETE FROM texts WHERE entry_id = ?", [one])?)).unwrap();
-    let text = library.book_text(book).unwrap();
+    let text = library.open_book(book, OpeningPlace::Saved).unwrap().text;
     assert_eq!(text.blocks[0].kind, ReadingBlockKind::Unreadable);
     assert!(text.chapters[0].text.is_none() && text.chapters[1].text.is_some());
     assert!((text.chapters[0].end, text.chapters[1].start) == (0, 1) && text.text.starts_with("\nTwo\n"));
@@ -57,7 +57,7 @@ fn a_store_that_cannot_be_read_is_an_error() {
     let library = library();
     let book = library.import(None).unwrap().folder;
     library.change(|change| Ok(change.execute_batch("ALTER TABLE texts RENAME TO lost")?)).unwrap();
-    assert!(matches!(library.book_text(book), Err(Error::Database(_))));
+    assert!(matches!(library.open_book(book, OpeningPlace::Saved), Err(Error::Database(_))));
 }
 
 #[test]

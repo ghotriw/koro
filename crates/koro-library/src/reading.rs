@@ -9,10 +9,8 @@ use koro_book::{
 use uuid::Uuid;
 
 use crate::audio::document;
-use crate::commands::{entries_of, entry, folder};
 use crate::error::{Error, Result};
-use crate::library::Library;
-use crate::records::{ContentKind, EntryRecord, FolderKind};
+use crate::records::EntryRecord;
 
 /// All offsets are in UTF-16 units of `text`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -56,7 +54,7 @@ pub enum ReadingBlockKind {
     Heading {
         level: u8,
     },
-    /// It has no text. `resource` names one of `Library::resources`.
+    /// It has no text. `resource` names one of `OpenText::images`.
     Image {
         resource: String,
         description: Option<String>,
@@ -94,15 +92,16 @@ pub enum SpanKind {
     NoteReference,
 }
 
-struct Source {
-    record: EntryRecord,
+/// An entry and the source of its text, as they were at one moment.
+pub struct Source {
+    pub record: EntryRecord,
     /// None when the store has no text for the entry.
     source: Option<Vec<u8>>,
 }
 
 impl Source {
     /// A store that cannot be read is an error, and no chapter without a text.
-    fn read(store: &rusqlite::Connection, record: EntryRecord) -> Result<Self> {
+    pub fn read(store: &rusqlite::Connection, record: EntryRecord) -> Result<Self> {
         let source = match record.unchecked_source(store) {
             Err(Error::MissingText) => None,
             source => Some(source?),
@@ -110,12 +109,15 @@ impl Source {
         Ok(Self { source, record })
     }
 
+    /// None when it cannot be read.
+    pub fn document(&self) -> Option<ChapterDocument> {
+        let source = self.source.as_ref().filter(|source| self.record.is_source(source))?;
+        document(self.record.kind, source).ok()
+    }
+
     /// The chapter as a text of its own.
-    fn text(self) -> ReadingText {
-        let Self { record, source } = self;
-        let source = source.and_then(|source| record.checked(source).ok());
-        let document = source.and_then(|source| document(record.kind, &source).ok());
-        let (mut text, identity) = match document {
+    pub fn text(self) -> ReadingText {
+        let (mut text, identity) = match self.document() {
             Some(document) => {
                 let (text, identity) = of_document(&document);
                 (text, Some(identity))
@@ -128,8 +130,8 @@ impl Source {
         };
         let end = text.text.encode_utf16().count() as u32;
         text.chapters = vec![ReadingChapter {
-            entry: record.id,
-            title: record.title,
+            entry: self.record.id,
+            title: self.record.title,
             start: 0,
             end,
             first_block: 0,
@@ -139,32 +141,10 @@ impl Source {
     }
 }
 
-impl Library {
-    /// The primary chapters of a book as one text. A chapter that cannot be read has a block that says so.
-    pub fn book_text(&self, book: Uuid) -> Result<ReadingText> {
-        let sources = self.read(|store| {
-            folder(store, book)?;
-            let chapters = entries_of(store, book)?.into_iter().filter(|entry| entry.is_primary);
-            chapters.map(|entry| Source::read(store, entry)).collect::<Result<Vec<_>>>()
-        })?;
-        // On one thread: more of them wait for each other's memory. On a Redmi 10C a book of 382 chapters takes 0.11 s so, and
-        // 0.5 s on its eight cores. One deep stack for all chapters.
-        Ok(with_stack(|| join(sources.into_iter().map(Source::text))))
-    }
-
-    /// The text of one entry, such as an auxiliary chapter or an entry of a collection.
-    pub fn entry_text(&self, id: Uuid) -> Result<ReadingText> {
-        self.read(|store| Source::read(store, entry(store, id)?)).map(Source::text)
-    }
-
-    /// Whether the entry is read as a part of its book.
-    pub fn reads_in_book(&self, id: Uuid) -> Result<bool> {
-        self.read(|store| {
-            let entry = entry(store, id)?;
-            let is_book = folder(store, entry.folder_id)?.kind == FolderKind::Book;
-            Ok(is_book && entry.is_primary && entry.kind == ContentKind::Document)
-        })
-    }
+pub fn book_text(chapters: Vec<Source>) -> ReadingText {
+    // On one thread: more of them wait for each other's memory. On a Redmi 10C a book of 382 chapters takes 0.11 s so, and
+    // 0.5 s on its eight cores. One deep stack for all chapters.
+    with_stack(|| join(chapters.into_iter().map(Source::text)))
 }
 
 fn join(chapters: impl Iterator<Item = ReadingText>) -> ReadingText {

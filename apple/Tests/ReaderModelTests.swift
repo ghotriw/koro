@@ -86,6 +86,13 @@ import Testing
         #expect(window.problem == "Broken")
     }
 
+    /// They are read apart from the text, which can be the one before an edit.
+    @Test func notesOfAnotherTextAreNotUnderlined() async {
+        core.noteCalls.answer { _ in [.sample(0, 3), .sample(4, 6, text: "edited")] }
+        let model = await opened()
+        #expect(model.notes == [NSRange(location: 0, length: 3)])
+    }
+
     // MARK: - Links
 
     @Test func aSecondTapDoesNotLoseTheWayBack() async {
@@ -161,18 +168,6 @@ import Testing
         #expect(model.shown?.style.size == 30)
     }
 
-    @Test func aStyleChosenWhileThePlaceIsLookedUpIsTaken() async {
-        let model = reader(.section(entry: "b", anchor: "x"))
-        core.anchorCalls.hold()
-        let opening = Task { await model.open(style: ReaderStyle()) }
-        let anchor = await core.anchorCalls.next()
-        await model.restyle(style(30))
-        anchor.answer(6)
-        await opening.value
-        #expect(model.shown?.style.size == 30)
-        #expect(model.jump.offset == 17)
-    }
-
     @Test func aStyleChosenWhileAChangedTextIsMadeWaitsForIt() async {
         let model = await openedEntry()
         core.entryCalls.answer { .sample($0, source: "2") }
@@ -228,6 +223,8 @@ import Testing
         let model = await opened()
         #expect(model.failure == "Broken")
         #expect(!model.isGone)
+        // Its notes can be read all the same.
+        #expect(model.book == "book")
         core.textCalls.answer { _ in .sample }
         await model.open(style: ReaderStyle())
         #expect(model.failure == nil)
@@ -250,6 +247,8 @@ import Testing
         let second = Task { await model.refreshEntry() }
         let new = await core.entryCalls.next()
         new.answer(.sample("a", source: "3"))
+        // It is read again together with its text.
+        await core.entryCalls.next().answer(.sample("a", source: "3"))
         await second.value
         if fails { old.fail(Broken()) } else { old.answer(.sample("a", source: "2")) }
         await first.value

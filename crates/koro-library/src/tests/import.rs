@@ -26,7 +26,7 @@ fn an_import_makes_the_book_its_chapters_and_its_files() {
     }
     assert!(library.document(chapters[0].id).unwrap().projection().text().starts_with("One\nLocal1 and far7."));
 
-    let resources = library.resources(book.id).unwrap();
+    let resources = library.open_book(book.id, OpeningPlace::Saved).unwrap().images;
     assert_eq!(resources.len(), 1);
     assert_eq!(std::fs::read(resources.values().next().unwrap()).unwrap(), [1, 2, 3, 4, 5]);
     let mut files = files_in(&library.files.book(book.id));
@@ -52,14 +52,18 @@ fn links_contents_and_source_references_name_the_entries() {
     });
     assert_eq!(named.count(), 2);
 
-    let contents = library.contents(book).unwrap();
-    assert_eq!((contents[0].entry, contents[1].entry, contents[1].label.as_str()), (Some(one), Some(two), "Two"));
-    let seven = &contents[1].children[0];
-    assert!(seven.entry == Some(two) && seven.anchor.is_some());
+    let rows = library.book(book).unwrap().rows;
+    let shown = |row: &BookRow| (row.chapter.map(|number| chapters[number as usize].id), row.label.clone(), row.depth);
+    assert_eq!(
+        rows.iter().map(shown).collect::<Vec<_>>(),
+        [(Some(one), "One".into(), 0), (Some(two), "Two".into(), 0), (Some(two), "Seven".into(), 1)]
+    );
+    let seven = &rows[2];
+    assert!(rows[0].anchor.is_none() && seven.anchor.is_some());
     let text = library.document(two).unwrap().projection();
-    let offset = library.anchor_offset(two, seven.anchor.as_ref().unwrap()).unwrap();
+    let offset = library.anchor_offset(book, two, seven.anchor.as_ref().unwrap());
     assert_eq!(offset as usize, text.text().find("Seven is here.").unwrap());
-    assert_eq!(library.anchor_offset(two, "none").unwrap(), 0);
+    assert_eq!(library.anchor_offset(book, two, "none"), 0);
 
     let data = library.read(|store| BookRecord::find(store, book)).unwrap().unwrap().data.0;
     let to_seven = data.source_refs.iter().find(|r| r.fragment.as_deref() == Some("n7")).unwrap();
@@ -85,6 +89,11 @@ fn links_and_note_references_lead_to_their_places_and_texts() {
 
     let entry = library.new_entry(library.new_folder("Mine", None), "See [this](https://example.org).");
     assert_eq!(library.target_at(entry, 5).unwrap(), Some(TextTarget::Url("https://example.org".into())));
+    // A book is someone else's.
+    for (address, opens) in [("MAILTO:a@example.org", true), ("tel:123", false), ("file:///etc/hosts", false)] {
+        let entry = library.new_entry(library.new_folder("Mine", None), &format!("See [this]({address})."));
+        assert_eq!(library.target_at(entry, 5).unwrap().is_some(), opens, "{address}");
+    }
 }
 
 #[test]
@@ -92,13 +101,13 @@ fn progress_is_the_share_of_the_text_before_the_place() {
     let library = library();
     let book = library.import(None).unwrap().folder;
     let chapters = library.entries(book).unwrap();
-    assert_eq!(library.book_progress(book).unwrap(), 0.0);
+    assert_eq!(library.book(book).unwrap().progress, 0.0);
     let (one, two) = (&chapters[0], &chapters[1]);
     library.save_reading_place(two.id, 0, &two.text).unwrap();
     let total = f64::from(one.text_length + two.text_length);
-    assert_eq!(library.book_progress(book).unwrap(), f64::from(one.text_length) / total);
+    assert_eq!(library.book(book).unwrap().progress, f64::from(one.text_length) / total);
     library.save_reading_place(two.id, two.text_length, &two.text).unwrap();
-    assert_eq!(library.book_progress(book).unwrap(), 1.0);
+    assert_eq!(library.book(book).unwrap().progress, 1.0);
 }
 
 #[test]
@@ -190,7 +199,7 @@ fn a_chapter_whose_document_is_damaged_is_an_error_and_the_others_open() {
     assert!(replace(r#"{"version":99}"#, true).to_string().contains("99"));
     library.change(|change| Ok(change.execute("DELETE FROM texts WHERE entry_id = ?", [one])?)).unwrap();
     assert!(matches!(library.document(one), Err(Error::MissingText)));
-    assert_eq!(library.anchor_offset(one, "any").unwrap(), 0);
+    assert_eq!(library.anchor_offset(book, one, "any"), 0);
     assert!(library.document(chapters[1].id).unwrap().projection().text().contains("Second chapter text."));
 }
 
@@ -210,10 +219,11 @@ fn contents_of_any_depth_can_be_read_again() {
         deepest.max().map_or(0, |deepest| deepest + 1)
     }
     let mut found = vec![];
-    assert_eq!(labels(&library.contents(book).unwrap(), &mut found), 32);
+    let stored = library.read(|store| BookRecord::find(store, book)).unwrap().unwrap().data.0.contents;
+    assert_eq!(labels(&stored, &mut found), 32);
     let expected: Vec<_> = (0..depth).map(|n| format!("Level {n}")).chain(["Last".into()]).collect();
     assert_eq!(found, expected);
-    assert_eq!(library.resources(book).unwrap().len(), 1);
+    assert_eq!(library.open_book(book, OpeningPlace::Saved).unwrap().images.len(), 1);
 }
 
 /// An app that fails when it is told of the book has it all the same.

@@ -21,7 +21,7 @@ import Testing
     @Test func whatACancelledTaskReadIsDropped() async {
         core.noteCalls.hold()
         for result in [Result<[EntryNote], any Error>.success([]), .failure(Broken())] {
-            let task = Task { try await library.ask { try $0.notes(entry: "a") } }
+            let task = Task { try await library.ask { try $0.notes(scope: .entry("a")) } }
             let call = await core.noteCalls.next()
             task.cancel()
             switch result {
@@ -34,7 +34,7 @@ import Testing
 
     @Test func aCancelledReadSaysNothing() async {
         core.noteCalls.hold()
-        let task = Task { await library.attempt(in: first) { _ = try await library.ask { try $0.notes(entry: "a") } } }
+        let task = Task { await library.attempt(in: first) { _ = try await library.ask { try $0.notes(scope: .entry("a")) } } }
         let call = await core.noteCalls.next()
         task.cancel()
         call.fail(Broken())

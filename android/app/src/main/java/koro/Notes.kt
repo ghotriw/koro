@@ -47,23 +47,20 @@ import kotlinx.coroutines.launch
 import uniffi.koro.EntryNote
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryException
+import uniffi.koro.NoteSection
+import uniffi.koro.NotesScope
 import uniffi.koro.TextChange
 
-/** The notes of one chapter, in the order of its text. */
-class ChapterNotes(val entry: String, val title: String, val notes: List<EntryNote>)
+/** The notes of a whole book under its chapters, or those of one entry. */
+fun loadNotes(library: KoroLibraryInterface, id: String, isBook: Boolean): List<NoteSection> =
+    library.notes(if (isBook) NotesScope.Book(id) else NotesScope.Entry(id))
 
-/** The notes of a whole book under its chapters, in reading order, or those of one entry. A note is kept with its chapter,
- * but to the user it is one of the book. */
-fun loadNotes(library: KoroLibraryInterface, id: String, isBook: Boolean): List<ChapterNotes> {
-    if (!isBook) return listOf(ChapterNotes(id, library.entry(id).title, library.notes(id))).filter { it.notes.isNotEmpty() }
-    val notes = library.folderNotes(id).groupBy { it.entry }
-    return library.entries(id).mapNotNull { entry -> notes[entry.id]?.let { ChapterNotes(entry.id, entry.title, it) } }
-}
+private val NoteSection.title: String get() = entry?.title.orEmpty()
 
 /** The quote, followed by the comment if there is one. */
 val EntryNote.copied: String get() = if (comment.isEmpty()) quote else "$quote\n\n$comment"
 
-fun copied(chapters: List<ChapterNotes>, isBook: Boolean): String = chapters.joinToString("\n\n\n") { chapter ->
+fun copied(chapters: List<NoteSection>, isBook: Boolean): String = chapters.joinToString("\n\n\n") { chapter ->
     (listOfNotNull(chapter.title.takeIf { isBook }) + chapter.notes.map { it.copied }).joinToString("\n\n")
 }
 
@@ -72,7 +69,7 @@ fun copied(chapters: List<ChapterNotes>, isBook: Boolean): String = chapters.joi
 @Composable
 fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit, choose: (EntryNote) -> Unit) {
     val library = LocalLibrary.current
-    var chapters by remember { mutableStateOf<List<ChapterNotes>?>(null) }
+    var chapters by remember { mutableStateOf<List<NoteSection>?>(null) }
     LaunchedEffect(id, library.noteRevision, library.entryRevision) {
         library.attempt { chapters = library.ask { loadNotes(it, id, isBook) } }
     }
@@ -95,12 +92,12 @@ fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit,
             return@ModalBottomSheet
         }
         val first = remember {
-            val before = shown.takeWhile { it.entry != current }
+            val before = shown.takeWhile { it.id != current }
             if (before.size == shown.size) 0 else before.sumOf { it.notes.size + if (isBook) 1 else 0 }
         }
         LazyColumn(state = rememberLazyListState(first)) {
             for (chapter in shown) {
-                if (isBook) item(chapter.entry) {
+                if (isBook) item(chapter.id) {
                     Text(
                         chapter.title,
                         Modifier.padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 4.dp).semantics { heading() },

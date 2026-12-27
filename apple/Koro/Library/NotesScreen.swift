@@ -16,24 +16,15 @@ struct NotesScreen: View {
 
     @Environment(LibraryModel.self) private var library
     @Environment(WindowModel.self) private var window
-    @State private var sections: [Group]?
+    @State private var sections: [NoteSection]?
     @State private var edited: EntryNote?
-
-    private nonisolated struct Group: Identifiable, Sendable {
-        let id: String
-        /// None when the entry of these notes is not here.
-        let entry: Entry?
-        /// The book it is a chapter of.
-        let book: Folder?
-        let notes: [EntryNote]
-    }
 
     var body: some View {
         ScrollViewReader { scroll in
             List {
-                ForEach(sections ?? []) { section in
+                ForEach(sections ?? [], id: \.id) { section in
                     Section {
-                        ForEach(section.notes) { row($0, of: section.entry) }
+                        ForEach(section.notes) { row($0, of: section) }
                     } header: {
                         if let title = title(of: section) { Text(title) }
                     }
@@ -58,60 +49,30 @@ struct NotesScreen: View {
                 Button("Copy All", systemImage: "doc.on.doc") { Clipboard.copy(all) }.disabled(sections?.isEmpty != false)
             }
         }
-        .task(id: [library.noteRevision, library.entryRevision]) { await load() }
+        .task(id: [asked, library.noteRevision, library.entryRevision] as [AnyHashable]) { await load() }
         .sheet(item: $edited) { CommentEditor(note: $0) }
     }
 
-    private func title(of section: Group) -> String? {
+    private func title(of section: NoteSection) -> String? {
+        // A note from another device can come before its entry.
         let title = section.entry?.title ?? "Without Entry"
         switch scope {
         case .entry: return nil
         case .book: return title
-        case .all: return section.book.map { "\($0.name) — \(title)" } ?? title
+        case .all: return section.book.map { "\($0) — \(title)" } ?? title
+        }
+    }
+
+    private var asked: KoroBindings.NotesScope {
+        switch scope {
+        case .entry(let id): .entry(id)
+        case .book(let id, _): .book(id)
+        case .all: .all
         }
     }
 
     private func load() async {
-        await library.attempt(in: window) {
-            sections = try await library.ask { [scope] core in
-                let notes =
-                    switch scope {
-                    case .entry(let id): try core.notes(entry: id)
-                    case .book(let id, _): try core.folderNotes(folder: id)
-                    case .all: try core.allNotes()
-                    }
-                return try Self.sections(of: notes, core)
-            }
-        }
-    }
-
-    private nonisolated static func sections(of notes: [EntryNote], _ core: any KoroLibraryProtocol) throws -> [Group] {
-        // Each group is in the order of its text already.
-        let byEntry = Dictionary(grouping: notes, by: \.entry)
-        let folders = Dictionary(uniqueKeysWithValues: try core.folders().map { ($0.id, $0) })
-        /// What is shown together: a book, or one entry.
-        struct Whole {
-            var groups: [Group]
-            var latest: Int64 { groups.flatMap(\.notes).map(\.createdAt).max() ?? 0 }
-        }
-        var wholes: [Whole] = []
-        var books: Set<String> = []
-        for (id, notes) in byEntry {
-            var entry: Entry?
-            do { entry = try core.entry(id: id) } catch LibraryError.EntryDeleted {}
-            guard let entry, let book = folders[entry.folder], book.kind == .book else {
-                wholes.append(Whole(groups: [Group(id: id, entry: entry, book: nil, notes: notes)]))
-                continue
-            }
-            guard books.insert(book.id).inserted else { continue }
-            let chapters = try core.entries(folder: book.id)
-            wholes.append(
-                Whole(groups: chapters.compactMap { chapter in
-                    byEntry[chapter.id].map { Group(id: chapter.id, entry: chapter, book: book, notes: $0) }
-                }))
-        }
-        // The book or entry the user made a note in last comes first.
-        return wholes.sorted { $0.latest > $1.latest }.flatMap(\.groups)
+        await library.attempt(in: window) { sections = try await library.ask { [asked] in try $0.notes(scope: asked) } }
     }
 
     private var all: String {
@@ -121,19 +82,18 @@ struct NotesScreen: View {
         .joined(separator: "\n\n\n")
     }
 
-    private func row(_ note: EntryNote, of entry: Entry?) -> some View {
+    private func row(_ note: EntryNote, of section: NoteSection) -> some View {
         Button {
-            guard let entry else { return }
-            let isInBook = library.folder(entry.folder)?.kind == .book
+            guard let entry = section.entry else { return }
             // Without a place: the chapter of a book, and an entry where the user left it.
             let place = note.range.map { Opening.Place.offset(entry: entry.id, $0.start) }
-                ?? (isInBook ? .chapter(entry.id) : .saved)
-            open(.entry(entry, in: library.folder(entry.folder), at: place))
+                ?? (section.book != nil ? .chapter(entry.id) : .saved)
+            open(.entry(entry, at: place))
         } label: {
             NoteRow(note: note)
         }
         .buttonStyle(.plain)
-        .disabled(entry == nil)
+        .disabled(section.entry == nil)
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(note.copied) }
             Button(note.comment.isEmpty ? "Add Comment" : "Edit Comment", systemImage: "square.and.pencil") { edited = note }
@@ -241,7 +201,8 @@ private struct CommentEditor: View {
             defer { isSaving = false }
             do {
                 try await library.inOrder { [note, started] core in
-                    let from = try replacing ? core.notes(entry: note.entry).first { $0.id == note.id }?.comment : started
+                    let now = try replacing ? core.notes(scope: .entry(note.entry)).flatMap(\.notes) : []
+                    let from = now.first { $0.id == note.id }?.comment
                     try core.setComment(id: note.id, comment: TextChange(from: from ?? started, to: comment))
                 }
                 dismiss()

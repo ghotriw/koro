@@ -6,7 +6,7 @@ differs, and what was measured.
 ## Done
 
 - `koro-library`: folders, books, entries, notes, places, covers, deletion, import, what an edit does, and audio with its
-  timings. 102 tests.
+  timings. 108 tests.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
 - Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
@@ -126,6 +126,11 @@ do, first of all to keep the list of the system until the text changes.
   that called from a larger stack was cancelled or not as the addresses fell. The deep part has a thread of its own now.
 - **A file that is given to the library stays where it was until the change is stored.** It can be the only copy.
 - **No number without a value is stored.** JSON writes NaN as nothing, and the record could not be read again.
+- **What a screen shows is read whole,** in one call and at one moment (`screens.rs`): an open text with its place and images,
+  the page of a book, the notes under their chapters. Read piece by piece, a sync could come in between and give the place of
+  one text and the words of another. The notes in the text are read apart from it, so each names the text its range is in.
+- **What belongs to a book is said by the core:** whether an entry opens in its book (`Entry.reads_in_book`), the rows of the
+  contents, the chapter to resume, and which links the system may open. Both apps had rules of their own for it.
 - **What changes nothing raises no version** and tells nobody: it would win over a real change of another device, or bring
   back what was deleted there. An edit is compared with what the user started from, which says what they changed, and with
   what is stored, since another window can have made the same change.
@@ -195,7 +200,7 @@ The largest book has 4.8 million characters, 382 chapters and 21,380 blocks:
 | | Mac | Redmi 10C | Emulator, in the app |
 |---|---:|---:|---:|
 | Import | 0.24 s | 0.77 s | 1.9 s |
-| The text of the whole book | 17 ms, on several threads | 0.13 s | 0.15 s |
+| The text of the whole book | 35 ms | 0.13 s | 0.15 s |
 
 - The figures for the Redmi are those of the core, run from a shell. The import in the app was measured before the change
   below, and includes the copy of the file and the cover.

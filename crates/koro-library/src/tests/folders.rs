@@ -498,5 +498,5 @@ fn an_entry_and_a_note_leave_tombstones_of_the_next_version() {
     library.delete_entry(entry).unwrap();
     assert_eq!(library.tombstone(entry).unwrap().version, Some(2));
     // That of the entry covers its notes.
-    assert!(library.tombstone(second).is_none() && library.all_notes().unwrap().is_empty());
+    assert!(library.tombstone(second).is_none() && library.notes(NotesScope::All).unwrap().is_empty());
 }

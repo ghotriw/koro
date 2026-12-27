@@ -9,6 +9,7 @@ mod import;
 mod opening;
 mod positions;
 mod reading;
+mod screens;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -100,6 +101,24 @@ impl Library {
     fn set_cover(&self, id: Uuid, image: Option<&[u8]>) -> Result<()> {
         let cover = image.map_or(CoverChange::Remove, |image| CoverChange::Set(image.into()));
         self.change_folder(id, properties(""), properties(""), Some(cover))
+    }
+
+    /// The notes of one entry.
+    fn notes_of(&self, entry: Uuid) -> Vec<Note> {
+        self.notes(NotesScope::Entry(entry)).unwrap().into_iter().flat_map(|section| section.notes).collect()
+    }
+
+    /// Where a place in an earlier text of the entry is now.
+    fn current_offset(&self, id: Uuid, offset: u32, made_in: &TextIdentity) -> Option<u32> {
+        self.reopen_entry(id, offset, made_in).unwrap().place.map(|place| place.offset)
+    }
+
+    /// Where the book opens at an anchor of a chapter.
+    fn anchor_offset(&self, book: Uuid, entry: Uuid, anchor: &str) -> u32 {
+        let place = OpeningPlace::Chapter { entry, anchor: Some(anchor.into()) };
+        let place = self.open_book(book, place).unwrap().place.unwrap();
+        assert_eq!(place.entry, entry);
+        place.offset
     }
 
     fn count(&self, table: &str) -> i64 {

@@ -47,6 +47,8 @@ import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.NewNote
+import uniffi.koro.NotesScope
+import uniffi.koro.OpeningPlace
 import uniffi.koro.ReadingPlace
 import uniffi.koro.TextChange
 
@@ -63,7 +65,8 @@ class ReaderTest {
             override fun open(): KoroLibraryInterface {
                 val core = KoroLibrary.open(folder.path)
                 return object : KoroLibraryInterface by core {
-                    override fun bookText(book: String) = unreadable?.let { throw IOException(it) } ?: core.bookText(book)
+                    override fun openBook(id: String, place: OpeningPlace) =
+                        unreadable?.let { throw IOException(it) } ?: core.openBook(id, place)
                 }
             }
             override fun startOver() = KoroLibrary.startOver(folder.path)
@@ -186,7 +189,7 @@ class ReaderTest {
         library.ask { it.addNote(NewNote(chapter, it.entry(chapter).text, start.toUInt(), end.toUInt(), "")) }
     }
 
-    private fun notes() = runBlocking { library.askInOrder { it.folderNotes(book) } }
+    private fun notes() = runBlocking { library.askInOrder { it.notes(NotesScope.Book(book)) }.flatMap { it.notes } }
 
     @Test fun theNotesOfTheBookAreListedAndLeadToTheirPlaces() {
         note(chapter(1), 0, 6)

@@ -17,6 +17,7 @@ mod notes;
 mod position;
 mod reading;
 mod records;
+mod screens;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,8 @@ pub use hierarchy::Contents;
 pub use import::{ImportObserver, ImportOutcome, ImportRequest, ImportStep};
 pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTarget};
 pub use reading::{Marker, ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingSpan, ReadingText, SpanKind};
-pub use records::{ContentKind, ContentsItem, Credit, FolderKind, ResourceRef, Speech};
+pub use records::{ContentKind, Credit, FolderKind, Speech};
+pub use screens::{BookPage, BookRow, NoteSection, NotesScope, OpenText, OpeningPlace};
 pub use time::Time;
 pub use timings::WordTiming;
 pub use uuid::Uuid;

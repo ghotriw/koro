@@ -103,6 +103,8 @@ pub struct Entry {
     pub kind: ContentKind,
     /// False for a chapter outside the flow of its book.
     pub is_primary: bool,
+    /// It opens as a part of its whole book, and not on its own.
+    pub reads_in_book: bool,
     pub created_at: Time,
     pub finished_at: Option<Time>,
     /// Of the source of the text: another one with the same `text` is another formatting.
@@ -127,6 +129,8 @@ pub struct Note {
     pub comment: String,
     /// Start and end in the text the entry has now; none when the quote is no longer in it.
     pub range: Option<(u32, u32)>,
+    /// The text the range is in.
+    pub text: TextIdentity,
     pub created_at: Time,
     pub updated_at: Time,
 }
@@ -190,13 +194,15 @@ impl Library {
     /// Every folder, each before what is in it. Those in one folder are in the order they are shown: what was read,
     /// listened to or added last comes first.
     pub fn folders(&self) -> Result<Vec<Folder>> {
-        self.read(|store| {
-            let records = FolderRecord::all(store)?;
-            let tree = Hierarchy::new(&records);
-            let entries = entries_by_folder(store)?;
-            let by_id: HashMap<_, _> = records.iter().map(|record| (record.id, record)).collect();
-            tree.all().into_iter().map(|id| self.show_folder(store, by_id[&id], &tree, &entries)).collect()
-        })
+        self.read(|store| self.folders_in(store))
+    }
+
+    pub(crate) fn folders_in(&self, store: &Connection) -> Result<Vec<Folder>> {
+        let records = FolderRecord::all(store)?;
+        let tree = Hierarchy::new(&records);
+        let entries = entries_by_folder(store)?;
+        let by_id: HashMap<_, _> = records.iter().map(|record| (record.id, record)).collect();
+        tree.all().into_iter().map(|id| self.show_folder(store, by_id[&id], &tree, &entries)).collect()
     }
 
     pub fn folder(&self, id: Uuid) -> Result<Folder> {
@@ -210,14 +216,6 @@ impl Library {
         tree: &Hierarchy,
         entries: &HashMap<Uuid, Vec<Uuid>>,
     ) -> Result<Folder> {
-        let mut reading_place = None;
-        if let Some(stored) = &record.reading_place
-            && let Some(chapter) = EntryRecord::find(store, stored.entry)?
-            && chapter.folder_id == record.id
-            && *chapter.text == stored.place.text
-        {
-            reading_place = Some(ReadingPlace { entry: chapter.id, offset: stored.place.offset });
-        }
         let mut last_entry = None;
         // It may have been moved or deleted since.
         if let Some(id) = record.last_entry.value
@@ -244,7 +242,7 @@ impl Library {
             item_count: own + tree.children(Some(record.id)).len() as u32,
             last_activity_at: tree.last_activity(record.id),
             last_entry,
-            reading_place,
+            reading_place: reading_place(store, record)?,
             speech: record.speech.as_ref().map(|speech| speech.value.clone()),
         })
     }
@@ -252,17 +250,23 @@ impl Library {
     /// The entries of a folder in their order.
     pub fn entries(&self, folder_id: Uuid) -> Result<Vec<Entry>> {
         self.read(|store| {
-            folder(store, folder_id)?;
-            Ok(entries_of(store, folder_id)?.into_iter().map(|record| self.show_entry(record)).collect())
+            let kind = folder(store, folder_id)?.kind;
+            Ok(entries_of(store, folder_id)?.into_iter().map(|record| self.show_entry(record, kind)).collect())
         })
     }
 
     pub fn entry(&self, id: Uuid) -> Result<Entry> {
-        self.read(|store| Ok(self.show_entry(entry(store, id)?)))
+        self.read(|store| {
+            let record = entry(store, id)?;
+            let kind = folder(store, record.folder_id)?.kind;
+            Ok(self.show_entry(record, kind))
+        })
     }
 
-    fn show_entry(&self, record: EntryRecord) -> Entry {
+    /// `folder` is the kind of the folder it is in.
+    pub(crate) fn show_entry(&self, record: EntryRecord, folder: FolderKind) -> Entry {
         Entry {
+            reads_in_book: folder == FolderKind::Book && record.is_primary && record.kind == ContentKind::Document,
             place: record.position().place.map(|place| place.offset),
             audio: match (&record.audio, &record.audio_file) {
                 (None, _) => AudioState::None,
@@ -315,22 +319,8 @@ impl Library {
         self.read(|store| entry(store, id)?.words(store))
     }
 
-    /// The contents of an imported book; empty for any other folder.
-    pub fn contents(&self, folder: Uuid) -> Result<Vec<ContentsItem>> {
-        let book = self.read(|store| BookRecord::find(store, folder))?;
-        Ok(book.map(|book| book.data.0.contents).unwrap_or_default())
-    }
-
-    /// The images of an imported book by the ID its chapters name them by. One whose file is not here is left out.
-    pub fn resources(&self, folder: Uuid) -> Result<HashMap<String, PathBuf>> {
-        let Some(book) = self.read(|store| BookRecord::find(store, folder))? else { return Ok(HashMap::new()) };
-        let directory = self.files.book(folder);
-        let files = book.data.0.resources.into_iter().map(|resource| (resource.id, directory.join(resource.hash)));
-        Ok(files.filter(|(_, path)| path.exists()).collect())
-    }
-
     /// Where the link or the note reference at an offset of the entry's text leads; none where there is none, or when what
-    /// it names is not here.
+    /// it names is not here or not for the system to open.
     pub fn target_at(&self, id: Uuid, offset: u32) -> Result<Option<TextTarget>> {
         let document = self.document(id)?;
         let text = document.projection();
@@ -339,7 +329,7 @@ impl Library {
         let found = text.inlines().iter().find(|inline| is_target(inline.kind) && covers(inline.range));
         let target = match found.and_then(|inline| document.inline_at(&inline.path)) {
             Some(Inline::Link(link)) => match &link.target {
-                LinkTarget::External { url } => Some(TextTarget::Url(url.clone())),
+                LinkTarget::External { url } => opens_outside(url).then(|| TextTarget::Url(url.clone())),
                 LinkTarget::Anchor(anchor) => {
                     text.anchors().get(anchor).map(|&offset| TextTarget::Place(ReadingPlace { entry: id, offset }))
                 }
@@ -363,16 +353,6 @@ impl Library {
         Ok(target)
     }
 
-    /// Where an anchor is in the text of the entry, such as that of an item of the contents. One the text does not have, and any
-    /// in a text that cannot be read, is its start.
-    pub fn anchor_offset(&self, id: Uuid, anchor: &str) -> Result<u32> {
-        match self.document(id) {
-            // The book opens all the same, and says so in place of the chapter.
-            Err(Error::MissingText | Error::DamagedText | Error::UnreadableDocument(_)) => Ok(0),
-            document => Ok(document?.projection().anchors().get(anchor).copied().unwrap_or(0)),
-        }
-    }
-
     /// The text of the entry a document names, when it is here.
     fn other_text(&self, name: &str) -> Result<Option<(Uuid, TextProjection)>> {
         let Ok(id) = Uuid::parse_str(name) else { return Ok(None) };
@@ -382,60 +362,48 @@ impl Library {
         }
     }
 
-    /// The share of a book before its reading place, 0 to 1.
-    pub fn book_progress(&self, id: Uuid) -> Result<f64> {
-        let Some(place) = self.folder(id)?.reading_place else { return Ok(0.0) };
-        let chapters = self.read(|store| entries_of(store, id))?;
-        let (mut before, mut total) = (0, 0);
-        for chapter in chapters.iter().filter(|chapter| chapter.is_primary) {
-            if chapter.id == place.entry {
-                before = total + u64::from(place.offset.min(chapter.text_length));
-            }
-            total += u64::from(chapter.text_length);
-        }
-        Ok(if total == 0 { 0.0 } else { before as f64 / total as f64 })
+    /// In the order of their texts, those without a place last.
+    pub(crate) fn show_notes(
+        &self,
+        store: &Connection,
+        condition: &str,
+        values: impl rusqlite::Params,
+    ) -> Result<Vec<Note>> {
+        let mut query =
+            store.prepare_cached("SELECT id, text FROM entries WHERE id IN (SELECT entry_id FROM notes)")?;
+        let texts: HashMap<Uuid, store::Json<TextIdentity>> =
+            query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let show = |record: NoteRecord| Note {
+            range: record
+                .range
+                .filter(|_| texts.get(&record.entry_id) == Some(&record.text))
+                .map(|range| (range.location, range.location + range.length)),
+            text: record.text.0,
+            id: record.id,
+            entry: record.entry_id,
+            quote: record.quote,
+            comment: record.comment,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        };
+        let mut notes: Vec<_> = NoteRecord::select(store, condition, values)?.into_iter().map(show).collect();
+        notes.sort_by_key(|note| (note.entry, note.range.is_none(), note.range, note.created_at, note.id));
+        Ok(notes)
     }
+}
 
-    // Notes.
+/// Where a book is resumed; none when the chapter is gone or has another text.
+pub(crate) fn reading_place(store: &Connection, record: &FolderRecord) -> Result<Option<ReadingPlace>> {
+    let Some(stored) = &record.reading_place else { return Ok(None) };
+    let chapter = EntryRecord::find(store, stored.entry)?;
+    let chapter = chapter.filter(|chapter| chapter.folder_id == record.id && *chapter.text == stored.place.text);
+    Ok(chapter.map(|chapter| ReadingPlace { entry: chapter.id, offset: stored.place.offset }))
+}
 
-    /// The notes of an entry in the order of its text; those without a place come last.
-    pub fn notes(&self, entry: Uuid) -> Result<Vec<Note>> {
-        self.show_notes("WHERE entry_id = ?", [entry])
-    }
-
-    /// The notes of all entries of a folder.
-    pub fn folder_notes(&self, folder: Uuid) -> Result<Vec<Note>> {
-        self.show_notes("WHERE entry_id IN (SELECT id FROM entries WHERE folder_id = ?)", [folder])
-    }
-
-    /// Every note of the library, those of one entry together.
-    pub fn all_notes(&self) -> Result<Vec<Note>> {
-        self.show_notes("", [])
-    }
-
-    fn show_notes(&self, condition: &str, values: impl rusqlite::Params) -> Result<Vec<Note>> {
-        self.read(|store| {
-            let mut query =
-                store.prepare_cached("SELECT id, text FROM entries WHERE id IN (SELECT entry_id FROM notes)")?;
-            let texts: HashMap<Uuid, store::Json<TextIdentity>> =
-                query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-            let show = |record: NoteRecord| Note {
-                range: record
-                    .range
-                    .filter(|_| texts.get(&record.entry_id) == Some(&record.text))
-                    .map(|range| (range.location, range.location + range.length)),
-                id: record.id,
-                entry: record.entry_id,
-                quote: record.quote,
-                comment: record.comment,
-                created_at: record.created_at,
-                updated_at: record.updated_at,
-            };
-            let mut notes: Vec<_> = NoteRecord::select(store, condition, values)?.into_iter().map(show).collect();
-            notes.sort_by_key(|note| (note.entry, note.range.is_none(), note.range, note.created_at, note.id));
-            Ok(notes)
-        })
-    }
+/// A book is someone else's: only what a browser or a mail program opens.
+fn opens_outside(url: &str) -> bool {
+    let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+    ["http", "https", "mailto"].iter().any(|known| scheme.eq_ignore_ascii_case(known))
 }
 
 /// The text of the block that carries the anchor, or of the one at the anchor's place.

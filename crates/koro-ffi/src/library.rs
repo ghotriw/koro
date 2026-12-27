@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use koro_book::TextIdentity;
 use koro_library::{
-    AudioOrigin, AudioSource, AudioState, Changes, ContentKind, Contents, ContentsItem, CoverChange, Credit, Entry,
-    Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, ReadingBlock, ReadingBlockKind,
-    ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech, TextChange, TextTarget, Time, Uuid,
-    WordTiming,
+    AudioOrigin, AudioSource, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit,
+    Entry, Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText, OpeningPlace,
+    ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech,
+    TextChange, TextTarget, Time, Uuid, WordTiming,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -133,6 +133,8 @@ pub struct Entry {
     pub title: String,
     pub kind: ContentKind,
     pub is_primary: bool,
+    /// It opens as a part of its whole book, and not on its own.
+    pub reads_in_book: bool,
     pub created_at: Time,
     pub finished_at: Option<Time>,
     pub source_hash: String,
@@ -160,6 +162,8 @@ pub struct EntryNote {
     pub comment: String,
     /// In the text the entry has now; none when the quote is no longer in it.
     pub range: Option<TextRange>,
+    /// The text the range is in. On another one it means nothing.
+    pub text: TextIdentity,
     pub created_at: Time,
 }
 
@@ -171,6 +175,7 @@ impl From<Note> for EntryNote {
             quote: note.quote,
             comment: note.comment,
             range: note.range.map(|(start, end)| TextRange { start, end }),
+            text: note.text,
             created_at: note.created_at,
         }
     }
@@ -205,12 +210,68 @@ pub enum CoverChange {
     Set(Vec<u8>),
 }
 
+/// Where a text opens.
+#[uniffi::remote(Enum)]
+pub enum OpeningPlace {
+    Saved,
+    Chapter { entry: Uuid, anchor: Option<String> },
+}
+
+/// A text as it is opened: a whole book, or one entry. `place` is none at the start of the text, and `entry` for a book.
+/// `book` is the one it is, or is a part of. `images` are by the names the text has for them.
 #[uniffi::remote(Record)]
-pub struct ContentsItem {
-    pub anchor: Option<String>,
-    pub children: Vec<ContentsItem>,
-    pub entry: Option<Uuid>,
+pub struct OpenText {
+    pub title: String,
+    pub book: Option<Uuid>,
+    pub entry: Option<Entry>,
+    pub text: ReadingText,
+    pub place: Option<ReadingPlace>,
+    pub images: HashMap<String, PathBuf>,
+}
+
+/// `progress` is the share of the text before the reading place, 0 to 1. `resumed` is the chapter the book opens in, by its
+/// place in `chapters`.
+#[uniffi::remote(Record)]
+pub struct BookPage {
+    pub folder: Folder,
+    pub chapters: Vec<Entry>,
+    pub rows: Vec<BookRow>,
+    pub progress: f64,
+    pub resumed: Option<u32>,
+}
+
+/// A line of the contents. Its label can be empty. `chapter` is a place in `BookPage.chapters`; without one it is the title
+/// of a group.
+#[uniffi::remote(Record)]
+pub struct BookRow {
     pub label: String,
+    pub chapter: Option<u32>,
+    pub anchor: Option<String>,
+    pub depth: u32,
+}
+
+#[uniffi::remote(Enum)]
+pub enum NotesScope {
+    Entry(Uuid),
+    Book(Uuid),
+    All,
+}
+
+/// The notes of one entry, in the order of its text. `entry` is none when it is not here, and `book` is the name of the one
+/// it is a chapter of.
+#[derive(uniffi::Record)]
+pub struct NoteSection {
+    pub id: Uuid,
+    pub entry: Option<Entry>,
+    pub book: Option<String>,
+    pub notes: Vec<EntryNote>,
+}
+
+impl From<koro_library::NoteSection> for NoteSection {
+    fn from(section: koro_library::NoteSection) -> Self {
+        let notes = section.notes.into_iter().map(Into::into).collect();
+        Self { id: section.id, entry: section.entry, book: section.book, notes }
+    }
 }
 
 /// A text as a reader shows it: a whole book in one piece, or one entry. All offsets are in UTF-16 units of `text`.
@@ -540,17 +601,23 @@ impl KoroLibrary {
     // Reading.
 
     /// The primary chapters of a book as one text.
-    pub fn book_text(&self, book: Uuid) -> Result<ReadingText> {
-        Ok(self.0.book_text(book)?)
+    pub fn open_book(&self, id: Uuid, place: OpeningPlace) -> Result<OpenText> {
+        Ok(self.0.open_book(id, place)?)
     }
 
-    pub fn entry_text(&self, id: Uuid) -> Result<ReadingText> {
-        Ok(self.0.entry_text(id)?)
+    pub fn open_entry(&self, id: Uuid, place: OpeningPlace) -> Result<OpenText> {
+        Ok(self.0.open_entry(id, place)?)
     }
 
-    /// Whether the entry is read as a part of its book.
-    pub fn reads_in_book(&self, id: Uuid) -> Result<bool> {
-        Ok(self.0.reads_in_book(id)?)
+    /// The entry as it is after a change, for a reader that shows it at `offset` in the text with identity `made_in`. It
+    /// opens where that place is now.
+    pub fn reopen_entry(&self, id: Uuid, offset: u32, made_in: TextIdentity) -> Result<OpenText> {
+        Ok(self.0.reopen_entry(id, offset, &made_in)?)
+    }
+
+    /// The screen of a book.
+    pub fn book(&self, id: Uuid) -> Result<BookPage> {
+        Ok(self.0.book(id)?)
     }
 
     /// Where the link or the note reference at an offset of the entry's text leads.
@@ -558,28 +625,9 @@ impl KoroLibrary {
         Ok(self.0.target_at(id, offset)?)
     }
 
-    /// Where an anchor of the contents is in the text of its entry.
-    pub fn anchor_offset(&self, id: Uuid, anchor: String) -> Result<u32> {
-        Ok(self.0.anchor_offset(id, &anchor)?)
-    }
-
-    /// The share of a book before its reading place, 0 to 1.
-    pub fn book_progress(&self, id: Uuid) -> Result<f64> {
-        Ok(self.0.book_progress(id)?)
-    }
-
     /// The source of an entry that can be edited.
     pub fn markdown(&self, id: Uuid) -> Result<String> {
         Ok(self.0.markdown(id)?)
-    }
-
-    pub fn contents(&self, book: Uuid) -> Result<Vec<ContentsItem>> {
-        Ok(self.0.contents(book)?)
-    }
-
-    /// The images of a book by the names its text has for them.
-    pub fn resources(&self, book: Uuid) -> Result<HashMap<String, PathBuf>> {
-        Ok(self.0.resources(book)?)
     }
 
     pub fn set_last_entry(&self, id: Uuid) -> Result<()> {
@@ -591,28 +639,16 @@ impl KoroLibrary {
         Ok(self.0.save_reading_place(id, offset, &text)?)
     }
 
-    /// Where a place made in the text with identity `made_in` is now, after an edit.
-    pub fn current_offset(&self, id: Uuid, offset: u32, made_in: TextIdentity) -> Result<Option<u32>> {
-        Ok(self.0.current_offset(id, offset, &made_in)?)
-    }
-
     pub fn words(&self, id: Uuid) -> Result<Vec<WordTiming>> {
         Ok(self.0.words(id)?)
     }
 
     // Notes.
 
-    pub fn notes(&self, entry: Uuid) -> Result<Vec<EntryNote>> {
-        Ok(self.0.notes(entry)?.into_iter().map(Into::into).collect())
-    }
-
-    /// The notes of all entries of a folder, such as the chapters of a book.
-    pub fn folder_notes(&self, folder: Uuid) -> Result<Vec<EntryNote>> {
-        Ok(self.0.folder_notes(folder)?.into_iter().map(Into::into).collect())
-    }
-
-    pub fn all_notes(&self) -> Result<Vec<EntryNote>> {
-        Ok(self.0.all_notes()?.into_iter().map(Into::into).collect())
+    /// Those of a book are under its chapters in reading order. Of the whole library the book or the entry with the latest
+    /// note comes first. Entries without notes are left out.
+    pub fn notes(&self, scope: NotesScope) -> Result<Vec<NoteSection>> {
+        Ok(self.0.notes(scope)?.into_iter().map(Into::into).collect())
     }
 
     pub fn add_note(&self, new: NewNote) -> Result<Uuid> {

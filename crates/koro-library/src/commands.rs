@@ -455,20 +455,11 @@ impl Library {
             Ok(record.position().start(&audio.hash, is_in_book(store, &record)?, &words, record.text_length))
         })
     }
-
-    /// Where a place made in the text with identity `made_in` is now. A reader that shows an entry while it is edited keeps
-    /// its place with it.
-    pub fn current_offset(&self, id: Uuid, offset: u32, made_in: &TextIdentity) -> Result<Option<u32>> {
-        // Held while the entry is read: a new text and its edit are seen together.
-        let edits = self.edits.lock().unwrap_or_else(PoisonError::into_inner);
-        let record = self.read(|store| entry(store, id))?;
-        Ok(offset_now(&record, offset, made_in, &edits))
-    }
 }
 
-/// Itself in the same text, else carried over the last edit, or to its start when the edit touched the place, else the place
-/// that came with the new text.
-fn offset_now(
+/// Where a place made in the text with identity `made_in` is now: itself in the same text, else carried over the last edit,
+/// or to its start when the edit touched the place, else the place that came with the new text.
+pub fn offset_now(
     record: &EntryRecord,
     offset: u32,
     made_in: &TextIdentity,

@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.koro.ReadingBlockKind
+import uniffi.koro.TextIdentity
 import uniffi.koro.TextRange as NoteRange
 
 class ReaderTextTest {
@@ -55,7 +56,7 @@ class ReaderTextTest {
         val start = text.chapters[2].start.toInt()
         val notes = listOf(
             note("a", "2", NoteRange(0u, 5u)), note("b", "1", NoteRange(3u, 6u)), note("c", "0", null),
-            note("d", "0", NoteRange(0u, 9u)), note("e", "aux", NoteRange(0u, 1u)),
+            note("d", "0", NoteRange(0u, 2u)).copy(text = TextIdentity(1u, "edited")), note("e", "aux", NoteRange(0u, 1u)),
         )
         assertEquals(listOf(TextRange(start, start + 5)), text.places(notes))
     }

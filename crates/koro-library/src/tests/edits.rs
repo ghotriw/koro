@@ -28,7 +28,7 @@ impl Edited {
     }
 
     fn range(&self, note: Uuid) -> Option<(u32, u32)> {
-        let notes = self.library.notes(self.entry).unwrap();
+        let notes = self.library.notes_of(self.entry);
         notes.into_iter().find(|found| found.id == note).unwrap().range
     }
 
@@ -42,7 +42,7 @@ impl Edited {
 fn a_note_keeps_the_words_it_was_made_of() {
     let edited = entry_with("Читаю 📖 **книгу** дома");
     let note = edited.note(6, 14);
-    let shown = &edited.library.notes(edited.entry).unwrap()[0];
+    let shown = &edited.library.notes_of(edited.entry)[0];
     assert_eq!((shown.id, shown.quote.as_str(), shown.range), (note, "📖 книгу", Some((6, 14))));
     let add = |text, start_offset, end_offset| {
         edited.library.add_note(NewNote { entry: edited.entry, text, start_offset, end_offset, comment: String::new() })
@@ -70,7 +70,7 @@ fn a_note_whose_words_are_gone_keeps_its_quote() {
     let edited = entry_with("intro here. target there");
     let note = edited.note(12, 18);
     edited.edit("something else entirely");
-    let shown = &edited.library.notes(edited.entry).unwrap()[0];
+    let shown = &edited.library.notes_of(edited.entry)[0];
     assert_eq!((shown.range, shown.quote.as_str(), shown.comment.as_str()), (None, "target", "mine"));
     // It comes back with them, and its version never moved.
     edited.edit("a target again");
@@ -173,7 +173,7 @@ fn an_edit_that_cannot_be_stored_changes_nothing() {
     edited.library.refuse_to_store(false);
     assert_eq!(edited.library.entry_record(edited.entry), before);
     assert_eq!(edited.range(note), Some((4, 7)));
-    assert_eq!(edited.library.current_offset(edited.entry, 4, &text).unwrap(), Some(4));
+    assert_eq!(edited.library.current_offset(edited.entry, 4, &text), Some(4));
 }
 
 /// Two windows with one entry: the second one does not take the change of the first away unasked.
@@ -256,7 +256,7 @@ fn an_open_reader_keeps_its_place_over_an_edit() {
     let edited = entry_with("one two three");
     let old = edited.text();
     edited.edit("zero one 2 three");
-    let now = |offset| edited.library.current_offset(edited.entry, offset, &old).unwrap();
+    let now = |offset| edited.library.current_offset(edited.entry, offset, &old);
     // The end moved with its text; "two" was touched, so its place is where the change begins.
     assert_eq!((now(9), now(4)), (Some(12), Some(0)));
     let unknown = TextIdentity { version: 1, hash: "unknown".into() };
@@ -273,7 +273,7 @@ fn an_observer_can_carry_a_place_over_the_edit_it_is_told_of() {
     struct Reader(Mutex<Option<u32>>, std::sync::Weak<Library>, Uuid, TextIdentity);
     impl Observer for Reader {
         fn changed(&self, _: Changes) {
-            let offset = self.1.upgrade().unwrap().current_offset(self.2, 4, &self.3).unwrap();
+            let offset = self.1.upgrade().unwrap().current_offset(self.2, 4, &self.3);
             *self.0.lock().unwrap() = offset;
         }
     }

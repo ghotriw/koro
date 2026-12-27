@@ -1,10 +1,7 @@
 package koro
 
 import java.io.Serializable
-import uniffi.koro.ContentKind
 import uniffi.koro.Entry
-import uniffi.koro.Folder
-import uniffi.koro.FolderKind
 
 /** Where the user can go from the library. It outlives the process. */
 sealed interface Route : Serializable
@@ -26,9 +23,6 @@ data class Opening(val id: String, val isBook: Boolean, val place: Place = Place
 
     companion object {
         /** The reader of an entry: of its whole book, when it is a part of it. */
-        fun of(entry: Entry, folder: Folder?, place: Place): Opening {
-            val isInBook = folder?.kind == FolderKind.BOOK && entry.isPrimary && entry.kind == ContentKind.DOCUMENT
-            return Opening(if (isInBook) entry.folder else entry.id, isInBook, place)
-        }
+        fun of(entry: Entry, place: Place) = Opening(if (entry.readsInBook) entry.folder else entry.id, entry.readsInBook, place)
     }
 }

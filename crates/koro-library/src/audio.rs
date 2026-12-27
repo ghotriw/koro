@@ -83,8 +83,12 @@ impl EntryRecord {
         value(store, "SELECT source FROM texts WHERE entry_id = ?", self.id)?.ok_or(Error::MissingText)
     }
 
-    pub fn checked(&self, source: Vec<u8>) -> Result<Vec<u8>> {
-        if sha256_hex(&source) == self.source_hash { Ok(source) } else { Err(Error::DamagedText) }
+    fn checked(&self, source: Vec<u8>) -> Result<Vec<u8>> {
+        if self.is_source(&source) { Ok(source) } else { Err(Error::DamagedText) }
+    }
+
+    pub fn is_source(&self, source: &[u8]) -> bool {
+        sha256_hex(source) == self.source_hash
     }
 
     pub fn projection(&self, store: &Connection) -> Result<TextProjection> {

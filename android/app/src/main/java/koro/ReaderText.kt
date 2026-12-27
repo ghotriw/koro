@@ -97,12 +97,12 @@ class ReaderText(private val source: ReadingText) {
         if (inside == 0) startOf(it) else it.start.toInt() + inside
     }
 
-    /** The places of notes. A chapter that cannot be read has notes with places, and no text to underline. */
+    /** The places of notes. Not in a chapter that cannot be read, nor in the text as it was before an edit. */
     fun places(notes: List<EntryNote>): List<TextRange> {
-        val readable = chapters.filter { it.text != null }.associateBy { it.entry }
+        val byEntry = chapters.associateBy { it.entry }
         return notes.mapNotNull { note ->
-            val chapter = readable[note.entry] ?: return@mapNotNull null
-            val range = note.range?.takeIf { it.end <= chapter.end - chapter.start } ?: return@mapNotNull null
+            val chapter = byEntry[note.entry]?.takeIf { it.text == note.text } ?: return@mapNotNull null
+            val range = note.range ?: return@mapNotNull null
             TextRange((chapter.start + range.start).toInt(), (chapter.start + range.end).toInt())
         }
     }

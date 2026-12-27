@@ -11,12 +11,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import uniffi.koro.EntryNote
-import uniffi.koro.Folder
-import uniffi.koro.FolderKind
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryException
 import uniffi.koro.NewNote
+import uniffi.koro.OpeningPlace
 import uniffi.koro.ReadingChapter
+import uniffi.koro.ReadingPlace
 import uniffi.koro.ReadingSpan
 import uniffi.koro.TextTarget
 
@@ -27,32 +27,20 @@ class OpenedText(val title: String, val book: String?, val text: ReaderText, val
 /** The text of a book, or of one entry. `left` is where it was when this reader was on the screen before. */
 fun openText(library: KoroLibraryInterface, opening: Opening, left: Int?): OpenedText {
     val started = System.nanoTime()
-    val title: String
-    val folder: Folder
-    val text: ReaderText
-    val saved: Int?
-    if (opening.isBook) {
-        folder = library.folder(opening.id)
-        title = folder.name
-        text = ReaderText(library.bookText(folder.id))
-        saved = folder.readingPlace?.let { text.offset(it.entry, it.offset.toInt()) }
-    } else {
-        val entry = library.entry(opening.id)
-        library.setLastEntry(entry.id)
-        title = entry.title
-        folder = library.folder(entry.folder)
-        text = ReaderText(library.entryText(entry.id))
-        saved = entry.place?.toInt()
+    val asked = when (val place = opening.place) {
+        is Opening.Place.Chapter -> OpeningPlace.Chapter(place.entry, place.anchor)
+        // A place that is known already is not looked up.
+        Opening.Place.Saved, is Opening.Place.Link -> OpeningPlace.Saved
     }
-    val offset = left ?: when (val place = opening.place) {
-        Opening.Place.Saved -> saved
-        is Opening.Place.Chapter ->
-            text.offset(place.entry, place.anchor?.let { library.anchorOffset(place.entry, it).toInt() } ?: 0)
-        is Opening.Place.Link -> text.offset(place.entry, place.offset)
+    val open = if (opening.isBook) library.openBook(opening.id, asked) else {
+        library.setLastEntry(opening.id)
+        library.openEntry(opening.id, asked)
     }
+    val text = ReaderText(open.text)
+    val place = (opening.place as? Opening.Place.Link)?.let { ReadingPlace(it.entry, it.offset.toUInt()) } ?: open.place
+    val offset = left ?: place?.let { text.offset(it.entry, it.offset.toInt()) } ?: 0
     log("opened ${text.text.length} characters, ${text.blocks.size} blocks", started)
-    val book = folder.id.takeIf { folder.kind == FolderKind.BOOK }
-    return OpenedText(title, book, text, library.resources(folder.id), (offset ?: 0).coerceIn(0, text.text.length))
+    return OpenedText(open.title, open.book, text, open.images, offset.coerceIn(0, text.text.length))
 }
 
 /** What came of opening a text. */
@@ -183,10 +171,10 @@ class ReaderModel(
         if (here != null) go(here, saves = offset != null && isRead)
         // In a chapter outside the flow of the book, or back from there.
         else library.attempt {
-            val (entry, folder) = library.ask { core -> core.entry(note.entry).let { it to core.folder(it.folder) } }
+            val entry = library.ask { it.entry(note.entry) }
             save()
-            if (offset != null) library.change { it.saveReadingPlace(entry.id, offset.toUInt(), entry.text) }
-            open(Opening.of(entry, folder, Opening.Place.Link(entry.id, offset ?: 0)))
+            if (offset != null) library.change { it.saveReadingPlace(entry.id, offset.toUInt(), note.text) }
+            open(Opening.of(entry, Opening.Place.Link(entry.id, offset ?: 0)))
         }
     }
 
@@ -217,10 +205,7 @@ class ReaderModel(
         val here = text.offset(entry, offset)
         if (here == null) {
             // From the flow of the book to a chapter outside it, or back.
-            val onward = library.ask {
-                val found = it.entry(entry)
-                Opening.of(found, it.folder(found.folder), Opening.Place.Link(entry, offset))
-            }
+            val onward = Opening.of(library.ask { it.entry(entry) }, Opening.Place.Link(entry, offset))
             save()
             open(onward)
             return

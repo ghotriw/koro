@@ -30,9 +30,17 @@ struct Opening: Hashable {
     var place = Place.saved
 
     /// The reader of an entry: of its whole book, when it is a part of it.
-    static func entry(_ entry: Entry, in folder: Folder?, at place: Place = .saved) -> Opening {
-        let isInBook = folder?.kind == .book && entry.isPrimary && entry.kind == .document
-        return Opening(id: isInBook ? entry.folder : entry.id, isBook: isInBook, place: place)
+    static func entry(_ entry: Entry, at place: Place = .saved) -> Opening {
+        Opening(id: entry.readsInBook ? entry.folder : entry.id, isBook: entry.readsInBook, place: place)
+    }
+
+    /// What the core is asked for. A place that is known already is not looked up.
+    nonisolated var asked: OpeningPlace {
+        switch place {
+        case .saved, .offset, .link: .saved
+        case .chapter(let entry): .chapter(entry: entry, anchor: nil)
+        case .section(let entry, let anchor): .chapter(entry: entry, anchor: anchor)
+        }
     }
 }
 
