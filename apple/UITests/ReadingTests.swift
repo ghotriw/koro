@@ -70,6 +70,35 @@ final class ReadingTests: XCTestCase {
         let turned = try line(app.staticTexts["probe"].label)
         XCUIDevice.shared.orientation = .portrait
         XCTAssert((place - 160...place).contains(turned), "\(turned) is not at \(place)")
+
+        // The scroll bar goes over the whole book, and the text above the end is there.
+        sleep(2)
+        let bar = app.descendants(matching: .any)["Place in the Text"].firstMatch
+        func drag(_ height: CGFloat) {
+            let thumb = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            thumb.press(forDuration: 0.5, thenDragTo: thumb.withOffset(CGVector(dx: 0, dy: height)))
+            sleep(2)
+        }
+        drag(900)
+        keep(app, "end")
+        XCTAssertEqual(bar.value as? String, "100%")
+        let end = try line(app.staticTexts["probe"].label)
+        XCTAssertGreaterThan(end, place)
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        sleep(2)
+        keep(app, "above the end")
+        let above = try line(app.staticTexts["probe"].label)
+        XCTAssert((end - 60_000..<end).contains(above), "\(above) is not above \(end)")
+        // A flick that begins on the thumb scrolls the text and does not take the bar.
+        let thumb = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        thumb.press(forDuration: 0, thenDragTo: thumb.withOffset(CGVector(dx: 0, dy: -250)), withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(3)
+        let flicked = try line(app.staticTexts["probe"].label)
+        XCTAssert((above...above + 30_000).contains(flicked), "\(flicked) is far from \(above)")
+        drag(-900)
+        keep(app, "start again")
+        XCTAssertEqual(bar.value as? String, "0%")
+        XCTAssertLessThan(try line(app.staticTexts["probe"].label), 1500)
     }
 
     /// A folder, an entry in it, a note from a selection, and an edit that moves the note.

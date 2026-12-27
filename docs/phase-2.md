@@ -28,12 +28,26 @@ differs, and what was measured.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 
 What to look at on the Redmi: scrolling through the largest book, a book with many pictures, a selection over several
-screens, closing the app right after a fling, and opening it after it was killed. How it performs there is not known yet.
+screens, closing the app right after a fling, and opening it after it was killed. The
+user tried it on 27 December 2026: it feels quick, and the place is kept. Nothing was measured, and pictures and a long
+selection were not reported on.
 
 ## The reader on Apple systems
 
-To be measured on an iPhone, with the largest book: time and memory of opening it at the start, at half and near the end,
-of another font size near the end (the old and the new text are there together), and what is left after it is closed.
+Measured on an iPhone 14 Pro with the largest book, 4.8 million characters, on 27 December 2026. Before, all text before a
+place was laid out; now only the text around it is:
+
+| | Before | Now | Memory before | Memory now |
+|---|---:|---:|---:|---:|
+| Open at the start | 0.4 s | 0.4 s | 96 MB | 96 MB |
+| Open at 99% | 1.8 s | 0.48 s | 425 MB | 106 MB |
+| Of it the main thread stands still | 1.4 s | 0.12 s | | |
+| Another font size at 99% | 1.9 s | 0.52 s | 448 MB at most | 123 MB at most |
+| After it is closed | | | 75 to 142 MB | 54 to 58 MB |
+
+Scrolled up from 99% by a program: at 15 and at 120 points a frame the text never jumped, and 3 of 500 frames took longer
+than 16 ms (29 ms at most). At 700 points a frame, several screens in a tenth of a second, it moved by at most 14 points too
+much in 6 of 150 frames.
 
 One text view for the whole book, as in koro-swift, with TextKit 2. New here:
 
@@ -41,8 +55,21 @@ One text view for the whole book, as in koro-swift, with TextKit 2. New here:
   largest book is there after 0.35 to 0.39 s in the simulator.
 - Images are shown, and read only when they come on the screen. A bullet, an image and the mark of a scene break are put
   into the text of the screen, so its offsets differ from those of the core: `ShownText` leads from one to the other.
-- A far place is exact only when all text before it is laid out, which blocks the main thread: 0.25 s for the largest
-  book in the simulator. After it the Mac app took 384 MB.
+- **Only the text around a place is laid out.** The heights of the rest are guesses of TextKit. So a far place is found in
+  steps: `relocateViewport`, measure, scroll, and again until nothing moves. In the simulator it takes 0.02 to 0.13 s
+  anywhere in the largest book, with 40 to 70 MB for a small test program that shows nothing else.
+- **Known and left: scrolling up in a very long book.** Each paragraph that comes in at the top costs TextKit the more, the
+  more paragraphs come before it. Recorded on the iPhone in the largest book, the main thread was busy for about 70 ms
+  every two seconds or so while the user scrolled up, and once in 26 seconds while they scrolled down. In the simulator it
+  is hardly there with 4,000 paragraphs before the place; 7 of the 39 test books have more, and most have about 2,800. To
+  lay out the text above ahead of time removes the slow frames, but the text then jumped by a screen and more. What would
+  help is to have only the chapters around the place in the view.
+- The paragraphs on the screen are found from those that are laid out there. `textLayoutFragment(for:)` goes through all
+  that were ever laid out, and took half a second after some reading.
+- On the iPhone the place is held for a second, since the animation of a rotation moves the text after its layout.
+- On the Mac AppKit does not move the view along when text above the screen proves higher than guessed by more than a
+  screen. The text jumped by up to 2400 points while it was scrolled up. The text view corrects that in its own layout.
+- **The scroll bar is ours** and goes by characters: that of the system goes by the guessed height, and jumps.
 
 **An item of the contents opens where it leads:** the section it names, else the start of its chapter. koro-swift opened the
 start in both cases. Its rule was about old places: a book has one current place, so a chapter that was left halfway is

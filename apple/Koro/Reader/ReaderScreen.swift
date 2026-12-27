@@ -278,6 +278,7 @@ private struct Reader: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("readerStyle") private var style = ReaderStyle()
+    @State private var scroll = ReaderScroll()
     @State private var showsStyle = false
     /// What the text view shows, for the tests.
     @State private var probe = ""
@@ -292,11 +293,12 @@ private struct Reader: View {
                     ContentUnavailableView("There Is No Text Here", systemImage: "text.page")
                 } else {
                     ReaderTextView(
-                        text: shown, notes: model.notes, jump: model.jump,
+                        text: shown, notes: model.notes, jump: model.jump, scroll: scroll,
                         onTap: { offset in Task { await model.tap(offset, openURL: openURL) } },
                         onRead: model.read, onAddNote: model.addNote, onProbe: { probe = $0 }
                     )
                     .ignoresSafeArea()
+                    .overlay { if scroll.isNeeded { ReaderScrollBar(scroll: scroll) } }
                 }
             } else if let failure = model.failure {
                 ContentUnavailableView {

@@ -11,15 +11,40 @@ extension NSTextLayoutManager {
         return NSTextRange(location: start, end: end)
     }
 
-    /// How high a place is, exactly: the heights of the text before it are only guessed until it is laid out.
-    func lineAfterLayout(of range: NSTextRange) -> CGRect? {
+    /// Scrolls to a place without laying out the text before it, which takes seconds in a long book. Until a place is laid
+    /// out its height is a guess, and laying it out moves it: so it is measured again until `scroll`, which gets a height,
+    /// finds the view where it should be and says that nothing moved.
+    func approach(_ range: NSTextRange, _ scroll: (CGFloat) -> Bool) {
         let started = ContinuousClock.now
-        if let start = textContentManager?.documentRange.location {
-            NSTextRange(location: start, end: range.endLocation).map(ensureLayout)
+        let viewport = textViewportLayoutController
+        let isFar = viewport.viewportRange?.intersects(range) != true
+        defer {
+            let time = ContinuousClock.now - started
+            if isFar { logger.notice("found a far place in \(time, privacy: .public)") }
         }
-        let time = ContinuousClock.now - started
-        logger.notice("laid out the text before a place in \(time, privacy: .public)")
-        return firstLine(of: range)
+        if isFar {
+            // How high the whole text is, about; else the view can take what is laid out for all of it.
+            ensureLayout(for: NSTextRange(location: documentRange.endLocation))
+            // Only this finds a far place after the lines broke elsewhere. Without it TextKit takes the place to come right
+            // after the text that is laid out, and gets one screen nearer each time.
+            _ = scroll(viewport.relocateViewport(to: range.location))
+            viewport.layoutViewport()
+        }
+        for _ in 0..<8 {
+            guard let line = firstLine(of: range), scroll(line.minY) else { return }
+            viewport.layoutViewport()
+        }
+    }
+
+    var showsEnd: Bool {
+        guard let end = textViewportLayoutController.viewportRange?.endLocation else { return false }
+        return end.compare(documentRange.endLocation) != .orderedAscending
+    }
+
+    /// The characters between two heights.
+    func offsets(from top: CGFloat, to bottom: CGFloat) -> Range<Int>? {
+        guard let first = nearestOffset(to: CGPoint(x: 1, y: max(0, top))) else { return nil }
+        return first..<max(first, nearestOffset(to: CGPoint(x: CGFloat.greatestFiniteMagnitude, y: bottom)) ?? first)
     }
 
     func firstLine(of range: NSTextRange) -> CGRect? {
@@ -31,14 +56,21 @@ extension NSTextLayoutManager {
         return line
     }
 
-    /// The offset nearest to a point, also beside the text, between its lines and below it.
+    /// The offset nearest to a point on the screen, also beside the text, between its lines and below it.
     func nearestOffset(to point: CGPoint) -> Int? {
-        guard let content = textContentManager else { return nil }
-        let whole = content.documentRange
-        guard let fragment = textLayoutFragment(for: point), let element = fragment.textElement?.elementRange else {
-            // Below a text that ends above the reading line.
-            let isBelow = point.y >= usageBoundsForTextContainer.maxY
-            return isBelow ? content.offset(from: whole.location, to: whole.endLocation) : nil
+        guard let content = textContentManager, let viewport = textViewportLayoutController.viewportRange else { return nil }
+        // Not `textLayoutFragment(for:)`: it goes through all paragraphs from the start that were ever laid out, and after
+        // some reading took half a second.
+        var nearest: NSTextLayoutFragment?
+        enumerateTextLayoutFragments(from: viewport.location) { fragment in
+            guard nearest == nil || fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending
+            else { return false }
+            nearest = fragment
+            return fragment.layoutFragmentFrame.maxY <= point.y
+        }
+        guard let fragment = nearest, let element = fragment.textElement?.elementRange else { return nil }
+        if point.y >= fragment.layoutFragmentFrame.maxY {
+            return content.offset(from: content.documentRange.location, to: element.endLocation)
         }
         let start = content.offset(from: content.documentRange.location, to: element.location)
         let frame = fragment.layoutFragmentFrame
@@ -69,6 +101,7 @@ struct ReaderTextView {
     let notes: [NSRange]
     /// Where to go. Another number goes there, also to the same offset; a new text opens there.
     let jump: Jump
+    let scroll: ReaderScroll
     var onTap: (Int) -> Void
     /// The user scrolled and stopped, with this place at the reading line.
     var onRead: (Int) -> Void
@@ -93,8 +126,12 @@ struct ReaderTextView {
         /// Set until the first text is there.
         var isNew = true
         var correction: Task<Void, Never>?
+        private var showing: Task<Void, Never>?
         /// The place at the reading line, in the text: the one that was opened, or read to since.
         private var place = 0
+
+        /// What came to the reading line last while the text moves, on the screen.
+        var passing: Int?
 
         /// It on the screen.
         var target: NSRange? {
@@ -102,12 +139,25 @@ struct ReaderTextView {
             return length == 0 ? nil : NSRange(location: min(parent.text.opening(place), length - 1), length: 1)
         }
 
-        func opened(_ offset: Int) { place = offset }
+        func opened(_ offset: Int) {
+            place = offset
+            passing = nil
+        }
 
         /// The user scrolled to an offset of the screen.
         func read(_ offset: Int) {
             place = parent.text.source(offset)
+            passing = nil
             parent.onRead(place)
+        }
+
+        /// Tells the scroll bar what is on the screen, once the text there is laid out.
+        func moved(_ visible: @escaping () -> Range<Int>?) {
+            guard showing == nil else { return }
+            showing = Task {
+                showing = nil
+                if let visible = visible() { parent.scroll.shows(visible, of: parent.text.attributed.length) }
+            }
         }
 
         init(_ parent: ReaderTextView) { self.parent = parent }
@@ -174,7 +224,7 @@ struct ReaderTextView {
         }
     }
 
-    /// A far jump changes the guessed heights around it. A few passes over what is on the screen settle the place.
+    /// AppKit can still change the heights after a place was opened. A few passes over what is on the screen settle it.
     static func settle(_ adjust: @escaping () -> Bool) -> Task<Void, Never> {
         Task {
             for _ in 0..<4 {

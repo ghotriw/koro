@@ -16,7 +16,8 @@
             view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
             view.textContainer?.widthTracksTextView = true
             let scroll = ScrollView()
-            scroll.hasVerticalScroller = true
+            self.scroll.go = { [weak scroll] in scroll?.go(to: $0) }
+            self.scroll.stop = { [weak view] in view?.scrollBarStopped() }
             scroll.drawsBackground = false
             scroll.documentView = view
             return scroll
@@ -35,6 +36,7 @@
             /// A place to show once the view has a size.
             var pending: NSRange?
             private var width: CGFloat = 0
+            private var visible = CGSize.zero
 
             override func viewDidMoveToWindow() {
                 super.viewDidMoveToWindow()
@@ -55,6 +57,10 @@
 
             override func layout() {
                 super.layout()
+                if contentView.bounds.size != visible {
+                    visible = contentView.bounds.size
+                    (documentView as? TextView)?.showPlace()
+                }
                 // Once, and not for every step while the user drags the edge.
                 if !inLiveResize { keepPlace() }
                 guard let target = pending, window != nil, !contentView.bounds.isEmpty,
@@ -65,29 +71,47 @@
             }
 
             private func show(_ target: NSRange, in view: TextView) {
-                guard let manager = view.textLayoutManager, let range = manager.textRange(target),
-                    let line = manager.lineAfterLayout(of: range)
-                else { return }
-                // AppKit makes the view as high as the text only here.
-                view.layoutSubtreeIfNeeded()
-                scroll(view, to: line)
+                guard let manager = view.textLayoutManager, let range = manager.textRange(target) else { return }
+                approach(range, in: view, line: readingLine)
+                // Also where nothing had to move.
+                view.showPlace()
                 view.state?.correction = settle { [weak self, weak view] in
                     guard let self, let view, view.window != nil else { return false }
                     manager.textViewportLayoutController.layoutViewport()
                     guard let line = manager.firstLine(of: range) else { return false }
-                    return scroll(view, to: line)
+                    return scroll(view, to: line.minY, at: readingLine)
+                }
+            }
+
+            private func approach(_ range: NSTextRange, in view: TextView, line height: CGFloat) {
+                view.textLayoutManager?.approach(range) {
+                    // AppKit makes the view as high as the text only here.
+                    view.layoutSubtreeIfNeeded()
+                    guard scroll(view, to: $0, at: height) else { return false }
+                    view.layoutSubtreeIfNeeded()
+                    return true
                 }
             }
 
             /// Says whether the view moved.
             @discardableResult
-            private func scroll(_ view: NSTextView, to line: CGRect) -> Bool {
+            private func scroll(_ view: NSTextView, to y: CGFloat, at height: CGFloat) -> Bool {
                 var bounds = contentView.bounds
-                bounds.origin.y = view.textContainerOrigin.y + line.minY - contentInsets.top - readingLine
+                bounds.origin.y = view.textContainerOrigin.y + y - contentInsets.top - height
                 let target = contentView.constrainBoundsRect(bounds).origin
                 guard abs(target.y - contentView.bounds.minY) > 0.5 else { return false }
                 view.scroll(target)
                 return true
+            }
+
+            /// The user drags the scroll bar.
+            func go(to share: Double) {
+                guard let view = documentView as? TextView, let state = view.state,
+                    let range = view.textLayoutManager?.textRange(
+                        NSRange(location: state.parent.scroll.offset(at: share), length: 1))
+                else { return }
+                state.correction?.cancel()
+                approach(range, in: view, line: 0)
             }
 
             /// From the top of what the bars leave free.
@@ -102,8 +126,29 @@
             private var report: Task<Void, Never>?
             /// Where the view was before the user began to scroll: a key can scroll nothing.
             private var baseline: CGFloat?
-            /// The user holds the scroll bar, or the text still moves by itself.
+            /// The text still moves by itself.
             private var isLive = false
+
+            /// Text above the screen is laid out as it comes, and proves higher or lower than guessed. AppKit moves the view
+            /// along, but not when the difference is larger than the screen: then the text would jump by it.
+            override func layout() {
+                guard let manager = textLayoutManager, let clip = enclosingScrollView?.contentView,
+                    let anchor = manager.textViewportLayoutController.viewportRange?.location,
+                    manager.documentRange.contains(anchor) || anchor.isEqual(manager.documentRange.location),
+                    let before = manager.firstLine(of: NSTextRange(location: anchor))?.minY,
+                    // Otherwise the view was sent elsewhere.
+                    abs(before - clip.bounds.minY) < 4 * clip.bounds.height
+                else { return super.layout() }
+                let start = clip.bounds.minY
+                super.layout()
+                for _ in 0..<4 {
+                    guard let now = manager.firstLine(of: NSTextRange(location: anchor))?.minY else { return }
+                    let missing = (now - before) - (clip.bounds.minY - start)
+                    guard abs(missing) > 0.5 else { return }
+                    scroll(NSPoint(x: 0, y: clip.bounds.minY + missing))
+                    super.layout()
+                }
+            }
 
             override func scrollWheel(with event: NSEvent) {
                 userScrolls()
@@ -130,7 +175,6 @@
                 scroll.contentView.postsBoundsChangedNotifications = true
                 NotificationCenter.default.addObserver(
                     self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-                // The scroll bar sends the text view no events.
                 for name in scrolling {
                     NotificationCenter.default.addObserver(self, selector: #selector(liveScroll), name: name, object: scroll)
                 }
@@ -148,7 +192,26 @@
                 scheduleReport()
             }
 
-            @objc private func moved() { if baseline != nil { scheduleReport() } }
+            @objc private func moved() {
+                if baseline != nil { scheduleReport() }
+                showPlace()
+            }
+
+            /// On the scroll bar.
+            func showPlace() {
+                state?.moved { [weak self] in
+                    guard let self, let scroll = enclosingScrollView else { return nil }
+                    let top = scroll.contentView.bounds.minY + scroll.contentInsets.top - textContainerOrigin.y
+                    let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+                    return textLayoutManager?.offsets(from: top, to: top + height)
+                }
+            }
+
+            func scrollBarStopped() {
+                // Any place it was left at counts.
+                baseline = -.infinity
+                reportPlace()
+            }
 
             /// Once the view has been still for a moment: the wheel and the keys do not say when they are done.
             private func scheduleReport() {
@@ -160,7 +223,6 @@
             }
 
             private func reportPlace() {
-                // While the scroll bar is held the user only looks; its end reports.
                 guard !isLive, let state, let scroll = enclosingScrollView as? ScrollView else { return }
                 let y = scroll.contentView.bounds.minY
                 defer { baseline = nil }
@@ -171,8 +233,37 @@
                 state.read(offset)
             }
 
+            private var holdsThumb = false
+
+            /// Where an event is in what the bars leave free, from the top left, and the size of that.
+            private func screen(_ event: NSEvent) -> (CGPoint, CGSize)? {
+                guard let scroll = enclosingScrollView else { return nil }
+                let (clip, insets) = (scroll.contentView, scroll.contentInsets)
+                let point = clip.convert(event.locationInWindow, from: nil)
+                let height = clip.bounds.height - insets.top - insets.bottom
+                return (
+                    CGPoint(x: point.x - clip.bounds.minX, y: point.y - clip.bounds.minY - insets.top),
+                    CGSize(width: clip.bounds.width, height: height)
+                )
+            }
+
+            override func mouseDragged(with event: NSEvent) {
+                guard holdsThumb else { return super.mouseDragged(with: event) }
+                if let (point, area) = screen(event) { state?.parent.scroll.drag(to: point.y, in: area.height) }
+            }
+
+            override func mouseUp(with event: NSEvent) {
+                guard holdsThumb else { return super.mouseUp(with: event) }
+                holdsThumb = false
+                state?.parent.scroll.release()
+            }
+
             override func mouseDown(with event: NSEvent) {
                 click?.cancel()
+                if let scroll = state?.parent.scroll, let (point, area) = screen(event), scroll.isThumb(point, in: area) {
+                    holdsThumb = true
+                    return scroll.grab(at: point.y)
+                }
                 let hadSelection = selectedRange().length > 0
                 // It returns when the button is let go.
                 super.mouseDown(with: event)
