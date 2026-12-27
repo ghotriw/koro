@@ -234,6 +234,8 @@ After this phase the Apple app can replace koro-swift for a user with one device
 - The core sees a folder through a small interface: list, read, put, delete, "is it here yet". iCloud Drive is its first
   implementation, in Swift.
 - Backup and restore.
+- On Android the ID of the device goes into `noBackupFilesDir`: the library moves to a new phone, and two phones must not
+  have one ID.
 
 **Check:** iPhone and Mac in real iCloud Drive; a backup made on one system restores on the other.
 

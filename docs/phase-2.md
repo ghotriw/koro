@@ -6,7 +6,7 @@ differs, and what was measured.
 ## Done
 
 - `koro-library`: folders, books, entries, notes, places, covers, deletion, import, what an edit does, and audio with its
-  timings. 95 tests.
+  timings. 102 tests.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
 - Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
@@ -37,6 +37,8 @@ Known, and left for now:
 
 - Scrolling up in a very long book can stall for a moment on the iPhone.
 - Every saved place reads the list of folders again, in both apps. It is cheap; to be looked at again with audio, in phase 3.
+- **A place that could not be saved** is tried again on Android at the next occasion. The Apple reader only says so, and
+  saves the next place the user reads to. To be made one rule, in the core, with the events of phase 3.
 - Once a test of the interface let go of the scroll bar and the app did not notice, so the place was not saved. XCUITest had
   stopped the app for seconds at the time. It did not come again, and the cause is not proven.
 
@@ -124,6 +126,14 @@ do, first of all to keep the list of the system until the text changes.
   that called from a larger stack was cancelled or not as the addresses fell. The deep part has a thread of its own now.
 - **A file that is given to the library stays where it was until the change is stored.** It can be the only copy.
 - **No number without a value is stored.** JSON writes NaN as nothing, and the record could not be read again.
+- **What changes nothing raises no version** and tells nobody: it would win over a real change of another device, or bring
+  back what was deleted there. An edit is compared with what the user started from, which says what they changed, and with
+  what is stored, since another window can have made the same change.
+- **A place saved again keeps its date,** but only while it is newer than the seconds. Listening gives both the same date;
+  the same place chosen after it is where the audio starts. The place of the book follows all the same.
+- **What is being written is not lost to a deletion.** On Apple a screen whose text or folder was deleted elsewhere stays while
+  its editor has changes (`WindowModel.isWriting`). Saving then offers to copy the text, and to make a new entry of it when
+  the folder is still there.
 - **An editor says what it started from.** If the text is another one by now, the core refuses, and the user chooses. The
   properties of a folder are changed one by one.
 - **A failed read is no missing record.** A screen closes only when the core says that something was deleted. After any
@@ -157,6 +167,8 @@ do, first of all to keep the list of the system until the text changes.
 | Values with parts in several columns (place, audio, order) | One JSON value each | Their parts cannot come apart |
 | Seconds that do not name their audio | Always named | There are no older libraries |
 | An edit clears the place of the user | The place moves with the words around it, and keeps its date | The user stays where they were, and new audio starts there |
+| Continuous playback raises the version of its folder | It has only its date | The switch would win over a name given on another device |
+| Saving what did not change raises the version | It is no change | As above |
 | A quote is found by canonical equivalence | Unit by unit | The quote is cut from the same text |
 | The caller says what a note quotes | The library cuts it from the text | It cannot differ from its range |
 
@@ -208,6 +220,12 @@ of a chosen note is saved itself, since the end of a text does not come up to th
 written outlives a turn of the phone and the deletion of its note; Android ends an app that wants to keep a megabyte for its
 screens, so a long one is kept in memory only. In the text a note is underlined by its letters: the path of a selection goes
 on to the edge of a line that is broken at a dash.
+
+**A text that cannot be read** says why and can be tried again. The reader closes by itself only when the core says that the
+text was deleted.
+
+**Backup:** the cloud of Android gets nothing (`data_extraction_rules.xml`), as it takes 25 MB at most. A move to a new phone
+takes the whole library along.
 
 **A place is taken while the text is on the screen.** Once a screen is gone nothing says where its lines were, and the
 start of the paragraph was saved in place of the line. The place found last is saved now.
