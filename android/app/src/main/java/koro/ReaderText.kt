@@ -18,6 +18,7 @@ import java.text.BreakIterator
 import uniffi.koro.Marker
 import uniffi.koro.ReadingBlock
 import uniffi.koro.ReadingChapter
+import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
 import uniffi.koro.SpanKind
 
@@ -89,19 +90,18 @@ class ReaderText(private val source: ReadingText) {
     }
 
     fun offset(entry: String, place: Int): Int? =
-        chapters.find { it.entry == entry }?.let { it.start.toInt() + place }
+        chapters.find { it.entry == entry }?.let { if (place == 0) startOf(it) else it.start.toInt() + place }
+
+    /** Where a chapter begins on the screen. One with nothing in it begins where the next one does. */
+    fun startOf(chapter: ReadingChapter): Int =
+        (blocks.getOrNull(last(blocks.size) { blocks[it].start < chapter.start } + 1)?.start ?: chapter.start).toInt()
 
     /** The text of a block with its styles. */
     fun styled(index: Int, link: Color): AnnotatedString {
         val block = blocks[index]
         val (start, end) = block.start.toInt() to block.end.toInt()
         val builder = AnnotatedString.Builder(text.substring(start, end))
-        // Of a piece, also those that begin in an earlier one.
-        val from = paragraphStarts[index] ?: start
-        var next = last(source.spans.size) { source.spans[it].start.toInt() < from } + 1
-        while (next < source.spans.size && source.spans[next].start.toInt() < end) {
-            val span = source.spans[next++]
-            if (span.end.toInt() <= start) continue
+        for (span in spans(index)) {
             val style = when (span.kind) {
                 SpanKind.STRONG -> SpanStyle(fontWeight = FontWeight.Bold)
                 SpanKind.EMPHASIS -> SpanStyle(fontStyle = FontStyle.Italic)
@@ -114,6 +114,36 @@ class ReaderText(private val source: ReadingText) {
         return builder.toAnnotatedString()
     }
 
+    /** The links and the note references of a block. */
+    fun links(index: Int): List<ReadingSpan> =
+        spans(index).filter { it.kind == SpanKind.LINK || it.kind == SpanKind.NOTE_REFERENCE }
+
+    /** What a screen reader calls the links of a block. It tells its actions apart by their names, so no two are the same. */
+    fun linkNames(index: Int): List<Pair<String, ReadingSpan>> {
+        val used = HashSet<String>()
+        return links(index).map { link ->
+            val shown = text.substring(link.start.toInt(), link.end.toInt())
+            var name = shown
+            var number = 2
+            while (!used.add(name)) name = "$shown (${number++})"
+            name to link
+        }
+    }
+
+    private fun spans(index: Int): List<ReadingSpan> {
+        val (start, end) = blocks[index].start to blocks[index].end
+        // Of a piece, also those that begin in an earlier one.
+        val from = paragraphStarts[index] ?: start.toInt()
+        val first = last(source.spans.size) { source.spans[it].start.toInt() < from } + 1
+        val found = ArrayList<ReadingSpan>()
+        for (next in first until source.spans.size) {
+            val span = source.spans[next]
+            if (span.start >= end) break
+            if (span.end > start) found += span
+        }
+        return found
+    }
+
     /** The word at the offset, or the character there. */
     fun wordAt(offset: Int): TextRange {
         val block = blocks[blockAt(offset)]
@@ -121,7 +151,9 @@ class ReaderText(private val source: ReadingText) {
         if (start == end) return TextRange(start)
         val words = BreakIterator.getWordInstance()
         words.setText(text.substring(start, end))
-        val inside = (offset - start).coerceIn(0, end - start - 1)
+        var inside = (offset - start).coerceIn(0, end - start - 1)
+        // Between two words the one before is meant.
+        if (inside > 0 && text[start + inside].isWhitespace()) inside -= 1
         val next = words.following(inside)
         return TextRange(start + words.previous(), start + next)
     }

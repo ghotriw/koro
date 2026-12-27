@@ -1,6 +1,5 @@
 package koro
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -35,6 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,10 +43,10 @@ import uniffi.koro.Entry
 import uniffi.koro.Folder
 import uniffi.koro.FolderKind
 
-/** What is in a folder, or at the top. A book opens to be read. */
+/** What is in a folder, or at the top. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(folderId: String?, enter: (String) -> Unit, read: (String) -> Unit) {
+fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
     val folders = LibraryModel.folders
     val folder = folders?.find { it.id == folderId }
     var entries by remember(folderId) { mutableStateOf(listOf<Entry>()) }
@@ -56,7 +57,7 @@ fun LibraryScreen(folderId: String?, enter: (String) -> Unit, read: (String) -> 
         if (uri != null) LibraryModel.importBook(uri, folderId)
     }
     Scaffold(
-        topBar = { TopAppBar(title = { Text(folder?.name ?: "Koro") }) },
+        topBar = { TopAppBar(title = { Text(folder?.name ?: "Koro") }, navigationIcon = { if (folderId != null) BackButton(close) }) },
         floatingActionButton = {
             ExtendedFloatingActionButton({ pick.launch(arrayOf("application/epub+zip")) }) { Text("Import a book") }
         },
@@ -67,12 +68,12 @@ fun LibraryScreen(folderId: String?, enter: (String) -> Unit, read: (String) -> 
                     ListItem(
                         headlineContent = { Text(item.name) },
                         supportingContent = { Text(about(item)) },
-                        leadingContent = { Cover(item.cover) },
-                        modifier = Modifier.clickable { if (item.kind == FolderKind.BOOK) read(item.id) else enter(item.id) },
+                        leadingContent = { Cover(item.cover, 48.dp) },
+                        modifier = Modifier.clickable { open(FolderRoute(item.id)) },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
-                    ListItem(headlineContent = { Text(entry.title) }, modifier = Modifier.clickable { read(entry.id) })
+                    ListItem(headlineContent = { Text(entry.title) }, modifier = Modifier.clickable { open(Opening(entry.id, isBook = false)) })
                 }
             }
             LibraryModel.import?.let { (step, share) ->
@@ -87,17 +88,17 @@ fun LibraryScreen(folderId: String?, enter: (String) -> Unit, read: (String) -> 
 }
 
 private fun about(folder: Folder): String =
-    if (folder.kind == FolderKind.BOOK) folder.credits.filter { it.role == "author" }.joinToString { it.name }
-    else "${folder.itemCount} items"
+    if (folder.kind == FolderKind.BOOK) folder.authors else "${folder.itemCount} items"
+
+val Folder.authors: String get() = credits.filter { it.role == "author" }.joinToString { it.name }
 
 @Composable
-private fun Cover(path: String?) {
-    val image by produceState<ImageBitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) {
-            path?.let { BitmapFactory.decodeFile(it, BitmapFactory.Options().apply { inSampleSize = 4 }) }?.asImageBitmap()
-        }
+fun Cover(path: String?, size: Dp) {
+    val width = with(LocalDensity.current) { size.roundToPx() }
+    val image by produceState<ImageBitmap?>(null, path, width) {
+        value = withContext(Dispatchers.IO) { path?.let { decodeImage(it, width) }?.asImageBitmap() }
     }
-    val shape = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+    val shape = Modifier.size(size).clip(RoundedCornerShape(6.dp))
     when (val shown = image) {
         null -> Box(shape.background(MaterialTheme.colorScheme.surfaceVariant))
         else -> Image(shown, null, shape, contentScale = ContentScale.Crop)

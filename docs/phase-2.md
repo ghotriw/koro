@@ -14,7 +14,8 @@ differs, and what was measured.
   `scripts/apple-app.sh` the app; `scripts/test-apple.sh` tests it.
 - The check of the phase on an iPhone simulator, as a test: the largest book is imported, read, closed after the app was
   ended, and opened again on the very same line; and an edit moves the line under a note with its word.
-- Android: the list, the import, and the reader with selection and notes. The test app of phase 0 is the module `probe`.
+- Android: the list, the import, the book screen with its contents, and the reader with selection, links, footnotes and its
+  chapters. The test app of phase 0 is the module `probe`.
 
 ## Still to do
 
@@ -23,7 +24,7 @@ differs, and what was measured.
   through the screens; on the Mac the import and a jump into the largest book were looked at.
 - **VoiceOver in the reader of the iPhone.** The system compares the whole text again for each of its paragraphs, so with a
   book it can take minutes. The test hides the text from it (`hidesTextFromTests`). koro-swift has one text view too.
-- Android: contents, links and notes that open, editing, folders. Its list of notes is not shown yet.
+- Android: the list of notes, editing entries, folders. The links in TalkBack, by ear.
 - The phase's check on the devices themselves.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 
@@ -162,3 +163,12 @@ The largest book has 4.8 million characters, 382 chapters and 21,380 blocks:
 A list of paragraphs, laid out only where they are seen, so a jump to any place is exact and no height is guessed. The
 thumb at the edge moves through the text, not through pixels. Compose keeps a selection only of what is on the screen,
 so the reader has its own: a range of the whole text, of which each paragraph draws its part.
+
+The screens follow those of Apple: a book opens on its own screen, a link is no reading and has a way back, a chapter
+outside the flow opens on its own. A link answers a tap up to 16 points beside it, since the number of a note is narrower
+than a finger. A screen reader gets the links of a paragraph as its actions, each with a name of its own, or one action
+that lists them when there are more than eight: from 32 on Compose stops the app. A chapter with nothing in it opens where
+the next one begins.
+
+**A place is taken while the text is on the screen.** Once a screen is gone nothing says where its lines were, and the
+start of the paragraph was saved in place of the line. The place found last is saved now.

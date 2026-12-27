@@ -8,27 +8,34 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import uniffi.koro.FolderKind
 import uniffi.koro.LibraryException
 
 class MainActivity : ComponentActivity() {
@@ -69,7 +76,8 @@ private fun NotOpened(failure: LibraryException) {
     )
 }
 
-/** What is on the screen: the folders passed on the way, and the text that is read. */
+/** What is on the screen: the last of the places the user went to. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Koro() {
     val context = LocalContext.current
@@ -80,16 +88,32 @@ private fun Koro() {
                 NotOpened(it)
                 return@Surface
             }
-            var path by rememberSaveable { mutableStateOf(listOf<String>()) }
-            var reading by rememberSaveable { mutableStateOf<String?>(null) }
-            BackHandler(reading != null || path.isNotEmpty()) {
-                if (reading != null) reading = null else path = path.dropLast(1)
+            var path by rememberSaveable { mutableStateOf(listOf<Route>()) }
+            // What a screen under others keeps, such as how far it is scrolled.
+            val screens = rememberSaveableStateHolder()
+            fun open(route: Route) { path = path + route }
+            fun close() {
+                screens.removeState(path.size)
+                path = path.dropLast(1)
             }
-            reading.let { id ->
-                if (id != null) {
-                    ReaderScreen(id, close = { reading = null })
-                } else {
-                    LibraryScreen(path.lastOrNull(), enter = { path = path + it }, read = { reading = it })
+            BackHandler(path.isNotEmpty(), ::close)
+            screens.SaveableStateProvider(path.size) {
+                when (val route = path.lastOrNull()) {
+                    null -> LibraryScreen(null, ::open, ::close)
+                    is Opening -> ReaderScreen(route, ::open, ::close)
+                    is FolderRoute -> {
+                        val folders = LibraryModel.folders
+                        val folder = folders?.find { it.id == route.id }
+                        when (folder?.kind) {
+                            FolderKind.BOOK -> BookScreen(route.id, ::open, ::close)
+                            FolderKind.COLLECTION -> LibraryScreen(route.id, ::open, ::close)
+                            // Not read yet, or gone, such as one of a library that was started over.
+                            null -> {
+                                Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(::close) }) }) { Box(Modifier.padding(it)) }
+                                LaunchedEffect(folders != null) { if (folders != null) close() }
+                            }
+                        }
+                    }
                 }
             }
             LibraryModel.problem?.let { problem ->

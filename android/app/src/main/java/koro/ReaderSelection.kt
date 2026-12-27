@@ -32,6 +32,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import uniffi.koro.ReadingSpan
 
 /**
  * Selection across the blocks of a list. Compose's own keeps only what is on the screen, and a selection here can begin
@@ -46,6 +47,9 @@ class Selector(private val text: ReaderText, private val list: LazyListState) {
     /** What stays selected while the finger moves: the word it began on, or the other end. */
     private var fixed = TextRange.Zero
     private var byWords = false
+
+    /** Whether the list was on the screen and has left it. */
+    val isGone: Boolean get() = area?.isAttached == false
 
     fun placed(coordinates: LayoutCoordinates) { area = coordinates }
 
@@ -103,6 +107,27 @@ class Selector(private val text: ReaderText, private val list: LazyListState) {
         return block.start.toInt() + shown.layout.getOffsetForPosition(point - origin)
     }
 
+    /** The link or the note reference under a finger, or beside it by no more than `slop`: the number of a note is narrower
+     * than a finger. */
+    fun linkAt(point: Offset, slop: Float): ReadingSpan? {
+        val item = list.layoutInfo.visibleItemsInfo.lastOrNull { it.offset <= point.y } ?: return null
+        val layout = text.shown[item.index]?.layout ?: return null
+        val at = point - (originOf(item.index) ?: return null)
+        val line = layout.getLineForVerticalPosition(at.y)
+        // The nearest line can be far above, at the end of a short text.
+        if (at.y < layout.getLineTop(line) - slop || at.y > layout.getLineBottom(line) + slop) return null
+        val start = text.blocks[item.index].start.toInt()
+        val (lineStart, lineEnd) = layout.getLineStart(line) to layout.getLineEnd(line, visibleEnd = true)
+        fun distance(span: ReadingSpan): Float {
+            val from = maxOf(span.start.toInt() - start, lineStart)
+            val to = minOf(span.end.toInt() - start, lineEnd)
+            if (from >= to) return Float.MAX_VALUE
+            val (first, last) = layout.getBoundingBox(from) to layout.getBoundingBox(to - 1)
+            return maxOf(minOf(first.left, last.left) - at.x, at.x - maxOf(first.right, last.right), 0f)
+        }
+        return text.links(item.index).minByOrNull(::distance)?.takeIf { distance(it) <= slop }
+    }
+
     /** Where the text of a block begins in the list. */
     fun originOf(index: Int): Offset? {
         val area = area?.takeIf { it.isAttached } ?: return null
@@ -125,10 +150,14 @@ class Selector(private val text: ReaderText, private val list: LazyListState) {
 }
 
 @Composable
-fun Modifier.selectable(text: ReaderText, selector: Selector): Modifier {
+fun Modifier.selectable(text: ReaderText, selector: Selector, follow: (ReadingSpan) -> Unit): Modifier {
     val haptics = LocalHapticFeedback.current
     return onPlaced(selector::placed)
-        .pointerInput(text) { detectTapGestures { text.selection = null } }
+        .pointerInput(text) {
+            detectTapGestures {
+                if (text.selection != null) text.selection = null else selector.linkAt(it, 16.dp.toPx())?.let(follow)
+            }
+        }
         .pointerInput(text) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
