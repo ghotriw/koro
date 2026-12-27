@@ -188,7 +188,7 @@ and scrolls on both systems, on Apple as well as in koro-swift. Android's reader
 machine. It takes events (play, seek, ended, interrupted, time) and returns commands (load, play from, save, show). It
 holds no player and no clock.
 
-**It starts with one page, agreed before code,** that names the events and commands and settles:
+**It starts with [one page](phase-3.md), agreed before code,** that names the events and commands and settles:
 
 - Events are handled one at a time, in order.
 - Every command has a number, and what the app reports about it carries that number. A report about a command that is no

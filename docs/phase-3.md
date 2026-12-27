@@ -1,0 +1,196 @@
+# Phase 3: listening
+
+**Agreed before code** (27 December 2026). The behaviour is that of koro-swift: `PlaybackSession`,
+`PlayDecision`, `NextEntry`, `NextChapterPreparation`, `PlaybackFollowing`, `LiveSpeech`, and their 284 tests. This page
+says who does what here.
+
+## Who does what
+
+| Part | Does | Knows nothing of |
+|---|---|---|
+| `koro-playback`, a state machine | Takes one event and the time, gives commands and what to show. No threads, no files | SQLite, players, screens |
+| `Player` in `koro-ffi`, one for a library | Reads what the machine asks of the library, and writes what it wants saved | Players, screens |
+| The app | Plays files and sound, holds the audio session, shows, and talks to the lock screen | Which entry is next, where it starts, what is saved |
+
+The app makes two calls, both away from the main thread:
+
+- **`handle(event) -> Answer`**, one after another, on a queue of its own. It reads and never writes, so a long import
+  does not hold up Play. The answer has the commands in their order, what to show if that changed, and whether there is
+  something to store.
+- **`store()`**, on the queue where the app makes its changes to the library, whenever an answer says so. It gives nothing
+  to show but the reason of a failure: of answers from two queues an old one could be shown last.
+
+The core starts no thread and calls nothing back. That is the boundary the apps have now. `Player` holds no lock while it
+writes.
+
+## How long a command lives
+
+Every command has a number, one higher than the last. A report carries the number of the command it is about, taken **when
+the report is made** and not when it is handled.
+
+- **What sounds** belongs to the last `Load` or `Speak`. A new one, or `Unload`, ends the one before with all it had
+  begun: loading, seeking, speech that is being made. The app drops its player and its observers; a call that makes speech
+  is told to stop at the next block, and the next one waits for the engine. Whatever still comes of it has an old number
+  and changes nothing.
+- **A seek** is open from the command until `Sought` with its number, from the completion of the system's player. While
+  one is open no `Time` counts: the player can still tell a time from before the seek, and it would carry a number that is
+  right. A seek that another one replaced is never confirmed. Nor does `Ended`: one that was sent just before the user
+  went back would start the next chapter. `Load` has its start inside, so its first times come after `Loaded`. If a
+  confirmation is missing for 2 s, the next `Time` counts again, or the place would stand still for good.
+- **`Seek` says whether the sound goes on.** After its end `AVPlayer` stands still, and a seek alone does not start it.
+- **`Time` counts only while the sound is started.** Stopped sound is where it was sought, whatever the player rounds it
+  to.
+- **An activation** has a number too. `ActivationFailed` of an earlier one stops nothing.
+- **What was prepared** lives until `DropPrepared`, or until a `Load` or `Speak` names its number and takes it over. Its
+  failure is only noted: the chapter is then loaded as usual.
+- **A read of the library that fails** during `handle` stops the sound and is shown as the reason. The entry stays the one
+  that played last, and no note is lost, since it may still be there.
+- **`Stop` ends no load.** Paused sound goes on loading, and paused speech keeps what it has and makes no more. `Next`,
+  `Previous` and `Close` give `Load` or `Unload`, which end it.
+
+## Events
+
+| From | Event |
+|---|---|
+| The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (seconds, or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
+| A reader, with its ID | `ReaderOpened(entry, place)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed(place)`, `WentBack` |
+| The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `Ended`, `Prepared`, `PrepareFailed` |
+| The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
+| The library | `LibraryChanged(changes)` |
+| The app | `Launched`, `Quitting` |
+
+**Where a button is decides what it does.** Play in a free reader starts at the place it shows, and in the mini player
+goes on with the sound. Next in a book asks first on a screen, in the window it was pressed in, and never from the system.
+
+Every reader that has a place it has not told of yet tells it before the event of any button, also one of the mini player
+or the system, and before `WentToBackground` and `Quitting`. So the core has no timer for a text that is being scrolled.
+Sound that breaks off after it began, as a file that is damaged further on, is `Failed` and stops at the last place heard.
+
+## Commands
+
+| Command | |
+|---|---|
+| `Load(n, file, start, rate, plays, prepared)` | |
+| `Speak(n, text, start, voice, speed, rate, plays, prepared)` | 3b |
+| `Start(n)`, `Stop(n)`, `Seek(n, seconds, plays)`, `SetRate(n, rate)`, `Unload(n)` | |
+| `Prepare(n, file or speech)`, `DropPrepared(n)` | The next chapter, 30 s of listening before the end |
+| `Activate(n)`, `Deactivate(n)` | The audio session of iOS, the audio focus of Android. The Mac answers `Activated` at once |
+
+**What to show** is one value: the entry and its book, idle, preparing, playing, paused, waiting (and for what), finished
+or failed (and why); whether it is only previewed, which shows no mini player; seconds, length, share and rate; the range
+of the spoken word with the identity of the text it is in; whether Next, Previous and seeking are possible; a question
+that is open; an entry that was passed over; and for each reader whether it follows, which chapter its player bar
+controls, with the seconds, length and share of that chapter, and where its text has to go. The mini player, the readers
+and the lock screen all show this value and work out nothing.
+
+## Places: noted at once, stored later
+
+What the user did is **noted** in the memory of the library as soon as its event is handled, and **stored** by `store()`.
+
+- **A note has the date of the event,** later than all that was known of the entry then, and later than the note before
+  it. For each entry the last place read and the last seconds heard are kept, with the end of the chapter if it was
+  reached; for each book its place, and for each folder what was last used.
+- **Reading sees notes.** `open_book`, `open_entry`, `book` and the start of playback take the later one of the noted and
+  the stored place. So a book that is closed and opened again is where it was, also when the place could not be stored.
+- **The order of opening:** a reader opens after all events and all changes that were asked for before. The app lets both
+  queues run up to there first, as it does with the one queue now.
+- **Every change of the library stores the notes first, in the same transaction.** `store()` is a change that does nothing
+  else. So new audio, an edit, a deletion and a merge always find the last place, while the seconds, the timings and the
+  text still belong together, as koro-swift saved the place before audio was replaced. If the change fails, the notes
+  stay.
+- **Notes are stored with their own dates.** `save_reading_place` and `save_listened` date a place when it is written, so
+  this is new. **Everywhere the later one holds:** when a place is read, stored or merged. A note that is stored late
+  never covers a newer place from another device. A note made in another text is carried over the known edit, or dropped.
+  One of an entry that is gone is dropped.
+- **A note goes only if it is still the same one.** A change takes the notes as they are, writes them, and after its
+  commit forgets those that no later one has replaced meanwhile. A place 200 noted while 100 is written stays.
+- **When storing fails** the notes stay, and `store()` says why, once. Every event but `Time` is an occasion to try again,
+  and so are the 15 s of playing. Until then only the end of the process loses them.
+- **The app waits for the last `store()`,** with the time the system gives: a background task on iOS, up to 5 s before the
+  Mac quits, and on Android in the scope of the process, not in that of a screen.
+- **The lists of folders** are read again at every saved place today, which phase 2 left for here. The store notes apart
+  when only the place, the activity or the last entry of a folder is another, and a list is then read again only while it
+  is on the screen.
+
+After this the readers save nothing themselves, and `save_reading_place` and `set_last_entry` go from the interface.
+
+## Several readers
+
+There is one sound and any number of readers: windows on the Mac, a chapter outside the flow over its book. Each has an ID
+that the app gives it, and names it in its events.
+
+- **In the core, for each reader:** the entry or book it shows, its last place, and whether it **follows** the sound, by
+  the rules of `PlaybackFollowing`. It opens following while its book plays, or when it opens at the very place of the
+  paused sound. It follows after Play, a tapped word, Next, Previous, a skip or a seek. It is free once the user, while
+  the sound is paused, reads on or chooses a place. Two readers of one book can differ.
+- **A link is no reading,** also while something plays (decided 27 December 2026; in koro-swift links did nothing). A
+  reader that followed a link is **away**. Its text stays, also while the sound plays on, nothing is noted, and its bar
+  still controls the sound, so that Pause is at hand and Play goes on where it was. `WentBack` ends this, and the reader
+  follows again. So does a tapped word, which plays there. Once the user reads on while the sound is paused, the reader is
+  free as after any other reading, and Play starts at the place it shows.
+- **Why there and not in the reader:** following decides what the buttons do. Play in a reader that follows goes on at the
+  exact second, and in a free one starts at the place it shows; its bar controls the chapter that sounds, or the one that
+  is read. In the apps this would be two copies of a rule of playback.
+- **In the app:** the scrolling itself, the text and its geometry, and when a text is still. It moves the text only where
+  the shown value says for its ID.
+- The sound outlives its readers. An entry that was only previewed goes with the last reader that shows it, as in
+  koro-swift.
+
+## Settled here
+
+1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
+   background and quitting; and when the user read on or chose a place. A place that arrived from another device moves
+   paused sound and never sound that plays. The same place is not noted again, with one exception: if another one arrived
+   while the sound played, the pause notes its own, which is what the user heard last.
+2. **A place that could not be stored** is known to the library all the same and is tried again. The user is told once.
+3. **The core stores.** The app only gives it the time to: `store()`. No app has to know what belongs into one change.
+4. **Play does not wait for the audio session.** The sound starts, and if the activation fails it is shown paused.
+   Interruptions go on only when the system says so and the user did nothing meanwhile. On Android the app reports the
+   loss of focus as these events too: the handling built into Media3 stays off, or two rules would answer.
+5. **One word with its time:** `TimedWord` in `koro-book`, for the store, speech, alignment and both apps. `WordTiming`
+   goes.
+6. **The core knows voices and speeds, not Phonon.** `koro-speech` gets a trait: the voices, and `speak(text, from, voice,
+   speed)`, which gives sound and groups of words. Speed 1 is the engine's own; Phonon turns it into its `duration_delta`
+   by the steps of koro-swift. A voice names its engine. A text outside books has the voice of the app, which the app
+   tells with an event at launch and when it is changed (3b). The FFI type `Phonon` goes, and the two test apps move to
+   the new one.
+7. **The sound of speech is kept in the core** (3b): up to 2 minutes ahead at the rate that is heard, refilled at 1
+   minute, and 30 s back. Then jumps inside it, the end of a chapter and the refill are one code and not two. To be
+   settled on this page before 3b, not now: on which thread of the app the blocking call that makes speech runs, how it is
+   stopped and started again for a refill, and how the app says how much was heard and not only handed over.
+8. **What played last is a row of the library** (`playing_entry`), as `UserDefaults` had it. It stays on its device and is
+   in no manifest. The format has just changed and is on no device yet, so this costs nothing now.
+9. **The library is opened by the process, not by a window.** On Android the service calls `LibraryModel.open()`, which is
+   there. On Apple `Launcher` opens it from the app and no more from the `.task` of a window. A failure is still shown by
+   the first window.
+
+## Order of the work
+
+- **3a, a file:** noted places in the library; the machine with the tests for files, moves, places, readers and changes of
+  the library; then `Player`; then Apple with `AVPlayer`; then Android with Media3. `koro-cli` aligns a recording and puts
+  it into a test library.
+- **3b, speech:** the trait and the buffer; the tests of `BookSpeechPlaybackTests` and `EntrySpeechTests`; sound on both
+  systems; a jump on the Redmi, which takes 1.4 s now.
+- **3c, away from the screen:** the service with one `MediaSession` for files and speech, Now Playing, headphones,
+  interruptions.
+
+Waiting for a job, aligning, fetching and "Choose File…" come with phase 4. Until then a chapter whose audio is the user's
+file, and is not here, waits and says so.
+
+## How it is tested
+
+The tests of koro-swift come first, against the machine alone: events in, commands and shown values out, with a time the
+test sets. From the merge comes one more: **random histories**, with reports that are late, doubled or missing, times and
+ends from before a seek that carry its number, confirmations that never come, `store()` that runs late, overlaps with new
+events or fails, and changes of the library in between. After every event has to hold:
+
+- Sound that plays belongs to the entry that is shown.
+- After a pause nothing sounds until the user or the end of an interruption starts it.
+- A place that is noted was heard, read to, or chosen: by a seek, a skip, a note, or the start of a chapter that Next,
+  Previous or the sound itself went to. A chapter opened from the contents notes nothing before the user reads or plays.
+  No report of the sound moves a place back.
+- A reader that opens now is at the later one of the last place noted and the one stored.
+- Audio, text or a deletion that comes between a note and its storing loses no place that still means something.
+- Once storing works again and one more event came, every last place is stored, with the date it was noted at.
+
+Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.
