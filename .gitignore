@@ -1,5 +1,6 @@
 /target
 /.tmp
+/.ref
 .DS_Store
 /android/generated
 /android/.gradle

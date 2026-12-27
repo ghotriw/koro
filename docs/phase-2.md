@@ -19,18 +19,28 @@ differs, and what was measured.
 
 ## Still to do
 
-- **Koro on the Redmi 10C.** The core was measured there, the app was not: the phone asks on its screen before it installs.
-- **Koro on the iPhone,** and by hand on the Mac: scrolling, selection, notes, drag and drop. Only the simulator was driven
-  through the screens; on the Mac the import and a jump into the largest book were looked at.
-- **VoiceOver in the reader of the iPhone,** by ear and with a whole book (see below). The keyboard of an iPad too.
-- Android: the notes of the whole library, editing entries, folders.
-- The phase's check on the devices themselves.
+By hand, on the devices. The app is on the iPhone, the Mac and the Redmi 10C:
+
+- **The check of the phase:** import, read, close, open again at the same place. The simulator of the iPhone does it as a
+  test, and on the Redmi the user saw on 27 December 2026 that the place is kept and that it feels quick. Not done yet on the
+  iPhone itself and on the Mac.
+- **Mac:** selection, notes, dragging a file into the window, several windows at once.
+- **Redmi:** the largest book, a book with many pictures, a selection over several screens, closing the app right after a
+  fling. Nothing was measured in the app there.
+- **VoiceOver and the keyboard of an iPad** (see below), by someone who uses VoiceOver, before a release.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 
-What to look at on the Redmi: scrolling through the largest book, a book with many pictures, a selection over several
-screens, closing the app right after a fling, and opening it after it was killed. The
-user tried it on 27 December 2026: it feels quick, and the place is kept. Nothing was measured, and pictures and a long
-selection were not reported on.
+Not done in Android: folders (making, changing, moving, deleting), writing and editing entries, and the notes of the whole
+library. The plan asks for none of them in phase 2; phase 6 brings Android to the level of the Apple app.
+
+Known, and left for now:
+
+- Scrolling up in a very long book can stall for a moment on the iPhone.
+- Every saved place reads the list of folders again, in both apps. It is cheap; to be looked at again with audio, in phase 3.
+- Once a test of the interface let go of the scroll bar and the app did not notice, so the place was not saved. XCUITest had
+  stopped the app for seconds at the time. It did not come again, and the cause is not proven.
+
+**Phase 2b is not begun.** It starts from `docs/icloud-sync.md` and `SyncConvergenceTests` of koro-swift.
 
 ## The reader on Apple systems
 
@@ -192,6 +202,12 @@ outside the flow opens on its own. A link answers a tap up to 16 points beside i
 than a finger. A screen reader gets the links of a paragraph as its actions, each with a name of its own, or one action
 that lists them when there are more than eight: from 32 on Compose stops the app. A chapter with nothing in it opens where
 the next one begins.
+
+**The notes** open in a sheet over the reader: those of the whole book, also in a chapter that is read on its own. The place
+of a chosen note is saved itself, since the end of a text does not come up to the reading line. A comment that is being
+written outlives a turn of the phone and the deletion of its note; Android ends an app that wants to keep a megabyte for its
+screens, so a long one is kept in memory only. In the text a note is underlined by its letters: the path of a selection goes
+on to the edge of a line that is broken at a dash.
 
 **A place is taken while the text is on the screen.** Once a screen is gone nothing says where its lines were, and the
 start of the paragraph was saved in place of the line. The place found last is saved now.
