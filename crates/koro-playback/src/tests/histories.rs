@@ -210,21 +210,21 @@ impl History {
                 self.send(Event::Reader { reader, event }, Notes::Nothing);
             }
             3 => {
-                let event = self.random.one(&[0, 1, 2, 3]);
+                let event = self.random.one(&[0, 1, 2]);
                 let event = match event {
                     0 => ReaderEvent::Closed,
                     1 => ReaderEvent::Shown,
-                    2 => ReaderEvent::LinkFollowed,
-                    _ => ReaderEvent::WentBack,
+                    _ => ReaderEvent::LinkFollowed,
                 };
                 self.send(Event::Reader { reader, event }, Notes::Nothing);
             }
             4..=6 if is_there => {
                 let place = self.test.place(index, offset);
                 // The text could be another one by the time it is told.
-                let event = match self.random.below(4) {
+                let event = match self.random.below(5) {
                     0 | 1 => ReaderEvent::ReadTo(place),
                     2 => ReaderEvent::PlaceChosen(place),
+                    3 => ReaderEvent::WentBack(place),
                     _ => ReaderEvent::WordTapped(place),
                 };
                 self.send(Event::Reader { reader, event }, Notes::Anything);

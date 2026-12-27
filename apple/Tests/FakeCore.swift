@@ -76,12 +76,12 @@ final class FakeCore: KoroLibraryProtocol {
     let textCalls = Calls<String, ReadingText> { _ in .sample }
     let noteCalls = Calls<String, [EntryNote]> { _ in [] }
     let targetCalls = Calls<UInt32, TextTarget?> { _ in nil }
-    let placeCalls = Calls<ReadingPlace, Void> { _ in }
+    let finishCalls = Calls<String, Void> { _ in }
     let importCalls = Calls<String, ImportOutcome> { _ in throw Broken() }
     private let observer = Mutex<(any LibraryObserver)?>(nil)
 
-    func tell(folders: Set<String> = [], entries: Set<String> = [], notes: Set<String> = []) {
-        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, folderPlaces: [], entries: entries, places: [], notes: notes))
+    func tell(folders: Set<String> = [], places: Set<String> = [], entries: Set<String> = [], notes: Set<String> = []) {
+        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, folderPlaces: places, entries: entries, places: [], notes: notes))
     }
 
     func setObserver(observer: (any LibraryObserver)?) { self.observer.withLock { $0 = observer } }
@@ -108,13 +108,11 @@ final class FakeCore: KoroLibraryProtocol {
         return [NoteSection(id: "a", entry: nil, book: nil, notes: try noteCalls.call(id))]
     }
     func targetAt(id: String, offset: UInt32) throws -> TextTarget? { try targetCalls.call(offset) }
-    func saveReadingPlace(id: String, offset: UInt32, text: TextIdentity) throws {
-        try placeCalls.call(ReadingPlace(entry: id, offset: offset))
-    }
     func importBook(request: ImportRequest, listener: any ImportListener) throws -> ImportOutcome {
         try importCalls.call(request.fileName ?? "")
     }
-    func setLastEntry(id: String) throws {}
+    func saveReadingPlace(id: String, offset: UInt32, text: TextIdentity) throws { throw Broken() }
+    func setLastEntry(id: String) throws { throw Broken() }
 
     func addEntry(folder: String, title: String, markdown: String) throws -> String { throw Broken() }
     func addFolder(new: FolderProperties, cover: Data?, parent: String?) throws -> String { throw Broken() }
@@ -132,9 +130,50 @@ final class FakeCore: KoroLibraryProtocol {
     func moveFolder(id: String, parent: String?) throws { throw Broken() }
     func orderEntries(folder: String, order: [String]) throws { throw Broken() }
     func setComment(id: String, comment: TextChange) throws { throw Broken() }
-    func setFinished(id: String, isFinished: Bool) throws { throw Broken() }
+    func setFinished(id: String, isFinished: Bool) throws { try finishCalls.call(id) }
     func setSpeech(id: String, speech: Speech) throws { throw Broken() }
     func words(id: String) throws -> [TimedWord] { throw Broken() }
+}
+
+/// A player that does nothing by itself.
+final class FakePlayer: KoroPlayerProtocol {
+    let calls = Calls<PlayerEvent, PlayerAnswer> { _ in PlayerAnswer(commands: [], shown: nil, stores: false) }
+    let storeCalls = Calls<Void, Void> { _ in }
+
+    func handle(event: PlayerEvent) -> PlayerAnswer { try! calls.call(event) }
+    func store() throws { try storeCalls.call(()) }
+
+    /// What the readers told, but for which text they opened and that they closed.
+    var read: [ReaderEvent] {
+        calls.asked.compactMap {
+            guard case .reader(_, let event) = $0 else { return nil }
+            switch event {
+            case .opened, .closed: return nil
+            default: return event
+            }
+        }
+    }
+}
+
+@MainActor final class FakeSound: SoundOutput {
+    var report: (UInt64, SoundReport) -> Void = { _, _ in }
+    var commands: [PlayerCommand] = []
+    func carryOut(_ command: PlayerCommand) { commands.append(command) }
+}
+
+extension PlayerShown {
+    static func sample(_ entry: String?, readers: [ShownReader] = [], word: SpokenWord? = nil, isWanted: Bool = true) -> Self {
+        PlayerShown(
+            state: isWanted ? .playing : .paused, entry: entry, title: "", folder: "book", inBook: true, isWanted: isWanted,
+            isPreview: false, seconds: 0, duration: 10, share: 0, rate: 1, word: word, canSeek: true, canGoNext: true,
+            canGoPrevious: false, question: nil, skipped: nil, readers: readers)
+    }
+}
+
+extension TextPlace {
+    static func sample(_ entry: String, _ offset: UInt32) -> Self {
+        TextPlace(entry: entry, offset: offset, text: TextIdentity(version: 1, hash: entry))
+    }
 }
 
 /// Waits until what `value` reads is there.

@@ -20,15 +20,20 @@
             let scroll = ScrollView()
             self.scroll.go = { [weak scroll] in scroll?.go(to: $0) }
             self.scroll.stop = { [weak view] in view?.scrollBarStopped() }
+            self.scroll.tell = { [weak view] in view?.tellPlace() }
+            context.coordinator.reveal = { [weak scroll] in scroll?.follow($0) }
+            context.coordinator.isBusy = { [weak view] in view?.isBusy ?? false }
             scroll.drawsBackground = false
             scroll.documentView = view
             return scroll
         }
 
         func updateNSView(_ scroll: ScrollView, context: Context) {
-            guard let view = scroll.documentView as? TextView, let storage = view.textStorage,
-                let target = update(storage, context.coordinator)
-            else { return }
+            guard let view = scroll.documentView as? TextView, let storage = view.textStorage else { return }
+            let target = update(storage, context.coordinator)
+            view.showWord()
+            guard let target else { return }
+            scroll.stopFollowing()
             context.coordinator.correction?.cancel()
             scroll.pending = target
             scroll.needsLayout = true
@@ -85,6 +90,35 @@
                 }
             }
 
+            /// Goes along with the sound.
+            func follow(_ target: NSRange) {
+                guard window != nil, pending == nil, let view = documentView as? TextView,
+                    let manager = view.textLayoutManager, let range = manager.textRange(target)
+                else { return }
+                view.state?.correction?.cancel()
+                guard manager.textViewportLayoutController.viewportRange?.intersects(range) == true,
+                    let line = manager.firstLine(of: range)
+                else {
+                    stopFollowing()
+                    return show(target, in: view)
+                }
+                let origin = origin(view, y: line.minY, at: readingLine)
+                guard abs(origin.y - contentView.bounds.minY) > 0.5 else { return }
+                NSAnimationContext.runAnimationGroup {
+                    $0.duration = 0.3
+                    contentView.animator().setBoundsOrigin(origin)
+                }
+                reflectScrolledClipView(contentView)
+            }
+
+            /// The user or a jump takes over from the animation.
+            func stopFollowing() {
+                NSAnimationContext.runAnimationGroup {
+                    $0.duration = 0
+                    contentView.animator().setBoundsOrigin(contentView.bounds.origin)
+                }
+            }
+
             private func approach(_ range: NSTextRange, in view: TextView, line height: CGFloat) {
                 view.textLayoutManager?.approach(range) {
                     // AppKit makes the view as high as the text only here.
@@ -95,12 +129,17 @@
                 }
             }
 
+            /// Where the view is with a height of the text at one of the screen.
+            private func origin(_ view: NSTextView, y: CGFloat, at height: CGFloat) -> CGPoint {
+                var bounds = contentView.bounds
+                bounds.origin.y = view.textContainerOrigin.y + y - contentInsets.top - height
+                return contentView.constrainBoundsRect(bounds).origin
+            }
+
             /// Says whether the view moved.
             @discardableResult
             private func scroll(_ view: NSTextView, to y: CGFloat, at height: CGFloat) -> Bool {
-                var bounds = contentView.bounds
-                bounds.origin.y = view.textContainerOrigin.y + y - contentInsets.top - height
-                let target = contentView.constrainBoundsRect(bounds).origin
+                let target = origin(view, y: y, at: height)
                 guard abs(target.y - contentView.bounds.minY) > 0.5 else { return false }
                 view.scroll(target)
                 return true
@@ -113,6 +152,8 @@
                         NSRange(location: state.parent.scroll.offset(at: share), length: 1))
                 else { return }
                 state.correction?.cancel()
+                stopFollowing()
+                state.touched()
                 approach(range, in: view, line: 0)
             }
 
@@ -130,10 +171,37 @@
             private var baseline: CGFloat?
             /// The text still moves by itself.
             private var isLive = false
+            /// Behind the spoken word.
+            private var word: CGPath?
+
+            func showWord() {
+                let now = state?.storedWord.flatMap { textLayoutManager?.background(of: $0, origin: textContainerOrigin) }
+                guard now != word else { return }
+                for path in [word, now] { if let path { setNeedsDisplay(path.boundingBoxOfPath) } }
+                word = now
+            }
+
+            override func draw(_ dirty: NSRect) {
+                if let word, let context = NSGraphicsContext.current?.cgContext {
+                    context.saveGState()
+                    context.setFillColor(NSColor.systemYellow.withAlphaComponent(0.4).cgColor)
+                    context.addPath(word)
+                    context.fillPath()
+                    context.restoreGState()
+                }
+                super.draw(dirty)
+            }
+
+            var isBusy: Bool { isLive || holdsThumb || selectedRange().length > 0 }
 
             /// Text above the screen is laid out as it comes, and proves higher or lower than guessed. AppKit moves the view
             /// along, but not when the difference is larger than the screen: then the text would jump by it.
             override func layout() {
+                layoutText()
+                showWord()
+            }
+
+            private func layoutText() {
                 guard let manager = textLayoutManager, let clip = enclosingScrollView?.contentView,
                     let anchor = manager.textViewportLayoutController.viewportRange?.location,
                     manager.documentRange.contains(anchor) || anchor.isEqual(manager.documentRange.location),
@@ -197,6 +265,8 @@
 
             private func userScrolls() {
                 click?.cancel()
+                (enclosingScrollView as? ScrollView)?.stopFollowing()
+                state?.touched()
                 state?.correction?.cancel()
                 if baseline == nil { baseline = enclosingScrollView?.contentView.bounds.minY }
                 scheduleReport()
@@ -235,8 +305,15 @@
                 }
             }
 
-            private func reportPlace() {
-                guard !isLive, let state, let scroll = enclosingScrollView as? ScrollView else { return }
+            /// Before a button of the player: Play starts at the place that is shown.
+            func tellPlace() {
+                guard baseline != nil else { return }
+                report?.cancel()
+                reportPlace(isStill: false)
+            }
+
+            private func reportPlace(isStill: Bool = true) {
+                guard !isLive || !isStill, let state, let scroll = enclosingScrollView as? ScrollView else { return }
                 let y = scroll.contentView.bounds.minY
                 defer { baseline = nil }
                 guard y != baseline else { return }
@@ -326,6 +403,7 @@
                     holdsThumb = true
                     return scroll.grab(at: point.y)
                 }
+                state?.touched()
                 let hadSelection = selectedRange().length > 0
                 isLink = false
                 // It returns when the button is let go.

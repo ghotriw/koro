@@ -22,6 +22,10 @@ final class ReaderModel {
     private(set) var isGone = false
     /// Why the text could not be opened.
     private(set) var failure: String?
+    /// The word that is spoken, or where the sound rests.
+    private(set) var word: NSRange?
+    /// Where the text goes with the sound; none when it does not.
+    private(set) var follow: NSRange?
     /// Where the user was before they followed a link.
     private(set) var origin: Int?
     /// The text of a note reference the user tapped.
@@ -29,6 +33,8 @@ final class ReaderModel {
     /// Another text a link leads to, such as a chapter outside the flow of its book.
     var onward: Opening?
 
+    /// The player as this text shows it.
+    let playback: ReaderPlayback
     @ObservationIgnored private let opening: Opening
     @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private let window: WindowModel
@@ -46,6 +52,12 @@ final class ReaderModel {
     /// The text that is made now.
     @ObservationIgnored private var making: Task<Void, Never>?
     @ObservationIgnored private var isFollowing = false
+    /// The player knows this reader. It needs a place for that, and a chapter that cannot be read has none.
+    @ObservationIgnored private var isRegistered = false
+    /// The player had the text go along when it was heard of last.
+    @ObservationIgnored private var wentAlong = false
+    /// The last place the player sent the text to.
+    @ObservationIgnored private var move: UInt64 = 0
 
     typealias Build = @Sendable (ReadingText, [String: String], ReaderStyle) -> ShownText
 
@@ -58,6 +70,8 @@ final class ReaderModel {
         self.library = library
         self.window = window
         self.build = build
+        playback = library.player.reader()
+        playback.changed = { [weak self] in self?.soundMoved() }
     }
 
     func open(style: ReaderStyle) async {
@@ -68,11 +82,11 @@ final class ReaderModel {
         failure = nil
         let started = ContinuousClock.now
         do {
-            // After the changes before: the last one can be the place of this text.
-            let loaded = try await library.inOrder { [opening] core in
-                if opening.isBook { return try core.openBook(id: opening.id, place: opening.asked) }
-                try core.setLastEntry(id: opening.id)
-                return try core.openEntry(id: opening.id, place: opening.asked)
+            // After all before it: the last thing can be the place of this text.
+            let loaded = try await library.inOrderWithPlayer { [opening] core in
+                opening.isBook
+                    ? try core.openBook(id: opening.id, place: opening.asked)
+                    : try core.openEntry(id: opening.id, place: opening.asked)
             }
             images = loaded.images
             entry = loaded.entry
@@ -85,7 +99,8 @@ final class ReaderModel {
             }
             offset = place.flatMap { text.offset(entry: $0.entry, $0.offset) } ?? 0
             show(text)
-            if case .offset = opening.place { save() }
+            tellOpened(isChosen: opening.place != .saved)
+            if case .offset = opening.place { tell { .placeChosen($0) } }
         } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted {
             isGone = true
             return
@@ -167,6 +182,8 @@ final class ReaderModel {
                 // Only with its text: after a failed read the next change must find that the text is an old one.
                 self.entry = loaded.entry
                 show(text)
+                // The places of the player are in the text before.
+                tellOpened(isChosen: false)
             }
         }
         // Those read meanwhile were for the text before.
@@ -205,44 +222,150 @@ final class ReaderModel {
     func read(to offset: Int) {
         self.offset = offset
         chapter = shown?.chapter(at: offset)
-        save()
+        tell { .readTo($0) }
     }
 
-    /// Follows a link in this text. It can be an accident, so the place is saved only once the user reads on, and there is a
-    /// way back.
-    private func follow(entry: String, _ place: UInt32) -> Bool {
-        let before = offset
-        guard go(entry: entry, place, saves: false) else { return false }
+    /// Follows a link in this text. It can be an accident, so it is no reading until the user reads on, and there is a way
+    /// back.
+    private func follow(entry: String, _ place: UInt32) async -> Bool {
+        // The player knows whether the user has read on since the link before. If not, the way back is still that one's.
+        playback.tellPlace()
+        await library.player.settle()
+        guard let offset = shown?.offset(entry: entry, place) else { return false }
+        let first = playback.status?.isAway == true ? origin : nil
+        let before = first ?? self.offset
+        go(to: offset)
+        playback.send(.linkFollowed)
         origin = before
         return true
     }
 
     func goBack() {
         guard let origin else { return }
-        go(to: origin, saves: true)
+        go(to: origin)
+        self.origin = nil
+        tell { .wentBack($0) }
     }
 
-    /// The user chose a place. The start of a chapter is saved only once they read on.
-    func go(to offset: Int, saves: Bool) {
+    private func go(to offset: Int) {
         self.offset = offset
         chapter = shown?.chapter(at: offset)
-        origin = nil
         jump = ReaderTextView.Jump(number: jump.number + 1, offset: offset)
-        if saves { save() }
     }
 
-    /// Says whether the entry is in this text.
+    /// The user chose a place, such as a note, or a chapter (`isChapter`), which is no reading until they read on. Says
+    /// whether the entry is in this text.
     @discardableResult
-    func go(entry: String, _ place: UInt32, saves: Bool) -> Bool {
+    func choose(entry: String, _ place: UInt32, isChapter: Bool) -> Bool {
         guard let offset = shown?.offset(entry: entry, place) else { return false }
-        go(to: offset, saves: saves)
+        go(to: offset)
+        tell { isChapter ? .chapterOpened($0) : .placeChosen($0) }
+        if let before = origin {
+            Task {
+                await library.player.settle()
+                // While the sound plays the player still has the place before the link, and the way back stays.
+                if playback.status?.isAway != true, origin == before { origin = nil }
+            }
+        }
         return true
     }
 
-    private func save() {
-        guard let chapter, let text = chapter.text else { return }
-        let place = UInt32(max(0, min(offset - Int(chapter.start), Int(chapter.end - chapter.start))))
-        library.change(in: window) { try $0.saveReadingPlace(id: chapter.entry, offset: place, text: text) }
+    /// A button of the player bar.
+    func press(_ button: PlayerButton) {
+        if case .seek(.offset(let place)) = button, let status = playback.status,
+            !status.controlsSound || library.player.held.hasFailed
+        {
+            // There is only the text, and the player does not wait there for its audio.
+            choose(entry: status.entry, place, isChapter: false)
+        } else {
+            playback.press(button)
+        }
+    }
+
+    // MARK: - The player
+
+    /// The place in its chapter; none in one that cannot be read.
+    private func place(_ offset: Int) -> TextPlace? {
+        guard let chapter = shown?.chapter(at: offset), let text = chapter.text else { return nil }
+        let inside = max(0, min(offset - Int(chapter.start), Int(chapter.end - chapter.start)))
+        return TextPlace(entry: chapter.entry, offset: UInt32(inside), text: text)
+    }
+
+    private func tell(_ event: (TextPlace) -> ReaderEvent) {
+        guard let place = place(offset) else { return }
+        register(at: place)
+        playback.send(event(place))
+    }
+
+    private func tellOpened(isChosen: Bool) {
+        guard let place = place(offset) else { return }
+        tellOpened(at: place, isChosen: isChosen)
+    }
+
+    private func tellOpened(at place: TextPlace, isChosen: Bool) {
+        isRegistered = true
+        playback.send(.opened(book: opening.isBook ? opening.id : nil, place: place, isChosen: isChosen))
+    }
+
+    /// When the text opened on a chapter that cannot be read. The user is not where they were, so the place is a chosen one.
+    private func register(at place: TextPlace) {
+        if !isRegistered { tellOpened(at: place, isChosen: true) }
+    }
+
+    /// It has something else to show.
+    private func soundMoved() {
+        guard let shown, let status = playback.status else { return }
+        /// The chapter, if it is here and in the text that the player means.
+        func chapter(_ entry: String, _ text: TextIdentity?) -> ReadingChapter? {
+            shown.source.chapters.first { $0.entry == entry && (text == nil || $0.text == text) }
+        }
+        if let go = playback.go, go.number != move {
+            move = go.number
+            if let chapter = chapter(go.place.entry, go.place.text) {
+                self.go(to: Int(chapter.start) + min(Int(go.place.offset), Int(chapter.end - chapter.start)))
+                origin = nil
+            }
+        }
+        // The player took the text along from where a link led, by a word or another chapter: there is nothing to go back to.
+        // Before it says so the user can still come back: it asks first, or a tap was on no word.
+        let goesAlong = status.follows && !status.isAway
+        if goesAlong, !wentAlong { origin = nil }
+        wentAlong = goesAlong
+        let spoken = library.player.word.flatMap { word in
+            chapter(word.entry, word.text).map {
+                NSRange(location: Int($0.start + word.start), length: Int(word.end - word.start))
+            }
+        }
+        if spoken != word { word = spoken }
+        var target: NSRange?
+        if goesAlong {
+            target = spoken
+            if target == nil, let sounding = chapter(status.entry, nil), sounding.end > sounding.start {
+                let length = Int(sounding.end - sounding.start)
+                if status.controlsSound, !library.player.held.canSeek {
+                    // It waits for its audio at a place in the text, and its share is one of the text.
+                    let place = Int((playback.progress.share * Double(length)).rounded())
+                    target = NSRange(location: Int(sounding.start) + min(place, length - 1), length: 1)
+                } else if let follow, shown.chapter(at: follow.location)?.entry == sounding.entry {
+                    // Between two words.
+                    target = follow
+                } else if shown.chapter(at: offset)?.entry != sounding.entry {
+                    target = NSRange(location: Int(sounding.start), length: 1)
+                }
+            }
+        }
+        guard target != follow else { return }
+        follow = target
+        guard let target else { return }
+        offset = target.location
+        let current = shown.chapter(at: offset)
+        if current?.entry != self.chapter?.entry { self.chapter = current }
+    }
+
+    /// How long the text of the chapter is that the player bar controls.
+    var playedLength: UInt32 {
+        let entry = playback.status?.entry
+        return shown?.source.chapters.first { $0.entry == entry }.map { $0.end - $0.start } ?? 0
     }
 
     func addNote(_ range: NSRange) {
@@ -253,8 +376,8 @@ final class ReaderModel {
         library.change(in: window) { _ = try $0.addNote(new: new) }
     }
 
-    /// Follows a link or a note reference. Any other place does nothing until there is sound. A second tap waits for nothing:
-    /// it would take the place the first one leads to for the one the user came from.
+    /// Follows a link or a note reference, or plays from the word there. A second tap waits for nothing: it would take the
+    /// place the first one leads to for the one the user came from.
     func tap(_ offset: Int, openURL: OpenURLAction) async {
         guard !isFollowing else { return }
         isFollowing = true
@@ -266,13 +389,17 @@ final class ReaderModel {
             case .url(let address)?:
                 if let url = URL(string: address) { openURL(url) }
             case .place(let place)?:
-                guard !follow(entry: place.entry, place.offset) else { return }
+                guard await !follow(entry: place.entry, place.offset) else { return }
                 // From the flow of the book to a chapter outside it, or back.
                 if let entry = try await library.find({ try $0.entry(id: place.entry) }) {
                     onward = .entry(entry, at: .link(entry: entry.id, place.offset))
                 }
             case .note(let label, let text)?: note = NoteText(label: label, text: text)
-            case nil: break
+            case nil:
+                guard let text = chapter.text else { return }
+                let word = TextPlace(entry: chapter.entry, offset: place, text: text)
+                register(at: word)
+                playback.send(.wordTapped(word))
             }
         }
     }
@@ -316,13 +443,15 @@ private struct Reader: View {
                 if shown.attributed.length == 0 {
                     ContentUnavailableView("There Is No Text Here", systemImage: "text.page")
                 } else {
-                    ReaderTextView(
-                        text: shown, notes: model.notes, jump: model.jump, scroll: scroll,
-                        onTap: { offset in Task { await model.tap(offset, openURL: openURL) } },
-                        onRead: model.read, onAddNote: model.addNote, onProbe: { probe = $0 }
-                    )
-                    .ignoresSafeArea()
-                    .overlay { if scroll.isNeeded { ReaderScrollBar(scroll: scroll) } }
+                    VStack(spacing: 0) {
+                        SpokenText(model: model, text: shown, scroll: scroll) { probe = $0 }
+                            .ignoresSafeArea(edges: [.top, .horizontal])
+                            .overlay { if scroll.isNeeded { ReaderScrollBar(scroll: scroll) } }
+                        if model.playback.status != nil {
+                            PlayerBar(playback: model.playback, length: model.playedLength, press: model.press)
+                        }
+                    }
+                    .asksToLeaveChapter(model.playback, player: library.player)
                 }
             } else if let failure = model.failure {
                 ContentUnavailableView {
@@ -340,7 +469,12 @@ private struct Reader: View {
         .inlineTitle()
         .toolbar { toolbar }
         // Not a `task`: another screen on top would cancel it, and the text would stay without its notes.
-        .onAppear { if model.shown == nil { Task { await model.open(style: style) } } }
+        .onAppear {
+            if model.shown == nil { Task { await model.open(style: style) } } else { model.playback.send(.shown) }
+            window.reader = model.playback
+            model.playback.tellPlace = { [scroll] in scroll.tell?() }
+        }
+        .onDisappear { if window.reader === model.playback { window.reader = nil } }
         .onChange(of: library.entryRevision) { Task { await model.refreshEntry() } }
         .onChange(of: library.noteRevision) { Task { await model.loadNotes() } }
         .onChange(of: model.onward) {
@@ -394,7 +528,7 @@ private struct Reader: View {
             ScrollViewReader { scroll in
                 List(model.shown?.source.chapters ?? [], id: \.entry) { chapter in
                     Button {
-                        model.go(entry: chapter.entry, 0, saves: false)
+                        model.choose(entry: chapter.entry, 0, isChapter: true)
                         showsChapters = false
                     } label: {
                         HStack {
@@ -426,8 +560,8 @@ private struct Reader: View {
                 // One without a place leads to its chapter. A chapter outside the flow of the book is another text.
                 let isHere =
                     switch $0.place {
-                    case .offset(let entry, let place): model.go(entry: entry, place, saves: true)
-                    case .chapter(let entry): model.go(entry: entry, 0, saves: false)
+                    case .offset(let entry, let place): model.choose(entry: entry, place, isChapter: false)
+                    case .chapter(let entry): model.choose(entry: entry, 0, isChapter: true)
                     // An entry whose note has no place stays where it is.
                     case .saved: true
                     default: false
@@ -438,6 +572,23 @@ private struct Reader: View {
             .editorSize()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showsNotes = false } } }
         }
+    }
+}
+
+/// Apart from the reader: the word changes several times a second.
+private struct SpokenText: View {
+    let model: ReaderModel
+    let text: ShownText
+    let scroll: ReaderScroll
+    let onProbe: (String) -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ReaderTextView(
+            text: text, notes: model.notes, word: model.word, follow: model.follow, jump: model.jump, scroll: scroll,
+            onTap: { offset in Task { await model.tap(offset, openURL: openURL) } },
+            onRead: model.read, onAddNote: model.addNote, onProbe: onProbe
+        )
     }
 }
 

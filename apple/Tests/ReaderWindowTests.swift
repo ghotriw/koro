@@ -121,9 +121,9 @@ func long(_ paragraphs: Int = 6000) -> ShownText {
             try await Task.sleep(for: .milliseconds(1100))
         }
 
-        func note(_ notes: [NSRange]) async throws {
+        func note(_ notes: [NSRange], follow: NSRange? = nil) async throws {
             host.rootView = ReaderTextView(
-                text: text, notes: notes, jump: jump, scroll: scroll, onTap: { _ in }, onRead: { [weak self] in self?.read = $0 },
+                text: text, notes: notes, word: follow, follow: follow, jump: jump, scroll: scroll, onTap: { _ in }, onRead: { [weak self] in self?.read = $0 },
                 onAddNote: { _ in }, onProbe: { _ in })
             try await Task.sleep(for: .milliseconds(100))
             window.layoutIfNeeded()
@@ -272,6 +272,41 @@ func long(_ paragraphs: Int = 6000) -> ShownText {
                 #expect(shown.state.isLaidOut)
                 shown.checkHeights("\(notes)")
             }
+        }
+
+        /// Near or far, and in a part of the text that is not in the view.
+        @Test func theTextGoesWithTheWord() async throws {
+            let shown = try Shown()
+            let length = shown.text.attributed.length
+            let place = length / 2
+            try await shown.open(place)
+            shown.state.hold = .milliseconds(300)
+            for offset in [place, place + 300, place + 700, place + 40_000, length / 10] {
+                let word = NSRange(location: offset, length: 5)
+                try await shown.note([], follow: word)
+                try await Task.sleep(for: .milliseconds(900))
+                let line = try #require(shown.coordinator.line(in: shown.view))
+                #expect(abs(try shown.y(offset) - line.height) < 60, "\(offset)")
+                #expect(shown.state.storedWord.map(shown.state.window.shown) == word)
+                #expect(shown.read == nil, "to follow is no reading")
+            }
+        }
+
+        @Test func theTextComesBackAfterTheUserScrolled() async throws {
+            let shown = try Shown()
+            let place = shown.text.attributed.length / 2
+            try await shown.open(place)
+            shown.state.hold = .milliseconds(600)
+            let word = NSRange(location: place, length: 5)
+            try await shown.note([], follow: word)
+            try await Task.sleep(for: .milliseconds(900))
+            let before = try shown.y(place)
+            shown.coordinator.scrollViewWillBeginDragging(shown.view)
+            shown.view.contentOffset.y += 300
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(abs(try shown.y(place) - before + 300) < 1, "it waits")
+            try await Task.sleep(for: .milliseconds(1200))
+            #expect(abs(try shown.y(place) - before) < 1)
         }
 
         @Test func theTextAboveANoteStays() async throws {

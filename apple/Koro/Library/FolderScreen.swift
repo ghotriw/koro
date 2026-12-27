@@ -45,6 +45,8 @@ struct FolderScreen: View {
                     description: Text(id == nil ? "Import a book or make a folder." : "Add an entry, a folder or a book."))
             }
         }
+        .onAppear { library.showsList(true) }
+        .onDisappear { library.showsList(false) }
         .task(id: library.entryRevision) {
             guard let id else { return }
             await library.attempt(in: window) {

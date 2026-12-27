@@ -6,12 +6,13 @@ import Testing
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LibraryModelTests {
     let core = FakeCore()
+    let player = FakePlayer()
     let library: LibraryModel
     let first = WindowModel()
     let second = WindowModel()
 
     init() {
-        library = LibraryModel(core)
+        library = LibraryModel(core, player: player, sound: FakeSound())
         library.use(first)
         library.use(second)
     }
@@ -43,14 +44,14 @@ import Testing
     }
 
     @Test func aChangeKeepsItsResultWhenItsTaskIsCancelled() async throws {
-        core.placeCalls.hold()
+        core.finishCalls.hold()
         let task = Task {
             try await library.inOrder { core in
-                try core.saveReadingPlace(id: "a", offset: 1, text: TextIdentity(version: 1, hash: ""))
+                try core.setFinished(id: "a", isFinished: true)
                 return "made"
             }
         }
-        let call = await core.placeCalls.next()
+        let call = await core.finishCalls.next()
         task.cancel()
         call.answer(())
         #expect(try await task.value == "made")
@@ -109,11 +110,9 @@ import Testing
     // MARK: - Changes
 
     @Test func changesAreMadeInTheOrderTheyWereAskedFor() async throws {
-        for offset in 0..<50 as Range<UInt32> {
-            library.change(in: first) { try $0.saveReadingPlace(id: "a", offset: offset, text: TextIdentity(version: 1, hash: "")) }
-        }
+        for number in 0..<50 { library.change(in: first) { try $0.setFinished(id: "\(number)", isFinished: true) } }
         try await library.inOrder { _ in }
-        #expect(core.placeCalls.asked.map(\.offset) == Array(0..<50))
+        #expect(core.finishCalls.asked == (0..<50).map(String.init))
     }
 
     @Test func foldersThatChangeWhileTheyAreReadAreReadAgain() async {

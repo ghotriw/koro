@@ -37,6 +37,27 @@ extension NSTextLayoutManager {
         }
     }
 
+    /// Behind a word, as high as its letters and not as its line.
+    func background(of range: NSRange, origin: CGPoint) -> CGPath? {
+        guard let storage = (textContentManager as? NSTextContentStorage)?.textStorage,
+            range.length > 0, NSMaxRange(range) <= storage.length, let word = textRange(range),
+            let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? PlatformFont
+        else { return nil }
+        let path = CGMutablePath()
+        let size = font.pointSize
+        let above = font.capHeight + size * 0.13
+        let below = max(-font.descender, size * 0.2) + size * 0.04
+        enumerateTextSegments(in: word, type: .standard) { _, segment, baseline, _ in
+            guard !segment.isEmpty else { return true }
+            let rect = CGRect(
+                x: origin.x + segment.minX - size * 0.1, y: origin.y + segment.minY + baseline - above,
+                width: segment.width + size * 0.2, height: above + below)
+            path.addRoundedRect(in: rect, cornerWidth: size * 0.16, cornerHeight: size * 0.16)
+            return true
+        }
+        return path.isEmpty ? nil : path
+    }
+
     var showsEnd: Bool {
         guard let end = textViewportLayoutController.viewportRange?.endLocation else { return false }
         return end.compare(documentRange.endLocation) != .orderedAscending
@@ -134,6 +155,10 @@ struct ReaderTextView {
     let text: ShownText
     /// Drawn underlined.
     let notes: [NSRange]
+    /// The word that is spoken, drawn on a background.
+    var word: NSRange?
+    /// What the text goes along with; none when it stays where it is.
+    var follow: NSRange?
     /// Where to go. Another number goes there, also to the same offset; a new text opens there.
     let jump: Jump
     let scroll: ReaderScroll
@@ -232,6 +257,70 @@ struct ReaderTextView {
             }
         }
 
+        // Following the sound.
+
+        /// Set by the view: brings a range of the screen to the reading line, softly when it is near.
+        var reveal: (NSRange) -> Void = { _ in }
+        /// Set by the view: the user holds the text, or has selected some of it.
+        var isBusy: () -> Bool = { false }
+        /// The user moved or touched the text, so for a moment it does not go along.
+        private var lastTouch: ContinuousClock.Instant?
+        private var returning: Task<Void, Never>?
+        /// Where it went along last.
+        private var reached: NSRange?
+        var hold = Duration.seconds(3)
+
+        func touched() {
+            lastTouch = .now
+            comeBack()
+        }
+
+        /// The sound went on.
+        fileprivate func followed(isJump: Bool) {
+            guard let follow = parent.follow else {
+                returning?.cancel()
+                returning = nil
+                return
+            }
+            if isJump {
+                // The user was taken elsewhere, and sees that first.
+                if NSLocationInRange(place, follow) { lastTouch = nil } else { return touched() }
+            }
+            if returning != nil { return }
+            if isBusy() || lastTouch.map({ .now - $0 < hold }) == true { return comeBack() }
+            goAlong()
+        }
+
+        /// Also when no other word comes, in a silence.
+        private func comeBack() {
+            // To a place without a word, as in a chapter that waits for its audio, it goes only once.
+            guard returning == nil, let follow = parent.follow, parent.word != nil || follow != reached else { return }
+            returning = Task { [weak self] in
+                while !Task.isCancelled, let self {
+                    // The moment begins when the text is let go.
+                    if isBusy() { lastTouch = .now }
+                    let rest = lastTouch.map { hold - (.now - $0) } ?? .zero
+                    guard rest > .zero else {
+                        returning = nil
+                        return goAlong()
+                    }
+                    try? await Task.sleep(for: min(rest, .milliseconds(500)))
+                }
+            }
+        }
+
+        private func goAlong() {
+            guard let follow = parent.follow else { return }
+            lastTouch = nil
+            reached = follow
+            place = follow.location
+            passing = nil
+            if let target { reveal(target) }
+        }
+
+        /// The word on the screen, as far as it is in the storage.
+        var storedWord: NSRange? { parent.word.map(parent.text.shown).flatMap(window.stored) }
+
         init(_ parent: ReaderTextView) { self.parent = parent }
     }
 
@@ -243,6 +332,8 @@ struct ReaderTextView {
         state.isNew = false
         let isJump = isNewText || old.jump != jump
         if isJump { state.opened(jump.offset) }
+        // After this update, which can still change where everything is.
+        if isJump || old.follow != follow { Task { state.followed(isJump: isJump) } }
         let place = state.target?.location ?? 0
         if isNewText || isJump && !state.window.holds(place, margin: (Self.reach ?? 0) / 2) {
             state.fill(storage, around: place)

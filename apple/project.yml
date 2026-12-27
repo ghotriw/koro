@@ -33,6 +33,7 @@ targets:
       path: generated/Koro-Info.plist
       properties:
         UILaunchScreen: {}
+        UIBackgroundModes: [audio]
         CFBundleShortVersionString: "0.1"
         CFBundleVersion: "1"
         LSSupportsOpeningDocumentsInPlace: true

@@ -23,6 +23,8 @@ final class LibraryModel {
     /// There are other notes, or they have other places.
     private(set) var noteRevision = 0
     private(set) var importing: Import?
+    /// What plays.
+    let player: PlayerModel
 
     /// The open windows. The one the user turned to last is at the end.
     @ObservationIgnored private var windows: [WindowModel] = []
@@ -34,9 +36,19 @@ final class LibraryModel {
     @ObservationIgnored private let isCancelled = Flag()
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var isStale = false
+    /// How many lists of folders are on the screen, and whether only places have changed since the folders were read. A
+    /// place is saved all the time while a text is open, and then nobody sees a list.
+    @ObservationIgnored private var lists = 0
+    @ObservationIgnored private var hasOldPlaces = false
+    /// The notes of the player are about to be stored.
+    @ObservationIgnored private let isStoring = Flag()
+    @ObservationIgnored private let storage: any KoroPlayerProtocol
 
-    init(_ core: any KoroLibraryProtocol) {
+    init(_ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, sound: any SoundOutput) {
         self.core = core
+        storage = player
+        self.player = PlayerModel(player, sound: sound)
+        self.player.store = { [weak self] in self?.store() }
         core.setObserver(observer: Observer(library: self))
         Task { await refresh() }
     }
@@ -45,7 +57,15 @@ final class LibraryModel {
         if !changes.entries.isEmpty { entryRevision += 1 }
         if !changes.notes.isEmpty { noteRevision += 1 }
         revision += 1
-        if !changes.folders.isEmpty || !changes.folderPlaces.isEmpty { Task { await refresh() } }
+        player.send(.libraryChanged(changes))
+        if !changes.folderPlaces.isEmpty { hasOldPlaces = true }
+        if !changes.folders.isEmpty || hasOldPlaces && lists > 0 { Task { await refresh() } }
+    }
+
+    /// A list of folders came on the screen, or left it.
+    func showsList(_ isShown: Bool) {
+        lists += isShown ? 1 : -1
+        if isShown, hasOldPlaces { Task { await refresh() } }
     }
 
     /// Reads the folders again. Changes that come meanwhile are read together, once more.
@@ -56,6 +76,7 @@ final class LibraryModel {
         defer { isRefreshing = false }
         while isStale {
             isStale = false
+            hasOldPlaces = false
             do {
                 folders = try await ask { try $0.folders() }
                 isLoaded = true
@@ -120,6 +141,33 @@ final class LibraryModel {
     /// Runs `work` after the changes asked for before. Its result comes also when the task was cancelled.
     func inOrder<T: Sendable>(_ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> T) async throws -> T {
         try await blocking(on: changes) { [core] in try work(core) }
+    }
+
+    /// As `inOrder`, also after what the user did in the player and in other texts: for a text that is opened.
+    func inOrderWithPlayer<T: Sendable>(_ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> T) async throws -> T {
+        player.tellPlaces()
+        await player.settle()
+        return try await inOrder(work)
+    }
+
+    /// Stores where the user is, with the changes. The core says once why it fails, and keeps the places.
+    private func store() {
+        guard !isStoring.isSet else { return }
+        isStoring.set(true)
+        changes.async { [storage, isStoring] in
+            // Before it: what is noted from now on may come too late for this one.
+            isStoring.set(false)
+            do { try storage.store() } catch { Task { @MainActor in self.show(error.text) } }
+        }
+    }
+
+    /// The app is about to be stopped: returns when all that the user did is stored.
+    func leave(_ event: PlayerEvent) async {
+        player.tellPlaces()
+        player.send(event)
+        await player.settle()
+        store()
+        try? await inOrder { _ in }
     }
 
     /// Makes a change that outlives the screen that asked for it, and shows in `window` why it failed.

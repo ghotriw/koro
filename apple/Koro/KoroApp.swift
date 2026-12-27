@@ -3,7 +3,12 @@ import SwiftUI
 
 @main
 struct KoroApp: App {
-    @State private var launcher = Launcher()
+    #if os(macOS)
+        @NSApplicationDelegateAdaptor private var delegate: Delegate
+    #else
+        @Environment(\.scenePhase) private var phase
+    #endif
+    @State private var launcher = Launcher.shared
 
     var body: some Scene {
         WindowGroup {
@@ -17,11 +22,45 @@ struct KoroApp: App {
             #if os(macOS)
                 .frame(minWidth: 420, minHeight: 480)
             #endif
-            .task { await launcher.open() }
             .onOpenURL { launcher.open(file: $0) }
         }
+        #if os(iOS)
+            .onChange(of: phase) {
+                switch phase {
+                case .background: launcher.wentToBackground()
+                case .active: launcher.library?.player.send(.cameToFront)
+                default: break
+                }
+            }
+        #endif
     }
 }
+
+#if os(macOS)
+    private final class Delegate: NSObject, NSApplicationDelegate {
+        private var isLeaving = false
+
+        /// Waits until the place of the user is stored, but not for a change that takes long.
+        func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+            guard let library = Launcher.shared.library, !isLeaving else { return .terminateNow }
+            isLeaving = true
+            let reply = { [weak self] in
+                guard self?.isLeaving == true else { return }
+                self?.isLeaving = false
+                app.reply(toApplicationShouldTerminate: true)
+            }
+            Task {
+                await library.leave(.quitting)
+                reply()
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                reply()
+            }
+            return .terminateLater
+        }
+    }
+#endif
 
 /// Opens the library once for the whole app: a second one in the same folder is refused.
 @Observable
@@ -32,7 +71,10 @@ final class Launcher {
         case failed(LibraryError)
     }
 
+    static let shared = Launcher()
+
     private(set) var state = State.opening
+    var library: LibraryModel? { if case .open(let library) = state { library } else { nil } }
     private var isWorking = false
     /// Files another app opened in Koro before the library was there.
     private var waiting: [URL] = []
@@ -42,6 +84,27 @@ final class Launcher {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         ? URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
         : URL.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    /// The app opens it and not a window: the system can start the app without one.
+    private init() { Task { await open() } }
+
+    #if os(iOS)
+        /// The system lets the app store where the user is before it stops it.
+        func wentToBackground() {
+            guard let library else { return }
+            let app = UIApplication.shared
+            var time = UIBackgroundTaskIdentifier.invalid
+            let done: @MainActor @Sendable () -> Void = {
+                app.endBackgroundTask(time)
+                time = .invalid
+            }
+            time = app.beginBackgroundTask(expirationHandler: done)
+            Task {
+                await library.leave(.wentToBackground)
+                if time != .invalid { done() }
+            }
+        }
+    #endif
 
     /// After a failure it can be called again. `startingOver` replaces the library by an empty one.
     func open(startingOver: Bool = false) async {
@@ -54,7 +117,7 @@ final class Launcher {
             let core = try await blocking {
                 try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
             }
-            let library = LibraryModel(core)
+            let library = LibraryModel(core, player: KoroPlayer(library: core), sound: FileSound())
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []

@@ -52,6 +52,8 @@ final class WindowModel {
     /// The user has written something here that is not saved. A screen whose text or folder was deleted elsewhere then stays,
     /// since its editor would close with it.
     var isWriting = false
+    /// The text that is in front.
+    var reader: ReaderPlayback?
 }
 
 struct LibraryWindow: View {
@@ -77,7 +79,10 @@ struct LibraryWindow: View {
                 }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let importing = library.importing { ImportBanner(importing: importing, cancel: library.cancelImport) }
+            VStack(spacing: 0) {
+                if let importing = library.importing { ImportBanner(importing: importing, cancel: library.cancelImport) }
+                MiniPlayer(shown: window.reader?.status?.entry) { path.append(.reader($0)) }
+            }
         }
         .onChange(of: library.folders.map(\.id)) { leaveDeletedFolders() }
         .onChange(of: window.isWriting) { leaveDeletedFolders() }
@@ -88,6 +93,7 @@ struct LibraryWindow: View {
             Text($0)
         }
         .environment(window)
+        .environment(library.player)
         .onAppear { library.use(window) }
         .onDisappear { library.close(window) }
         .onChange(of: isActive) { if isActive { library.use(window) } }

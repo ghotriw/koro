@@ -1,0 +1,164 @@
+import KoroBindings
+import SwiftUI
+
+/// What plays, for the screens. The core decides: this takes events to it one after the other, and its commands to the sound.
+///
+/// What it shows comes 20 times a second. It is kept in parts, so that a view hears only of what it shows.
+@Observable
+final class PlayerModel {
+    /// What the player holds, without the time.
+    struct Held: Equatable {
+        var state = PlayerState.idle
+        var entry: String?
+        var title = ""
+        var folder: String?
+        /// The button is Pause, also while it loads.
+        var isWanted = false
+        /// It was only opened: no mini player.
+        var isPreview = false
+        /// Its audio is here, and maybe not loaded yet.
+        var canSeek = false
+        var canGoNext = false
+        var canGoPrevious = false
+        var question: PlayerQuestion?
+        var skipped: String?
+        var rate = 1.0
+
+        var hasFailed: Bool { if case .failed = state { true } else { false } }
+    }
+
+    private(set) var held = Held()
+    /// The one that is spoken, or where the sound rests.
+    private(set) var word: SpokenWord?
+
+    /// Asked to store what was noted, when there is something.
+    @ObservationIgnored var store: () -> Void = {}
+    @ObservationIgnored private let core: any KoroPlayerProtocol
+    @ObservationIgnored private let sound: any SoundOutput
+    /// One event at a time. The core reads the library for it, so not on the main thread.
+    @ObservationIgnored private let events = DispatchQueue(label: "ghotriw.Koro.events", qos: .userInitiated)
+    @ObservationIgnored private var readers: [Weak] = []
+
+    private struct Weak { weak var reader: ReaderPlayback? }
+
+    init(_ core: any KoroPlayerProtocol, sound: any SoundOutput) {
+        self.core = core
+        self.sound = sound
+        sound.report = { [weak self] in self?.send(.sound(number: $0, report: $1)) }
+        let rate = UserDefaults.standard.double(forKey: Self.rateKey)
+        if rate > 0 { send(.button(from: .system, button: .setRate(rate))) }
+        send(.launched)
+    }
+
+    private static let rateKey = "playbackRate"
+
+    // MARK: - Events
+
+    /// Not from inside an answer: the queue keeps their order, and the main queue that of the answers.
+    func send(_ event: PlayerEvent) {
+        events.async { [core] in
+            let answer = core.handle(event: event)
+            DispatchQueue.main.async { self.take(answer) }
+        }
+    }
+
+    /// A button. What the user has just read comes first, since Play starts there.
+    func press(_ button: PlayerButton, from source: ButtonSource) {
+        if case .setRate(let rate) = button { UserDefaults.standard.set(rate, forKey: Self.rateKey) }
+        tellPlaces()
+        send(.button(from: source, button: button))
+    }
+
+    /// Every reader tells a place it still waits with, for the text to be still.
+    func tellPlaces() { for entry in readers { entry.reader?.tellPlace() } }
+
+    /// Waits until the core has all events so far, and their answers are taken.
+    func settle() async {
+        await withCheckedContinuation { continuation in
+            events.async { DispatchQueue.main.async { continuation.resume() } }
+        }
+    }
+
+    private func take(_ answer: PlayerAnswer) {
+        for command in answer.commands { sound.carryOut(command) }
+        if let shown = answer.shown { show(shown) }
+        if answer.stores { store() }
+    }
+
+    private func show(_ shown: PlayerShown) {
+        let now = Held(
+            state: shown.state, entry: shown.entry, title: shown.title, folder: shown.folder, isWanted: shown.isWanted,
+            isPreview: shown.isPreview, canSeek: shown.canSeek, canGoNext: shown.canGoNext, canGoPrevious: shown.canGoPrevious,
+            question: shown.question, skipped: shown.skipped, rate: shown.rate)
+        if now != held { held = now }
+        if shown.word != word { word = shown.word }
+        readers.removeAll { $0.reader == nil }
+        for one in shown.readers { readers.first { $0.reader?.id == one.reader }?.reader?.show(one) }
+    }
+
+    // MARK: - Readers
+
+    /// Registers a reader. It is closed when the last one who holds it lets go.
+    func reader() -> ReaderPlayback {
+        let reader = ReaderPlayback(self)
+        readers.append(Weak(reader: reader))
+        return reader
+    }
+}
+
+/// What the player says to one open reader.
+@Observable
+final class ReaderPlayback {
+    /// Without the time.
+    struct Status: Equatable {
+        var follows: Bool
+        var isAway: Bool
+        /// What the bar controls.
+        var entry: String
+        var controlsSound: Bool
+    }
+
+    struct Progress: Equatable {
+        var seconds = 0.0
+        var duration: Double?
+        var share = 0.0
+    }
+
+    let id: UInt64
+    /// None until the core knows the reader.
+    private(set) var status: Status?
+    private(set) var progress = Progress()
+    /// Where the text has to go. Another number goes there.
+    @ObservationIgnored private(set) var go: ReaderMove?
+    /// Told after each answer that shows something else.
+    @ObservationIgnored var changed: () -> Void = {}
+    /// Tells the place that was read, if that is still to come.
+    @ObservationIgnored var tellPlace: () -> Void = {}
+    @ObservationIgnored private let player: PlayerModel
+    private static var last: UInt64 = 0
+
+    fileprivate init(_ player: PlayerModel) {
+        Self.last += 1
+        id = Self.last
+        self.player = player
+    }
+
+    isolated deinit { player.send(.reader(reader: id, event: .closed)) }
+
+    func send(_ event: ReaderEvent) { player.send(.reader(reader: id, event: event)) }
+
+    func press(_ button: PlayerButton) { player.press(button, from: .reader(id)) }
+
+    fileprivate func show(_ shown: ShownReader) {
+        let now = Status(
+            follows: shown.follows, isAway: shown.isAway, entry: shown.entry, controlsSound: shown.controlsSound)
+        let isOther = now != status
+        if isOther { status = now }
+        let new = Progress(seconds: shown.seconds, duration: shown.duration, share: shown.share)
+        // While the sound goes on the bar would move by less than anybody sees.
+        let isSmall = abs(new.seconds - progress.seconds) < 0.25 && new.duration == progress.duration && !isOther
+        if new != progress, !(isSmall && now.controlsSound && player.held.isWanted && player.held.canSeek) { progress = new }
+        go = shown.go
+        changed()
+    }
+}

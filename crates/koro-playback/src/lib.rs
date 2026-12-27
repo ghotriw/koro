@@ -140,8 +140,9 @@ pub enum ReaderEvent {
     /// The user opened a chapter, or a section of it, from the contents. That is no reading yet.
     ChapterOpened(Place),
     LinkFollowed,
-    /// Back from where a link led.
-    WentBack,
+    /// Back from where a link led, to this place in the text. The user has chosen it if they have read on since; else they
+    /// never left it.
+    WentBack(Place),
 }
 
 /// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it

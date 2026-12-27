@@ -7,13 +7,14 @@ import Testing
 /// What a user does with an open text while the core or the making of the text takes its time.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ReaderModelTests {
     let core = FakeCore()
+    let player = FakePlayer()
     let library: LibraryModel
     let window = WindowModel()
     let builds = Calls<ReaderStyle, Void> { _ in }
     let openURL = OpenURLAction { _ in .handled }
 
     init() {
-        library = LibraryModel(core)
+        library = LibraryModel(core, player: player, sound: FakeSound())
         library.use(window)
     }
 
@@ -41,8 +42,11 @@ import Testing
 
     private func style(_ size: Double) -> ReaderStyle { ReaderStyle(size: size) }
 
-    /// Waits for the changes asked for so far.
-    private func changesAreMade() async throws { try await library.inOrder { _ in } }
+    /// What the reader told the player so far, but for being opened and closed.
+    private func told() async -> [ReaderEvent] {
+        await library.player.settle()
+        return player.read
+    }
 
     // MARK: - Notes
 
@@ -125,15 +129,13 @@ import Testing
         #expect(model.jump.offset == 15)
     }
 
-    @Test func aLinkIsSavedOnlyOnceTheUserReadsOn() async throws {
+    @Test func aLinkIsNoReadingUntilTheUserReadsOn() async {
         let model = await opened()
         core.targetCalls.answer { _ in .place(ReadingPlace(entry: "b", offset: 4)) }
         await model.tap(3, openURL: openURL)
-        try await changesAreMade()
-        #expect(core.placeCalls.asked.isEmpty)
+        #expect(await told() == [.linkFollowed])
         model.read(to: 16)
-        try await changesAreMade()
-        #expect(core.placeCalls.asked == [ReadingPlace(entry: "b", offset: 5)])
+        #expect(await told() == [.linkFollowed, .readTo(.sample("b", 5))])
     }
 
     // MARK: - Style
@@ -206,17 +208,6 @@ import Testing
     }
 
     // MARK: - Places and errors
-
-    @Test func aPlaceThatIsNotSavedIsSaidAndTheNextOneIs() async throws {
-        let model = await opened()
-        core.placeCalls.answer { _ in throw Broken() }
-        model.read(to: 5)
-        #expect(await appears { window.problem } == "Broken")
-        core.placeCalls.answer { _ in }
-        model.read(to: 14)
-        try await changesAreMade()
-        #expect(core.placeCalls.asked == [ReadingPlace(entry: "a", offset: 5), ReadingPlace(entry: "b", offset: 3)])
-    }
 
     @Test func aTextIsOpenedAgainAfterAnError() async {
         core.textCalls.answer { _ in throw Broken() }

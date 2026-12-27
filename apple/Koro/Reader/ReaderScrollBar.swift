@@ -16,6 +16,8 @@ final class ReaderScroll {
     fileprivate(set) var isShown = false
     /// Set by the text view: goes to a share of the text.
     @ObservationIgnored var go: ((Double) -> Void)?
+    /// Set by the text view: tells the place the user has scrolled to, without waiting for the text to be still.
+    @ObservationIgnored var tell: (() -> Void)?
     /// Set by the text view: the user let the bar go.
     @ObservationIgnored var stop: (() -> Void)?
 

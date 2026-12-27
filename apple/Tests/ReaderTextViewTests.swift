@@ -19,6 +19,7 @@ private struct Page: View {
     var read: Int?
     var tapped: [Int] = []
     private var jumps = 0
+    private var offset = 0
 
     init(_ text: ShownText = long()) { self.text = text }
 
@@ -32,8 +33,13 @@ private struct Page: View {
 
     func open(_ offset: Int) async throws {
         jumps += 1
+        self.offset = offset
+        try await follow(nil)
+    }
+
+    func follow(_ word: NSRange?, isSpoken: Bool = true) async throws {
         let reader = ReaderTextView(
-            text: text, notes: [], jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { self.tapped.append($0) },
+            text: text, notes: [], word: isSpoken ? word : nil, follow: word, jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { self.tapped.append($0) },
             onRead: { self.read = $0 }, onAddNote: { _ in }, onProbe: { _ in })
         if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader) }
         else { window.contentView = NSHostingView(rootView: Page(reader: reader)) }
@@ -103,6 +109,79 @@ private struct Page: View {
         let read = try #require(shown.read)
         #expect(abs(Double(read) / Double(length) - share) < 0.005, "\(share) reads \(read)")
     }
+}
+
+@MainActor @Test func theTextGoesWithTheWord() async throws {
+    let shown = Shown()
+    let length = shown.text.attributed.length
+    try await shown.open(length / 2)
+    let state = try #require(shown.textView.state)
+    state.hold = .milliseconds(200)
+    for offset in [length / 2, length / 2 + 200, length / 2 + 500, length / 10, length * 9 / 10] {
+        try await shown.follow(NSRange(location: offset, length: 5))
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(abs(try shown.y(offset) - shown.view.readingLine) < 1, "\(offset)")
+        #expect(shown.read == nil, "to follow is no reading")
+    }
+}
+
+/// Also when no other word comes. What the user scrolled to is told at once when a button asks for it.
+@MainActor @Test func theTextComesBackAfterTheUserScrolled() async throws {
+    let shown = Shown()
+    let place = shown.text.attributed.length / 2
+    try await shown.open(place)
+    let state = try #require(shown.textView.state)
+    state.hold = .milliseconds(500)
+    try await shown.follow(NSRange(location: place, length: 5))
+    try await Task.sleep(for: .milliseconds(900))
+    let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -300, wheel2: 0, wheel3: 0)
+    shown.textView.scrollWheel(with: try #require(wheel.flatMap(NSEvent.init)))
+    shown.textView.scroll(NSPoint(x: 0, y: shown.view.contentView.bounds.minY + 300))
+    #expect(shown.read == nil)
+    shown.scroll.tell?()
+    let read = try #require(shown.read)
+    #expect(read > place)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(abs(try shown.y(place) - shown.view.readingLine) > 200, "it waits")
+    try await Task.sleep(for: .milliseconds(1000))
+    #expect(abs(try shown.y(place) - shown.view.readingLine) < 1)
+}
+
+/// A chapter that waits for its audio can be read meanwhile.
+@MainActor @Test func theTextGoesOnlyOnceToAPlaceWithoutAWord() async throws {
+    let shown = Shown()
+    let place = shown.text.attributed.length / 2
+    try await shown.open(0)
+    try #require(shown.textView.state).hold = .milliseconds(200)
+    try await shown.follow(NSRange(location: place, length: 1), isSpoken: false)
+    try await Task.sleep(for: .milliseconds(600))
+    #expect(abs(try shown.y(place) - shown.view.readingLine) < 1)
+    let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -300, wheel2: 0, wheel3: 0)
+    shown.textView.scrollWheel(with: try #require(wheel.flatMap(NSEvent.init)))
+    shown.textView.scroll(NSPoint(x: 0, y: shown.view.contentView.bounds.minY + 300))
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(abs(try shown.y(place) - shown.view.readingLine) > 200)
+}
+
+@MainActor @Test func aClickOnAWordIsTold() async throws {
+    let shown = Shown()
+    try await shown.open(0)
+    let word = try #require(shown.text.source.text.range(of: "will")).lowerBound.utf16Offset(in: shown.text.source.text) + 1
+    let range = try #require(shown.textView.textLayoutManager?.textRange(NSRange(location: word, length: 1)))
+    let rect = try #require(shown.textView.textLayoutManager?.firstLine(of: range))
+    let origin = shown.textView.textContainerOrigin
+    let point = shown.textView.convert(NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y), to: nil)
+    func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+        try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    // The text view waits for the button to be let go.
+    NSApp.postEvent(try mouse(.leftMouseUp), atStart: false)
+    shown.textView.mouseDown(with: try mouse(.leftMouseDown))
+    try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval + 0.2))
+    #expect(shown.tapped == [word])
 }
 
 @MainActor @Test func theThumbIsDraggedWithTheMouse() async throws {

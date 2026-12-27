@@ -27,6 +27,12 @@
             context.coordinator.view = view
             scroll.go = { [weak coordinator = context.coordinator] in coordinator?.go(to: $0) }
             scroll.stop = { [weak coordinator = context.coordinator] in coordinator?.stop() }
+            scroll.tell = { [weak view] in if let view { (view.delegate as? Coordinator)?.reportIfMoving(view) } }
+            context.coordinator.state.reveal = { [weak coordinator = context.coordinator] in coordinator?.follow($0) }
+            context.coordinator.state.isBusy = { [weak view] in
+                guard let view else { return false }
+                return view.isTracking || view.isDragging || view.isDecelerating || view.selectedRange.length > 0
+            }
             // As with the bar of the system, the thumb is pressed for a moment first: a flick that begins there scrolls.
             let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.holdsThumb))
             hold.minimumPressDuration = 0.15
@@ -40,7 +46,9 @@
         func updateUIView(_ view: TextView, context: Context) {
             let coordinator = context.coordinator
             let line = coordinator.state.isLaidOut ? coordinator.line(in: view) : nil
-            guard let target = update(view.textStorage, coordinator.state) else {
+            let target = update(view.textStorage, coordinator.state)
+            defer { view.showWord() }
+            guard let target else {
                 // Another note took some of the layout away.
                 if let line, !coordinator.state.isLaidOut { view.placing { coordinator.settle(line, in: view) } }
                 coordinator.probe(view)
@@ -60,6 +68,25 @@
             private(set) var isPlacing = false
 
             func letGo() { held = nil }
+
+            /// Behind the spoken word.
+            private lazy var word: CAShapeLayer = {
+                let shape = CAShapeLayer()
+                layer.insertSublayer(shape, at: 0)
+                return shape
+            }()
+
+            func showWord() {
+                let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+                let stored = (delegate as? Coordinator)?.state.storedWord
+                let path = stored.flatMap { textLayoutManager?.background(of: $0, origin: origin) }
+                guard path != word.path else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                word.fillColor = UIColor.systemYellow.withAlphaComponent(0.4).cgColor
+                word.path = path
+                CATransaction.commit()
+            }
 
             /// Nothing but the user moves the text now: it was not just put somewhere, and has its size.
             var isSettled: Bool { pending == nil && bounds.size == size && held.map { .now >= $0.until } ?? true }
@@ -93,6 +120,7 @@
 
             override func layoutSubviews() {
                 super.layoutSubviews()
+                defer { showWord() }
                 guard !isPlacing else { return }
                 let coordinator = delegate as? Coordinator
                 // All of the text in the view is laid out before a place in it is shown. Not in each step while an edge of
@@ -140,6 +168,8 @@
             private var renewing: Task<Void, Never>?
             /// The user scrolled without a finger, and it is not noted yet.
             private var hasScrolled = false
+            /// The text goes along with the sound just now.
+            private var isFollowing = false
             /// Those of the bars, and that they have just changed: the system moves the text along with them, before or after it
             /// says so.
             private var insets = UIEdgeInsets.zero
@@ -160,6 +190,32 @@
                 probe(view)
             }
 
+            /// Goes along with the sound.
+            func follow(_ target: NSRange) {
+                guard let view, view.window != nil, view.pending == nil, let manager = view.textLayoutManager else { return }
+                view.letGo()
+                isFollowing = false
+                if state.window.stored(target) == nil { view.placing { state.fill(view.textStorage, around: target.location) } }
+                guard let range = state.window.stored(target).flatMap({ manager.textRange($0) }) else { return }
+                let isNear = manager.textViewportLayoutController.viewportRange?.intersects(range) == true
+                guard isNear, state.isLaidOut, let line = manager.firstLine(of: range) else {
+                    view.placing {
+                        layOut(view)
+                        show(target, in: view)
+                    }
+                    return
+                }
+                let place = CGPoint(x: 0, y: offset(view, y: line.minY, at: readingLine(of: view)))
+                guard abs(place.y - view.contentOffset.y) > 0.5 else { return }
+                isFollowing = true
+                view.setContentOffset(place, animated: true)
+            }
+
+            func scrollViewDidEndScrollingAnimation(_ scroll: UIScrollView) {
+                isFollowing = false
+                renew(after: .milliseconds(100))
+            }
+
             func layOut(_ view: UITextView) {
                 guard !state.isLaidOut, let manager = view.textLayoutManager else { return }
                 manager.ensureLayout(for: manager.documentRange)
@@ -173,7 +229,7 @@
                 renewing = Task { [weak self] in
                     try? await Task.sleep(for: delay)
                     while !Task.isCancelled, let self, let view, view.window != nil {
-                        let isMoving = view.isTracking || view.isDragging || view.isDecelerating
+                        let isMoving = view.isTracking || view.isDragging || view.isDecelerating || isFollowing
                         if !isMoving, view.pending == nil, state.parent.scroll.held == nil {
                             if hasScrolled { report(view) }
                             return renew(view)
@@ -222,11 +278,7 @@
             private func approach(_ range: NSTextRange, in view: UITextView, line height: CGFloat) {
                 guard let manager = view.textLayoutManager else { return }
                 manager.approach(range, isLaidOut: state.isLaidOut) { y in
-                    let insets = view.adjustedContentInset
-                    var target = y + view.textContainerInset.top - insets.top - height
-                    // Where the text ends is only known with the end on the screen.
-                    if manager.showsEnd { target = min(target, view.contentSize.height - view.bounds.height + insets.bottom) }
-                    target = max(-insets.top, target)
+                    let target = offset(view, y: y, at: height)
                     guard abs(target - view.contentOffset.y) > 0.5 else { return false }
                     view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
                     view.layoutIfNeeded()
@@ -234,9 +286,21 @@
                 }
             }
 
+            /// Where the view is with a height of the text at one of the screen.
+            private func offset(_ view: UITextView, y: CGFloat, at height: CGFloat) -> CGFloat {
+                let insets = view.adjustedContentInset
+                var target = y + view.textContainerInset.top - insets.top - height
+                // Where the text ends is only known with the end on the screen.
+                if view.textLayoutManager?.showsEnd == true {
+                    target = min(target, view.contentSize.height - view.bounds.height + insets.bottom)
+                }
+                return max(-insets.top, target)
+            }
+
             /// The user drags the scroll bar.
             func go(to share: Double) {
                 guard let view else { return }
+                state.touched()
                 let place = state.parent.scroll.offset(at: share)
                 // Little text for each step of the thumb; `stop` brings the rest.
                 if !state.window.holds(place, margin: 5_000) { state.fill(view.textStorage, around: place, reach: 10_000) }
@@ -250,6 +314,7 @@
 
             /// The user has stopped.
             private func rest(_ view: UIScrollView) {
+                state.touched()
                 report(view)
                 renew(after: .milliseconds(100))
             }
@@ -290,6 +355,7 @@
                 guard let view, !view.isPlacing, !view.isDragging, !view.isDecelerating else { return }
                 // A key or VoiceOver scrolls without a finger, and says nothing when it is done. To follow the bars is no
                 // reading.
+                if isFollowing { return }
                 if view.isSettled, insetsChange == nil, view.adjustedContentInset == insets { hasScrolled = true }
                 renew(after: .milliseconds(300))
             }
@@ -331,6 +397,7 @@
 
             @objc func tapped(_ gesture: UITapGestureRecognizer) {
                 guard let view = gesture.view as? UITextView else { return }
+                state.touched()
                 if view.selectedRange.length > 0 {
                     view.selectedTextRange = nil
                     return
@@ -379,7 +446,11 @@
                 return [UIDragItem(itemProvider: NSItemProvider(object: text))]
             }
 
-            func scrollViewWillBeginDragging(_ scroll: UIScrollView) { view?.letGo() }
+            func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
+                isFollowing = false
+                view?.letGo()
+                state.touched()
+            }
 
             func scrollViewDidEndDragging(_ view: UIScrollView, willDecelerate: Bool) {
                 if !willDecelerate { rest(view) }

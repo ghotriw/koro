@@ -1327,10 +1327,11 @@ impl Turn<'_> {
                 self.machine.readers[index].is_away = true;
                 Ok(())
             }
-            ReaderEvent::WentBack => {
+            ReaderEvent::WentBack(_) if self.machine.readers[index].is_away => {
                 self.machine.readers[index].is_away = false;
                 Ok(())
             }
+            ReaderEvent::WentBack(place) => self.read_in(id, place, true, true),
         }
     }
 

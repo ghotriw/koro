@@ -5,8 +5,8 @@
 says who does what here.
 
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
-(`koro-playback`) and `KoroPlayer` in `koro-ffi` are done, with tests but not used by the apps yet. Next is Apple with
-`AVPlayer`.
+(`koro-playback`), `KoroPlayer` in `koro-ffi` and Apple with `AVPlayer` are done. Apple was tried on the Mac and in a
+simulator, not on an iPhone. Next is Android with Media3.
 
 ## Who does what
 
@@ -65,7 +65,7 @@ the report is made** and not when it is handled.
 | From | Event |
 |---|---|
 | The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (seconds, or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
-| A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack` |
+| A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack(place)` |
 | The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `Ended`, `Prepared`, `PrepareFailed` |
 | The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
 | The library | `LibraryChanged(changes)` |
@@ -177,6 +177,22 @@ that the app gives it, and names it in its events.
 - What an edit does to a place that waits for audio is the library's work alone: Play notes the place, and the audio starts
   where the library says.
 
+## Apple
+
+- `SoundOutput.swift` carries the commands out with one `AVPlayer` for each file and knows no rule. `Loaded` is told once
+  the file is at its start, and a seek before that is where it starts. Files are opened with exact times: without them a
+  place in an MP3 of variable bit rate can be beside its word. `FileSoundTests` play real, silent files.
+- `PlayerModel` has the queue of the events and keeps what is shown in parts, so that a view hears only of its own: the time
+  comes 20 times a second. Each open text has a `ReaderPlayback`, which closes the reader in the core when it goes.
+- A place that was scrolled to is told once the text is still, or before a button and before the app leaves.
+- The text goes along with the word at the reading line, and waits for 3 s after the user has touched it or while some of it
+  is selected, as in koro-swift. The word has only a background; koro-swift changed its colour too, by a setting.
+- The library is opened by the app. Quitting the Mac app waits for the last `store()`, up to 5 s; on iOS a background task
+  does. A list of folders is read again for places alone only while it is on the screen.
+- iOS may play in the background already (`UIBackgroundModes`), but it does not hear of interruptions and pulled out
+  headphones before 3c.
+- With `-mutesSound YES` nothing is heard.
+
 ## Settled here
 
 1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
@@ -254,3 +270,5 @@ phone is measured yet.
 
 Nearly all of it is reading the entry with its words (`Library::track`, 1.4 ms), which some events do more than once. That
 is short enough on a queue of its own, so nothing is kept in memory for it.
+
+After its end, `AVPlayer` takes a third of a second to sound again (on the Mac).

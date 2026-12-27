@@ -202,7 +202,7 @@ fn a_reader_that_followed_a_link_stays_there_while_the_sound_goes_on() {
     test.press_in(100, Button::Play);
     assert_eq!((test.held(), test.shown.seconds), (Some(0), 40.0));
     assert!(test.reader(100).is_away);
-    test.in_reader(100, ReaderEvent::WentBack);
+    test.in_reader(100, ReaderEvent::WentBack(test.place(0, WORDS[1])));
     assert!(test.reader(100).follows && !test.reader(100).is_away);
 }
 
@@ -238,10 +238,27 @@ fn back_in_a_free_reader_it_plays_from_before_the_link() {
     test.open(1, 0);
     test.read(1, 0, WORDS[2]);
     test.in_reader(1, ReaderEvent::LinkFollowed);
-    test.in_reader(1, ReaderEvent::WentBack);
+    test.in_reader(1, ReaderEvent::WentBack(test.place(0, WORDS[2])));
     assert!(!test.reader(1).follows);
     test.press_in(1, Button::Play);
     assert_eq!((test.held(), test.shown.seconds), (Some(0), 50.0));
+}
+
+/// Without reading on, the exact second stays, and the reader goes on with the sound.
+#[test]
+fn the_way_back_is_a_place_only_after_reading_on() {
+    for reads in [false, true] {
+        let mut test = book(&[Audio, Audio]);
+        test.play_at(0, 30.0, false);
+        test.in_reader(100, ReaderEvent::LinkFollowed);
+        if reads {
+            test.read(100, 1, WORDS[2]);
+        }
+        test.in_reader(100, ReaderEvent::WentBack(test.place(0, WORDS[1])));
+        assert_eq!(test.book_place(), Some((0, WORDS[1])));
+        assert_eq!((test.held(), test.shown.seconds), (Some(0), if reads { 25.0 } else { 30.0 }));
+        assert_eq!((test.reader(100).follows, test.reader(100).is_away), (!reads, false));
+    }
 }
 
 // The highlighted word.
@@ -326,7 +343,7 @@ fn a_free_reader_is_back_at_its_place_after_a_link_also_while_the_book_plays_els
     test.read(1, 1, WORDS[2]);
     test.in_reader(1, ReaderEvent::LinkFollowed);
     test.read(1, 2, WORDS[3]);
-    test.in_reader(1, ReaderEvent::WentBack);
+    test.in_reader(1, ReaderEvent::WentBack(test.place(1, WORDS[2])));
     test.press_in(1, Button::Play);
     assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
 }
