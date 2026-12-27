@@ -22,8 +22,7 @@ differs, and what was measured.
 - **Koro on the Redmi 10C.** The core was measured there, the app was not: the phone asks on its screen before it installs.
 - **Koro on the iPhone,** and by hand on the Mac: scrolling, selection, notes, drag and drop. Only the simulator was driven
   through the screens; on the Mac the import and a jump into the largest book were looked at.
-- **VoiceOver in the reader of the iPhone.** The system compares the whole text again for each of its paragraphs, so with a
-  book it can take minutes. The test hides the text from it (`hidesTextFromTests`). koro-swift has one text view too.
+- **VoiceOver in the reader of the iPhone,** by ear and with a whole book (see below). The keyboard of an iPad too.
 - Android: the list of notes, editing entries, folders.
 - The phase's check on the devices themselves.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
@@ -86,6 +85,25 @@ phone or once the window has its new size.
 chapter alone. A note is still kept with its chapter, which its place is in.
 
 What belongs to playback (the spoken word, following it, its keys) comes with phase 3.
+
+### Links, VoiceOver and the keyboard
+
+A link and a note reference have the `.link` attribute, so the system finds them by itself: the text view of the iPhone gives
+VoiceOver its paragraphs and links as elements, with a rotor for the links, and that of the Mac gives the links as elements that
+can be pressed. No tree of our own is needed for that. On the Mac the system has no key for the links of a text: there Tab goes
+through those on the screen, and Return follows one. Copied text has no links, as our addresses say nothing to other apps.
+
+The text view of the iPhone compares the whole text with its copy each time it is asked for one of its elements. Measured in the
+app, in a simulator on the Mac, on 27 December 2026:
+
+| Book | Characters | Elements | The first time | Each time after it |
+|---|---:|---:|---:|---:|
+| Bloodlands | 1.3 million | 8,154 | 0.13 s | 9 to 13 ms |
+| The largest | 4.8 million | 21,380 | 0.21 s | 31 to 47 ms |
+
+The tests of the interface ask for the elements one by one, so with a book they take minutes. This says little about VoiceOver:
+how often it asks for each step has to be measured on an iPhone while someone uses it. Only if that is slow is there something to
+do, first of all to keep the list of the system until the text changes.
 
 ## Rules learned here
 

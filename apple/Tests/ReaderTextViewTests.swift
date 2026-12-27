@@ -37,6 +37,7 @@ private struct Page: View {
     let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
     var read: Int?
+    var tapped: [Int] = []
     private var jumps = 0
 
     init(_ text: ShownText = long()) { self.text = text }
@@ -52,7 +53,7 @@ private struct Page: View {
     func open(_ offset: Int) async throws {
         jumps += 1
         let reader = ReaderTextView(
-            text: text, notes: [], jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { _ in },
+            text: text, notes: [], jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { self.tapped.append($0) },
             onRead: { self.read = $0 }, onAddNote: { _ in }, onProbe: { _ in })
         if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader) }
         else { window.contentView = NSHostingView(rootView: Page(reader: reader)) }
@@ -160,5 +161,87 @@ private struct Page: View {
         shown.window.setContentSize(NSSize(width: 600, height: height))
         try await shown.settle()
         #expect(shown.scroll.isNeeded == isNeeded, "\(height)")
+    }
+}
+
+/// A text with a bullet before it, so that places on the screen are others, and two notes side by side.
+private func linked() -> ShownText {
+    let text = "Read here12 and there."
+    func span(_ start: UInt32, _ end: UInt32, _ kind: SpanKind) -> ReadingSpan { ReadingSpan(start: start, end: end, kind: kind) }
+    return ShownText(
+        ReadingText(
+            text: text, blocks: [ReadingBlock(start: 0, end: 22, kind: .paragraph, quotes: 0, lists: 1, marker: .bullet)],
+            spans: [span(5, 9, .link), span(9, 10, .noteReference), span(10, 11, .noteReference), span(16, 21, .link)],
+            chapters: [
+                ReadingChapter(entry: "a", title: "a", start: 0, end: 22, firstBlock: 0, text: TextIdentity(version: 1, hash: "a"))
+            ]),
+        images: [:], style: ReaderStyle())
+}
+
+@MainActor @Test func linksAreLinksToTheSystem() async throws {
+    let shown = Shown(linked())
+    try await shown.open(0)
+    let view = shown.textView
+    let whole = NSRange(location: 0, length: view.accessibilityNumberOfCharacters())
+    let text = try #require(view.accessibilityAttributedString(for: whole))
+    var links: [(String, Any)] = []
+    text.enumerateAttribute(.accessibilityLink, in: whole) { value, range, _ in
+        if let value { links.append(((text.string as NSString).substring(with: range), value)) }
+    }
+    #expect(links.map(\.0) == ["here", "1", "2", "there"])
+    // As VoiceOver presses it.
+    #expect(AXUIElementPerformAction(links[2].1 as! AXUIElement, kAXPressAction as CFString) == .success)
+    #expect(shown.tapped == [10])
+}
+
+@MainActor @Test func linksAreReachedWithTheKeyboard() async throws {
+    let shown = Shown(linked())
+    try await shown.open(0)
+    let view = shown.textView
+    let string = view.string as NSString
+    #expect(shown.window.makeFirstResponder(view))
+    func press(_ key: String, _ code: UInt16, shift: Bool = false) {
+        shown.window.sendEvent(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [], timestamp: 0,
+                windowNumber: shown.window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code)!)
+    }
+    var selected: String { string.substring(with: view.selectedRange()) }
+    var found: [String] = []
+    for _ in 0..<4 {
+        press("\t", 48)
+        found.append(selected)
+    }
+    #expect(found == ["here", "1", "2", "there"])
+    press("\u{19}", 48, shift: true)
+    #expect(selected == "2")
+    #expect(shown.tapped.isEmpty)
+    press("\r", 36)
+    #expect(shown.tapped == [10])
+    #expect(shown.window.firstResponder === view)
+    // Without another link the focus goes on.
+    view.setSelectedRange(string.range(of: "there"))
+    press("\t", 48)
+    #expect(shown.tapped == [10])
+    #expect(selected == "there")
+}
+
+@MainActor @Test func theAddressesOfLinksAreNotCopied() async throws {
+    let shown = Shown(linked())
+    try await shown.open(0)
+    let view = shown.textView
+    let board = NSPasteboard(name: .init("KoroTests-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    view.setSelectedRange(NSRange(location: 0, length: (view.string as NSString).length))
+    #expect(view.writeSelection(to: board, types: view.writablePasteboardTypes))
+    #expect(board.string(forType: .string)?.contains("Read here12 and there.") == true)
+    let rich = try #require(board.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) })
+    #expect(rich.string.contains("here"))
+    var links = 0
+    rich.enumerateAttribute(.link, in: NSRange(location: 0, length: rich.length)) { link, _, _ in if link != nil { links += 1 } }
+    #expect(links == 0)
+    for type in board.types ?? [] {
+        #expect(board.data(forType: type)?.range(of: Data("koro-link".utf8)) == nil, "\(type.rawValue)")
     }
 }

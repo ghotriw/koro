@@ -10,6 +10,8 @@
             view.isEditable = false
             view.isSelectable = true
             view.drawsBackground = false
+            // Links look as the text says.
+            view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
             view.textContainerInset = NSSize(width: 20, height: 12)
             view.isVerticallyResizable = true
             view.autoresizingMask = [.width]
@@ -156,6 +158,14 @@
             }
 
             override func keyDown(with event: NSEvent) {
+                if event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+                    switch event.specialKey {
+                    case .tab?: if selectLink(forward: true) { return }
+                    case .backTab?: if selectLink(forward: false) { return }
+                    case .carriageReturn?, .enter?: if followSelectedLink() { return }
+                    default: break
+                    }
+                }
                 userScrolls()
                 super.keyDown(with: event)
             }
@@ -199,12 +209,15 @@
 
             /// On the scroll bar.
             func showPlace() {
-                state?.moved { [weak self] in
-                    guard let self, let scroll = enclosingScrollView else { return nil }
-                    let top = scroll.contentView.bounds.minY + scroll.contentInsets.top - textContainerOrigin.y
-                    let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
-                    return textLayoutManager?.offsets(from: top, to: top + height)
-                }
+                state?.moved { [weak self] in self?.visible }
+            }
+
+            /// The characters on the screen.
+            private var visible: Range<Int>? {
+                guard let scroll = enclosingScrollView else { return nil }
+                let top = scroll.contentView.bounds.minY + scroll.contentInsets.top - textContainerOrigin.y
+                let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+                return textLayoutManager?.offsets(from: top, to: top + height)
             }
 
             func scrollBarStopped() {
@@ -233,7 +246,56 @@
                 state.read(offset)
             }
 
+            /// Copied or dragged.
+            override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.rtf, .string] }
+
+            override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+                guard type == .rtf, let storage = textStorage else { return super.writeSelection(to: board, type: type) }
+                let text = ShownText.copied(selectedRange(), of: storage)
+                let data = text.rtf(from: NSRange(location: 0, length: text.length))
+                return data.map { board.setData($0, forType: .rtf) } ?? false
+            }
+
             private var holdsThumb = false
+
+            /// A link, by a click, VoiceOver or a key.
+            override func clicked(onLink link: Any, at index: Int) {
+                click?.cancel()
+                isLink = true
+                if let offset = ShownText.offset(of: link) { state?.parent.onTap(offset) }
+            }
+
+            /// The click that is handled now was on a link.
+            private var isLink = false
+
+            /// The system has no key for the links of a text. Tab selects the next one on the screen, and Return follows it. After
+            /// the last one Tab leaves the text, as ever: it does not scroll, so the place stays.
+            private func selectLink(forward: Bool) -> Bool {
+                guard let visible, let storage = textStorage else { return false }
+                var links: [NSRange] = []
+                let screen = NSRange(visible).intersection(NSRange(location: 0, length: storage.length)) ?? NSRange()
+                storage.enumerateAttribute(.link, in: screen) { link, range, _ in if link != nil { links.append(range) } }
+                let selected = selectedRange()
+                let isHere = selected.length > 0 && selected.intersection(screen)?.length ?? 0 > 0
+                let next =
+                    if !isHere { forward ? links.first : links.last }
+                    else if forward { links.first { $0.location >= NSMaxRange(selected) } }
+                    else { links.last { NSMaxRange($0) <= selected.location } }
+                guard let next else { return false }
+                setSelectedRange(next)
+                return true
+            }
+
+            private func followSelectedLink() -> Bool {
+                let selected = selectedRange()
+                var range = NSRange()
+                guard selected.length > 0, let link = textStorage?.attribute(.link, at: selected.location, effectiveRange: &range),
+                    NSMaxRange(selected) <= NSMaxRange(range)
+                else { return false }
+                setSelectedRange(NSRange(location: selected.location, length: 0))
+                clicked(onLink: link, at: selected.location)
+                return true
+            }
 
             /// Where an event is in what the bars leave free, from the top left, and the size of that.
             private func screen(_ event: NSEvent) -> (CGPoint, CGSize)? {
@@ -265,9 +327,10 @@
                     return scroll.grab(at: point.y)
                 }
                 let hadSelection = selectedRange().length > 0
+                isLink = false
                 // It returns when the button is let go.
                 super.mouseDown(with: event)
-                guard !hadSelection, selectedRange().length == 0, event.clickCount == 1 else { return }
+                guard !isLink, !hadSelection, selectedRange().length == 0, event.clickCount == 1 else { return }
                 let point = convert(event.locationInWindow, from: nil)
                 let inside = CGPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
                 guard let offset = textLayoutManager?.character(at: inside) else { return }

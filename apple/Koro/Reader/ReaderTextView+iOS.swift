@@ -1,5 +1,6 @@
 #if os(iOS)
     import SwiftUI
+    import UniformTypeIdentifiers
 
     extension ReaderTextView: UIViewRepresentable {
         func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -14,7 +15,12 @@
             view.showsVerticalScrollIndicator = false
             view.contentInsetAdjustmentBehavior = .always
             view.delegate = context.coordinator
+            view.textDragDelegate = context.coordinator
+            // Links look as the text says.
+            view.linkTextAttributes = [:]
             view.accessibilityElementsHidden = Self.isTested
+            // The tests find the links of hidden text all the same, and would ask for the place of each.
+            if Self.isTested { view.automationElements = [] }
             NotificationCenter.default.addObserver(
                 context.coordinator, selector: #selector(Coordinator.leaves),
                 name: UIApplication.willResignActiveNotification, object: nil)
@@ -50,6 +56,15 @@
             private(set) var isPlacing = false
 
             func letGo() { held = nil }
+
+            override func copy(_ sender: Any?) {
+                let text = ShownText.copied(selectedRange, of: textStorage)
+                let rich = try? text.data(
+                    from: NSRange(location: 0, length: text.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+                var item: [String: Any] = [UTType.utf8PlainText.identifier: text.string]
+                item[UTType.rtf.identifier] = rich
+                UIPasteboard.general.items = [item]
+            }
 
             override func willMove(toWindow window: UIWindow?) {
                 super.willMove(toWindow: window)
@@ -90,7 +105,7 @@
             }
         }
 
-        final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+        final class Coordinator: NSObject, UITextViewDelegate, UITextDragDelegate, UIGestureRecognizerDelegate {
             let state: State
             weak var view: TextView?
             init(_ parent: ReaderTextView) { state = State(parent) }
@@ -198,6 +213,44 @@
                 state.parent.onTap(state.parent.text.source(offset))
             }
 
+            /// A link, by a tap, VoiceOver or a key.
+            func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
+                guard case .link(let url) = item.content, let offset = ShownText.offset(of: url) else { return nil }
+                return UIAction { [weak self] _ in self?.state.parent.onTap(offset) }
+            }
+
+            /// A long press on a link does not select: the menu has what the one of a selection has.
+            func textView(
+                _ view: UITextView, menuConfigurationFor item: UITextItem, defaultMenu: UIMenu
+            ) -> UITextItem.MenuConfiguration? {
+                guard case .link = item.content, let note = state.parent.noteRange(item.range) else { return nil }
+                let text = (state.parent.text.source.text as NSString).substring(with: note)
+                let copy = UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in Clipboard.copy(text) }
+                return UITextItem.MenuConfiguration(preview: nil, menu: UIMenu(children: [copy, addition(of: note)]))
+            }
+
+            /// The system selects the link for its menu, and leaves it so: the next tap would only take the selection away.
+            func textView(
+                _ view: UITextView, textItemMenuWillEndFor item: UITextItem, animator: any UIContextMenuInteractionAnimating
+            ) { view.selectedTextRange = nil }
+
+            private func addition(of note: NSRange, then done: @escaping () -> Void = {}) -> UIAction {
+                UIAction(title: "Add to Notes", image: UIImage(systemName: "note.text.badge.plus")) { [weak self] _ in
+                    self?.state.parent.onAddNote(note)
+                    done()
+                }
+            }
+
+            func textDraggableView(
+                _ draggable: UIView & UITextDraggable, itemsForDrag request: any UITextDragRequest
+            ) -> [UIDragItem] {
+                guard let view else { return [] }
+                let start = view.offset(from: view.beginningOfDocument, to: request.dragRange.start)
+                let length = view.offset(from: request.dragRange.start, to: request.dragRange.end)
+                let text = ShownText.copied(NSRange(location: start, length: length), of: view.textStorage)
+                return [UIDragItem(itemProvider: NSItemProvider(object: text))]
+            }
+
             func scrollViewWillBeginDragging(_ scroll: UIScrollView) { view?.letGo() }
 
             func scrollViewDidEndDragging(_ view: UIScrollView, willDecelerate: Bool) {
@@ -228,11 +281,7 @@
                 _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
             ) -> UIMenu? {
                 guard let note = state.parent.noteRange(range) else { return nil }
-                let add = UIAction(title: "Add to Notes", image: UIImage(systemName: "note.text.badge.plus")) {
-                    [weak self, weak view] _ in
-                    self?.state.parent.onAddNote(note)
-                    view?.selectedTextRange = nil
-                }
+                let add = addition(of: note) { [weak view] in view?.selectedTextRange = nil }
                 // Right after Copy.
                 var actions = suggestedActions
                 actions.insert(add, at: min(1, actions.count))

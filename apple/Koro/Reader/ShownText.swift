@@ -102,7 +102,30 @@ nonisolated final class ShownText: @unchecked Sendable {
             let range = NSRange(location: start, length: Int(span.end - span.start))
             guard NSMaxRange(range) <= result.length, !blocks.isEmpty else { continue }
             result.addAttributes(looks.span(span.kind, in: blocks[index]), range: range)
+            switch span.kind {
+            case .link, .noteReference: result.addAttribute(.link, value: link(at: Int(span.start)), range: range)
+            default: break
+            }
         }
+    }
+
+    // MARK: - Links
+
+    /// To the system a link is an address: then VoiceOver and the keyboard find it. Ours says where in the text the link is, and
+    /// the core knows where it leads. So those of two notes side by side are not one link either.
+    private static func link(at offset: Int) -> URL { URL(string: "koro-link:\(offset)")! }
+
+    /// The offset of a link of the system.
+    static func offset(of link: Any) -> Int? {
+        guard let url = link as? URL, url.scheme == "koro-link" else { return nil }
+        return Int(url.absoluteString.dropFirst("koro-link:".count))
+    }
+
+    /// A part of what is on the screen for another app, to which our addresses say nothing.
+    static func copied(_ range: NSRange, of storage: NSTextStorage) -> NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+        text.removeAttribute(.link, range: NSRange(location: 0, length: text.length))
+        return text
     }
 
     // MARK: - Offsets
