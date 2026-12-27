@@ -2,6 +2,7 @@ package koro
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -14,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.koro.LibraryException
 import uniffi.koro.ReadingPlace
 import uniffi.koro.TextRange as NoteRange
 import uniffi.koro.TextTarget
@@ -220,5 +222,23 @@ class ReaderModelTest {
         assertNull(model.newNote(TextRange(second - 3, second + 3)))
         val note = model.newNote(TextRange(second + 4, second + 7))!!
         assertEquals(listOf("1", 4u, 7u), listOf(note.entry, note.startOffset, note.endOffset))
+    }
+
+    // Opening.
+
+    @Test fun onlyATextThatWasDeletedIsGone() = runTest {
+        val library = LibraryModel(FakeSource(core), backgroundScope, StandardTestDispatcher(testScheduler))
+        library.open()
+        val book = Opening("book", isBook = true)
+        for (error in listOf(LibraryException.FolderDeleted(), LibraryException.EntryDeleted())) {
+            core.unreadable = error
+            assertEquals(Opened.Gone, library.open(book, null))
+        }
+        // Any other failure says nothing about whether it is there, and it can be tried again.
+        core.unreadable = IOException("Not now")
+        assertEquals("Not now", (library.open(book, null) as Opened.Failed).reason)
+        assertNull(library.problem)
+        core.unreadable = null
+        assertEquals("Text", (library.open(book, 2) as Opened.Shown).text.text.text)
     }
 }

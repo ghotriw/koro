@@ -52,6 +52,9 @@ class FakeCore : KoroLibraryInterface by nothing {
     var folderReads = 0
     var folderNotes = listOf<EntryNote>()
     var entries = listOf<Entry>()
+    var text = book(listOf("Text"))
+    /** Why a text cannot be read. */
+    var unreadable: Exception? = null
 
     override fun setObserver(observer: LibraryObserver?) { this.observer = observer }
     override fun folders(): List<Folder> { folderReads += 1; return emptyList() }
@@ -59,6 +62,8 @@ class FakeCore : KoroLibraryInterface by nothing {
     override fun entries(folder: String) = entries
     override fun entry(id: String) = entries.first { it.id == id }
     override fun folder(id: String) = folder
+    override fun bookText(book: String): ReadingText { unreadable?.let { throw it }; return text }
+    override fun resources(book: String) = emptyMap<String, String>()
     override fun folderNotes(folder: String) = folderNotes
     override fun addNote(new: NewNote): String { notes += new; return "note" }
     override fun saveReadingPlace(id: String, offset: UInt, text: TextIdentity) {

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -47,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -98,13 +101,19 @@ import uniffi.koro.TextTarget
 fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
     val left = rememberSaveable { mutableStateOf<Int?>(null) }
     val origin = rememberSaveable { mutableStateOf<Int?>(null) }
-    var opened by remember { mutableStateOf<OpenedText?>(null) }
+    var opened by remember { mutableStateOf<Opened?>(null) }
+    var attempts by remember { mutableIntStateOf(0) }
     val library = LocalLibrary.current
-    LaunchedEffect(opening) {
-        library.attempt { opened = library.askInOrder { openText(it, opening, left.value) } }
-        if (opened == null) close()
+    LaunchedEffect(opening, attempts) {
+        opened = null
+        opened = library.open(opening, left.value)
+        if (opened == Opened.Gone) close()
     }
-    val shown = opened
+    (opened as? Opened.Failed)?.let {
+        CannotOpen(it.reason, close) { attempts += 1 }
+        return
+    }
+    val shown = (opened as? Opened.Shown)?.text
     if (shown == null || shown.text.blocks.isEmpty()) {
         Box(Modifier.fillMaxSize(), Alignment.Center) {
             if (shown == null) CircularProgressIndicator() else Text("There is no text here")
@@ -112,6 +121,21 @@ fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
         return
     }
     Reader(shown, opening, left, origin, open, close)
+}
+
+/** The text could not be read. It is not gone, so the user stays and can try again. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CannotOpen(reason: String, close: () -> Unit, retry: () -> Unit) {
+    Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(close) }) }) { padding ->
+        // The reason can be long and the screen small.
+        val modifier = Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp)
+        Column(modifier, Arrangement.Center, Alignment.CenterHorizontally) {
+            Text("This cannot be opened", style = MaterialTheme.typography.titleLarge)
+            Text(reason, Modifier.padding(vertical = 16.dp))
+            Button(retry) { Text("Try again") }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

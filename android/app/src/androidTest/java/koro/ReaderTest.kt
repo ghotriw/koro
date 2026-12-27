@@ -19,12 +19,14 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -43,6 +45,7 @@ import uniffi.koro.ImportListener
 import uniffi.koro.ImportRequest
 import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
+import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.NewNote
 import uniffi.koro.ReadingPlace
 import uniffi.koro.TextChange
@@ -53,9 +56,16 @@ class ReaderTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, UUID.randomUUID().toString())
+    /** Why the text of a book cannot be read. */
+    @Volatile private var unreadable: String? = null
     private val library = LibraryModel(
         object : LibrarySource {
-            override fun open() = KoroLibrary.open(folder.path)
+            override fun open(): KoroLibraryInterface {
+                val core = KoroLibrary.open(folder.path)
+                return object : KoroLibraryInterface by core {
+                    override fun bookText(book: String) = unreadable?.let { throw IOException(it) } ?: core.bookText(book)
+                }
+            }
             override fun startOver() = KoroLibrary.startOver(folder.path)
         },
         CoroutineScope(Dispatchers.Main),
@@ -125,6 +135,16 @@ class ReaderTest {
         compose.mainClock.advanceTimeBy(1000)
         Thread.sleep(600)
         compose.waitForIdle()
+    }
+
+    /** However long the reason is, and however small the screen. */
+    @Test fun aTextThatCannotBeReadCanBeTriedAgain() {
+        unreadable = "The disk does not answer. ".repeat(200)
+        compose.runOnIdle { opening = Opening(book, isBook = true) }
+        waitFor("This cannot be opened")
+        unreadable = null
+        compose.onNodeWithText("Try again").performScrollTo().performClick()
+        waitFor("MIDDLE")
     }
 
     @Test fun aLinkIntoAParagraphSavesNothing() {

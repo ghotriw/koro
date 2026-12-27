@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -13,6 +14,7 @@ import uniffi.koro.EntryNote
 import uniffi.koro.Folder
 import uniffi.koro.FolderKind
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.LibraryException
 import uniffi.koro.NewNote
 import uniffi.koro.ReadingChapter
 import uniffi.koro.ReadingSpan
@@ -51,6 +53,28 @@ fun openText(library: KoroLibraryInterface, opening: Opening, left: Int?): Opene
     log("opened ${text.text.length} characters, ${text.blocks.size} blocks", started)
     val book = folder.id.takeIf { folder.kind == FolderKind.BOOK }
     return OpenedText(title, book, text, library.resources(folder.id), (offset ?: 0).coerceIn(0, text.text.length))
+}
+
+/** What came of opening a text. */
+sealed interface Opened {
+    class Shown(val text: OpenedText) : Opened
+    /** The core says that it was deleted. Only then is there nothing to stay for. */
+    data object Gone : Opened
+    /** It is still there, and can be tried again. */
+    class Failed(val reason: String) : Opened
+}
+
+/** After every change that was asked for before: the last one can be the place of this text. */
+suspend fun LibraryModel.open(opening: Opening, left: Int?): Opened = try {
+    Opened.Shown(askInOrder { openText(it, opening, left) })
+} catch (_: LibraryException.EntryDeleted) {
+    Opened.Gone
+} catch (_: LibraryException.FolderDeleted) {
+    Opened.Gone
+} catch (error: LibraryException) {
+    Opened.Failed(error.toString())
+} catch (error: IOException) {
+    Opened.Failed(error.message ?: error.toString())
 }
 
 /** The line at the top of the screen, where the user reads. */

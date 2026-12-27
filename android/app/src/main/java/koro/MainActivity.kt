@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,10 +65,12 @@ class MainActivity : ComponentActivity() {
 
 /** The library could not be opened. It is replaced only when it has another format and the user agrees. */
 @Composable
-private fun NotOpened(failure: LibraryException) {
+internal fun NotOpened(failure: LibraryException) {
     val library = LocalLibrary.current
     var asksToDelete by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    // The reason can be long and the screen small.
+    val modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp)
+    Column(modifier, Arrangement.Center, Alignment.CenterHorizontally) {
         Text("The library cannot be opened", style = MaterialTheme.typography.titleLarge)
         Text(failure.toString(), Modifier.padding(vertical = 16.dp))
         Button({ library.open() }) { Text("Try again") }
