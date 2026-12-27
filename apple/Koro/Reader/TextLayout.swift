@@ -13,11 +13,12 @@ extension NSTextLayoutManager {
 
     /// Scrolls to a place without laying out the text before it, which takes seconds in a long book. Until a place is laid
     /// out its height is a guess, and laying it out moves it: so it is measured again until `scroll`, which gets a height,
-    /// finds the view where it should be and says that nothing moved.
-    func approach(_ range: NSTextRange, _ scroll: (CGFloat) -> Bool) {
+    /// finds the view where it should be and says that nothing moved. With all of the text laid out there is nothing to guess,
+    /// and `relocateViewport` would only forget the heights before the place.
+    func approach(_ range: NSTextRange, isLaidOut: Bool = false, _ scroll: (CGFloat) -> Bool) {
         let started = ContinuousClock.now
         let viewport = textViewportLayoutController
-        let isFar = viewport.viewportRange?.intersects(range) != true
+        let isFar = !isLaidOut && viewport.viewportRange?.intersects(range) != true
         defer {
             let time = ContinuousClock.now - started
             if isFar { logger.notice("found a far place in \(time, privacy: .public)") }
@@ -94,6 +95,40 @@ extension NSTextLayoutManager {
     }
 }
 
+/// The part of a text that a view holds, in whole paragraphs. Offsets are those on the screen, in the whole text.
+nonisolated struct TextWindow: Equatable {
+    private(set) var range = 0..<0
+    private var length = 0
+
+    init() {}
+
+    /// The whole text without a `reach`, else as much on each side of a place.
+    init(around offset: Int, reach: Int?, in text: NSString) {
+        length = text.length
+        range = 0..<length
+        guard let reach, length > 2 * reach else { return }
+        let start = max(0, min(offset, length) - reach)
+        let end = min(length, max(0, offset) + reach)
+        range = text.paragraphRange(for: NSRange(location: start, length: 0)).location
+            ..< (end == length ? length : NSMaxRange(text.paragraphRange(for: NSRange(location: end, length: 0))))
+    }
+
+    /// Whether a place has that much of the text on each side of it, or all there is.
+    func holds(_ offset: Int, margin: Int) -> Bool {
+        (range.lowerBound == 0 || offset - range.lowerBound >= margin)
+            && (range.upperBound == length || range.upperBound - offset >= margin)
+    }
+
+    /// In the storage of the view, as far as it is there.
+    func stored(_ shown: NSRange) -> NSRange? {
+        let start = max(shown.location, range.lowerBound), end = min(NSMaxRange(shown), range.upperBound)
+        return start < end ? NSRange(location: start - range.lowerBound, length: end - start) : nil
+    }
+
+    func shown(_ stored: Int) -> Int { stored + range.lowerBound }
+    func shown(_ stored: NSRange) -> NSRange { NSRange(location: shown(stored.location), length: stored.length) }
+}
+
 /// The text of a reader in a view of the system. Offsets in and out are those of `ShownText.source`.
 struct ReaderTextView {
     let text: ShownText
@@ -121,8 +156,20 @@ struct ReaderTextView {
     /// The reading line, as a share of the height. A place that is opened comes to it, so reading and opening do not drift.
     static let line: CGFloat = 1 / 3
 
+    /// How much of the text is in the view on each side of the place. TextKit goes through all paragraphs before the
+    /// screen for each one that comes in at the top while the user scrolls back: in a long book that takes longer than a
+    /// frame. The Mac has the whole text.
+    #if os(iOS)
+        static let reach: Int? = 60_000
+    #else
+        static let reach: Int? = nil
+    #endif
+
     final class State {
         var parent: ReaderTextView
+        private(set) var window = TextWindow()
+        /// All of the window is laid out, so no height in it is a guess.
+        var isLaidOut = false
         /// Set until the first text is there.
         var isNew = true
         var correction: Task<Void, Never>?
@@ -144,6 +191,31 @@ struct ReaderTextView {
             passing = nil
         }
 
+        /// Puts the part of the text around a place into the view, with its notes. This takes the selection away.
+        func fill(_ storage: NSTextStorage, around offset: Int, reach: Int? = ReaderTextView.reach) {
+            let text = parent.text.attributed
+            window = TextWindow(around: offset, reach: reach, in: text.string as NSString)
+            refill(storage)
+        }
+
+        /// The same part again, with nothing known of its layout.
+        func refill(_ storage: NSTextStorage) {
+            let text = parent.text.attributed
+            isLaidOut = false
+            let isWhole = window.range.count == text.length
+            storage.beginEditing()
+            storage.setAttributedString(isWhole ? text : text.attributedSubstring(from: NSRange(window.range)))
+            underline(parent.notes, in: storage)
+            storage.endEditing()
+        }
+
+        func underline(_ notes: some Sequence<NSRange>, in storage: NSTextStorage) {
+            for range in notes.map(parent.text.shown).compactMap(window.stored) {
+                storage.addAttributes(
+                    [.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: PlatformColor.systemYellow], range: range)
+            }
+        }
+
         /// The user scrolled to an offset of the screen.
         func read(_ offset: Int) {
             place = parent.text.source(offset)
@@ -163,32 +235,31 @@ struct ReaderTextView {
         init(_ parent: ReaderTextView) { self.parent = parent }
     }
 
-    /// Brings the storage up to date, and says where to scroll, if anywhere.
+    /// Brings the storage up to date, and says where to scroll, if anywhere: a range of the whole text on the screen.
     func update(_ storage: NSTextStorage, _ state: State) -> NSRange? {
         let old = state.parent
         let isNewText = state.isNew || old.text !== text
         state.parent = self
         state.isNew = false
-        if isNewText { storage.setAttributedString(text.attributed) }
-        // Only what changed: a change of the whole text would lay it out again, and lose a selection.
-        let before = isNewText ? [] : Set(old.notes)
-        let now = Set(notes)
-        if before != now {
-            storage.beginEditing()
-            let fits = { (range: NSRange) in range.length > 0 && NSMaxRange(range) <= storage.length }
-            for range in before.subtracting(now).map(text.shown) where fits(range) {
+        let isJump = isNewText || old.jump != jump
+        if isJump { state.opened(jump.offset) }
+        let place = state.target?.location ?? 0
+        if isNewText || isJump && !state.window.holds(place, margin: (Self.reach ?? 0) / 2) {
+            state.fill(storage, around: place)
+        } else if old.notes != notes {
+            // Only what changed, and each by itself: TextKit forgets the layout from the first to the last change of an edit.
+            let before = Set(old.notes), now = Set(notes)
+            let gone = before.subtracting(now)
+            for range in gone.map(text.shown).compactMap(state.window.stored) {
                 storage.removeAttribute(.underlineStyle, range: range)
                 storage.removeAttribute(.underlineColor, range: range)
             }
-            // All of them: one that is gone may have shared words with one that stays.
-            for range in now.map(text.shown) where fits(range) {
-                let color = PlatformColor.systemYellow
-                storage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: color], range: range)
-            }
-            storage.endEditing()
+            // One that is gone may have shared words with one that stays.
+            let shared = now.intersection(before).filter { note in gone.contains { $0.intersection(note) != nil } }
+            state.underline(now.subtracting(before).union(shared), in: storage)
+            state.isLaidOut = false
         }
-        guard isNewText || old.jump != jump, storage.length > 0 else { return nil }
-        state.opened(jump.offset)
+        guard isJump, storage.length > 0 else { return nil }
         return state.target
     }
 
@@ -208,7 +279,9 @@ struct ReaderTextView {
     }
 
     /// Reads from the view itself, so that a test sees what the user does. `y` is the reading line in the container.
-    func probe(_ storage: NSTextStorage, _ manager: NSTextLayoutManager?, y: @escaping () -> CGFloat) {
+    func probe(
+        _ storage: NSTextStorage, _ manager: NSTextLayoutManager?, in window: TextWindow = TextWindow(), y: @escaping () -> CGFloat
+    ) {
         guard Self.isTested else { return }
         Task {
             // A change of the attributes takes the layout away until the next pass.
@@ -218,9 +291,9 @@ struct ReaderTextView {
             let whole = NSRange(location: 0, length: storage.length)
             storage.enumerateAttribute(.underlineStyle, in: whole) { value, range, _ in
                 guard value != nil else { return }
-                notes.append("\(text.source(range.location)) \((storage.string as NSString).substring(with: range))")
+                notes.append("\(text.source(window.shown(range.location))) \((storage.string as NSString).substring(with: range))")
             }
-            onProbe("line \(text.source(line)); notes: \(notes.joined(separator: ", "))")
+            onProbe("line \(text.source(window.shown(line))); notes: \(notes.joined(separator: ", "))")
         }
     }
 

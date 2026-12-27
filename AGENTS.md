@@ -24,6 +24,7 @@ cargo run -p koro-cli -- library FOLDER add FILE   # fill or list a library, nev
 scripts/apple-core.sh                              # core and Swift bindings into apple/generated
 scripts/apple-app.sh macos|ios|simulator           # the app; TEAM=... signs it for an iPhone
 scripts/test-apple.sh macos                        # unit tests
+scripts/test-apple.sh ios                          # unit tests in a simulator, with those of the iPhone's reader
 scripts/test-apple.sh compile                      # builds the iOS-only code and the UI tests, runs nothing
 scripts/test-apple.sh simulator BOOK.epub          # UI tests; ONLY=testName runs one, DEVICE=id picks the simulator
 xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platform=macOS' -derivedDataPath target/xcode \
@@ -111,9 +112,10 @@ Both have the same shape: one `LibraryModel` for the process, a `ReaderModel` fo
 models know no screen and are tested with a fake core. In the reader a link is not reading: the place is saved only once the
 user reads on, and there is a way back.
 
-- Apple: one text view with TextKit 2 for the whole book, only the text around the place laid out. The app target is
-  `MainActor` by default, with complete strict concurrency. The bindings are a module of their own, so that their blocking
-  calls do not belong to the main actor.
+- Apple: one text view with TextKit 2. On the Mac it holds the whole book, only the text around the place laid out; on iOS
+  a window of the book, all laid out, which moves on when the text rests. The app target is `MainActor` by default, with
+  complete strict concurrency. The bindings are a module of their own, so that their blocking calls do not belong to the
+  main actor.
 - Android: a lazy list of paragraphs with a selection of its own, since Compose keeps one only for what is on the screen.
 
 ## Conventions

@@ -4,27 +4,7 @@ import Testing
 
 @testable import Koro
 
-/// A long text whose paragraphs have very different heights, so that the guessed ones are wrong.
-private func long(_ paragraphs: Int = 6000) -> ShownText {
-    var text = ""
-    var blocks: [ReadingBlock] = []
-    for number in 0..<paragraphs {
-        if number > 0 { text += "\n" }
-        let start = UInt32(text.utf16.count)
-        // Most are short. Some are higher than the screen, and of wide letters: higher than their length lets expect.
-        let isHigh = number % 20 == 19
-        text += "\(number)" + String(repeating: isHigh ? " WWWW" : " will", count: isHigh ? 600 : number * 7 % 60 + 1)
-        blocks.append(
-            ReadingBlock(
-                start: start, end: UInt32(text.utf16.count), kind: number % 50 == 0 ? .heading(level: 1) : .paragraph, quotes: 0,
-                lists: 0, marker: .none))
-    }
-    let chapter = ReadingChapter(
-        entry: "a", title: "a", start: 0, end: UInt32(text.utf16.count), firstBlock: 0, text: TextIdentity(version: 1, hash: "a"))
-    let source = ReadingText(text: text, blocks: blocks, spans: [], chapters: [chapter])
-    return ShownText(source, images: [:], style: ReaderStyle())
-}
-
+#if os(macOS)
 /// As in `ReaderScreen`.
 private struct Page: View {
     let reader: ReaderTextView
@@ -245,3 +225,4 @@ private func linked() -> ShownText {
         #expect(board.data(forType: type)?.range(of: Data("koro-link".utf8)) == nil, "\(type.rawValue)")
     }
 }
+#endif

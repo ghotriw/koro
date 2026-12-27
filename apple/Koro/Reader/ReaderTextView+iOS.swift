@@ -38,8 +38,12 @@
         }
 
         func updateUIView(_ view: TextView, context: Context) {
-            guard let target = update(view.textStorage, context.coordinator.state) else {
-                context.coordinator.probe(view)
+            let coordinator = context.coordinator
+            let line = coordinator.state.isLaidOut ? coordinator.line(in: view) : nil
+            guard let target = update(view.textStorage, coordinator.state) else {
+                // Another note took some of the layout away.
+                if let line, !coordinator.state.isLaidOut { view.placing { coordinator.settle(line, in: view) } }
+                coordinator.probe(view)
                 return
             }
             view.pending = target
@@ -47,7 +51,7 @@
         }
 
         final class TextView: UITextView {
-            /// A place to show once the view has a size.
+            /// A place to show once the view has a size, in the whole text.
             var pending: NSRange?
             private var size = CGSize.zero
             /// The place stays where it was put for a moment: the bars still change what is free of the screen, and the
@@ -56,6 +60,16 @@
             private(set) var isPlacing = false
 
             func letGo() { held = nil }
+
+            /// Nothing but the user moves the text now: it was not just put somewhere, and has its size.
+            var isSettled: Bool { pending == nil && bounds.size == size && held.map { .now >= $0.until } ?? true }
+
+            /// Moves the text without a report of where it is, and without the place that is held.
+            func placing(_ work: () -> Void) {
+                isPlacing = true
+                work()
+                isPlacing = false
+            }
 
             override func copy(_ sender: Any?) {
                 let text = ShownText.copied(selectedRange, of: textStorage)
@@ -71,15 +85,29 @@
                 if window == nil { (delegate as? Coordinator)?.reportIfMoving(self) }
             }
 
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                // It may have been due while another screen was on top.
+                if window != nil { (delegate as? Coordinator)?.renew(after: .milliseconds(100)) }
+            }
+
             override func layoutSubviews() {
                 super.layoutSubviews()
                 guard !isPlacing else { return }
                 let coordinator = delegate as? Coordinator
+                // All of the text in the view is laid out before a place in it is shown. Not in each step while an edge of
+                // the window is dragged.
+                var isOpened = pending != nil
                 if bounds.size != size {
                     // The lines break elsewhere now: the same words come back to the reading line.
                     if bounds.width != size.width, size.width > 0, pending == nil {
                         coordinator?.keepPassing()
                         pending = coordinator?.state.target
+                        isOpened = false
+                    }
+                    if bounds.width != size.width, size.width > 0 {
+                        coordinator?.state.isLaidOut = false
+                        coordinator?.renew(after: .milliseconds(500))
                     }
                     size = bounds.size
                     coordinator?.showPlace()
@@ -99,31 +127,101 @@
                 }
                 guard let held else { return }
                 guard .now < held.until else { return letGo() }
-                isPlacing = true
-                coordinator?.show(held.place, in: self)
-                isPlacing = false
+                placing {
+                    if isOpened { coordinator?.layOut(self) }
+                    coordinator?.show(held.place, in: self)
+                }
             }
         }
 
         final class Coordinator: NSObject, UITextViewDelegate, UITextDragDelegate, UIGestureRecognizerDelegate {
             let state: State
             weak var view: TextView?
+            private var renewing: Task<Void, Never>?
+            /// The user scrolled without a finger, and it is not noted yet.
+            private var hasScrolled = false
+            /// Those of the bars, and that they have just changed: the system moves the text along with them, before or after it
+            /// says so.
+            private var insets = UIEdgeInsets.zero
+            private var insetsChange: Task<Void, Never>?
             init(_ parent: ReaderTextView) { state = State(parent) }
 
             /// The user leaves while the text still moves.
-            func reportIfMoving(_ view: UIScrollView) { if view.isDragging || view.isDecelerating { report(view) } }
+            func reportIfMoving(_ view: UIScrollView) { if isMoving(view) { report(view) } }
+
+            private func isMoving(_ view: UIScrollView) -> Bool { view.isDragging || view.isDecelerating || hasScrolled }
 
             func show(_ target: NSRange, in view: TextView) {
-                guard let manager = view.textLayoutManager, let range = manager.textRange(target) else { return }
+                guard let range = state.window.stored(target).flatMap({ view.textLayoutManager?.textRange($0) }) else { return }
                 approach(range, in: view, line: readingLine(of: view))
+                hasScrolled = false
                 // Also where nothing had to move.
                 showPlace()
                 probe(view)
             }
 
+            func layOut(_ view: UITextView) {
+                guard !state.isLaidOut, let manager = view.textLayoutManager else { return }
+                manager.ensureLayout(for: manager.documentRange)
+                state.isLaidOut = true
+            }
+
+            /// Puts other text into the view when the user has come near the end of what is there. Only once the text rests
+            /// and no finger is on it: it takes some frames, and a finger would go on from the old place.
+            func renew(after delay: Duration) {
+                renewing?.cancel()
+                renewing = Task { [weak self] in
+                    try? await Task.sleep(for: delay)
+                    while !Task.isCancelled, let self, let view, view.window != nil {
+                        let isMoving = view.isTracking || view.isDragging || view.isDecelerating
+                        if !isMoving, view.pending == nil, state.parent.scroll.held == nil {
+                            if hasScrolled { report(view) }
+                            return renew(view)
+                        }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                }
+            }
+
+            private func renew(_ view: TextView) {
+                guard let line = line(in: view) else { return }
+                // What is selected stays, and with it the text it is in.
+                let isNear = state.window.holds(line.place, margin: (ReaderTextView.reach ?? 0) / 2) || view.selectedRange.length > 0
+                guard !isNear || !state.isLaidOut else { return }
+                view.placing {
+                    if isNear {
+                        // The lines broke elsewhere. To lay the text out again is not enough: TextKit goes on with the
+                        // paragraphs it had at the old heights.
+                        let selected = view.selectedRange
+                        state.refill(view.textStorage)
+                        if selected.length > 0 { view.selectedRange = selected }
+                    } else {
+                        state.fill(view.textStorage, around: line.place)
+                    }
+                    settle(line, in: view)
+                }
+            }
+
+            /// What is at the reading line, in the whole text, and how far its line is from the top.
+            func line(in view: UITextView) -> (place: Int, height: CGFloat)? {
+                guard let manager = view.textLayoutManager, let offset = manager.nearestOffset(to: linePoint(view)),
+                    let range = manager.textRange(NSRange(location: offset, length: 1)), let line = manager.firstLine(of: range)
+                else { return nil }
+                let top = view.contentOffset.y + view.adjustedContentInset.top - view.textContainerInset.top
+                return (state.window.shown(offset), line.minY - top)
+            }
+
+            /// Lays out what is in the view, and brings a line back to where it was.
+            func settle(_ line: (place: Int, height: CGFloat), in view: UITextView) {
+                layOut(view)
+                let stored = state.window.stored(NSRange(location: line.place, length: 1))
+                guard let manager = view.textLayoutManager, let range = stored.flatMap(manager.textRange) else { return }
+                approach(range, in: view, line: line.height)
+            }
+
             private func approach(_ range: NSTextRange, in view: UITextView, line height: CGFloat) {
                 guard let manager = view.textLayoutManager else { return }
-                manager.approach(range) { y in
+                manager.approach(range, isLaidOut: state.isLaidOut) { y in
                     let insets = view.adjustedContentInset
                     var target = y + view.textContainerInset.top - insets.top - height
                     // Where the text ends is only known with the end on the screen.
@@ -138,14 +236,23 @@
 
             /// The user drags the scroll bar.
             func go(to share: Double) {
-                guard let view, let range = view.textLayoutManager?.textRange(
-                    NSRange(location: state.parent.scroll.offset(at: share), length: 1))
-                else { return }
+                guard let view else { return }
+                let place = state.parent.scroll.offset(at: share)
+                // Little text for each step of the thumb; `stop` brings the rest.
+                if !state.window.holds(place, margin: 5_000) { state.fill(view.textStorage, around: place, reach: 10_000) }
+                let stored = state.window.stored(NSRange(location: place, length: 1))
+                guard let range = stored.flatMap({ view.textLayoutManager?.textRange($0) }) else { return }
                 view.letGo()
-                approach(range, in: view, line: 0)
+                view.placing { approach(range, in: view, line: 0) }
             }
 
-            func stop() { if let view { report(view) } }
+            func stop() { if let view { rest(view) } }
+
+            /// The user has stopped.
+            private func rest(_ view: UIScrollView) {
+                report(view)
+                renew(after: .milliseconds(100))
+            }
 
             /// The text still moved when its lines changed: what was at the reading line counts as read.
             func keepPassing() { if let passing = state.passing { state.read(passing) } }
@@ -178,7 +285,28 @@
                 }
             }
 
-            func scrollViewDidScroll(_ scroll: UIScrollView) { showPlace() }
+            func scrollViewDidScroll(_ scroll: UIScrollView) {
+                defer { showPlace() }
+                guard let view, !view.isPlacing, !view.isDragging, !view.isDecelerating else { return }
+                // A key or VoiceOver scrolls without a finger, and says nothing when it is done. To follow the bars is no
+                // reading.
+                if view.isSettled, insetsChange == nil, view.adjustedContentInset == insets { hasScrolled = true }
+                renew(after: .milliseconds(300))
+            }
+
+            func scrollViewDidChangeAdjustedContentInset(_ scroll: UIScrollView) {
+                insets = scroll.adjustedContentInset
+                insetsChange?.cancel()
+                insetsChange = Task { [weak self] in
+                    await Task.yield()
+                    if !Task.isCancelled { self?.insetsChange = nil }
+                }
+            }
+
+            func textViewDidChangeSelection(_ textView: UITextView) {
+                // The window waited for it.
+                if let view, !view.isPlacing, view.selectedRange.length == 0 { renew(after: .milliseconds(100)) }
+            }
 
             /// On the scroll bar.
             func showPlace() {
@@ -187,9 +315,9 @@
                     let insets = view.adjustedContentInset
                     let top = view.contentOffset.y + insets.top - view.textContainerInset.top
                     let height = view.bounds.height - insets.top - insets.bottom
-                    let isMoving = view.isDragging || view.isDecelerating
-                    state.passing = isMoving ? view.textLayoutManager?.nearestOffset(to: linePoint(view)) : nil
-                    return view.textLayoutManager?.offsets(from: top, to: top + height)
+                    state.passing = isMoving(view) ? offsetAtLine(view) : nil
+                    guard let visible = view.textLayoutManager?.offsets(from: top, to: top + height) else { return nil }
+                    return state.window.shown(visible.lowerBound)..<state.window.shown(visible.upperBound)
                 }
             }
 
@@ -210,7 +338,7 @@
                 let point = gesture.location(in: view)
                 let inside = CGPoint(x: point.x - view.textContainerInset.left, y: point.y - view.textContainerInset.top)
                 guard let offset = view.textLayoutManager?.character(at: inside) else { return }
-                state.parent.onTap(state.parent.text.source(offset))
+                state.parent.onTap(state.parent.text.source(state.window.shown(offset)))
             }
 
             /// A link, by a tap, VoiceOver or a key.
@@ -223,7 +351,7 @@
             func textView(
                 _ view: UITextView, menuConfigurationFor item: UITextItem, defaultMenu: UIMenu
             ) -> UITextItem.MenuConfiguration? {
-                guard case .link = item.content, let note = state.parent.noteRange(item.range) else { return nil }
+                guard case .link = item.content, let note = state.parent.noteRange(state.window.shown(item.range)) else { return nil }
                 let text = (state.parent.text.source.text as NSString).substring(with: note)
                 let copy = UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in Clipboard.copy(text) }
                 return UITextItem.MenuConfiguration(preview: nil, menu: UIMenu(children: [copy, addition(of: note)]))
@@ -254,10 +382,10 @@
             func scrollViewWillBeginDragging(_ scroll: UIScrollView) { view?.letGo() }
 
             func scrollViewDidEndDragging(_ view: UIScrollView, willDecelerate: Bool) {
-                if !willDecelerate { report(view) }
+                if !willDecelerate { rest(view) }
             }
 
-            func scrollViewDidEndDecelerating(_ view: UIScrollView) { report(view) }
+            func scrollViewDidEndDecelerating(_ view: UIScrollView) { rest(view) }
 
             /// The reading line in the container.
             private func lineY(_ view: UITextView) -> CGFloat {
@@ -266,21 +394,26 @@
 
             private func linePoint(_ view: UITextView) -> CGPoint { CGPoint(x: 1, y: lineY(view) + 1) }
 
+            private func offsetAtLine(_ view: UITextView) -> Int? {
+                view.textLayoutManager?.nearestOffset(to: linePoint(view)).map(state.window.shown)
+            }
+
             func probe(_ view: UITextView) {
-                state.parent.probe(view.textStorage, view.textLayoutManager) { self.lineY(view) }
+                state.parent.probe(view.textStorage, view.textLayoutManager, in: state.window) { self.lineY(view) }
             }
 
             private func report(_ scroll: UIScrollView) {
                 guard let view = scroll as? TextView, !view.isPlacing else { return }
+                hasScrolled = false
                 probe(view)
-                guard let offset = view.textLayoutManager?.nearestOffset(to: linePoint(view)) else { return }
+                guard let offset = offsetAtLine(view) else { return }
                 state.read(offset)
             }
 
             func textView(
                 _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
             ) -> UIMenu? {
-                guard let note = state.parent.noteRange(range) else { return nil }
+                guard let note = state.parent.noteRange(state.window.shown(range)) else { return nil }
                 let add = addition(of: note) { [weak view] in view?.selectedTextRange = nil }
                 // Right after Copy.
                 var actions = suggestedActions

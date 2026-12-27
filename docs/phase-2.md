@@ -35,7 +35,7 @@ library. The plan asks for none of them in phase 2; phase 6 brings Android to th
 
 Known, and left for now:
 
-- Scrolling up in a very long book can stall for a moment on the iPhone.
+- On the Mac, scrolling up in a very long book may stall for a moment, as it did on the iPhone. Not measured by hand.
 - Every saved place reads the list of folders again, in both apps. It is cheap; to be looked at again with audio, in phase 3.
 - **A place that could not be saved** is tried again on Android at the next occasion. The Apple reader only says so, and
   saves the next place the user reads to. To be made one rule, in the core, with the events of phase 3.
@@ -110,27 +110,64 @@ Scrolled up from 99% by a program: at 15 and at 120 points a frame the text neve
 than 16 ms (29 ms at most). At 700 points a frame, several screens in a tenth of a second, it moved by at most 14 points too
 much in 6 of 150 frames.
 
-One text view for the whole book, as in koro-swift, with TextKit 2. New here:
+One text view with TextKit 2, as in koro-swift. On the Mac it holds the whole book, on iOS a window of it. New here:
 
 - The text with its styles is made away from the main thread, with the attributes of each kind of block made once. The
   largest book is there after 0.35 to 0.39 s in the simulator.
 - Images are shown, and read only when they come on the screen. A bullet, an image and the mark of a scene break are put
   into the text of the screen, so its offsets differ from those of the core: `ShownText` leads from one to the other.
-- **Only the text around a place is laid out.** The heights of the rest are guesses of TextKit. So a far place is found in
+- **On the Mac only the text around a place is laid out.** The heights of the rest are guesses of TextKit. So a far place is found in
   steps: `relocateViewport`, measure, scroll, and again until nothing moves. In the simulator it takes 0.02 to 0.13 s
   anywhere in the largest book, with 40 to 70 MB for a small test program that shows nothing else.
-- **Known and left: scrolling up in a very long book.** Each paragraph that comes in at the top costs TextKit the more, the
-  more paragraphs come before it. Recorded on the iPhone in the largest book, the main thread was busy for about 70 ms
-  every two seconds or so while the user scrolled up, and once in 26 seconds while they scrolled down. In the simulator it
-  is hardly there with 4,000 paragraphs before the place; 7 of the 39 test books have more, and most have about 2,800. To
-  lay out the text above ahead of time removes the slow frames, but the text then jumped by a screen and more. What would
-  help is to have only the chapters around the place in the view.
+- **On iOS the view holds a window of the text,** 60,000 UTF-16 units on each side of the place in whole paragraphs, and all
+  of it is laid out, so no height in it is a guess. TextKit goes through all paragraphs before the screen for each one
+  that comes in at the top while the user scrolls back. With the whole book in the view that made one step in four longer
+  than a frame of the iPhone; 7 of the 39 test books are long enough for it. koro-swift had decided against a window
+  until measurements ask for one, and had not measured a book of this length.
+  - The next window comes when less than 30,000 units are left on a side, a tenth of a second after the text has come to
+    rest and with no finger on it; until then it waits. A key or VoiceOver scrolls without a finger: then a third of a
+    second after the last step. The line at the reading line stays where it is.
+  - A note takes the layout of its words away, and an edit of several places that of all between them. So each note is
+    an edit of its own, and what is gone is laid out again at once.
+  - The thumb of the scroll bar takes windows of 10,000 units on each side, and the whole one when it is let go.
+  - After a change of the width the same window is put into the view again half a second later, not in each step of a
+    resize. To lay it out again is not enough: TextKit went on with the paragraphs it had at the old heights, and the text
+    was another one, by 17,000 units in a test.
+  - `relocateViewport` is only for text that is not laid out. It forgets the heights before the place: the line on the
+    screen stayed, but a few steps up was the start of the window. So the tests look at the heights of all paragraphs.
+  - A scroll without a finger is reading, as on the Mac. What the system moves with the bars, and what was just put
+    somewhere, is not.
+  - `State.window` leads from the storage to the text on the screen, `ShownText` from there to the text of the core.
+  - Left: a throw of more than 28 screens without a stop ends at the edge of the window, and goes on after it. While
+    something is selected the window stays until nothing is, and Select All takes the window and not the book. VoiceOver
+    itself is not checked at the edge, only a scroll without a finger.
+  - Tried and dropped: to lay out 32,000 units before the place ahead of time, with the whole book in the view. It only
+    put the slow frames off, and needed a rule for each way to come to a place.
 - The paragraphs on the screen are found from those that are laid out there. `textLayoutFragment(for:)` goes through all
   that were ever laid out, and took half a second after some reading.
 - On the iPhone the place is held for a second, since the animation of a rotation moves the text after its layout.
 - On the Mac AppKit does not move the view along when text above the screen proves higher than guessed by more than a
   screen. The text jumped by up to 2400 points while it was scrolled up. The text view corrects that in its own layout.
 - **The scroll bar is ours** and goes by characters: that of the system goes by the guessed height, and jumps.
+
+Measured on the iPhone 14 Pro in a separate text view with the paragraphs of the largest book, from 99% of it, 60 points a
+step. A frame there is 8.3 ms:
+
+| | The whole book | The window |
+|---|---:|---:|
+| Steps back over 8.3 ms | 170 of 700 | 0 of 1420 |
+| The longest | 48 ms | 1.6 ms |
+| Steps on which the text jumped | 0 | 0 |
+| To open there | 127 ms | 35 ms |
+| The next window, at rest | | 72 to 95 ms |
+
+In a recording of the simulator, 30 new windows under a still text changed no frame. With 30,000 units on each side a new
+window took 60 ms.
+
+In the app, in the simulator, thrown back with a finger from chapter 381: about 101 screens with three new windows, no layout
+pass over 5.2 ms. A new window took 77 to 107 ms and moved the line by 0.15 points at most. After the scroll bar and after
+another font size, 22 screens each: none over 0.4 ms. A step of the thumb took 5 to 6 ms. Tried by hand on the iPhone on
+28 December 2026.
 
 **An item of the contents opens where it leads:** the section it names, else the start of its chapter. koro-swift opened the
 start in both cases. Its rule was about old places: a book has one current place, so a chapter that was left halfway is
