@@ -11,3 +11,4 @@
 /apple/*.xcodeproj
 /apple/generated
 /tools/swift-import/.build
+/.claude/skills

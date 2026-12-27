@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests the app with the core that scripts/build-android.sh built last.
 #
-#     scripts/test-android.sh             the tests that need no device
+#     scripts/test-android.sh             the tests that need no device; those for the emulator are only compiled
 #     scripts/test-android.sh emulator    the reader with the core, in the emulator that runs. Never on a phone
 set -e
 cd "$(dirname "$0")/../android"
@@ -12,5 +12,5 @@ if [ "$1" = emulator ]; then
     export ANDROID_SERIAL
     ./gradlew --quiet :app:connectedDebugAndroidTest
 else
-    ./gradlew --quiet :app:testDebugUnitTest
+    ./gradlew --quiet :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 fi
