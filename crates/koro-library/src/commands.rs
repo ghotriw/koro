@@ -100,8 +100,20 @@ impl Change<'_> {
         Ok((name, sha256_hex(image)))
     }
 
-    /// Gives the folder another cover, or none.
-    fn replace_cover(&mut self, folder: &mut FolderRecord, image: Option<&[u8]>) -> Result<()> {
+    /// Gives the folder another cover, or none. Says whether it had another one.
+    fn replace_cover(&mut self, folder: &mut FolderRecord, image: Option<&[u8]>) -> Result<bool> {
+        let is_same = match image {
+            // Both the hash and the file: one of them can be damaged, and choosing the cover again repairs it.
+            Some(image) => {
+                let stored = folder.cover_file.as_ref().map(|file| fs::read(self.files.covers.join(file)));
+                folder.cover_hash.as_deref() == Some(&*sha256_hex(image))
+                    && matches!(stored, Some(Ok(stored)) if stored == image)
+            }
+            None => folder.cover_file.is_none() && folder.cover_hash.is_none(),
+        };
+        if is_same && folder.awaited_cover_hash.is_none() {
+            return Ok(false);
+        }
         let (file, hash) = image.map(|image| self.add_cover(image)).transpose()?.unzip();
         if let Some(old) = std::mem::replace(&mut folder.cover_file, file) {
             self.replaced.add(self.files.covers.join(old));
@@ -109,7 +121,7 @@ impl Change<'_> {
         folder.cover_hash = hash;
         // The user's own choice replaces a cover that is still on its way.
         folder.awaited_cover_hash = None;
-        Ok(())
+        Ok(true)
     }
 
     pub fn save_folder(&mut self, folder: &FolderRecord) -> Result<()> {
@@ -158,7 +170,8 @@ impl Library {
     }
 
     /// Changes the properties that differ between `from`, which the user started from, and `to`. The others stay as they
-    /// are now, and so does the cover without a change of it.
+    /// are now, and so does the cover without a change of it. What the folder has already is no change: a version raised for
+    /// nothing would win over a change made on another device.
     pub fn change_folder(
         &self,
         id: Uuid,
@@ -168,22 +181,30 @@ impl Library {
     ) -> Result<()> {
         self.change(|change| {
             let mut record = folder(change, id)?;
-            if to.name != from.name {
+            let mut is_updated = false;
+            if to.name != from.name && to.name != record.name {
                 record.name = to.name;
+                is_updated = true;
             }
-            if to.icon != from.icon {
+            if to.icon != from.icon && to.icon != record.icon {
                 record.icon = to.icon;
+                is_updated = true;
             }
-            if to.continuous_playback != from.continuous_playback {
-                record.continuous_playback.choose(to.continuous_playback, change.now);
-            }
-            match cover {
+            is_updated |= match cover {
                 Some(CoverChange::Set(image)) => change.replace_cover(&mut record, Some(&image))?,
                 Some(CoverChange::Remove) => change.replace_cover(&mut record, None)?,
-                None => {}
+                None => false,
+            };
+            // It has a date of its own, so it raises no version.
+            let is_other_playback = to.continuous_playback != from.continuous_playback
+                && to.continuous_playback != record.continuous_playback.value;
+            if is_other_playback {
+                record.continuous_playback.set(to.continuous_playback, change.now);
             }
-            record.mark_updated(change.now);
-            change.save_folder(&record)
+            if is_updated {
+                record.mark_updated(change.now);
+            }
+            if is_updated || is_other_playback { change.save_folder(&record) } else { Ok(()) }
         })
     }
 
@@ -274,7 +295,7 @@ impl Library {
         self.add_entry(folder_id, title.unwrap_or(name), &source)
     }
 
-    /// Changes an entry's title or text; none leaves it as it is. What becomes of the audio is said at
+    /// Changes an entry's title or text; none leaves it as it is, and what it has already is no change. What becomes of the audio is said at
     /// `EntryRecord::change_text`: without the user's consent an edit that would cost a recording fails with
     /// `RecordingWouldBeLost`.
     pub fn edit_entry(
@@ -284,23 +305,28 @@ impl Library {
         body: Option<TextChange>,
         deleting_recording: bool,
     ) -> Result<()> {
-        if title.is_none() && body.is_none() {
-            return Ok(());
-        }
         self.change(|change| {
             let mut record = entry(change, id)?;
+            let mut is_updated = false;
             if let Some(body) = body {
                 if record.kind != ContentKind::Markdown {
                     return Err(Error::ReadOnly);
                 }
                 let source = record.source(change)?;
                 body.check(std::str::from_utf8(&source).map_err(|_| Error::DamagedText)?)?;
-                change.edit = record.change_text(change, &body.to, deleting_recording)?.map(|edit| (id, edit));
-                change.changes.notes.insert(id);
+                if source != body.to.as_bytes() {
+                    change.edit = record.change_text(change, &body.to, deleting_recording)?.map(|edit| (id, edit));
+                    change.changes.notes.insert(id);
+                    is_updated = true;
+                }
             }
             if let Some(title) = title {
                 title.check(&record.title)?;
+                is_updated |= title.to != record.title;
                 record.title = title.to;
+            }
+            if !is_updated {
+                return Ok(());
             }
             record.mark_text_updated(change.now);
             change.save_entry(&record)
@@ -372,6 +398,9 @@ impl Library {
 
     /// The user read to `offset` in the text with identity `text`, or chose that place. In a book it becomes the reading
     /// place of the book too. A place in a text that was edited meanwhile moves with the edit.
+    ///
+    /// The place the entry has keeps its date, or it would win over a later one of another device. But only while it is newer
+    /// than the seconds: chosen again after listening, it is where the audio starts.
     pub fn save_reading_place(&self, id: Uuid, offset: u32, text: &TextIdentity) -> Result<()> {
         self.change(|change| {
             let mut record = entry(change, id)?;
@@ -381,10 +410,15 @@ impl Library {
             let offset = floor_offset(whole.text(), offset);
             // The end of the text would mean that it was played through: the last character instead.
             let own = floor_offset(whole.text(), offset.min(record.text_length.saturating_sub(1)));
-            let (text, at) = (record.text.0.clone(), record.position().next_date(change.now));
-            record.place = Some(Json(Place { offset: own, text, at }));
-            record.save(change)?;
-            change.changes.places.insert(id);
+            let position = record.position();
+            let is_same = position.place.as_ref().is_some_and(|place| place.offset == own);
+            if !(is_same && position.text_is_newer()) {
+                let (text, at) = (record.text.0.clone(), position.next_date(change.now));
+                record.place = Some(Json(Place { offset: own, text, at }));
+                record.save(change)?;
+                change.changes.places.insert(id);
+            }
+            // Also at the same place: that of the book can be in another chapter.
             change.move_book_place(&record, offset)
         })
     }

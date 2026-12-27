@@ -109,6 +109,56 @@ fn what_the_user_did_last_holds_whatever_the_clock_says() {
     }
 }
 
+/// Otherwise it would beat a place that was read to later on another device.
+#[test]
+fn the_same_place_again_keeps_its_date() {
+    let device = device();
+    let text = device.library.entry(device.entry).unwrap().text;
+    let save = |offset| device.library.save_reading_place(device.entry, offset, &text).unwrap();
+    let date = |at| {
+        device.library.change_record(device.entry, |entry: &mut EntryRecord| entry.place.as_mut().unwrap().at = at)
+    };
+    save(8);
+    date(EARLIER);
+    save(8);
+    assert_eq!(device.position().place.unwrap().at, EARLIER);
+    // Also after listening, once the place is the newer one.
+    device.listen(0.5, None, EARLIER);
+    save(8);
+    date(LATER);
+    save(8);
+    assert_eq!(device.position().place.unwrap().at, LATER);
+    save(4);
+    assert!(device.position().place.unwrap().at > LATER);
+}
+
+/// The timings end before the audio, so many seconds have the place of the last word.
+#[test]
+fn the_place_of_the_seconds_chosen_in_the_text_is_where_the_audio_starts() {
+    let device = device();
+    device.install("B", vec![word(0, 3, 0.0, 1.0), word(4, 7, 1.0, 2.0)]);
+    device.listen(60.0, None, EARLIER);
+    assert_eq!((device.offset(), device.start()), (Some(4), Some(60.0)));
+    let text = device.library.entry(device.entry).unwrap().text;
+    device.library.save_reading_place(device.entry, 4, &text).unwrap();
+    assert_eq!(device.start(), Some(1.0));
+}
+
+/// The place in the chapter is the same, but that of the book was in another one.
+#[test]
+fn back_at_the_same_place_of_a_chapter_the_book_follows() {
+    let library = library();
+    let book = library.import(None).unwrap().folder;
+    let chapters = library.entries(book).unwrap();
+    let save = |chapter: usize| library.save_reading_place(chapters[chapter].id, 2, &chapters[chapter].text).unwrap();
+    save(0);
+    let first = library.entry_record(chapters[0].id);
+    save(1);
+    save(0);
+    assert_eq!(library.entry_record(chapters[0].id), first);
+    assert_eq!(library.folder(book).unwrap().reading_place.unwrap().entry, chapters[0].id);
+}
+
 /// A player that was not stopped in time still says where it is.
 #[test]
 fn seconds_of_replaced_audio_are_refused() {

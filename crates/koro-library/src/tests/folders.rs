@@ -340,6 +340,69 @@ fn only_the_properties_the_user_changed_are_set() {
     assert_eq!((folder.name.as_str(), std::fs::read(folder.cover.unwrap()).unwrap()), ("Newer", b"new".to_vec()));
 }
 
+/// A version that nothing raised loses to a real change made on another device, and to a deletion there.
+#[test]
+fn a_change_of_a_folder_that_changes_nothing_is_none() {
+    let library = library();
+    let id = library.new_folder("Mine", None);
+    let from = properties("Mine");
+    library.set_cover(id, Some(b"cover")).unwrap();
+    library.change_folder(id, from.clone(), properties("New"), None).unwrap();
+    let before = library.folder_record(id);
+    assert_eq!(before.version, 2);
+
+    let changes = recorder(&library);
+    library.change_folder(id, properties("New"), properties("New"), None).unwrap();
+    // The same change from another window, and the cover it has.
+    library.change_folder(id, from.clone(), properties("New"), None).unwrap();
+    library.set_cover(id, Some(b"cover")).unwrap();
+    assert_eq!(library.folder_record(id), before);
+    assert!(changes.0.lock().unwrap().is_empty() && library.file_names().len() == 1);
+
+    library.set_cover(id, None).unwrap();
+    let before = library.folder_record(id);
+    assert_eq!(before.version, 3);
+    library.set_cover(id, None).unwrap();
+    assert_eq!(library.folder_record(id), before);
+}
+
+/// A cover that is on its way from another device, or whose file is gone or damaged, gives way to the same one chosen here.
+#[test]
+fn the_cover_is_chosen_again_when_it_is_not_settled_or_not_there() {
+    let library = library();
+    let id = library.new_folder("Mine", None);
+    library.set_cover(id, Some(b"cover")).unwrap();
+    library.change_record(id, |folder: &mut FolderRecord| folder.awaited_cover_hash = Some("other".into()));
+    library.set_cover(id, Some(b"cover")).unwrap();
+    let record = library.folder_record(id);
+    assert!(record.awaited_cover_hash.is_none() && record.version == 2);
+
+    let file = || library.files.covers.join(library.folder_record(id).cover_file.unwrap());
+    std::fs::remove_file(file()).unwrap();
+    library.set_cover(id, Some(b"cover")).unwrap();
+    assert_eq!(std::fs::read(file()).unwrap(), b"cover");
+    std::fs::write(file(), b"cov").unwrap();
+    library.set_cover(id, Some(b"cover")).unwrap();
+    assert_eq!(std::fs::read(file()).unwrap(), b"cover");
+    // The file has the bytes that are chosen, but the record tells other devices of another cover.
+    std::fs::write(file(), b"other").unwrap();
+    library.set_cover(id, Some(b"other")).unwrap();
+    assert_eq!(library.folder_record(id).cover_hash, Some(sha256_hex(b"other")));
+}
+
+/// It has a date of its own, so it does not beat a name given on another device.
+#[test]
+fn continuous_playback_raises_no_version() {
+    let library = library();
+    let id = library.new_folder("Mine", None);
+    let changes = recorder(&library);
+    library.set_properties(id, FolderProperties { continuous_playback: false, ..properties("Mine") });
+    let record = library.folder_record(id);
+    assert!(!record.continuous_playback.value && record.continuous_playback.at.is_some());
+    assert_eq!(record.version, 0);
+    assert_eq!(changes.0.lock().unwrap().len(), 1);
+}
+
 // Deleting.
 
 #[test]

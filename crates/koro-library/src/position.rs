@@ -44,7 +44,8 @@ impl Position {
         Time::after(now, place.max(self.listened.as_ref().map(|listened| listened.at)))
     }
 
-    fn text_is_newer(&self) -> bool {
+    /// The user chose the place in the text after they listened, or never listened.
+    pub fn text_is_newer(&self) -> bool {
         self.place.as_ref().map(|place| place.at) > self.listened.as_ref().map(|listened| listened.at)
     }
 

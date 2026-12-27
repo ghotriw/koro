@@ -128,6 +128,27 @@ fn an_edit_that_touches_a_note_leaves_it_its_only_occurrence() {
 }
 
 #[test]
+fn an_edit_that_changes_nothing_is_none() {
+    let edited = entry_with("one two");
+    edited.edit("one two three");
+    edited.library.edit_now(edited.entry, Some("Title"), None, false).unwrap();
+    let before = edited.library.entry_record(edited.entry);
+    let changes = recorder(&edited.library);
+    edited.library.edit_now(edited.entry, Some("Title"), Some("one two three"), false).unwrap();
+    // The same edit from another window.
+    let change = |from: &str, to: &str| Some(TextChange { from: from.into(), to: to.into() });
+    edited
+        .library
+        .edit_entry(edited.entry, change("Entry", "Title"), change("one two", "one two three"), false)
+        .unwrap();
+    assert_eq!(edited.library.entry_record(edited.entry), before);
+    assert!(changes.0.lock().unwrap().is_empty());
+    // One that starts from another text is still refused.
+    let late = edited.library.edit_entry(edited.entry, None, change("one two", "one"), false);
+    assert!(matches!(late, Err(Error::ChangedMeanwhile)));
+}
+
+#[test]
 fn an_edit_counts_as_one_of_the_text() {
     let edited = entry_with("one two");
     edited.edit("one two three");
