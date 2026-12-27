@@ -6,6 +6,7 @@ mod crash;
 mod edits;
 mod folders;
 mod import;
+mod notices;
 mod opening;
 mod positions;
 mod reading;
@@ -47,6 +48,11 @@ fn properties(name: &str) -> FolderProperties {
 }
 
 impl Library {
+    /// The clock stands still at this time from now on.
+    fn set_time(&self, now: i64) {
+        *self.clock.set.lock().unwrap() = Some(Time(now));
+    }
+
     fn new_folder(&self, name: &str, parent: Option<Uuid>) -> Uuid {
         self.add_folder(properties(name), None, parent).unwrap()
     }

@@ -69,7 +69,6 @@ impl Library {
             Tombstone::alone(id, ItemKind::Entry, record.version, change.now).save(change)?;
             change.remove_belongings(&mut record)?;
             change.execute("DELETE FROM entries WHERE id = ?", [id])?;
-            change.changes.folders.insert(record.folder_id);
             Ok(())
         })
     }
@@ -91,7 +90,6 @@ impl Change<'_> {
         }
         // Its entries and their texts go with it.
         self.execute("DELETE FROM folders WHERE id = ?", [folder.id])?;
-        self.changes.folders.insert(folder.id);
         Ok(())
     }
 
@@ -99,8 +97,6 @@ impl Change<'_> {
     fn remove_belongings(&mut self, entry: &mut EntryRecord) -> Result<()> {
         entry.discard_file(self);
         self.execute("DELETE FROM notes WHERE entry_id = ?", [entry.id])?;
-        self.changes.entries.insert(entry.id);
-        self.changes.notes.insert(entry.id);
         Ok(())
     }
 }

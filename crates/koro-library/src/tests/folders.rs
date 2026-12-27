@@ -265,14 +265,15 @@ fn a_choice_that_changes_nothing_keeps_its_date_and_another_beats_a_later_one() 
     let id = library.new_folder("Mine", None);
     assert_eq!(library.folder_record(id).continuous_playback.at, None);
     let off = FolderProperties { continuous_playback: false, ..properties("Mine") };
-    let future = Time(Time::now().0 + 1_000_000);
+    let future = Time(2_000);
     library.change_record(id, |folder: &mut FolderRecord| folder.continuous_playback.at = Some(future));
+    library.set_time(1_000);
 
     library.set_properties(id, properties("Mine"));
     assert_eq!(library.folder_record(id).continuous_playback.at, Some(future));
     library.set_properties(id, off.clone());
     let playback = library.folder_record(id).continuous_playback.0;
-    assert!(!playback.value && playback.at > Some(future));
+    assert_eq!((playback.value, playback.at), (false, Some(Time(2_001))));
 
     let new = library.add_folder(off, None, None).unwrap();
     assert!(library.folder_record(new).continuous_playback.at.is_some());
@@ -291,22 +292,9 @@ fn adding_an_entry_is_activity_and_renaming_is_not() {
 }
 
 #[test]
-fn a_change_goes_beyond_every_version_known() {
-    let library = library();
-    let id = library.new_folder("Mine", None);
-    library.change_record(id, |folder: &mut FolderRecord| (folder.version, folder.observed_version) = (3, 7));
-    library.set_properties(id, properties("New"));
-    assert_eq!(library.folder_record(id).version, 8);
-    // Deleted elsewhere in a later version: a move keeps it.
-    library.change_record(id, |folder: &mut FolderRecord| folder.observed_version = 9);
-    let other = library.new_folder("Other", None);
-    library.move_folder(id, Some(other)).unwrap();
-    assert_eq!(library.folder_record(id).version, 10);
-}
-
-#[test]
 fn an_entry_is_finished_and_unfinished_with_a_later_date() {
     let library = library();
+    library.set_time(1_000);
     let entry = library.new_entry(library.new_folder("Mine", None), "text");
     library.set_finished(entry, true).unwrap();
     let first = library.entry_record(entry).finished.0;

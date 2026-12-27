@@ -6,7 +6,7 @@ differs, and what was measured.
 ## Done
 
 - `koro-library`: folders, books, entries, notes, places, covers, deletion, import, what an edit does, and audio with its
-  timings. 108 tests.
+  timings. 112 tests.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
 - Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
@@ -42,7 +42,9 @@ Known, and left for now:
 - Once a test of the interface let go of the scroll bar and the app did not notice, so the place was not saved. XCUITest had
   stopped the app for seconds at the time. It did not come again, and the cause is not proven.
 
-**Phase 2b is not begun.** It starts from `docs/icloud-sync.md` and `SyncConvergenceTests` of koro-swift.
+**Phase 2b is begun.** The library is ready for a merge: the store itself notes what a change touched, a test sets the clock
+of each library, and `observed_version` is gone. The merge rules are next, from `docs/icloud-sync.md` and
+`SyncConvergenceTests` of koro-swift, its tests first.
 
 ## The reader on Apple systems
 
@@ -143,6 +145,10 @@ do, first of all to keep the list of the system until the text changes.
   properties of a folder are changed one by one.
 - **A failed read is no missing record.** A screen closes only when the core says that something was deleted. After any
   other failure it shows why and keeps what it had.
+- **The store notes what a change touched** (`notices.rs`), with triggers that compare the columns. No command says it, so
+  none can forget it: not a merge, and not a deletion that the store carries on to the entries of a folder. What is stored as
+  it was is told to nobody.
+- **A change takes the time once,** from the clock of its library. A test sets it, for each of its devices.
 - **A saved place is not a change of everything.** It comes all the time, so a reader asks again only for notes and
   entries that changed.
 - **What was asked for last is shown.** A text takes a moment to be made; one that is overtaken by an edit, another style
@@ -174,6 +180,7 @@ do, first of all to keep the list of the system until the text changes.
 | An edit clears the place of the user | The place moves with the words around it, and keeps its date | The user stays where they were, and new audio starts there |
 | Continuous playback raises the version of its folder | It has only its date | The switch would win over a name given on another device |
 | Saving what did not change raises the version | It is no change | As above |
+| `observedVersion` keeps the version of a deletion that waits for a screen (`ItemsInUse`) | No such field, and no deletion waits | The screens show copies, so nothing breaks when a record goes. The one other use, a folder that stays for an entry moved into it, takes its new version from the deletion in the same merge |
 | A quote is found by canonical equivalence | Unit by unit | The quote is cut from the same text |
 | The caller says what a note quotes | The library cuts it from the text | It cannot differ from its range |
 

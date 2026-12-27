@@ -10,15 +10,29 @@ use serde::{Deserialize, Serialize};
 pub struct Time(pub i64);
 
 impl Time {
-    pub fn now() -> Self {
-        let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        Self(since.as_millis() as i64)
-    }
-
     /// The date of a change made at `now` of something dated `stored`: later than that even when this clock is behind the
     /// one of the device that set it, so that the change is never ignored.
     pub(crate) fn after(now: Self, stored: Option<Self>) -> Self {
         stored.map_or(now, |stored| now.max(Self(stored.0.saturating_add(1))))
+    }
+}
+
+/// Where a library takes the time from: the system, unless a test sets it. Every change takes it once, so all it dates
+/// has one date.
+#[derive(Default)]
+pub(crate) struct Clock {
+    #[cfg(test)]
+    pub set: std::sync::Mutex<Option<Time>>,
+}
+
+impl Clock {
+    pub fn now(&self) -> Time {
+        #[cfg(test)]
+        if let Some(time) = *self.set.lock().unwrap() {
+            return time;
+        }
+        let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        Time(since.as_millis() as i64)
     }
 }
 

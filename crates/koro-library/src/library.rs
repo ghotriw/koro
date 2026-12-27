@@ -17,9 +17,10 @@ use crate::error::{Error, Result};
 use crate::files::{Files, remove_all};
 use crate::hierarchy::{Contents, Hierarchy};
 use crate::lock::Lock;
+use crate::notices;
 use crate::records::*;
 use crate::store::{self, Record};
-use crate::time::Time;
+use crate::time::{Clock, Time};
 use crate::timings::WordTiming;
 
 /// The library in one folder on the disk. It can be used from any thread: changes wait for each other, reading does not
@@ -28,6 +29,7 @@ pub struct Library {
     pub(crate) writer: Mutex<Connection>,
     reader: Mutex<Connection>,
     pub(crate) files: Files,
+    pub(crate) clock: Clock,
     pub(crate) observer: Mutex<Option<Arc<dyn Observer>>>,
     /// The last edit of each text since the library was opened, to carry the place of an open reader over it.
     pub(crate) edits: Mutex<HashMap<Uuid, TextEdit>>,
@@ -148,10 +150,12 @@ impl Library {
         let writer = store::open(root)?;
         let files = Files::open(root, &writer)?;
         files.remove_unnamed(&writer)?;
+        notices::watch(&writer)?;
         Ok(Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(store::open_reader(root)?),
             files,
+            clock: Clock::default(),
             observer: Mutex::default(),
             edits: Mutex::default(),
             _lock: lock,

@@ -124,22 +124,10 @@ impl Change<'_> {
         Ok(true)
     }
 
-    pub fn save_folder(&mut self, folder: &FolderRecord) -> Result<()> {
-        folder.save(self)?;
-        self.changes.folders.insert(folder.id);
-        Ok(())
-    }
-
-    fn save_entry(&mut self, entry: &EntryRecord) -> Result<()> {
-        entry.save(self)?;
-        self.changes.entries.insert(entry.id);
-        Ok(())
-    }
-
     fn note_activity(&mut self, id: Uuid) -> Result<()> {
         let mut folder = folder(self, id)?;
         folder.note_activity(self.now);
-        self.save_folder(&folder)
+        folder.save(self)
     }
 }
 
@@ -164,7 +152,7 @@ impl Library {
                 record.cover_file = Some(file);
                 record.cover_hash = Some(hash);
             }
-            change.save_folder(&record)?;
+            record.save(change)?;
             Ok(id)
         })
     }
@@ -196,15 +184,13 @@ impl Library {
                 None => false,
             };
             // It has a date of its own, so it raises no version.
-            let is_other_playback = to.continuous_playback != from.continuous_playback
-                && to.continuous_playback != record.continuous_playback.value;
-            if is_other_playback {
-                record.continuous_playback.set(to.continuous_playback, change.now);
+            if to.continuous_playback != from.continuous_playback {
+                record.continuous_playback.choose(to.continuous_playback, change.now);
             }
             if is_updated {
                 record.mark_updated(change.now);
             }
-            if is_updated || is_other_playback { change.save_folder(&record) } else { Ok(()) }
+            record.save(change)
         })
     }
 
@@ -228,7 +214,7 @@ impl Library {
                 return Ok(());
             }
             moved.move_into(parent, now);
-            change.save_folder(moved)?;
+            moved.save(change)?;
             // The move can open a ring, and the link that was passed over in it would then move another folder.
             let after = Hierarchy::new(&folders);
             let stay = |(folder, place): (&FolderRecord, Option<Uuid>)| {
@@ -239,7 +225,7 @@ impl Library {
             for (id, place) in stay {
                 let mut record = folder(change, id)?;
                 record.move_into(place, now);
-                change.save_folder(&record)?;
+                record.save(change)?;
             }
             Ok(())
         })
@@ -254,7 +240,7 @@ impl Library {
                 Some(stored) => stored.choose(speech, change.now),
                 None => record.speech = Some(Json(Dated { value: speech, at: Some(change.now) })),
             }
-            change.save_folder(&record)
+            record.save(change)
         })
     }
 }
@@ -280,7 +266,6 @@ impl Library {
             let mut record =
                 EntryRecord::new(Uuid::new_v4(), folder_id, title, ContentKind::Markdown, position, change.now);
             record.set_source(change, body.as_bytes(), &text)?;
-            change.changes.entries.insert(record.id);
             change.note_activity(folder_id)?;
             Ok(record.id)
         })
@@ -316,7 +301,6 @@ impl Library {
                 body.check(std::str::from_utf8(&source).map_err(|_| Error::DamagedText)?)?;
                 if source != body.to.as_bytes() {
                     change.edit = record.change_text(change, &body.to, deleting_recording)?.map(|edit| (id, edit));
-                    change.changes.notes.insert(id);
                     is_updated = true;
                 }
             }
@@ -329,7 +313,7 @@ impl Library {
                 return Ok(());
             }
             record.mark_text_updated(change.now);
-            change.save_entry(&record)
+            record.save(change)
         })
     }
 
@@ -345,9 +329,8 @@ impl Library {
             if record.folder_id == to {
                 return Ok(());
             }
-            change.changes.folders.insert(record.folder_id);
             record.move_into(to, next_position(change, to)?, change.now);
-            change.save_entry(&record)?;
+            record.save(change)?;
             change.note_activity(to)
         })
     }
@@ -365,9 +348,8 @@ impl Library {
             let (at, id) = (Some(Time::after(change.now, latest)), Some(Uuid::new_v4()));
             for (position, entry) in (0..).zip(&mut entries) {
                 entry.sort_order = Json(SortOrder { position, at, id });
-                change.save_entry(entry)?;
+                entry.save(change)?;
             }
-            change.changes.folders.insert(folder_id);
             Ok(())
         })
     }
@@ -377,7 +359,7 @@ impl Library {
             let mut record = entry(change, id)?;
             let at = Time::after(change.now, record.finished.at);
             *record.finished = Dated { value: is_finished.then_some(at), at: Some(at) };
-            change.save_entry(&record)
+            record.save(change)
         })
     }
 }
@@ -392,7 +374,7 @@ impl Library {
                 return Ok(());
             }
             folder.last_entry.set(Some(id), change.now);
-            change.save_folder(&folder)
+            folder.save(change)
         })
     }
 
@@ -416,7 +398,6 @@ impl Library {
                 let (text, at) = (record.text.0.clone(), position.next_date(change.now));
                 record.place = Some(Json(Place { offset: own, text, at }));
                 record.save(change)?;
-                change.changes.places.insert(id);
             }
             // Also at the same place: that of the book can be in another chapter.
             change.move_book_place(&record, offset)
@@ -441,7 +422,6 @@ impl Library {
             let offset = position.place.as_ref().map(|place| place.offset);
             record.set_position(position);
             record.save(change)?;
-            change.changes.places.insert(id);
             offset.map_or(Ok(()), |offset| change.move_book_place(&record, offset))
         })
     }
@@ -491,7 +471,7 @@ impl Change<'_> {
                 folder.reading_place = Some(Json(BookPlace { entry: entry.id, place }));
             }
         }
-        self.save_folder(&folder)
+        folder.save(self)
     }
 }
 
@@ -516,10 +496,8 @@ impl Library {
                 created_at: change.now,
                 updated_at: change.now,
                 version: 1,
-                observed_version: 0,
             };
             record.save(change)?;
-            change.changes.notes.insert(entry.id);
             Ok(record.id)
         })
     }
@@ -532,7 +510,6 @@ impl Library {
                 record.comment = comment.to;
                 record.mark_updated(change.now);
                 record.save(change)?;
-                change.changes.notes.insert(record.entry_id);
             }
             Ok(())
         })
@@ -543,7 +520,6 @@ impl Library {
             let record = note(change, id)?;
             Tombstone::alone(id, ItemKind::Note, record.version, change.now).save(change)?;
             change.execute("DELETE FROM notes WHERE id = ?", [id])?;
-            change.changes.notes.insert(record.entry_id);
             Ok(())
         })
     }
@@ -561,7 +537,6 @@ impl EntryRecord {
             created_at: now,
             updated_at: now,
             version: 0,
-            observed_version: 0,
             text_version: 0,
             text_updated_at: None,
             sort_order: Json(SortOrder { position, at: None, id: None }),

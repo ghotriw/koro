@@ -95,7 +95,8 @@ fn a_collection_starts_at_the_first_word_and_a_book_at_the_start_of_the_audio() 
 fn what_the_user_did_last_holds_whatever_the_clock_says() {
     let device = device();
     let text = device.library.entry(device.entry).unwrap().text;
-    let future = Time(Time::now().0 + 1_000_000);
+    let future = Time(2_000);
+    device.library.set_time(1_000);
     device.library.listen(device.entry, 1.5, None).unwrap();
     device.library.change_record(device.entry, |entry: &mut EntryRecord| {
         entry.listened.as_mut().unwrap().at = future;

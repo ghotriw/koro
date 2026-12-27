@@ -274,9 +274,7 @@ impl Library {
             record.set_position(position);
             record.keep_place(change, is_same)?;
             record.mark_updated(change.now);
-            record.save(change)?;
-            change.changes.entries.insert(entry);
-            Ok(())
+            record.save(change)
         })
     }
 
@@ -294,9 +292,7 @@ impl Library {
             record.keep_place(change, false)?;
             record.discard_file(change);
             record.audio_is_freed = true;
-            record.save(change)?;
-            change.changes.entries.insert(entry);
-            Ok(())
+            record.save(change)
         })
     }
 }

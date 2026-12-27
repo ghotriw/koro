@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::error::{Error, Result};
 
 /// Raised by a change of `schema.sql` that an older store does not fit.
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// "Koro", which tells the store from another program's.
 const APPLICATION: i64 = 0x4B6F_726F;
 

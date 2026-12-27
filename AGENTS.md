@@ -66,7 +66,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - Calls block their thread. The apps make them away from the main thread, through `LibraryModel` (`ask` to read, `change` or
   `inOrder`/`askInOrder` for what has to keep its order).
 - A screen gets what it shows in one call, read at one moment (`koro-library/src/screens.rs`), not put together from several.
-- The apps get copies, never live objects. After a change the core tells the `LibraryObserver` which records it touched;
+- The apps get copies, never live objects. After a change the core tells the `LibraryObserver` which records it touched (noted
+  by triggers of the store, `notices.rs`, never by hand);
   `LibraryModel` raises `revision`, `entryRevision` or `noteRevision`, and the screens ask again.
 - Every offset is in UTF-16 units. No byte offset leaves the core.
 - The core calls the app with no lock held, and only on the stack of the calling thread, never inside `with_stack`: Android

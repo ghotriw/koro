@@ -45,8 +45,6 @@ record! {
         created_at: Time,
         updated_at: Time,
         version: i64,
-        /// The greatest version known of it, of another device or a deletion. The next change here goes beyond it.
-        observed_version: i64,
         sort_position: i64,
         /// The folder it was put into. It may be missing, a book, or lead back here: read it through `Hierarchy`.
         parent_id: Option<Uuid>,
@@ -87,7 +85,6 @@ record! {
         created_at: Time,
         updated_at: Time,
         version: i64,
-        observed_version: i64,
         /// Counts the changes of the title and the text. Compared before the version: audio made for a text raises only
         /// that, and never wins over a text edited elsewhere meanwhile.
         text_version: i64,
@@ -130,7 +127,6 @@ record! {
         created_at: Time,
         updated_at: Time,
         version: i64,
-        observed_version: i64,
     }
 }
 
@@ -252,7 +248,6 @@ impl FolderRecord {
             created_at: now,
             updated_at: now,
             version: 0,
-            observed_version: 0,
             sort_position,
             parent_id: None,
             moved_at: None,
@@ -276,7 +271,7 @@ impl FolderRecord {
     }
 
     pub fn mark_updated(&mut self, now: Time) {
-        self.version = self.version.max(self.observed_version) + 1;
+        self.version += 1;
         self.updated_at = now;
     }
 
@@ -288,16 +283,12 @@ impl FolderRecord {
     pub fn move_into(&mut self, parent: Option<Uuid>, now: Time) {
         self.parent_id = parent;
         self.moved_at = Some(Time::after(now, self.moved_at));
-        // Deleted elsewhere, it waits here because a screen shows it: a move keeps it, as an edit does.
-        if self.observed_version > self.version {
-            self.mark_updated(now);
-        }
     }
 }
 
 impl EntryRecord {
     pub fn mark_updated(&mut self, now: Time) {
-        self.version = self.version.max(self.observed_version) + 1;
+        self.version += 1;
         self.updated_at = now;
     }
 
@@ -313,9 +304,6 @@ impl EntryRecord {
         self.folder_id = folder;
         self.moved_at = Some(Time::after(now, self.moved_at));
         self.sort_order = Json(SortOrder { position, at: None, id: Some(Uuid::new_v4()) });
-        if self.observed_version > self.version {
-            self.mark_updated(now);
-        }
     }
 
     /// The order of every list and of playback. Two devices can give equal positions.
@@ -326,7 +314,7 @@ impl EntryRecord {
 
 impl NoteRecord {
     pub fn mark_updated(&mut self, now: Time) {
-        self.version = self.version.max(self.observed_version) + 1;
+        self.version += 1;
         self.updated_at = now;
     }
 }

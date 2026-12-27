@@ -1,6 +1,5 @@
 //! One change to the library that is stored whole or not at all, files included.
 
-use std::collections::HashSet;
 use std::ops::Deref;
 use std::sync::PoisonError;
 
@@ -11,20 +10,8 @@ use uuid::Uuid;
 use crate::error::Result;
 use crate::files::{Files, Replaced, Unfinished};
 use crate::library::Library;
+use crate::notices::{self, Changes};
 use crate::time::Time;
-
-/// What a change touched. The app asks again for what it shows of it; what is gone was deleted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Changes {
-    /// Also when only the place of the user in them is another.
-    pub folders: HashSet<Uuid>,
-    /// Added, deleted, moved, or changed in their title, text or audio.
-    pub entries: HashSet<Uuid>,
-    /// Entries where only the place of the user is another. It is saved often.
-    pub places: HashSet<Uuid>,
-    /// Entries whose notes changed.
-    pub notes: HashSet<Uuid>,
-}
 
 /// Told after a change is stored, on the thread of the call that made it. No lock is held.
 pub trait Observer: Send + Sync {
@@ -38,7 +25,6 @@ pub struct Change<'a> {
     pub now: Time,
     pub added: Unfinished,
     pub replaced: Replaced,
-    pub changes: Changes,
     /// What the change did to the text of an entry.
     pub edit: Option<(Uuid, TextEdit)>,
 }
@@ -59,14 +45,14 @@ impl Library {
             let mut change = Change {
                 store: store.transaction_with_behavior(TransactionBehavior::Immediate)?,
                 files: &self.files,
-                now: Time::now(),
+                now: self.clock.now(),
                 added: Unfinished::default(),
                 replaced: Replaced::default(),
-                changes: Changes::default(),
                 edit: None,
             };
             let result = work(&mut change)?;
-            let Change { store, added, replaced, changes, edit, .. } = change;
+            let Change { store, added, replaced, edit, .. } = change;
+            let changes = notices::take(&store)?;
             checkpoint("before the commit");
             // Known together with the new text, and before anybody is told of it.
             let mut edits = edit.is_some().then(|| self.edits.lock().unwrap_or_else(PoisonError::into_inner));

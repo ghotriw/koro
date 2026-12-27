@@ -13,7 +13,6 @@ CREATE TABLE folders (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     version INTEGER NOT NULL,
-    observed_version INTEGER NOT NULL,
     sort_position INTEGER NOT NULL,
     parent_id BLOB,
     moved_at INTEGER,
@@ -46,7 +45,6 @@ CREATE TABLE entries (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     version INTEGER NOT NULL,
-    observed_version INTEGER NOT NULL,
     text_version INTEGER NOT NULL,
     text_updated_at INTEGER,
     sort_order TEXT NOT NULL,
@@ -87,8 +85,7 @@ CREATE TABLE notes (
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    version INTEGER NOT NULL,
-    observed_version INTEGER NOT NULL
+    version INTEGER NOT NULL
 ) STRICT;
 
 CREATE INDEX notes_by_entry ON notes (entry_id);

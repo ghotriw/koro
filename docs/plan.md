@@ -2,7 +2,7 @@
 
 Draft of 26 December 2026. Phase 0 is done ([results](phase-0.md)), and phase 1 too, except for the developer's look at
 some entries in Markdown ([results](phase-1.md)). The code of phase 2a is there,
-and its checks by hand are left ([state](phase-2.md)). Phase 2b is next.
+and its checks by hand are left ([state](phase-2.md)). Phase 2b is begun.
 
 Koro becomes one Rust core with two native apps: SwiftUI for iOS and macOS, Jetpack Compose for Android. The behaviour
 comes from [koro-swift](../../koro-swift), which stays the reference until the new app replaces it. Alignment comes from

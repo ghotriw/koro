@@ -18,7 +18,7 @@ use crate::files::{Unfinished, sync};
 use crate::library::Library;
 use crate::records::*;
 use crate::store::{Json, Record};
-use crate::time::{Dated, Time};
+use crate::time::Dated;
 
 const SOURCE: &str = "source.epub";
 
@@ -69,7 +69,7 @@ impl Library {
         };
         // Before the work, not after it.
         let speech = request.speech.map(Speech::normalized).transpose()?;
-        let (id, now) = (Uuid::new_v4(), Time::now());
+        let (id, now) = (Uuid::new_v4(), self.clock.now());
         let directory = self.files.book(id);
         let mut unfinished = Unfinished::default();
         unfinished.add(directory.clone());
@@ -157,14 +157,13 @@ impl Library {
                 folder.cover_file = Some(file);
                 folder.cover_hash = Some(hash);
             }
-            change.save_folder(&folder)?;
+            folder.save(change)?;
             BookRecord { folder_id: id, data: Json(data), source_file: Some(SOURCE.into()) }.save(change)?;
             for Chapter { record, source } in &chapters {
                 record.save(change)?;
                 change
                     .prepare_cached("INSERT INTO texts (entry_id, source) VALUES (?, ?)")?
                     .execute((record.id, source))?;
-                change.changes.entries.insert(record.id);
             }
             Ok(())
         })?;
