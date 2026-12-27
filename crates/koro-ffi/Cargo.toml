@@ -23,6 +23,11 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 koro-book.workspace = true
 koro-library.workspace = true
+koro-playback.workspace = true
 koro-speech.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true
+
+[dev-dependencies]
+rusqlite = "0.44"
+tempfile = "3"

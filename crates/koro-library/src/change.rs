@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use koro_book::TextEdit;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -61,6 +62,7 @@ impl Library {
             // An edit is known together with the new text, and before anybody is told of it.
             let recent = (!edits.is_empty()).then(|| self.recent());
             store.commit()?;
+            self.stored.fetch_add(1, Ordering::Relaxed);
             let mut recent = recent.unwrap_or_else(|| self.recent());
             recent.edits.extend(edits);
             recent.forget(&noted);

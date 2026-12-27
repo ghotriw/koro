@@ -10,3 +10,5 @@ publish.workspace = true
 [dependencies]
 koro-book.workspace = true
 koro-library.workspace = true
+koro-speech.workspace = true
+tempfile = "3"

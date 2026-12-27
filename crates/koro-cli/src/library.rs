@@ -1,9 +1,11 @@
 //! A library in a folder, for checks without an app.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::Instant;
 
 use koro_library::*;
+use koro_speech::Aligner;
 
 use crate::Result;
 
@@ -70,6 +72,36 @@ pub fn add(folder: &Path, files: &[&str]) -> Result<()> {
         };
         library.add_text_file(folder, file, &file.file_name().unwrap_or_default().to_string_lossy())?;
     }
+    Ok(())
+}
+
+pub fn entries(folder: &Path, id: &str) -> Result<()> {
+    for entry in Library::open(folder)?.entries(Uuid::parse_str(id)?)? {
+        let audio = if let AudioState::Here(_) = entry.audio { "audio" } else { "-" };
+        println!("{} {:>8} {audio:5} {}", entry.id, entry.text_length, entry.title);
+    }
+    Ok(())
+}
+
+/// Finds the words of the entry in the recording, and gives it a copy of the file as its audio.
+pub fn align(folder: &Path, entry: &str, recording: &Path, model: &Path) -> Result<()> {
+    let library = Library::open(folder)?;
+    let entry = library.entry(Uuid::parse_str(entry)?)?;
+    // On its own, an entry is one chapter that starts at 0.
+    let text = library.open_entry(entry.id, OpeningPlace::Saved)?.text.text;
+    let started = Instant::now();
+    let found = Aligner::load(model)?.align(recording, &text, |_| ControlFlow::Continue(()))?;
+    let count = found.len();
+    let words: Vec<TimedWord> = found.into_iter().filter(|found| found.spoken).map(|found| found.word).collect();
+    println!("{}: {} of {count} words in {:.1} s", entry.title, words.len(), started.elapsed().as_secs_f64());
+
+    // The library takes the file it is given away.
+    let name = recording.file_name().ok_or("the recording has no name")?;
+    let copies = tempfile::tempdir()?;
+    let file = copies.path().join(name);
+    std::fs::copy(recording, &file)?;
+    let origin = AudioOrigin::UserFile { name: name.to_string_lossy().into_owned() };
+    library.install_audio(entry.id, NewAudio { file, origin, text: entry.text, words })?;
     Ok(())
 }
 

@@ -465,7 +465,7 @@ pub struct ImportOutcome {
 ///
 /// Not `Library`: the Kotlin bindings use another one of that name.
 #[derive(uniffi::Object)]
-pub struct KoroLibrary(koro_library::Library);
+pub struct KoroLibrary(pub(crate) koro_library::Library);
 
 #[uniffi::export]
 impl KoroLibrary {

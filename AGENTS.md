@@ -19,6 +19,7 @@ cargo test --workspace
 cargo test -p koro-library a_book_is_one_text      # one test, by a part of its name
 cargo run -p koro-cli -- import book.epub          # what an import makes of a file; --dump for every range
 cargo run -p koro-cli -- library FOLDER add FILE   # fill or list a library, never that of a running app
+cargo run -p koro-cli -- library FOLDER align ENTRY RECORDING MODEL   # give an entry its recording, to listen to
 
 # Apple (needs xcodegen)
 scripts/apple-core.sh                              # core and Swift bindings into apple/generated
@@ -58,10 +59,10 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-speech`: Phonon (`ptts-ffi`, from the fork xn-ptts) and alignment (`speech-align`), both pinned to a commit in
   `Cargo.toml`. Core ML on Apple systems, CPU and ONNX Runtime elsewhere.
 - `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
-  again, so a field that differs does not compile.
+  again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile.
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
-  No app uses it yet.
+  `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. No app uses it yet.
 
 ### The boundary
 

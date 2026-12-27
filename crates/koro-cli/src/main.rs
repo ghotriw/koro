@@ -2,7 +2,9 @@
 //! be compared with those of `tools/swift-import`.
 //!
 //! `koro-cli library FOLDER` lists the library in a folder, and `koro-cli library FOLDER add FILE...` puts books and texts
-//! into it. Not for the library of an app that is running.
+//! into it. `entries ID` lists what is in one of its folders, and `align ENTRY RECORDING MODEL` finds the words of an entry
+//! in a recording and gives it that as its audio, to listen to in an app: MODEL is that of speech-align, compiled for Core
+//! ML on a Mac. Not for the library of an app that is running.
 
 mod dump;
 mod library;
@@ -23,8 +25,14 @@ fn main() -> ExitCode {
         ["import", "--dump", file] => import(Path::new(file), true),
         ["library", folder] => library::list(Path::new(folder)),
         ["library", folder, "add", ref files @ ..] => library::add(Path::new(folder), files),
+        ["library", folder, "entries", id] => library::entries(Path::new(folder), id),
+        ["library", folder, "align", entry, recording, model] => {
+            library::align(Path::new(folder), entry, Path::new(recording), Path::new(model))
+        }
         _ => {
-            eprintln!("usage: koro-cli import [--dump] FILE\n       koro-cli library FOLDER [add FILE...]");
+            eprintln!(
+                "usage: koro-cli import [--dump] FILE\n       koro-cli library FOLDER [add FILE... | entries ID | align ENTRY RECORDING MODEL]"
+            );
             return ExitCode::from(2);
         }
     };

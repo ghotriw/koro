@@ -1,0 +1,445 @@
+//! The player for the apps. The types are those of `koro-playback`, declared again as they are there: a field that differs
+//! does not compile. Many have another name here, since SwiftUI, Compose and Media3 have a `Button`, a `State` or a
+//! `Player` too. docs/phase-3.md says what every event and command means.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use koro_book::TextIdentity;
+use koro_library::{Changes, Uuid};
+use koro_playback::{
+    Action, Answer, Button, Command, Direction, Event, Failure, Go, Machine, Place, Question, ReaderEvent, Report,
+    Shown, ShownReader, Source, SpokenWord, State, Target, Waiting,
+};
+
+use crate::library::{KoroLibrary, LibraryError};
+
+/// What plays: one for a library, for as long as the app has it open. It starts no thread and calls nothing back.
+///
+/// Not `Player`: Media3 has one.
+#[derive(uniffi::Object)]
+pub struct KoroPlayer {
+    library: Arc<KoroLibrary>,
+    machine: Mutex<Machine>,
+    /// The machine counts the time from here.
+    began: Instant,
+    /// How many changes the library had stored when the app was told of a failure last. While it stores none, the next
+    /// failure is of the same row.
+    told_at: Mutex<Option<u64>>,
+}
+
+#[uniffi::export]
+impl KoroPlayer {
+    #[uniffi::constructor]
+    pub fn new(library: Arc<KoroLibrary>) -> Self {
+        Self { library, machine: Mutex::default(), began: Instant::now(), told_at: Mutex::default() }
+    }
+
+    /// Takes one event after the other, in the order they happened: on a queue of its own, away from the main thread. It
+    /// reads the library and never writes, so no change holds it up. The commands are carried out in their order, and
+    /// those of an earlier answer first.
+    pub fn handle(&self, event: Event) -> Answer {
+        let mut machine = self.machine.lock().unwrap_or_else(PoisonError::into_inner);
+        // Once it is its turn, or the time could go back.
+        let now = self.began.elapsed().as_millis() as u64;
+        machine.handle(event, now, &self.library.0)
+    }
+
+    /// Stores where the user is, whenever an answer says so: on the queue where the app makes its changes, and before it
+    /// is suspended or quits. When it fails the places stay noted for the next time, and only the first failure of a row
+    /// is thrown: the user is told once.
+    pub fn store(&self) -> Result<(), LibraryError> {
+        // Before it: a change that is stored right after the failure ends the row.
+        let stored = self.library.0.stored_changes();
+        let Err(error) = self.library.0.store() else { return Ok(()) };
+        let told_at = self.told_at.lock().unwrap_or_else(PoisonError::into_inner).replace(stored);
+        if told_at == Some(stored) { Ok(()) } else { Err(error.into()) }
+    }
+}
+
+/// A place in the text of an entry, and the text it was made in.
+#[uniffi::remote(Record)]
+#[uniffi(name = "TextPlace")]
+pub struct Place {
+    pub entry: Uuid,
+    pub offset: u32,
+    pub text: TextIdentity,
+}
+
+/// Where a button is. A reader has an ID that the app gives it and never uses again.
+#[uniffi::remote(Enum)]
+#[uniffi(name = "ButtonSource")]
+pub enum Source {
+    Reader(u64),
+    MiniPlayer,
+    /// The lock screen, headphones, a media key.
+    System,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayerEvent")]
+pub enum Event {
+    Button {
+        from: Source,
+        button: Button,
+    },
+    Reader {
+        reader: u64,
+        event: ReaderEvent,
+    },
+    /// About the command with this number.
+    Sound {
+        number: u64,
+        report: Report,
+    },
+    InterruptionBegan,
+    /// `resumes`: the system says that the sound may go on.
+    InterruptionEnded {
+        resumes: bool,
+    },
+    /// Headphones were pulled out.
+    OutputLost,
+    WentToBackground,
+    CameToFront,
+    LibraryChanged(Changes),
+    Launched,
+    Quitting,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayerButton")]
+pub enum Button {
+    Play,
+    Pause,
+    Seek(Target),
+    /// Seconds of the audio, back when negative.
+    Skip(f64),
+    Next,
+    Previous,
+    /// The answers to `Shown.question`.
+    Confirm,
+    Decline,
+    /// Of the mini player: the sound ends and is forgotten.
+    Close,
+    SetRate(f64),
+}
+
+/// In the entry that the bar with the button controls.
+#[uniffi::remote(Enum)]
+#[uniffi(name = "SeekTarget")]
+pub enum Target {
+    Seconds(f64),
+    Offset(u32),
+}
+
+#[uniffi::remote(Enum)]
+pub enum ReaderEvent {
+    /// `book` is the book the reader shows whole; without it the reader shows the entry of `place` alone. `is_chosen`: the
+    /// user named the place, by a row of the contents or a note, and it is not where they were.
+    Opened {
+        book: Option<Uuid>,
+        place: Place,
+        is_chosen: bool,
+    },
+    Closed,
+    /// It is in front again.
+    Shown,
+    /// The user scrolled there, and the text is still.
+    ReadTo(Place),
+    /// The user named a place in the open text, such as a note.
+    PlaceChosen(Place),
+    WordTapped(Place),
+    /// The user opened a chapter, or a section of it, from the contents. That is no reading yet.
+    ChapterOpened(Place),
+    LinkFollowed,
+    /// Back from where a link led.
+    WentBack,
+}
+
+/// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it
+/// is about, taken when the report is made: `Load` for the sound, `Seek`, `Prepare` or `Activate`.
+#[uniffi::remote(Enum)]
+#[uniffi(name = "SoundReport")]
+pub enum Report {
+    /// With its length in seconds, when that is known.
+    Loaded(Option<f64>),
+    /// Before `Loaded` it cannot be played, after it the sound broke off.
+    Failed,
+    Sought,
+    Time(f64),
+    Ended,
+    Prepared,
+    PrepareFailed,
+    Activated,
+    ActivationFailed,
+}
+
+/// Each has a higher number than those before it.
+#[uniffi::remote(Record)]
+#[uniffi(name = "PlayerCommand")]
+pub struct Command {
+    pub number: u64,
+    pub action: Action,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayerAction")]
+pub enum Action {
+    /// Ends the sound before it, with all that it had begun. `prepared` is the number of the `Prepare` that is taken over.
+    Load {
+        file: PathBuf,
+        start: f64,
+        rate: f64,
+        plays: bool,
+        prepared: Option<u64>,
+    },
+    Start,
+    Stop,
+    /// `plays`: the sound goes on, also when it had come to its end.
+    Seek {
+        seconds: f64,
+        plays: bool,
+    },
+    SetRate(f64),
+    Unload,
+    /// The next chapter, before this one ends.
+    Prepare {
+        file: PathBuf,
+    },
+    DropPrepared,
+    /// The audio session of iOS, the audio focus of Android.
+    Activate,
+    Deactivate,
+}
+
+#[uniffi::remote(Record)]
+#[uniffi(name = "PlayerAnswer")]
+pub struct Answer {
+    /// In their order.
+    pub commands: Vec<Command>,
+    /// None when it is as before.
+    pub shown: Option<Shown>,
+    /// There is something to store: `KoroPlayer.store`, where the app makes its changes.
+    pub stores: bool,
+}
+
+/// What the mini player, the readers and the lock screen show. They work out nothing themselves.
+#[uniffi::remote(Record)]
+#[uniffi(name = "PlayerShown")]
+pub struct Shown {
+    pub state: State,
+    /// What the player holds; none when it is idle.
+    pub entry: Option<Uuid>,
+    pub title: String,
+    pub folder: Option<Uuid>,
+    /// The folder is a book, and the entry a chapter.
+    pub in_book: bool,
+    /// The user wants it to play: the button is Pause, also while it loads or waits.
+    pub is_wanted: bool,
+    /// It was never played, only opened: no mini player and nothing on the lock screen.
+    pub is_preview: bool,
+    pub seconds: f64,
+    pub duration: Option<f64>,
+    /// Of the entry, 0 to 1.
+    pub share: f64,
+    pub rate: f64,
+    /// The word that is spoken, or where the sound rests.
+    pub word: Option<SpokenWord>,
+    pub can_seek: bool,
+    pub can_go_next: bool,
+    pub can_go_previous: bool,
+    pub question: Option<Question>,
+    /// The title of an entry that was passed over, since its audio could not be played.
+    pub skipped: Option<String>,
+    pub readers: Vec<ShownReader>,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayerState")]
+pub enum State {
+    Idle,
+    /// It plays once it is loaded.
+    Preparing,
+    Playing,
+    Paused,
+    Waiting(Waiting),
+    /// The entry ended, and nothing follows.
+    Finished,
+    Failed(Failure),
+}
+
+/// What an entry without audio here waits for.
+#[uniffi::remote(Enum)]
+#[uniffi(name = "WaitingFor")]
+pub enum Waiting {
+    /// To be spoken.
+    Speech,
+    /// The user's own file, which was not chosen yet.
+    File,
+    /// Another device has it.
+    Missing,
+    /// The user freed its space.
+    Freed,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayerFailure")]
+pub enum Failure {
+    /// There is no audio, or its file is gone.
+    NoAudio,
+    Unplayable,
+    /// The library could not be read, and why.
+    Library(String),
+}
+
+#[uniffi::remote(Record)]
+pub struct SpokenWord {
+    pub entry: Uuid,
+    pub start: u32,
+    pub end: u32,
+    pub text: TextIdentity,
+}
+
+#[uniffi::remote(Enum)]
+#[uniffi(name = "PlayDirection")]
+pub enum Direction {
+    Forward,
+    Backward,
+}
+
+/// Whether to leave a chapter the user is in: the other one opens at its beginning.
+#[uniffi::remote(Record)]
+#[uniffi(name = "PlayerQuestion")]
+pub struct Question {
+    pub direction: Direction,
+    /// Where it is asked.
+    pub from: Source,
+}
+
+#[uniffi::remote(Record)]
+pub struct ShownReader {
+    pub reader: u64,
+    /// The text goes with the spoken word, and with the entry when another one plays.
+    pub follows: bool,
+    /// It shows where a link led: the text stays there.
+    pub is_away: bool,
+    /// What its bar controls.
+    pub entry: Uuid,
+    /// The bar controls the sound, so its buttons are those of the sound.
+    pub controls_sound: bool,
+    pub seconds: f64,
+    /// By the words of the audio, while that is not loaded.
+    pub duration: Option<f64>,
+    pub share: f64,
+    /// Where the text has to go, when its number is another one than before.
+    pub go: Option<Go>,
+}
+
+/// The paused sound was moved, by a button or from another device.
+#[uniffi::remote(Record)]
+#[uniffi(name = "ReaderMove")]
+pub struct Go {
+    pub number: u64,
+    pub place: Place,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use koro_library::{FolderProperties, Library, Progress};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    struct Test {
+        root: TempDir,
+        player: KoroPlayer,
+        entry: Uuid,
+    }
+
+    impl Test {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let library = Library::open(root.path()).unwrap();
+            let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
+            let folder = library.add_folder(new, None, None).unwrap();
+            let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta").unwrap();
+            Self { root, player: KoroPlayer::new(Arc::new(KoroLibrary(library))), entry }
+        }
+
+        fn library(&self) -> &Library {
+            &self.player.library.0
+        }
+
+        fn read_to(&self, offset: u32) -> Answer {
+            let place = Place { entry: self.entry, offset, text: self.library().entry(self.entry).unwrap().text };
+            self.player.handle(Event::Reader { reader: 1, event: ReaderEvent::ReadTo(place) })
+        }
+
+        fn open(&self) {
+            let place = Place { entry: self.entry, offset: 0, text: self.library().entry(self.entry).unwrap().text };
+            let event = ReaderEvent::Opened { book: None, place, is_chosen: false };
+            self.player.handle(Event::Reader { reader: 1, event });
+        }
+
+        /// Another process changes the store until it is dropped, so nothing can be stored.
+        fn occupied(&self) -> rusqlite::Connection {
+            let store = rusqlite::Connection::open(self.root.path().join("library.sqlite")).unwrap();
+            store.execute_batch("BEGIN IMMEDIATE").unwrap();
+            store
+        }
+    }
+
+    #[test]
+    fn an_event_waits_for_no_change() {
+        let test = Test::new();
+        test.open();
+        let occupied = test.occupied();
+        std::thread::scope(|scope| {
+            assert!(test.read_to(6).stores);
+            let storing = scope.spawn(|| test.player.store());
+            std::thread::sleep(Duration::from_millis(50));
+            let started = Instant::now();
+            assert!(test.read_to(11).stores);
+            assert!(!storing.is_finished(), "it still waits");
+            assert!(started.elapsed() < Duration::from_secs(1));
+            drop(occupied);
+            storing.join().unwrap().unwrap();
+        });
+        // What was read while the place before was stored is not lost.
+        test.player.store().unwrap();
+        assert!(!test.library().has_notes());
+        assert_eq!(test.library().entry(test.entry).unwrap().place, Some(11));
+    }
+
+    #[test]
+    fn a_row_of_failures_is_told_once() {
+        let test = Test::new();
+        test.open();
+        let store = rusqlite::Connection::open(test.root.path().join("library.sqlite")).unwrap();
+        let fail = "CREATE TRIGGER full BEFORE UPDATE ON entries BEGIN SELECT RAISE(ABORT, 'full'); END";
+        store.execute_batch(fail).unwrap();
+        test.read_to(6);
+        assert!(test.player.store().is_err());
+        test.read_to(11);
+        test.player.store().unwrap();
+        assert!(test.library().has_notes(), "it is still not stored");
+
+        // Another change stores the notes, so the next failure is a new one.
+        store.execute_batch("DROP TRIGGER full").unwrap();
+        test.library().set_finished(test.entry, true).unwrap();
+        assert!(!test.library().has_notes());
+        // Also when a place was noted while that change was made: the player never sees the library without notes.
+        let text = test.library().entry(test.entry).unwrap().text;
+        test.library().note(&[Progress::Read { entry: test.entry, offset: 14, text }]).unwrap();
+        assert!(test.library().has_notes());
+        store.execute_batch(fail).unwrap();
+        test.read_to(17);
+        assert!(test.player.store().is_err());
+        store.execute_batch("DROP TRIGGER full").unwrap();
+        test.player.store().unwrap();
+        assert_eq!(test.library().entry(test.entry).unwrap().place, Some(17));
+    }
+}

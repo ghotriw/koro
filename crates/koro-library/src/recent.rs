@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 
 use koro_book::{TextEdit, TextIdentity};
@@ -143,6 +144,12 @@ impl Library {
     /// Stores what was noted. Every other change does the same first. When it fails the notes stay, to be stored later.
     pub fn store(&self) -> Result<()> {
         if self.has_notes() { self.change(|_| Ok(())) } else { Ok(()) }
+    }
+
+    /// How many changes were stored since the library was opened, each with what was noted before it. Another number means
+    /// that storing has worked meanwhile, also when there are notes again.
+    pub fn stored_changes(&self) -> u64 {
+        self.stored.load(Ordering::Relaxed)
     }
 
     /// The entry that played last on this device, while it is here.

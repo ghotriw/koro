@@ -2,6 +2,7 @@
 //! holds no lock while it calls the app back.
 
 mod library;
+mod player;
 
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::Path;

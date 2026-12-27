@@ -4,15 +4,16 @@
 `PlayDecision`, `NextEntry`, `NextChapterPreparation`, `PlaybackFollowing`, `LiveSpeech`, and their 284 tests. This page
 says who does what here.
 
-**State** (27 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`) and the machine
-(`koro-playback`) are done, with tests but not used by the apps yet. Next is `Player` in `koro-ffi`.
+**State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
+(`koro-playback`) and `KoroPlayer` in `koro-ffi` are done, with tests but not used by the apps yet. Next is Apple with
+`AVPlayer`.
 
 ## Who does what
 
 | Part | Does | Knows nothing of |
 |---|---|---|
 | `koro-playback`, a state machine | Takes one event and the time, gives commands and what to show. No threads, no files | SQLite, players, screens |
-| `Player` in `koro-ffi`, one for a library | Reads what the machine asks of the library, and writes what it wants saved | Players, screens |
+| `KoroPlayer` in `koro-ffi`, one for a library | Reads what the machine asks of the library, and writes what it wants saved | Players, screens |
 | The app | Plays files and sound, holds the audio session, shows, and talks to the lock screen | Which entry is next, where it starts, what is saved |
 
 The app makes two calls, both away from the main thread:
@@ -23,8 +24,11 @@ The app makes two calls, both away from the main thread:
 - **`store()`**, on the queue where the app makes its changes to the library, whenever an answer says so. It gives nothing
   to show but the reason of a failure: of answers from two queues an old one could be shown last.
 
-The core starts no thread and calls nothing back. That is the boundary the apps have now. `Player` holds no lock while it
-writes.
+The core starts no thread and calls nothing back. That is the boundary the apps have now. `KoroPlayer` holds no lock while
+it writes.
+
+Its types are those of the machine, many with another name (`PlayerButton`, `PlayerState`, `TextPlace`): SwiftUI, Compose
+and Media3 have a `Button`, a `State` and a `Player` too.
 
 ## How long a command lives
 
@@ -113,7 +117,7 @@ What the user did is **noted** in the memory of the library as soon as its event
   One of an entry that is gone is dropped.
 - **A note goes only if it is still the same one.** A change takes the notes as they are, writes them, and after its
   commit forgets those that no later one has replaced meanwhile. A place 200 noted while 100 is written stays.
-- **When storing fails** the notes stay, and `store()` says why, once. Every event but `Time` is an occasion to try again,
+- **When storing fails** the notes stay, and `store()` says why, once for a row of failures. Every event but `Time` is an occasion to try again,
   and so are the 15 s of playing. Until then only the end of the process loses them.
 - **The app waits for the last `store()`,** with the time the system gives: a background task on iOS, up to 5 s before the
   Mac quits, and on Android in the scope of the process, not in that of a screen.
@@ -204,8 +208,8 @@ that the app gives it, and names it in its events.
 ## Order of the work
 
 - **3a, a file:** noted places in the library; the machine with the tests for files, moves, places, readers and changes of
-  the library; then `Player`; then Apple with `AVPlayer`; then Android with Media3. `koro-cli` aligns a recording and puts
-  it into a test library.
+  the library; then `KoroPlayer`; then Apple with `AVPlayer`; then Android with Media3. `koro-cli library FOLDER align`
+  aligns a recording and puts it into a test library.
 - **3b, speech:** the trait and the buffer; the tests of `BookSpeechPlaybackTests` and `EntrySpeechTests`; sound on both
   systems; a jump on the Redmi, which takes 1.4 s now.
 - **3c, away from the screen:** the service with one `MediaSession` for files and speech, Now Playing, headphones,
@@ -235,3 +239,18 @@ cargo test any_history` tries other histories; they found five faults that no wr
 speech (3b), of what the system shows and of restores, which are not here yet.
 
 Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.
+
+## Measured
+
+A chapter of 56 minutes with 46,000 characters and 8,757 words, on the Mac with a release build (28 December 2026). No
+phone is measured yet.
+
+| Event | Time |
+|---|---|
+| Opening a reader, or reading on while paused | 4.5 to 5 ms |
+| Play, a seek, a pause, a tapped word | 1 to 1.5 ms |
+| A change of the library that touches the chapter | 2.3 ms |
+| `Time`, 20 times a second | 0.004 ms in the median, 0.006 in 99 of 100; 1.2 ms when the place is noted |
+
+Nearly all of it is reading the entry with its words (`Library::track`, 1.4 ms), which some events do more than once. That
+is short enough on a queue of its own, so nothing is kept in memory for it.

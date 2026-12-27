@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextIdentity, TextProjection, TimedWord};
@@ -32,6 +33,8 @@ pub struct Library {
     pub(crate) observer: Mutex<Option<Arc<dyn Observer>>>,
     /// What the store does not have yet. Reads go through it, see `Library::read`.
     pub(crate) recent: Mutex<Recent>,
+    /// How many changes were stored since it was opened.
+    pub(crate) stored: AtomicU64,
     /// The last field: it is given back once the store is closed.
     _lock: Lock,
 }
@@ -157,6 +160,7 @@ impl Library {
             clock: Clock::default(),
             observer: Mutex::default(),
             recent: Mutex::default(),
+            stored: AtomicU64::new(0),
             _lock: lock,
         })
     }
