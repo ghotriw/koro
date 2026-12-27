@@ -36,10 +36,13 @@ the report is made** and not when it is handled.
   is told to stop at the next block, and the next one waits for the engine. Whatever still comes of it has an old number
   and changes nothing.
 - **A seek** is open from the command until `Sought` with its number, from the completion of the system's player. While
-  one is open no `Time` counts: the player can still tell a time from before the seek, and it would carry a number that is
-  right. A seek that another one replaced is never confirmed. Nor does `Ended`: one that was sent just before the user
-  went back would start the next chapter. `Load` has its start inside, so its first times come after `Loaded`. If a
-  confirmation is missing for 2 s, the next `Time` or `Ended` counts again, or the place would stand still for good.
+  one is open no `Time` counts: the player can still tell a time from before the seek, and it would carry a number that
+  is right. A seek that another one replaced is never confirmed. Nor does `Ended`: one that was sent just before the
+  user went back would start the next chapter. Only after a seek to the end, of sound that plays, it counts at once: a
+  player tells the end one time, and which of the two comes first is its affair. `AVPlayer` told `Sought` first, and
+  `Ended` 40 to 250 ms later, also when it stood at the end already (measured on the Mac). Media3 is not measured.
+  `Load` has its start inside, so its first times come after `Loaded`. If a confirmation is missing for 2 s, the next
+  `Time` or `Ended` counts again, or the place would stand still for good.
 - **`Seek` says whether the sound goes on.** After its end `AVPlayer` stands still, and a seek alone does not start it.
 - **`Time` never goes back** without a seek: a report can be late, and its number is right. Only after a seek whose end was
   not told every time counts, or a wrong one would stand for good.

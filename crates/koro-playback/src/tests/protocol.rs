@@ -46,6 +46,50 @@ fn times_and_the_end_from_before_a_seek_do_not_count() {
     assert_eq!(test.shown.seconds, 21.0);
 }
 
+/// Which of the two comes first is up to the player, and the end is told once.
+#[test]
+fn the_end_counts_while_a_seek_to_the_end_is_open() {
+    let ends = |playing: bool, button: Button, is_sought_first: bool| {
+        let mut test = book(&[Audio, Audio]);
+        test.play_at(0, 90.0, playing);
+        test.press(button);
+        let sound = test.player.sound.as_mut().unwrap();
+        let (number, seek) = (sound.number, sound.seek.take().unwrap());
+        let mut reports = [(number, Report::Ended), (seek, Report::Sought)];
+        if is_sought_first {
+            reports.reverse();
+        }
+        for (number, report) in reports {
+            test.send(Event::Sound { number, report });
+        }
+        (test.held(), test.is_finished(0), test.shown.is_wanted)
+    };
+    for is_sought_first in [false, true] {
+        assert_eq!(ends(true, Button::Skip(15.0), is_sought_first), (Some(1), true, true));
+        assert_eq!(ends(true, Button::Seek(Target::Seconds(LENGTH)), is_sought_first), (Some(1), true, true));
+    }
+    // Before the end it can be from before the seek, and paused sound does not end.
+    assert_eq!(ends(true, Button::Skip(5.0), false), (Some(0), false, true));
+    assert_eq!(ends(false, Button::Skip(15.0), false), (Some(0), false, false));
+}
+
+/// The last entry stays, and what is told of the seek afterwards changes nothing.
+#[test]
+fn a_seek_to_the_end_of_the_last_entry_finishes_it() {
+    let mut test = collection(&[Audio]);
+    test.play_at(0, 90.0, true);
+    test.press(Button::Skip(15.0));
+    test.end();
+    assert_eq!((&test.shown.state, test.is_finished(0)), (&State::Finished, true));
+    test.settle();
+    assert_eq!(test.shown.state, State::Finished);
+    // It starts over.
+    test.press(Button::Play);
+    test.settle();
+    test.report(Report::Time(1.0));
+    assert_eq!((&test.shown.state, test.shown.seconds), (&State::Playing, 1.0));
+}
+
 /// Or the place would stand still for good.
 #[test]
 fn a_seek_whose_end_was_never_told_ends_after_two_seconds() {

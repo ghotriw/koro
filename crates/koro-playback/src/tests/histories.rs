@@ -240,7 +240,8 @@ impl History {
                 self.press(from, button);
             }
             13 => {
-                let seconds = self.random.below(110) as f64;
+                let anywhere = self.random.below(110) as f64;
+                let seconds = self.random.one(&[anywhere, LENGTH]);
                 let button = self.random.one(&[
                     Button::Seek(Target::Seconds(seconds)),
                     Button::Seek(Target::Offset(offset)),
@@ -303,6 +304,15 @@ impl History {
         let Some(sound) = &mut self.test.player.sound else { return };
         let number = sound.number;
         if !sound.is_ready {
+            return;
+        }
+        if sound.seek.is_some() && sound.plays && sound.seconds >= LENGTH {
+            // The player is at the end before it tells that it was sought.
+            sound.plays = false;
+            self.send(Event::Sound { number, report: Report::Ended }, Notes::Anything);
+            let test = &self.test;
+            let goes_on = test.player.sound.as_ref().is_some_and(|sound| sound.number == number);
+            assert!(!goes_on || !test.shown.is_wanted, "it stands at the end: {:#?}", self.done);
             return;
         }
         if sound.seek.is_some() {

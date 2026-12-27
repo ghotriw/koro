@@ -1019,7 +1019,13 @@ impl Turn<'_> {
         }
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         let Some(sound) = held.sound.as_mut().filter(|sound| sound.number == number) else { return Ok(()) };
-        // What is told while a seek is open can be from before it.
+        // From before it or not, the end is where a seek to the end leads. It is told once, and maybe before `Sought`.
+        // Also just short of it: to lose the last half second is better than to wait for an end that was told already.
+        let is_end = sound.duration.is_some_and(|duration| held.seconds >= duration - END);
+        if report == Report::Ended && held.wants && is_end {
+            sound.seek = None;
+        }
+        // What else is told while a seek is open can be from before it.
         if sound.seek.take_if(|(_, until)| self.now >= *until).is_some() {
             sound.is_unsure = true;
         }
