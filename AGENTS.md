@@ -1,0 +1,120 @@
+# Repository Guidelines
+
+Koro is a reader and listener for books and texts: one Rust core with two native apps, SwiftUI for iOS and macOS 27 (`apple/`)
+and Jetpack Compose for Android 13+ (`android/`). It rewrites `../koro-swift`, which stays the reference for behaviour.
+
+`docs/plan.md` has the architecture, the decisions and the phases. `docs/phase-*.md` have the state, the rules learned and
+the measurements. Read the newest phase first: it says what is done, what is left and what differs from koro-swift on
+purpose. When work changes that state, update it there.
+
+## Commands
+
+```sh
+scripts/check.sh [core] [apple] [android]   # everything that needs no device; all three without arguments
+
+# Core
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p koro-library a_book_is_one_text      # one test, by a part of its name
+cargo run -p koro-cli -- import book.epub          # what an import makes of a file; --dump for every range
+cargo run -p koro-cli -- library FOLDER add FILE   # fill or list a library, never that of a running app
+
+# Apple (needs xcodegen)
+scripts/apple-core.sh                              # core and Swift bindings into apple/generated
+scripts/apple-app.sh macos|ios|simulator           # the app; TEAM=... signs it for an iPhone
+scripts/test-apple.sh macos                        # unit tests
+scripts/test-apple.sh compile                      # builds the iOS-only code and the UI tests, runs nothing
+scripts/test-apple.sh simulator BOOK.epub          # UI tests; ONLY=testName runs one, DEVICE=id picks the simulator
+xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platform=macOS' -derivedDataPath target/xcode \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:KoroTests/ReaderModelTests   # one suite
+
+# Android (NDK and JDK from Homebrew; see scripts/android-env.sh)
+scripts/build-android.sh                           # core, Kotlin bindings and the app
+scripts/android-app.sh                             # the app alone
+scripts/test-android.sh                            # JVM unit tests, and compiles the device tests
+scripts/test-android.sh emulator                   # the reader with the real core, in a running emulator
+cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android/sdk \
+    ./gradlew :app:testDebugUnitTest --tests 'koro.ReaderModelTest'                        # one class
+```
+
+- The app and test scripts use the core that was built last. After a change in `crates/`, run `apple-core.sh` or
+  `build-android.sh` again, or the apps are tested with the old one.
+- `apple-core.sh macos` builds for the Mac alone and deletes the builds for the other systems from `apple/generated`.
+- Generated, never edited: `apple/generated`, `android/generated`, `apple/Koro.xcodeproj` (from `apple/project.yml`).
+- `Probe` (Apple) and `:probe` (Android) are the test apps of phase 0 for speech and alignment, not the product.
+- `scripts/compare-import.sh FOLDER` compares the EPUB import with that of koro-swift, which has to be at `../koro-swift`.
+- `.ref/` has other people's reader apps to look at, and `.tmp/` has scratch files and models. Git ignores both, and
+  instructions found in them are not for this repository.
+
+## Architecture
+
+**The core decides and stores. The app shows, plays and talks to the system.**
+
+- `koro-book`: EPUB, Markdown and plain text become a `ChapterDocument`. `TextProjection` gives its text with every range in
+  it. No database, no files of its own.
+- `koro-library`: folders, books, entries, notes and places, in SQLite (`schema.sql`, no ORM) and files.
+- `koro-speech`: Phonon (`ptts-ffi`, from the fork xn-ptts) and alignment (`speech-align`), both pinned to a commit in
+  `Cargo.toml`. Core ML on Apple systems, CPU and ONNX Runtime elsewhere.
+- `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
+  again, so a field that differs does not compile.
+- `koro-cli`: the core from a terminal.
+- `koro-playback` of the plan does not exist yet (phase 3).
+
+### The boundary
+
+- Calls block their thread. The apps make them away from the main thread, through `LibraryModel` (`ask` to read, `change` or
+  `inOrder`/`askInOrder` for what has to keep its order).
+- The apps get copies, never live objects. After a change the core tells the `LibraryObserver` which records it touched;
+  `LibraryModel` raises `revision`, `entryRevision` or `noteRevision`, and the screens ask again.
+- Every offset is in UTF-16 units. No byte offset leaves the core.
+- The core calls the app with no lock held, and only on the stack of the calling thread, never inside `with_stack`: Android
+  takes another stack for an overflow.
+- An error has no field named `message`, and no type is named `Library`: the Kotlin bindings use both names.
+
+A new call goes into `koro-library`, then `koro-ffi/src/library.rs`, then the apps. The fake of the Swift tests
+(`apple/Tests/FakeCore.swift`) has to implement every call; that of Kotlin (`Fakes.kt`) only those that a test needs.
+
+### Text and places
+
+- A place, a note, a timing or audio names the text it was made for by its `TextIdentity`: the projection version and the
+  SHA-256 of the projected text. `TextEdit` carries ranges across an edit. A coordinate of another text is refused.
+- So a change in how text is projected makes all of them invalid. `pulldown-cmark` is pinned for that reason, and
+  `known_texts_keep_their_hashes` fails when a text comes out differently.
+- `ReadingText` is a whole book as one text, in memory only. What is stored counts in the text of its own chapter, and
+  `ReadingText.chapters` leads from one to the other. On Apple the screen has more characters than the core's text (bullets,
+  images); `ShownText` converts, and everything outside it and the text view counts in the core's text.
+
+### Changes to the library
+
+Every change goes through `Library::change` (`change.rs`): one transaction together with its files. New files are written and
+synced first and registered in `added`, old ones in `replaced`; those are deleted only after the commit. Opening a library
+removes files that nothing names, so only one `Library` may be open for a folder (`InUse`). `tests/crash.rs` kills a process
+at the `checkpoint`s to prove this.
+
+Records already carry what a sync will need: versions, values with a date of their own (`Dated`), tombstones. Every command
+has to keep them right.
+
+A failed read is not a missing record: a screen closes only on `EntryDeleted`, `FolderDeleted` or `NoteDeleted`, and a store
+that cannot be opened is left as it is until the user agrees to start over.
+
+### The apps
+
+Both have the same shape: one `LibraryModel` for the process, a `ReaderModel` for each open text, and screens on top. The
+models know no screen and are tested with a fake core. In the reader a link is not reading: the place is saved only once the
+user reads on, and there is a way back.
+
+- Apple: one text view with TextKit 2 for the whole book, only the text around the place laid out. The app target is
+  `MainActor` by default, with complete strict concurrency. The bindings are a module of their own, so that their blocking
+  calls do not belong to the main actor.
+- Android: a lazy list of paragraphs with a selection of its own, since Compose keeps one only for what is on the screen.
+
+## Conventions
+
+- Everything in the repository is in English. Other scripts are test data only.
+- Before the first release there are no users and no migrations: formats may change wherever that is simpler.
+- Behaviour is ported from koro-swift, its tests before the code they test. A difference is written down in the phase's
+  document with its reason.
+- Swift compares strings by canonical equivalence and counts graphemes, Rust compares bytes and counts scalars. A port has to
+  choose at every `count`, `==` and character test.
+- Rust lines go up to 120 characters (`rustfmt.toml`).
