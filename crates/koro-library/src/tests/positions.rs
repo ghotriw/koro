@@ -157,11 +157,9 @@ fn the_same_audio_with_other_timings_keeps_the_exact_seconds() {
 fn audio_that_goes_with_an_edit_leaves_no_seconds() {
     let device = device();
     device.listen(1.5, None, EARLIER);
-    device.library.edit_entry(device.entry, None, Some("zero one two three"), false).unwrap();
-    assert_eq!(device.position(), Position::default());
-    // A place in the new text is where new audio starts.
-    let text = device.library.entry(device.entry).unwrap().text;
-    device.library.save_reading_place(device.entry, 9, &text).unwrap();
+    device.library.edit_now(device.entry, None, Some("zero one two three"), false).unwrap();
+    // The place stays at its word, where new audio starts.
+    assert_eq!((device.seconds(), device.offset()), (None, Some(9)));
     device.install("B", vec![word(0, 8, 0.0, 3.0), word(9, 18, 3.0, 6.0)]);
     assert_eq!(device.seconds(), Some(3.0));
 }

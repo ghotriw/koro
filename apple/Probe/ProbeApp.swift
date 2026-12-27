@@ -1,3 +1,4 @@
+import KoroBindings
 import AVFoundation
 import SwiftUI
 import Synchronization

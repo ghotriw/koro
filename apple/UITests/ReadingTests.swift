@@ -1,0 +1,163 @@
+import XCTest
+
+/// KORO_BOOK is the path of an EPUB on this Mac, which a simulator can read. scripts/test-apple.sh sets it.
+final class ReadingTests: XCTestCase {
+    @MainActor
+    func testABookOpensWhereItWasLeft() throws {
+        continueAfterFailure = false
+        let book = try XCTUnwrap(ProcessInfo.processInfo.environment["KORO_BOOK"])
+        let app = XCUIApplication()
+        app.launchArguments = ["-hidesTextFromTests", "YES"]
+        app.launch()
+        app.open(URL(filePath: book))
+        let alert = app.alerts.firstMatch
+        if alert.waitForExistence(timeout: 20) { alert.buttons.firstMatch.tap() }
+        keep(app, "library")
+
+        app.scrollViews.buttons.firstMatch.tap()
+        let read = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read'")).firstMatch
+        XCTAssert(read.waitForExistence(timeout: 5))
+        keep(app, "book")
+        read.tap()
+        // It is there once the text is.
+        let text = app.navigationBars.buttons["Chapters"]
+        XCTAssert(text.waitForExistence(timeout: 10))
+        sleep(3)
+        keep(app, "start")
+
+        // Deep into the book, by its chapters, and on from there.
+        app.buttons["Chapters"].tap()
+        for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp(velocity: .fast) }
+        let cells = app.collectionViews.firstMatch.cells
+        let chapter = cells.element(boundBy: cells.count / 2)
+        chapter.tap()
+        XCTAssert(text.waitForExistence(timeout: 10))
+        sleep(3)
+        keep(app, "chapter")
+        app.swipeUp(velocity: .slow)
+        sleep(2)
+        let left = app.staticTexts["probe"].label
+        // Really deep: at the start any place would do.
+        XCTAssertGreaterThan(try line(left), 1000)
+        keep(app, "left")
+
+        app.terminate()
+        app.launch()
+        app.scrollViews.buttons.firstMatch.tap()
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
+        XCTAssert(resume.waitForExistence(timeout: 5))
+        keep(app, "book again")
+        resume.tap()
+        XCTAssert(text.waitForExistence(timeout: 10))
+        sleep(4)
+        keep(app, "again")
+        // The very line.
+        XCTAssertEqual(app.staticTexts["probe"].label, left)
+
+        // Another size breaks the lines elsewhere: the same words are in the line that is there now.
+        app.buttons["Text Style"].tap()
+        app.steppers.firstMatch.buttons.element(boundBy: 1).tap()
+        sleep(4)
+        let place = try line(left)
+        let restyled = try line(app.staticTexts["probe"].label)
+        XCTAssert((place - 60...place).contains(restyled), "\(restyled) is not at \(place)")
+
+        // Lines of another width: still the same words.
+        app.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(4)
+        keep(app, "landscape")
+        let turned = try line(app.staticTexts["probe"].label)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssert((place - 160...place).contains(turned), "\(turned) is not at \(place)")
+    }
+
+    /// A folder, an entry in it, a note from a selection, and an edit that moves the note.
+    @MainActor
+    func testAnEntryIsWrittenReadAndEdited() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-hidesTextFromTests", "YES", "-displayMode", "list"]
+        app.launch()
+        let name = "Folder \(Int(Date.now.timeIntervalSince1970))"
+        choose("New Folder", in: app)
+        type(name, into: app.textFields["Name"])
+        app.buttons["Save"].tap()
+        app.staticTexts[name].tap()
+
+        choose("New Entry", in: app)
+        type("My Entry", into: app.textFields["Title"])
+        type("wonderful", into: app.textViews.firstMatch)
+        app.buttons["Save"].tap()
+        XCTAssert(app.staticTexts["My Entry"].waitForExistence(timeout: 5))
+        app.staticTexts["My Entry"].tap()
+
+        // The only word, at the top on the left.
+        XCTAssert(app.navigationBars["My Entry"].waitForExistence(timeout: 5))
+        sleep(1)
+        let bar = app.navigationBars["My Entry"].frame
+        let word = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: bar.maxY + 24))
+        word.press(forDuration: 1)
+        let add = app.descendants(matching: .any)["Add to Notes"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 5))
+        add.tap()
+        sleep(1)
+        keep(app, "note")
+        XCTAssert(app.staticTexts["probe"].label.hasSuffix("notes: 0 wonderful"), app.staticTexts["probe"].label)
+        // A row is one button with all its text.
+        let note = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'wonderful'")).firstMatch
+        app.buttons["Notes"].tap()
+        XCTAssert(note.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+
+        app.buttons["Edit"].tap()
+        // The text of the reader is under it.
+        let editor = app.textViews.element(boundBy: 1)
+        XCTAssert(editor.waitForExistence(timeout: 5))
+        type("A quite ", into: editor)
+        app.buttons["Save"].tap()
+        sleep(2)
+        keep(app, "edited")
+        // The line under the word moved with it.
+        XCTAssert(app.staticTexts["probe"].label.hasSuffix("notes: 8 wonderful"), app.staticTexts["probe"].label)
+        app.buttons["Notes"].tap()
+        XCTAssert(note.waitForExistence(timeout: 5))
+        keep(app, "notes")
+        app.buttons["Done"].tap()
+
+        // Marks alone are shown at once too.
+        app.buttons["Edit"].tap()
+        XCTAssert(editor.waitForExistence(timeout: 5))
+        type("**bold** ", into: editor)
+        app.buttons["Save"].tap()
+        sleep(2)
+        keep(app, "bold")
+    }
+
+    /// The offset at the reading line, from what the app says of its text view.
+    private func line(_ probe: String) throws -> Int {
+        try XCTUnwrap(probe.split(separator: ";").first?.split(separator: " ").last.flatMap { Int($0) }, probe)
+    }
+
+    @MainActor
+    private func choose(_ item: String, in app: XCUIApplication) {
+        app.buttons["Add"].tap()
+        app.buttons[item].tap()
+    }
+
+    @MainActor
+    private func type(_ text: String, into field: XCUIElement) {
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(text)
+    }
+
+    @MainActor @discardableResult
+    private func keep(_ app: XCUIApplication, _ name: String) -> Data {
+        let shot = app.screenshot()
+        if let folder = ProcessInfo.processInfo.environment["KORO_SHOTS"] {
+            try? shot.pngRepresentation.write(to: URL(filePath: folder).appending(path: "\(name).png"))
+        }
+        return shot.pngRepresentation
+    }
+}

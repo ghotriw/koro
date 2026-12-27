@@ -25,11 +25,11 @@ mod timings;
 
 pub use audio::{AudioOrigin, AudioSource, NewAudio};
 pub use change::{Changes, Observer};
-pub use commands::{FolderProperties, NewNote};
+pub use commands::{CoverChange, FolderProperties, NewNote, TextChange};
 pub use error::{Error, Result};
 pub use hierarchy::Contents;
 pub use import::{ImportObserver, ImportOutcome, ImportRequest, ImportStep};
-pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace};
+pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTarget};
 pub use reading::{Marker, ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingSpan, ReadingText, SpanKind};
 pub use records::{ContentKind, ContentsItem, Credit, FolderKind, ResourceRef, Speech};
 pub use time::Time;

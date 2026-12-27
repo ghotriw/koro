@@ -1,0 +1,112 @@
+import KoroBindings
+import SwiftUI
+
+@main
+struct KoroApp: App {
+    @State private var launcher = Launcher()
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                switch launcher.state {
+                case .opening: Color.clear
+                case .open(let library): LibraryWindow().environment(library)
+                case .failed(let error): NotOpened(error: error, launcher: launcher)
+                }
+            }
+            #if os(macOS)
+                .frame(minWidth: 420, minHeight: 480)
+            #endif
+            .task { await launcher.open() }
+            .onOpenURL { launcher.open(file: $0) }
+        }
+    }
+}
+
+/// Opens the library once for the whole app: a second one in the same folder is refused.
+@Observable
+final class Launcher {
+    enum State {
+        case opening
+        case open(LibraryModel)
+        case failed(LibraryError)
+    }
+
+    private(set) var state = State.opening
+    private var isWorking = false
+    /// Files another app opened in Koro before the library was there.
+    private var waiting: [URL] = []
+
+    /// The unit tests run in the app, and must not touch the user's library.
+    static let folder =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        ? URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
+        : URL.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    /// After a failure it can be called again. `startingOver` replaces the library by an empty one.
+    func open(startingOver: Bool = false) async {
+        if case .open = state { return }
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        let path = Self.folder.path(percentEncoded: false)
+        do {
+            let core = try await blocking {
+                try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
+            }
+            let library = LibraryModel(core)
+            state = .open(library)
+            for file in waiting { library.importBook(file) }
+            waiting = []
+        } catch let error as LibraryError {
+            state = .failed(error)
+        } catch {
+            state = .failed(.Failed(reason: error.localizedDescription))
+        }
+    }
+
+    func open(file: URL) {
+        if case .open(let library) = state { library.importBook(file) } else { waiting.append(file) }
+    }
+}
+
+/// The library could not be opened. It is replaced only when it has another format and the user agrees.
+private struct NotOpened: View {
+    let error: LibraryError
+    let launcher: Launcher
+    @State private var asks = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("The library cannot be opened", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(error.text)
+        } actions: {
+            Button("Try Again") { Task { await launcher.open() } }.buttonStyle(.borderedProminent)
+            if case .OtherFormat = error { Button("Start Over…") { asks = true } }
+        }
+        .confirmationDialog("Delete the library and start over?", isPresented: $asks, titleVisibility: .visible) {
+            Button("Delete Everything", role: .destructive) { Task { await launcher.open(startingOver: true) } }
+        } message: {
+            Text("All books, entries, notes and audio of the library on this device will be deleted.")
+        }
+    }
+}
+
+/// Runs a call of the core, which blocks its thread, away from the main thread and from Swift's own few.
+nonisolated func blocking<T: Sendable>(
+    on queue: DispatchQueue = .global(qos: .userInitiated), _ work: @escaping @Sendable () throws -> T
+) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        queue.async { continuation.resume(with: Result { try work() }) }
+    }
+}
+
+extension Error {
+    /// What went wrong, for the user. The core's errors have a text of their own, which Foundation does not know of: it would
+    /// give the name of the case.
+    nonisolated var text: String {
+        guard let text = (self as? LibraryError)?.description, let first = text.first else { return localizedDescription }
+        return first.uppercased() + text.dropFirst()
+    }
+}

@@ -2,15 +2,91 @@ name: Koro
 options:
   deploymentTarget:
     iOS: "27.0"
+    macOS: "27.0"
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    GENERATE_INFOPLIST_FILE: YES
+    # The core is built for arm64 alone.
+    ARCHS: arm64
+    # The C interface of the core.
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/generated/headers
 targets:
+  # The bindings of the core, a module of their own: its calls block, and must not belong to the main actor.
+  KoroBindings:
+    type: library.static
+    supportedDestinations: [iOS, macOS]
+    sources: [generated/swift]
+  Koro:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources: [Koro]
+    dependencies:
+      - target: KoroBindings
+      - framework: generated/KoroCore.xcframework
+        embed: false
+      - sdk: CoreML.framework
+      - sdk: Accelerate.framework
+    info:
+      path: generated/Koro-Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+    entitlements:
+      path: generated/Koro.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ghotriw.Koro
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        OTHER_LDFLAGS: -lc++
+        TARGETED_DEVICE_FAMILY: "1,2"
+    scheme:
+      testTargets: [KoroTests]
+  KoroTests:
+    type: bundle.unit-test
+    supportedDestinations: [iOS, macOS]
+    sources: [Tests]
+    dependencies:
+      - target: Koro
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ghotriw.KoroTests
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST[sdk=macosx*]: $(BUILT_PRODUCTS_DIR)/Koro.app/Contents/MacOS/Koro
+        TEST_HOST[sdk=iphone*]: $(BUILT_PRODUCTS_DIR)/Koro.app/Koro
+  # The check of phase 2a, on a simulator: import, read, close, open again at the same place.
+  KoroUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS]
+    sources: [UITests]
+    dependencies:
+      - target: Koro
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ghotriw.KoroUITests
+        TEST_TARGET_NAME: Koro
+    # Apart from the other tests, which also run on the Mac.
+    scheme:
+      testTargets: [KoroUITests]
+  # The test app of phase 0: speech and alignment.
   Probe:
     type: application
     platform: iOS
-    sources:
-      - Probe
-      # scripts/build-apple.sh writes it.
-      - generated/koro.swift
+    sources: [Probe]
     dependencies:
+      - target: KoroBindings
       - framework: generated/KoroCore.xcframework
         embed: false
       - sdk: CoreML.framework
@@ -18,10 +94,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ghotriw.koro.probe
-        CODE_SIGN_STYLE: Automatic
-        SWIFT_VERSION: "6.0"
-        SWIFT_STRICT_CONCURRENCY: complete
-        GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIFileSharingEnabled: YES
         OTHER_LDFLAGS: -lc++

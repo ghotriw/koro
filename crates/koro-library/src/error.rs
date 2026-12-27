@@ -1,6 +1,6 @@
 //! Why a call failed. Nothing was changed then.
 
-use koro_book::{DocumentError, ImportError};
+use koro_book::{DocumentError, ImportError, TranscriptError};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -19,6 +19,9 @@ pub enum Error {
     ContentsChanged,
     #[error("the text of a book cannot be edited")]
     ReadOnly,
+    /// What the user changed is no longer what they saw. They are asked before the other change is lost.
+    #[error("it was changed elsewhere meanwhile")]
+    ChangedMeanwhile,
     /// A place or a range was made in a text the entry no longer has.
     #[error("the text has changed meanwhile")]
     OtherText,
@@ -50,6 +53,8 @@ pub enum Error {
     /// it.
     #[error("the library has format {found}, this version of Koro uses format {}", crate::store::FORMAT)]
     OtherFormat { found: i64 },
+    #[error(transparent)]
+    UnreadableText(#[from] TranscriptError),
     /// Another `Library` has this folder open, here or in another process.
     #[error("the library is open already")]
     InUse,

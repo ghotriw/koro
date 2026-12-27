@@ -214,15 +214,20 @@ impl ChapterDocument {
 
     /// The note reference at a main-flow inline path of the projection, if the path leads to one.
     pub fn note_ref_at(&self, path: &[u32]) -> Option<&NoteRef> {
-        fn find<'a>(blocks: &'a [Block], path: &[u32]) -> Option<&'a NoteRef> {
+        match self.inline_at(path)? {
+            Inline::NoteRef(note) => Some(note),
+            _ => None,
+        }
+    }
+
+    /// The inline at a main-flow path of the projection. That of a run of a link is no inline.
+    pub fn inline_at(&self, path: &[u32]) -> Option<&Inline> {
+        fn find<'a>(blocks: &'a [Block], path: &[u32]) -> Option<&'a Inline> {
             let (&first, rest) = path.split_first()?;
             match &blocks.get(first as usize)?.content {
                 Content::Heading { inlines, .. } | Content::Paragraph { inlines } => {
                     let &[index] = rest else { return None };
-                    match inlines.get(index as usize)? {
-                        Inline::NoteRef(note) => Some(note),
-                        _ => None,
-                    }
+                    inlines.get(index as usize)
                 }
                 Content::Quotation { blocks } => find(blocks, rest),
                 Content::List(list) => {

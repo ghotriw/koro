@@ -1,15 +1,16 @@
 //! The library for the apps. The types are those of `koro-library`, declared again as they are there: a field that differs
 //! does not compile.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koro_book::TextIdentity;
 use koro_library::{
-    AudioOrigin, AudioSource, AudioState, Changes, ContentKind, Contents, ContentsItem, Credit, Entry, Folder,
-    FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, ReadingBlock, ReadingBlockKind, ReadingChapter,
-    ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech, Time, Uuid, WordTiming,
+    AudioOrigin, AudioSource, AudioState, Changes, ContentKind, Contents, ContentsItem, CoverChange, Credit, Entry,
+    Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, ReadingBlock, ReadingBlockKind,
+    ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech, TextChange, TextTarget, Time, Uuid,
+    WordTiming,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -111,6 +112,13 @@ pub enum AudioOrigin {
 }
 
 #[uniffi::remote(Enum)]
+pub enum TextTarget {
+    Url(String),
+    Place(ReadingPlace),
+    Note { label: String, text: String },
+}
+
+#[uniffi::remote(Enum)]
 pub enum AudioState {
     None,
     Here(PathBuf),
@@ -127,6 +135,7 @@ pub struct Entry {
     pub is_primary: bool,
     pub created_at: Time,
     pub finished_at: Option<Time>,
+    pub source_hash: String,
     pub text: TextIdentity,
     pub text_length: u32,
     pub place: Option<u32>,
@@ -176,11 +185,24 @@ pub struct NewNote {
     pub comment: String,
 }
 
+/// `from` is what the user started from.
+#[uniffi::remote(Record)]
+pub struct TextChange {
+    pub from: String,
+    pub to: String,
+}
+
 #[uniffi::remote(Record)]
 pub struct FolderProperties {
     pub name: String,
     pub icon: String,
     pub continuous_playback: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CoverChange {
+    Remove,
+    Set(Vec<u8>),
 }
 
 #[uniffi::remote(Record)]
@@ -288,6 +310,9 @@ pub enum LibraryError {
     EntryDeleted,
     #[error("the note was deleted meanwhile")]
     NoteDeleted,
+    /// Ask before the other change is replaced.
+    #[error("it was changed elsewhere meanwhile")]
+    ChangedMeanwhile,
     /// Ask again with what is in the folder now.
     #[error("what is in the folder has just changed, so nothing was deleted")]
     ContentsChanged,
@@ -317,6 +342,7 @@ impl From<koro_library::Error> for LibraryError {
             Error::FolderDeleted => Self::FolderDeleted,
             Error::EntryDeleted => Self::EntryDeleted,
             Error::NoteDeleted => Self::NoteDeleted,
+            Error::ChangedMeanwhile => Self::ChangedMeanwhile,
             Error::ContentsChanged => Self::ContentsChanged,
             Error::OtherText => Self::OtherText,
             Error::RecordingWouldBeLost => Self::RecordingWouldBeLost,
@@ -376,7 +402,7 @@ pub struct ImportOutcome {
     pub folder: Uuid,
     pub title: String,
     pub chapter_count: u32,
-    /// What the book lost on the way, to be shown.
+    /// What of the book is shown more simply or left out, each once with its count.
     pub losses: Vec<String>,
 }
 
@@ -427,11 +453,12 @@ impl KoroLibrary {
         let ImportRequest { file, file_name, parent, speech } = request;
         let request = koro_library::ImportRequest { file, file_name, parent, speech };
         let outcome = self.0.import_book(request, &Listener(listener))?;
-        let losses = outcome.report.of(koro_book::Severity::Loss);
-        let losses = losses.map(|issue| match &issue.path {
-            Some(path) => format!("{path}: {}", issue.detail),
-            None => issue.detail.clone(),
-        });
+        let mut losses = BTreeMap::new();
+        for issue in outcome.report.of(koro_book::Severity::Loss) {
+            *losses.entry(issue.detail.as_str()).or_insert(0) += issue.count;
+        }
+        let losses =
+            losses.into_iter().map(|(what, count)| if count > 1 { format!("{what} ({count})") } else { what.into() });
         Ok(ImportOutcome {
             folder: outcome.folder,
             title: outcome.title,
@@ -447,12 +474,15 @@ impl KoroLibrary {
         Ok(self.0.add_folder(new, cover.as_deref(), parent)?)
     }
 
-    pub fn change_folder(&self, id: Uuid, new: FolderProperties) -> Result<()> {
-        Ok(self.0.change_folder(id, new)?)
-    }
-
-    pub fn set_cover(&self, id: Uuid, image: Option<Vec<u8>>) -> Result<()> {
-        Ok(self.0.set_cover(id, image.as_deref())?)
+    /// Changes the properties that differ, and the cover when it is said how. `from` is what the user started from.
+    pub fn change_folder(
+        &self,
+        id: Uuid,
+        from: FolderProperties,
+        to: FolderProperties,
+        cover: Option<CoverChange>,
+    ) -> Result<()> {
+        Ok(self.0.change_folder(id, from, to, cover)?)
     }
 
     /// Without a parent it goes to the top.
@@ -475,15 +505,20 @@ impl KoroLibrary {
         Ok(self.0.add_entry(folder, title, &markdown)?)
     }
 
+    /// Adds a text or Markdown file. `name` is the one the user knows the file by.
+    pub fn add_text_file(&self, folder: Uuid, file: PathBuf, name: String) -> Result<Uuid> {
+        Ok(self.0.add_text_file(folder, &file, &name)?)
+    }
+
     /// None leaves the title or the text as it is.
     pub fn edit_entry(
         &self,
         id: Uuid,
-        title: Option<String>,
-        markdown: Option<String>,
+        title: Option<TextChange>,
+        markdown: Option<TextChange>,
         deleting_recording: bool,
     ) -> Result<()> {
-        Ok(self.0.edit_entry(id, title, markdown.as_deref(), deleting_recording)?)
+        Ok(self.0.edit_entry(id, title, markdown, deleting_recording)?)
     }
 
     pub fn move_entry(&self, id: Uuid, folder: Uuid) -> Result<()> {
@@ -516,6 +551,21 @@ impl KoroLibrary {
     /// Whether the entry is read as a part of its book.
     pub fn reads_in_book(&self, id: Uuid) -> Result<bool> {
         Ok(self.0.reads_in_book(id)?)
+    }
+
+    /// Where the link or the note reference at an offset of the entry's text leads.
+    pub fn target_at(&self, id: Uuid, offset: u32) -> Result<Option<TextTarget>> {
+        Ok(self.0.target_at(id, offset)?)
+    }
+
+    /// Where an anchor of the contents is in the text of its entry.
+    pub fn anchor_offset(&self, id: Uuid, anchor: String) -> Result<u32> {
+        Ok(self.0.anchor_offset(id, &anchor)?)
+    }
+
+    /// The share of a book before its reading place, 0 to 1.
+    pub fn book_progress(&self, id: Uuid) -> Result<f64> {
+        Ok(self.0.book_progress(id)?)
     }
 
     /// The source of an entry that can be edited.
@@ -556,6 +606,11 @@ impl KoroLibrary {
         Ok(self.0.notes(entry)?.into_iter().map(Into::into).collect())
     }
 
+    /// The notes of all entries of a folder, such as the chapters of a book.
+    pub fn folder_notes(&self, folder: Uuid) -> Result<Vec<EntryNote>> {
+        Ok(self.0.folder_notes(folder)?.into_iter().map(Into::into).collect())
+    }
+
     pub fn all_notes(&self) -> Result<Vec<EntryNote>> {
         Ok(self.0.all_notes()?.into_iter().map(Into::into).collect())
     }
@@ -564,7 +619,7 @@ impl KoroLibrary {
         Ok(self.0.add_note(new)?)
     }
 
-    pub fn set_comment(&self, id: Uuid, comment: String) -> Result<()> {
+    pub fn set_comment(&self, id: Uuid, comment: TextChange) -> Result<()> {
         Ok(self.0.set_comment(id, comment)?)
     }
 

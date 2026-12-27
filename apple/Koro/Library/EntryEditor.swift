@@ -1,0 +1,154 @@
+import KoroBindings
+import SwiftUI
+
+/// The title and the Markdown of an entry.
+struct EntryEditor: View {
+    enum Subject: Identifiable {
+        case new(folder: String)
+        case entry(Entry, markdown: String)
+
+        var id: String {
+            switch self {
+            case .new: "new"
+            case .entry(let entry, _): entry.id
+            }
+        }
+    }
+
+    let subject: Subject
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var text: String
+    @State private var isSaving = false
+    @State private var asksToDiscard = false
+    @State private var asksAboutRecording = false
+    @State private var error: String?
+    /// What the user started from.
+    @State private var started: (title: String, text: String)
+    /// What the entry is now, when it was changed elsewhere meanwhile.
+    @State private var other: Other?
+
+    private nonisolated struct Other: Sendable {
+        var title: String
+        var text: String
+    }
+
+    init(subject: Subject) {
+        self.subject = subject
+        let started = if case .entry(let entry, let markdown) = subject { (entry.title, markdown) } else { ("", "") }
+        _started = State(initialValue: started)
+        _title = State(initialValue: started.0)
+        _text = State(initialValue: started.1)
+    }
+
+    private var hasChanges: Bool { (title, text) != started }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { TextField("Title", text: $title) }
+                Section("Text, with Markdown") { TextEditor(text: $text).frame(minHeight: 260) }
+            }
+            // What is written now would not be saved, and lost when the editor closes.
+            .disabled(isSaving)
+            .editorSize(width: 620, height: 560)
+            .navigationTitle(isNew ? "New Entry" : "Edit Entry")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { if hasChanges { asksToDiscard = true } else { dismiss() } }.disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.disabled(isSaving || title.isBlank || text.isBlank)
+                }
+            }
+            .discardQuestion($asksToDiscard, hasChanges: hasChanges) { dismiss() }
+            .confirmationDialog("Delete the recording?", isPresented: $asksAboutRecording, titleVisibility: .visible) {
+                Button("Save and Delete the Recording", role: .destructive) { save(deletingRecording: true) }
+            } message: {
+                Text("Nothing in the new text matches the recording of this entry.")
+            }
+            .confirmationDialog(
+                "This entry was changed elsewhere", isPresented: .isSet($other), titleVisibility: .visible, presenting: other
+            ) { other in
+                Button("Replace It with Mine", role: .destructive) {
+                    // What the user left alone is taken as it is now.
+                    if title == started.title { title = other.title }
+                    if text == started.text { text = other.text }
+                    started = (other.title, other.text)
+                    save()
+                }
+                Button("Take the Other One") {
+                    Clipboard.copy(text)
+                    (title, text) = (other.title, other.text)
+                    started = (other.title, other.text)
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: { _ in
+                Text("Another window or device saved it while you were writing. If you take the other one, your text is copied.")
+            }
+            .alert("The entry was not saved", isPresented: .isSet($error), presenting: error) { _ in
+            } message: {
+                Text($0)
+            }
+        }
+    }
+
+    private var isNew: Bool { if case .new = subject { true } else { false } }
+
+    /// When it fails, the editor stays open with what the user wrote.
+    private func save(deletingRecording: Bool = false) {
+        isSaving = true
+        let (title, text) = (title.trimmingCharacters(in: .whitespacesAndNewlines), text)
+        // Only what the user changed: the rest may have changed elsewhere meanwhile.
+        let newTitle = title == started.title ? nil : TextChange(from: started.title, to: title)
+        let newText = text == started.text ? nil : TextChange(from: started.text, to: text)
+        Task {
+            defer { isSaving = false }
+            do {
+                try await library.inOrder { [subject] core in
+                    switch subject {
+                    case .new(let folder): _ = try core.addEntry(folder: folder, title: title, markdown: text)
+                    case .entry(let entry, _):
+                        try core.editEntry(
+                            id: entry.id, title: newTitle, markdown: newText, deletingRecording: deletingRecording)
+                    }
+                }
+                dismiss()
+            } catch LibraryError.ChangedMeanwhile {
+                await findOther()
+            } catch LibraryError.RecordingWouldBeLost {
+                asksAboutRecording = true
+            } catch {
+                self.error = error.text
+            }
+        }
+    }
+
+    private func findOther() async {
+        guard case .entry(let entry, _) = subject else { return }
+        do {
+            other = try await library.ask { core in
+                Other(title: try core.entry(id: entry.id).title, text: try core.markdown(id: entry.id))
+            }
+        } catch {
+            self.error = error.text
+        }
+    }
+}
+
+extension String {
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}
+
+extension View {
+    /// Of an editor in a sheet: a swipe does not close it while it has changes, and `asks` asks whether to give them up.
+    func discardQuestion(_ asks: Binding<Bool>, hasChanges: Bool, discard: @escaping () -> Void) -> some View {
+        interactiveDismissDisabled(hasChanges)
+            .confirmationDialog("Discard your changes?", isPresented: asks, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive, action: discard)
+                Button("Keep Editing", role: .cancel) {}
+            }
+    }
+}

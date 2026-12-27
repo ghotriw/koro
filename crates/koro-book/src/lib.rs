@@ -20,4 +20,4 @@ pub use markdown::markdown_document;
 pub use projection::*;
 pub use report::*;
 pub use stack::with_stack;
-pub use transcript::{TimeRange, Transcript, TranscriptError, decode_text, header_title};
+pub use transcript::{TimeRange, Transcript, TranscriptError, decode_text, header_title, text_document};

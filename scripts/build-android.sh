@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 . scripts/android-env.sh
 app=${1:-app}
 out=android/generated
-cargo build --release -p koro-ffi --target aarch64-linux-android --target-dir target/android
-library=target/android/aarch64-linux-android/release/libkoro.so
+cargo build --release -p koro-ffi --target aarch64-linux-android
+library=target/aarch64-linux-android/release/libkoro.so
 mkdir -p $out/jniLibs/arm64-v8a
 "$tools/bin/llvm-strip" -o $out/jniLibs/arm64-v8a/libkoro.so $library
 # Rust's own C++ library is linked in; the one of ONNX Runtime is not.

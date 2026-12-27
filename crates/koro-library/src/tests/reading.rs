@@ -51,6 +51,15 @@ fn a_chapter_that_cannot_be_read_says_so_and_the_others_stay() {
     assert!((text.chapters[0].end, text.chapters[1].start) == (0, 1) && text.text.starts_with("\nTwo\n"));
 }
 
+/// A failed read is never "there is no such text".
+#[test]
+fn a_store_that_cannot_be_read_is_an_error() {
+    let library = library();
+    let book = library.import(None).unwrap().folder;
+    library.change(|change| Ok(change.execute_batch("ALTER TABLE texts RENAME TO lost")?)).unwrap();
+    assert!(matches!(library.book_text(book), Err(Error::Database(_))));
+}
+
 #[test]
 fn blocks_cover_the_text_and_say_what_they_are_in() {
     let text = read(

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::audio::document;
 use crate::commands::{entries_of, entry, folder};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::library::Library;
 use crate::records::{ContentKind, EntryRecord, FolderKind};
 
@@ -101,8 +101,13 @@ struct Source {
 }
 
 impl Source {
-    fn read(store: &rusqlite::Connection, record: EntryRecord) -> Self {
-        Self { source: record.unchecked_source(store).ok(), record }
+    /// A store that cannot be read is an error, and no chapter without a text.
+    fn read(store: &rusqlite::Connection, record: EntryRecord) -> Result<Self> {
+        let source = match record.unchecked_source(store) {
+            Err(Error::MissingText) => None,
+            source => Some(source?),
+        };
+        Ok(Self { source, record })
     }
 
     /// The chapter as a text of its own.
@@ -140,7 +145,7 @@ impl Library {
         let sources = self.read(|store| {
             folder(store, book)?;
             let chapters = entries_of(store, book)?.into_iter().filter(|entry| entry.is_primary);
-            Ok(chapters.map(|entry| Source::read(store, entry)).collect::<Vec<_>>())
+            chapters.map(|entry| Source::read(store, entry)).collect::<Result<Vec<_>>>()
         })?;
         // On one thread: more of them wait for each other's memory. On a Redmi 10C a book of 382 chapters takes 0.11 s so, and
         // 0.5 s on its eight cores. One deep stack for all chapters.
@@ -149,7 +154,7 @@ impl Library {
 
     /// The text of one entry, such as an auxiliary chapter or an entry of a collection.
     pub fn entry_text(&self, id: Uuid) -> Result<ReadingText> {
-        self.read(|store| Ok(Source::read(store, entry(store, id)?))).map(Source::text)
+        self.read(|store| Source::read(store, entry(store, id)?)).map(Source::text)
     }
 
     /// Whether the entry is read as a part of its book.

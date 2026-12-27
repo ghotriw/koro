@@ -186,3 +186,14 @@ fn a_number_alone_can_be_unspoken() {
     assert_eq!(unspoken(&transcript), ["1. "]);
     assert!(parse("1.\n\nhello").unspoken.is_empty());
 }
+
+#[test]
+fn a_text_is_shown_without_its_directives_even_when_something_is_wrong() {
+    let shown = |source: &str| crate::text_document(source).projection().text().to_owned();
+    // Curly quotes come from a keyboard.
+    assert_eq!(shown("{title: “Lesson 1”}\r\n{skip: \"0:05\"}\n\nHello.\n{unspoken}\nWords"), "Hello.\nWords");
+    assert_eq!(shown("{skip: \"0:05\"}\nHello.\n\n[Note: see below"), "Hello.\n[Note: see below");
+    assert_eq!(shown("{skip: 5}\nHello."), "{skip: 5}\nHello.");
+    let source = "# One\n\n[Music]\ntwo";
+    assert_eq!(crate::text_document(source), Transcript::parse(source).unwrap().document);
+}

@@ -81,6 +81,27 @@ impl Library {
         self.save_listened(id, &audio, seconds, duration)
     }
 
+    /// An edit of what the entry says now.
+    fn edit_now(&self, id: Uuid, title: Option<&str>, body: Option<&str>, deleting_recording: bool) -> Result<()> {
+        let now = self.entry(id)?;
+        let title = title.map(|to| TextChange { from: now.title, to: to.into() });
+        let body = body.map(|to| TextChange { from: self.markdown(id).unwrap_or_default(), to: to.into() });
+        self.edit_entry(id, title, body, deleting_recording)
+    }
+
+    /// Sets all properties.
+    fn set_properties(&self, id: Uuid, new: FolderProperties) {
+        let now = self.folder(id).unwrap();
+        let from = FolderProperties { name: now.name, icon: now.icon, continuous_playback: now.continuous_playback };
+        self.change_folder(id, from, new, None).unwrap();
+    }
+
+    /// Another cover and nothing else.
+    fn set_cover(&self, id: Uuid, image: Option<&[u8]>) -> Result<()> {
+        let cover = image.map_or(CoverChange::Remove, |image| CoverChange::Set(image.into()));
+        self.change_folder(id, properties(""), properties(""), Some(cover))
+    }
+
     fn count(&self, table: &str) -> i64 {
         let sql = format!("SELECT count(*) FROM {table}");
         self.read(|store| Ok(store.query_row(&sql, [], |row| row.get(0))?)).unwrap()

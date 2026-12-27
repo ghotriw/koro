@@ -1,0 +1,237 @@
+import KoroBindings
+import SwiftUI
+
+/// The library for the screens. All they show are copies; after a change they ask again (`revision`).
+@Observable
+final class LibraryModel {
+    struct Import: Equatable {
+        var step: String
+        var share: Double
+    }
+
+    /// Every folder, each before what is in it, in the order they are shown.
+    private(set) var folders: [Folder] = []
+    private(set) var isLoaded = false
+    /// Why the folders could not be read at all.
+    private(set) var failure: String?
+    /// These grow with a change, and a screen asks again for what it shows of it. The place of the user is saved all the time,
+    /// so a screen that does not show it must not look at `revision`.
+    private(set) var revision = 0
+    /// Entries were added, moved or deleted, or have another title or text.
+    private(set) var entryRevision = 0
+    /// There are other notes, or they have other places.
+    private(set) var noteRevision = 0
+    private(set) var importing: Import?
+    /// Why the last change was not made, or what an import could not do.
+    var problem: String?
+
+    @ObservationIgnored private let core: KoroLibrary
+    /// One change at a time, in the order they were asked for: of two places the later one stays.
+    @ObservationIgnored private let changes = DispatchQueue(label: "ghotriw.Koro.changes", qos: .userInitiated)
+    @ObservationIgnored private let isCancelled = Flag()
+    @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var isStale = false
+
+    init(_ core: KoroLibrary) {
+        self.core = core
+        core.setObserver(observer: Observer(library: self))
+        Task { await refresh() }
+    }
+
+    private func changed(_ changes: Changes) {
+        if !changes.entries.isEmpty { entryRevision += 1 }
+        if !changes.notes.isEmpty { noteRevision += 1 }
+        revision += 1
+        if !changes.folders.isEmpty { Task { await refresh() } }
+    }
+
+    /// Reads the folders again. Changes that come meanwhile are read together, once more.
+    func refresh() async {
+        isStale = true
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        while isStale {
+            isStale = false
+            do {
+                folders = try await ask { try $0.folders() }
+                isLoaded = true
+                failure = nil
+            } catch {
+                // What was read before stays; without anything the screen says why.
+                if isLoaded { problem = error.text } else { failure = error.text }
+            }
+        }
+    }
+
+    func folder(_ id: String?) -> Folder? { folders.first { $0.id == id } }
+    func folders(in parent: String?) -> [Folder] { folders.filter { $0.parent == parent } }
+
+    // MARK: - Calls
+
+    /// Asks the core for something to show.
+    func ask<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T {
+        try await blocking { [core] in try work(core) }
+    }
+
+    /// As `ask`, for something that can be gone: none when it was deleted. Any other failure is an error, and says nothing
+    /// about whether it is there.
+    func find<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T? {
+        do {
+            return try await ask(work)
+        } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted, LibraryError.NoteDeleted {
+            return nil
+        }
+    }
+
+    /// Runs `work` after the changes asked for before.
+    func inOrder<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T {
+        try await blocking(on: changes) { [core] in try work(core) }
+    }
+
+    /// Makes a change that outlives the screen that asked for it, and shows why it failed.
+    func change(_ work: @escaping @Sendable (KoroLibrary) throws -> Void) {
+        // Put into the queue here and now, so that the order is that of the calls.
+        changes.async { [core] in
+            let result = Result { try work(core) }
+            Task { @MainActor in
+                guard case .failure(let error) = result else { return }
+                self.problem = error.text
+            }
+        }
+    }
+
+    /// Says whether `work` was done; if not, shows why.
+    @discardableResult
+    func attempt(_ work: () async throws -> Void) async -> Bool {
+        do {
+            try await work()
+            return true
+        } catch is CancellationError {
+        } catch LibraryError.Cancelled {
+        } catch {
+            problem = error.text
+        }
+        return false
+    }
+
+    // MARK: - Files
+
+    /// Imports a book. One at a time: another one meanwhile is refused with a message.
+    func importBook(_ file: URL, into parent: String? = nil) {
+        guard importing == nil else {
+            problem = "Another book is being imported. Try again when it is done."
+            return
+        }
+        importing = Import(step: "Copying", share: 0)
+        isCancelled.set(false)
+        Task {
+            await attempt {
+                let listener = Listener(library: self, isCancelled: isCancelled)
+                let outcome = try await ask { core in
+                    let scoped = file.startAccessingSecurityScopedResource()
+                    defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                    let path = file.path(percentEncoded: false)
+                    let request = ImportRequest(file: path, fileName: file.lastPathComponent, parent: parent, speech: nil)
+                    return try core.importBook(request: request, listener: listener)
+                }
+                if !outcome.losses.isEmpty {
+                    let some = outcome.losses.prefix(8).joined(separator: ", ")
+                    let more = outcome.losses.count > 8 ? " and more" : ""
+                    problem = "“\(outcome.title)” is imported. Shown more simply or left out: \(some)\(more)."
+                }
+            }
+            Self.discardInboxCopy(file)
+            importing = nil
+        }
+    }
+
+    func cancelImport() { isCancelled.set(true) }
+
+    /// iOS puts a copy of a file opened from another app into Documents/Inbox, which only the app can delete.
+    private static func discardInboxCopy(_ file: URL) {
+        let inbox = URL.documentsDirectory.appending(path: "Inbox").resolvingSymlinksInPath().path
+        guard file.deletingLastPathComponent().resolvingSymlinksInPath().path == inbox else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    func addTextFiles(_ files: [URL], to folder: String) {
+        Task {
+            await attempt {
+                let failed = try await inOrder { core in
+                    files.compactMap { file -> String? in
+                        let scoped = file.startAccessingSecurityScopedResource()
+                        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                        let path = file.path(percentEncoded: false)
+                        do {
+                            _ = try core.addTextFile(folder: folder, file: path, name: file.lastPathComponent)
+                            return nil
+                        } catch {
+                            return "\(file.lastPathComponent): \(error.text)"
+                        }
+                    }
+                }
+                if !failed.isEmpty { problem = "Not added:\n" + failed.joined(separator: "\n") }
+            }
+        }
+    }
+
+    // MARK: - What the core calls
+
+    private nonisolated final class Observer: LibraryObserver, @unchecked Sendable {
+        /// The core keeps the observer, and the library keeps the core.
+        weak let library: LibraryModel?
+        init(library: LibraryModel) { self.library = library }
+
+        func changed(changes: Changes) {
+            Task { @MainActor [library] in library?.changed(changes) }
+        }
+    }
+
+    private nonisolated final class Listener: ImportListener {
+        let library: LibraryModel
+        let isCancelled: Flag
+
+        init(library: LibraryModel, isCancelled: Flag) {
+            self.library = library
+            self.isCancelled = isCancelled
+        }
+
+        func progress(step: ImportStep, share: Double) -> Bool {
+            let text =
+                switch step {
+                case .copying: "Copying"
+                case .reading: "Reading the book"
+                case .savingImages: "Saving images"
+                case .saving: "Saving"
+                }
+            Task { @MainActor [library] in
+                if library.importing != nil { library.importing = Import(step: text, share: share) }
+            }
+            return !isCancelled.isSet
+        }
+
+        func cover(image: String) -> Data? { Images.cover(of: URL(filePath: image)) }
+    }
+}
+
+/// A switch that any thread can read.
+nonisolated final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set(_ value: Bool) { lock.withLock { self.value = value } }
+}
+
+extension Folder: @retroactive Identifiable {}
+extension Entry: @retroactive Identifiable {}
+extension EntryNote: @retroactive Identifiable {}
+
+extension Entry {
+    var isReadOnly: Bool { kind == .document }
+    var created: Date { Date(milliseconds: createdAt) }
+}
+
+extension Date {
+    nonisolated init(milliseconds: Int64) { self.init(timeIntervalSince1970: Double(milliseconds) / 1000) }
+}

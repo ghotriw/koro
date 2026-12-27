@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use koro_book::{TextEdit, TextIdentity, TextProjection, markdown_document, sha256_hex};
+use koro_book::{TextEdit, TextIdentity, TextProjection, Utf16Range, sha256_hex, text_document};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::files::Unfinished;
 use crate::library::Library;
 use crate::notes;
-use crate::position::Position;
+use crate::position::{Place, Position};
 use crate::records::{ContentKind, EntryRecord, FolderKind, FolderRecord};
 use crate::store::{Json, Record, value, words};
 use crate::timings::{self, WordTiming};
@@ -67,7 +67,7 @@ pub fn project(kind: ContentKind, source: &[u8]) -> Result<TextProjection> {
 
 pub fn document(kind: ContentKind, source: &[u8]) -> Result<koro_book::ChapterDocument> {
     match kind {
-        ContentKind::Markdown => Ok(markdown_document(std::str::from_utf8(source).map_err(|_| Error::DamagedText)?)),
+        ContentKind::Markdown => Ok(text_document(std::str::from_utf8(source).map_err(|_| Error::DamagedText)?)),
         ContentKind::Document => Ok(koro_book::ChapterDocument::from_json(source)?),
     }
 }
@@ -190,9 +190,14 @@ impl EntryRecord {
             } else {
                 self.remove_audio(change)?;
             }
-            // A place made in the old text points nowhere now.
-            self.place = None;
-            edit = Some(TextEdit::between(&old, &new));
+            let change = TextEdit::between(&old, &new);
+            // The place moves with the text around it, and keeps its date: an edit is no reading.
+            self.place = self.position().place.filter(|_| new.length() > 0).map(|place| {
+                let moved = change.map(Utf16Range::new(place.offset, 0)).map_or(change.prefix, |range| range.location);
+                let offset = notes::floor_offset(new.text(), moved.min(new.length() - 1));
+                Json(Place { offset, text: new.identity(), at: place.at })
+            });
+            edit = Some(change);
         }
         self.set_source(change, body.as_bytes(), &new)?;
         notes::reanchor(change, self.id, &new, edit.as_ref())?;

@@ -33,7 +33,7 @@ pub struct Transcript {
     /// `{ignore: "1:00-1:10, 2:00-2:05"}`: parts of the recording without this text. Their times count from after the
     /// part that `skip` leaves out, at the recording's own speed.
     pub ignore_ranges: Vec<TimeRange>,
-    /// The text without directives, to be stored and edited.
+    /// The text without directives. What is stored and edited is the source, which has them.
     pub markdown: String,
     pub document: ChapterDocument,
     /// What the recording does not have, in the main flow's text: parts between `{unspoken}` and `{endunspoken}`, and
@@ -83,6 +83,14 @@ impl Transcript {
             unspoken,
         })
     }
+}
+
+/// The text of an entry as it is shown: without its directives and the marks of what is not spoken. What makes no sense is
+/// shown as it is written: a header with a mistake whole, and a bracket that nothing closes as a bracket.
+pub fn text_document(source: &str) -> ChapterDocument {
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
+    let body = parse_header(&source).map_or(source.as_str(), |(_, body)| body);
+    markdown::markdown_document(&strip_markers(body).text)
 }
 
 /// The title in the directives before the text. Reads only those, so it can follow every keystroke in a long text.
@@ -177,7 +185,9 @@ fn parse_header(source: &str) -> Result<(Header, &str), TranscriptError> {
 fn directive<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let inside = line.strip_prefix('{')?.strip_suffix('}')?.trim();
     let value = inside.strip_prefix(key)?.strip_prefix(':')?.trim();
-    value.strip_prefix('"')?.strip_suffix('"').filter(|value| !value.contains('"'))
+    // A keyboard can make curly quotes of straight ones.
+    const QUOTES: [char; 6] = ['"', '“', '”', '„', '«', '»'];
+    value.strip_prefix(QUOTES)?.strip_suffix(QUOTES).filter(|value| !value.contains('"'))
 }
 
 /// Seconds, minutes and seconds, or hours, minutes and seconds.
@@ -213,8 +223,21 @@ enum Unspoken {
     Bracket,
 }
 
-/// Takes out the lines that only mark what is not spoken. Returns the text and the parts of it that are not.
+struct Stripped {
+    text: String,
+    /// The parts of the text that are not spoken.
+    unspoken: Vec<Range<usize>>,
+    /// Something that began was not ended.
+    is_open: bool,
+}
+
 fn take_out_markers(body: &str) -> Result<(String, Vec<Range<usize>>), TranscriptError> {
+    let Stripped { text, unspoken, is_open } = strip_markers(body);
+    if is_open { invalid("Found an unmatched static/unspoken block marker") } else { Ok((text, unspoken)) }
+}
+
+/// Takes out the lines that only mark what is not spoken.
+fn strip_markers(body: &str) -> Stripped {
     let mut text = String::with_capacity(body.len());
     let mut unspoken: Vec<Range<usize>> = vec![];
     let mut block = None;
@@ -256,10 +279,7 @@ fn take_out_markers(body: &str) -> Result<(String, Vec<Range<usize>>), Transcrip
             }
         }
     }
-    if block.is_some() {
-        return invalid("Found an unmatched static/unspoken block marker");
-    }
-    Ok((text, unspoken))
+    Stripped { text, unspoken, is_open: block.is_some() }
 }
 
 /// Whether a line has nothing but parts in brackets, such as `[Music] [Applause]`. `[page][1]` is a link, and so are two

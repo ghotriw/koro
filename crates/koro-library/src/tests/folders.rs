@@ -229,7 +229,7 @@ fn an_entry_does_not_go_into_a_book_nor_a_chapter_out_of_one() {
     assert!(matches!(library.add_entry(book, "New".into(), "text"), Err(Error::MoveNotPossible)));
     assert!(matches!(library.order_entries(book, &[]), Err(Error::MoveNotPossible)));
     assert!(matches!(library.delete_entry(chapter), Err(Error::ReadOnly)));
-    assert!(matches!(library.edit_entry(chapter, None, Some("text"), false), Err(Error::ReadOnly)));
+    assert!(matches!(library.edit_now(chapter, None, Some("text"), false), Err(Error::ReadOnly)));
 }
 
 #[test]
@@ -268,9 +268,9 @@ fn a_choice_that_changes_nothing_keeps_its_date_and_another_beats_a_later_one() 
     let future = Time(Time::now().0 + 1_000_000);
     library.change_record(id, |folder: &mut FolderRecord| folder.continuous_playback.at = Some(future));
 
-    library.change_folder(id, properties("Mine")).unwrap();
+    library.set_properties(id, properties("Mine"));
     assert_eq!(library.folder_record(id).continuous_playback.at, Some(future));
-    library.change_folder(id, off.clone()).unwrap();
+    library.set_properties(id, off.clone());
     let playback = library.folder_record(id).continuous_playback.0;
     assert!(!playback.value && playback.at > Some(future));
 
@@ -283,7 +283,7 @@ fn adding_an_entry_is_activity_and_renaming_is_not() {
     let library = library();
     let id = library.new_folder("Mine", None);
     library.change_record(id, |folder: &mut FolderRecord| folder.last_activity_at = Time(20));
-    library.change_folder(id, properties("New")).unwrap();
+    library.set_properties(id, properties("New"));
     assert_eq!(library.folder_record(id).last_activity_at, Time(20));
     assert_eq!((library.folder_record(id).version, library.folder(id).unwrap().name.as_str()), (1, "New"));
     library.new_entry(id, "text");
@@ -295,7 +295,7 @@ fn a_change_goes_beyond_every_version_known() {
     let library = library();
     let id = library.new_folder("Mine", None);
     library.change_record(id, |folder: &mut FolderRecord| (folder.version, folder.observed_version) = (3, 7));
-    library.change_folder(id, properties("New")).unwrap();
+    library.set_properties(id, properties("New"));
     assert_eq!(library.folder_record(id).version, 8);
     // Deleted elsewhere in a later version: a move keeps it.
     library.change_record(id, |folder: &mut FolderRecord| folder.observed_version = 9);
@@ -314,6 +314,30 @@ fn an_entry_is_finished_and_unfinished_with_a_later_date() {
     library.set_finished(entry, false).unwrap();
     let second = library.entry_record(entry).finished.0;
     assert!(second.value.is_none() && second.at > first.at);
+}
+
+/// Two windows with one folder.
+#[test]
+fn only_the_properties_the_user_changed_are_set() {
+    let library = library();
+    let id = library.new_folder("Mine", None);
+    let from = properties("Mine");
+    library.change_folder(id, from.clone(), properties("New"), None).unwrap();
+    let icon = FolderProperties { icon: "globe".into(), ..from.clone() };
+    library.change_folder(id, from.clone(), icon, None).unwrap();
+    let folder = library.folder(id).unwrap();
+    assert_eq!((folder.name.as_str(), folder.icon.as_str()), ("New", "globe"));
+
+    // The cover goes with them, or nothing does.
+    let change = || library.change_folder(id, from.clone(), properties("Newer"), Some(CoverChange::Set(b"new".into())));
+    library.refuse_to_store(true);
+    assert!(change().is_err());
+    library.refuse_to_store(false);
+    let folder = library.folder(id).unwrap();
+    assert!(folder.name == "New" && folder.cover.is_none() && library.file_names().is_empty());
+    change().unwrap();
+    let folder = library.folder(id).unwrap();
+    assert_eq!((folder.name.as_str(), std::fs::read(folder.cover.unwrap()).unwrap()), ("Newer", b"new".to_vec()));
 }
 
 // Deleting.
@@ -399,13 +423,15 @@ fn an_entry_and_a_note_leave_tombstones_of_the_next_version() {
             .unwrap()
     };
     let (first, second) = (add(), add());
-    library.set_comment(first, "other".into()).unwrap();
-    library.set_comment(first, "other".into()).unwrap();
+    let change = |from: &str, to: &str| TextChange { from: from.into(), to: to.into() };
+    library.set_comment(first, change("c", "other")).unwrap();
+    library.set_comment(first, change("c", "other")).unwrap();
+    assert!(matches!(library.set_comment(first, change("c", "third")), Err(Error::ChangedMeanwhile)));
     library.delete_note(first).unwrap();
     assert_eq!(library.tombstone(first).unwrap().version, Some(3));
     assert!(matches!(library.delete_note(first), Err(Error::NoteDeleted)));
 
-    library.edit_entry(entry, Some("New".into()), None, false).unwrap();
+    library.edit_now(entry, Some("New"), None, false).unwrap();
     library.delete_entry(entry).unwrap();
     assert_eq!(library.tombstone(entry).unwrap().version, Some(2));
     // That of the entry covers its notes.

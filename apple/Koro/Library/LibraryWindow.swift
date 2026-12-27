@@ -1,0 +1,140 @@
+import KoroBindings
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Where the user can go from the library.
+enum Route: Hashable {
+    case folder(String)
+    case reader(Opening)
+    case notes
+}
+
+/// A text to read, and where it opens.
+struct Opening: Hashable {
+    enum Place: Hashable {
+        /// Where the user left it.
+        case saved
+        /// The start of a chapter. It is saved only once the user reads on.
+        case chapter(String)
+        /// A section the contents name inside a chapter. It is saved as the start of a chapter is.
+        case section(entry: String, anchor: String)
+        /// A place the user chose, such as a note.
+        case offset(entry: String, UInt32)
+        /// Where a link of another text leads. It is saved only once the user reads on.
+        case link(entry: String, UInt32)
+    }
+
+    /// The folder of a book, or one entry.
+    var id: String
+    var isBook: Bool
+    var place = Place.saved
+
+    /// The reader of an entry: of its whole book, when it is a part of it.
+    static func entry(_ entry: Entry, in folder: Folder?, at place: Place = .saved) -> Opening {
+        let isInBook = folder?.kind == .book && entry.isPrimary && entry.kind == .document
+        return Opening(id: isInBook ? entry.folder : entry.id, isBook: isInBook, place: place)
+    }
+}
+
+struct LibraryWindow: View {
+    @Environment(LibraryModel.self) private var library
+    @State private var path: [Route] = []
+
+    var body: some View {
+        @Bindable var library = library
+        NavigationStack(path: $path) {
+            FolderScreen(id: nil, open: { path.append($0) })
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .folder(let id):
+                        if library.folder(id)?.kind == .book {
+                            BookScreen(id: id, open: { path.append($0) })
+                        } else {
+                            FolderScreen(id: id, open: { path.append($0) })
+                        }
+                    case .reader(let opening): ReaderScreen(opening: opening) { path.append(.reader($0)) }
+                    case .notes: NotesScreen(scope: .all) { path.append(.reader($0)) }
+                    }
+                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let importing = library.importing { ImportBanner(importing: importing, cancel: library.cancelImport) }
+        }
+        .onChange(of: library.folders.map(\.id)) { leaveDeletedFolders() }
+        .alert("Koro", isPresented: .isSet($library.problem), presenting: library.problem) { _ in
+        } message: {
+            Text($0)
+        }
+    }
+
+    /// A folder that is gone takes the screens above it along.
+    private func leaveDeletedFolders() {
+        let gone = path.firstIndex {
+            switch $0 {
+            case .folder(let id): library.folder(id) == nil
+            case .reader(let opening): opening.isBook && library.folder(opening.id) == nil
+            case .notes: false
+            }
+        }
+        if let gone { path.removeSubrange(gone...) }
+    }
+}
+
+private struct ImportBanner: View {
+    let importing: LibraryModel.Import
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(importing.step).font(.subheadline)
+                ProgressView(value: importing.share)
+            }
+            Button("Cancel", action: cancel)
+        }
+        .padding()
+        .glassEffect(in: .rect(cornerRadius: 20))
+        .padding()
+    }
+}
+
+extension Binding where Value == Bool {
+    /// Whether there is a value. Setting it to false takes the value away.
+    static func isSet<T: Sendable>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
+    }
+}
+
+extension View {
+    @ViewBuilder func inlineTitle() -> some View {
+        #if os(iOS)
+            navigationBarTitleDisplayMode(.inline)
+        #else
+            self
+        #endif
+    }
+
+    /// The size of an editor in a sheet on the Mac.
+    @ViewBuilder func editorSize(width: CGFloat = 460, height: CGFloat = 480) -> some View {
+        #if os(macOS)
+            formStyle(.grouped).frame(width: width, height: height)
+        #else
+            self
+        #endif
+    }
+}
+
+enum Clipboard {
+    static func copy(_ text: String) {
+        #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        #else
+            UIPasteboard.general.string = text
+        #endif
+    }
+}
+
+extension UTType {
+    static let markdown = UTType(filenameExtension: "md", conformingTo: .text) ?? .plainText
+}

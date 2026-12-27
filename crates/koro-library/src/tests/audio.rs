@@ -79,7 +79,7 @@ fn numbers_that_cannot_be_stored_are_refused() {
 fn audio_of_a_text_edited_meanwhile_or_of_a_deleted_entry_is_refused() {
     let (library, entry) = with_audio(generated());
     let (text, words) = (library.entry(entry).unwrap().text, vec![word(0, 5, 0.0, 1.0)]);
-    library.edit_entry(entry, None, Some("alpha"), false).unwrap();
+    library.edit_now(entry, None, Some("alpha"), false).unwrap();
     let new = || NewAudio { file: library.staged("B"), origin: generated(), text: text.clone(), words: words.clone() };
     assert!(matches!(library.install_audio(entry, new()), Err(Error::OtherText)));
     library.delete_entry(entry).unwrap();
@@ -90,9 +90,9 @@ fn audio_of_a_text_edited_meanwhile_or_of_a_deleted_entry_is_refused() {
 #[test]
 fn generated_audio_goes_with_the_text_it_spoke_and_stays_with_formatting() {
     let (library, entry) = with_audio(generated());
-    library.edit_entry(entry, None, Some("alpha **beta** gamma"), false).unwrap();
+    library.edit_now(entry, None, Some("alpha **beta** gamma"), false).unwrap();
     assert!(file(&library, entry).exists() && library.words(entry).unwrap().len() == 3);
-    library.edit_entry(entry, None, Some("alpha gamma"), false).unwrap();
+    library.edit_now(entry, None, Some("alpha gamma"), false).unwrap();
     assert_eq!(library.entry(entry).unwrap().audio, AudioState::None);
     assert!(library.file_names().is_empty() && library.count("timings") == 0);
     assert!(library.entry_record(entry).deleted_recordings.is_empty());
@@ -102,7 +102,7 @@ fn generated_audio_goes_with_the_text_it_spoke_and_stays_with_formatting() {
 fn a_recording_stays_with_the_words_that_are_left() {
     let (library, entry) = with_audio(recording());
     library.listen(entry, 2.5, None).unwrap();
-    library.edit_entry(entry, None, Some("alpha delta gamma"), false).unwrap();
+    library.edit_now(entry, None, Some("alpha delta gamma"), false).unwrap();
     assert!(file(&library, entry).exists());
     let words = library.words(entry).unwrap();
     assert_eq!(words, [word(0, 5, 0.0, 1.0), word(12, 17, 2.0, 3.0)]);
@@ -114,12 +114,12 @@ fn a_recording_stays_with_the_words_that_are_left() {
 fn a_recording_with_no_words_left_is_deleted_only_with_consent() {
     let (library, entry) = with_audio(recording());
     let before = library.entry_record(entry);
-    let result = library.edit_entry(entry, None, Some("nothing alike"), false);
+    let result = library.edit_now(entry, None, Some("nothing alike"), false);
     assert!(matches!(result, Err(Error::RecordingWouldBeLost)));
     assert_eq!(library.entry_record(entry), before);
     assert!(library.markdown(entry).unwrap() == "alpha beta gamma" && file(&library, entry).exists());
 
-    library.edit_entry(entry, None, Some("nothing alike"), true).unwrap();
+    library.edit_now(entry, None, Some("nothing alike"), true).unwrap();
     assert_eq!(library.entry(entry).unwrap().audio, AudioState::None);
     assert_eq!(library.entry_record(entry).deleted_recordings.0, [sha("A")]);
     assert!(library.file_names().is_empty());

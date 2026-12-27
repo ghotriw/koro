@@ -24,7 +24,7 @@ impl Edited {
     }
 
     fn edit(&self, body: &str) {
-        self.library.edit_entry(self.entry, None, Some(body), false).unwrap();
+        self.library.edit_now(self.entry, None, Some(body), false).unwrap();
     }
 
     fn range(&self, note: Uuid) -> Option<(u32, u32)> {
@@ -135,7 +135,7 @@ fn an_edit_counts_as_one_of_the_text() {
     assert_eq!((record.version, record.text_version, record.text_length), (1, 1, 13));
     assert!(record.text_updated_at.is_some());
     assert_eq!(edited.library.markdown(edited.entry).unwrap(), "one two three");
-    edited.library.edit_entry(edited.entry, Some("Title".into()), None, false).unwrap();
+    edited.library.edit_now(edited.entry, Some("Title"), None, false).unwrap();
     assert_eq!(edited.library.entry_record(edited.entry).text_version, 2);
     // Audio and places raise no version of the text.
     edited.library.save_reading_place(edited.entry, 4, &edited.text()).unwrap();
@@ -148,11 +148,50 @@ fn an_edit_that_cannot_be_stored_changes_nothing() {
     let note = edited.note(4, 7);
     let (before, text) = (edited.library.entry_record(edited.entry), edited.text());
     edited.library.refuse_to_store(true);
-    assert!(edited.library.edit_entry(edited.entry, None, Some("other"), false).is_err());
+    assert!(edited.library.edit_now(edited.entry, None, Some("other"), false).is_err());
     edited.library.refuse_to_store(false);
     assert_eq!(edited.library.entry_record(edited.entry), before);
     assert_eq!(edited.range(note), Some((4, 7)));
     assert_eq!(edited.library.current_offset(edited.entry, 4, &text).unwrap(), Some(4));
+}
+
+/// Two windows with one entry: the second one does not take the change of the first away unasked.
+#[test]
+fn an_edit_of_a_text_that_changed_meanwhile_is_refused() {
+    let edited = entry_with("one");
+    let (library, id) = (&edited.library, edited.entry);
+    let change = |from: &str, to: &str| Some(TextChange { from: from.into(), to: to.into() });
+    library.edit_entry(id, None, change("one", "first"), false).unwrap();
+    let before = library.entry_record(id);
+    let second = library.edit_entry(id, change("Entry", "Title"), change("one", "second"), false);
+    assert!(matches!(second, Err(Error::ChangedMeanwhile)));
+    assert_eq!(library.entry_record(id), before);
+    // The other field, the same change, and one that knows of the first are none that would lose anything.
+    library.edit_entry(id, change("Entry", "Title"), None, false).unwrap();
+    library.edit_entry(id, None, change("one", "first"), false).unwrap();
+    library.edit_entry(id, None, change("first", "second"), false).unwrap();
+    assert_eq!(library.markdown(id).unwrap(), "second");
+}
+
+/// A recording can come long after the text.
+#[test]
+fn directives_stay_in_the_source_and_out_of_the_text() {
+    let library = library();
+    let folder = library.new_folder("Mine", None);
+    let source =
+        "{title: \"Lesson 1\"}\n{skip: \"0:05\"}\n\nHello.\n\n{unspoken}\nVocabulary\n{endunspoken}\n\nGoodbye.";
+    let file = library.staged(&source.replace('\n', "\r\n"));
+    let entry = library.add_text_file(folder, &file, "x.txt").unwrap();
+    assert_eq!(library.entry(entry).unwrap().title, "Lesson 1");
+    assert_eq!(library.markdown(entry).unwrap(), source);
+    assert_eq!(library.document(entry).unwrap().projection().text(), "Hello.\nVocabulary\nGoodbye.");
+    // Another directive is no other text.
+    let text = library.entry(entry).unwrap().text;
+    library.edit_now(entry, None, Some(&source.replace("0:05", "0:09")), false).unwrap();
+    assert_eq!(library.entry(entry).unwrap().text, text);
+    // One that makes no sense is text.
+    let entry = library.new_entry(folder, "{json: 1}\nrest");
+    assert_eq!(library.document(entry).unwrap().projection().text(), "{json: 1}\nrest");
 }
 
 // Places.
@@ -168,7 +207,15 @@ fn the_reading_place_is_that_of_its_text() {
     // The end would mean that it was played through.
     edited.library.save_reading_place(edited.entry, 500, &text).unwrap();
     assert_eq!(place(), Some(12));
-    edited.edit("another text");
+    // It moves with the words around it, and an edit is no reading.
+    let at = || edited.library.entry_record(edited.entry).place.unwrap().at;
+    edited.library.save_reading_place(edited.entry, 8, &text).unwrap();
+    let before = at();
+    edited.edit("so one two three");
+    assert_eq!((place(), at()), (Some(11), before));
+    edited.edit("other");
+    assert_eq!(place(), Some(0));
+    edited.edit("");
     assert_eq!(place(), None);
 }
 
@@ -196,8 +243,8 @@ fn an_open_reader_keeps_its_place_over_an_edit() {
 
     edited.library.save_reading_place(edited.entry, 9, &old).unwrap();
     assert_eq!(edited.library.entry(edited.entry).unwrap().place, Some(12));
-    // The place that came with the new text goes before the edit.
-    assert_eq!(now(4), Some(12));
+    // What the reader shows moves with the edit, whatever is stored.
+    assert_eq!(now(4), Some(0));
 }
 
 #[test]
@@ -215,7 +262,7 @@ fn an_observer_can_carry_a_place_over_the_edit_it_is_told_of() {
     let text = library.entry(entry).unwrap().text;
     let reader = Arc::new(Reader(Mutex::default(), Arc::downgrade(&library), entry, text));
     library.set_observer(Some(reader.clone()));
-    library.edit_entry(entry, None, Some("so one two"), false).unwrap();
+    library.edit_now(entry, None, Some("so one two"), false).unwrap();
     assert_eq!(*reader.0.lock().unwrap(), Some(7));
 }
 

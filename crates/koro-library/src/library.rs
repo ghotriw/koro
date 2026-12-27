@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use koro_book::{ChapterDocument, NoteRef, NoteTarget, TextEdit, TextIdentity, TextProjection};
+use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextEdit, TextIdentity, TextProjection};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -73,6 +73,18 @@ pub struct ReadingPlace {
     pub offset: u32,
 }
 
+/// Where a link or a note reference leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextTarget {
+    Url(String),
+    Place(ReadingPlace),
+    /// The text of a note, and the label it is referred to by.
+    Note {
+        label: String,
+        text: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioState {
     None,
@@ -93,6 +105,8 @@ pub struct Entry {
     pub is_primary: bool,
     pub created_at: Time,
     pub finished_at: Option<Time>,
+    /// Of the source of the text: another one with the same `text` is another formatting.
+    pub source_hash: String,
     pub text: TextIdentity,
     pub text_length: u32,
     /// Where it opens.
@@ -267,6 +281,7 @@ impl Library {
             is_primary: record.is_primary,
             created_at: record.created_at,
             finished_at: record.finished.value,
+            source_hash: record.source_hash,
             text: record.text.0,
             text_length: record.text_length,
         }
@@ -314,19 +329,71 @@ impl Library {
         Ok(files.filter(|(_, path)| path.exists()).collect())
     }
 
-    /// The text a note reference of a chapter leads to: a note of the same chapter, or a block of another one.
-    pub fn referenced_text(&self, id: Uuid, reference: &NoteRef) -> Result<Option<String>> {
-        let text = match &reference.target {
-            NoteTarget::Local(note) => self.document(id)?.note_projection(note).ok().map(|note| note.text().to_owned()),
-            NoteTarget::Qualified { entry, anchor } => match Uuid::parse_str(entry) {
-                Ok(other) => match self.document(other) {
-                    Err(Error::EntryDeleted) => None,
-                    document => block_at(anchor, &document?.projection()),
-                },
-                Err(_) => None,
+    /// Where the link or the note reference at an offset of the entry's text leads; none where there is none, or when what
+    /// it names is not here.
+    pub fn target_at(&self, id: Uuid, offset: u32) -> Result<Option<TextTarget>> {
+        let document = self.document(id)?;
+        let text = document.projection();
+        let covers = |range: koro_book::Utf16Range| range.location <= offset && offset < range.end();
+        let is_target = |kind| matches!(kind, InlineKind::Link | InlineKind::NoteRef);
+        let found = text.inlines().iter().find(|inline| is_target(inline.kind) && covers(inline.range));
+        let target = match found.and_then(|inline| document.inline_at(&inline.path)) {
+            Some(Inline::Link(link)) => match &link.target {
+                LinkTarget::External { url } => Some(TextTarget::Url(url.clone())),
+                LinkTarget::Anchor(anchor) => {
+                    text.anchors().get(anchor).map(|&offset| TextTarget::Place(ReadingPlace { entry: id, offset }))
+                }
+                LinkTarget::Entry { entry, anchor } => self.other_text(entry)?.map(|(entry, text)| {
+                    let offset = anchor.as_ref().and_then(|anchor| text.anchors().get(anchor)).copied().unwrap_or(0);
+                    TextTarget::Place(ReadingPlace { entry, offset })
+                }),
             },
+            Some(Inline::NoteRef(reference)) => {
+                let text = match &reference.target {
+                    NoteTarget::Local(note) => document.note_projection(note).ok().map(|note| note.text().to_owned()),
+                    NoteTarget::Qualified { entry, anchor } => {
+                        self.other_text(entry)?.and_then(|(_, text)| block_at(anchor, &text))
+                    }
+                };
+                let label = reference.label.clone();
+                text.filter(|text| !text.is_empty()).map(|text| TextTarget::Note { label, text })
+            }
+            _ => None,
         };
-        Ok(text.filter(|text| !text.is_empty()))
+        Ok(target)
+    }
+
+    /// Where an anchor is in the text of the entry, such as that of an item of the contents. One the text does not have, and any
+    /// in a text that cannot be read, is its start.
+    pub fn anchor_offset(&self, id: Uuid, anchor: &str) -> Result<u32> {
+        match self.document(id) {
+            // The book opens all the same, and says so in place of the chapter.
+            Err(Error::MissingText | Error::DamagedText | Error::UnreadableDocument(_)) => Ok(0),
+            document => Ok(document?.projection().anchors().get(anchor).copied().unwrap_or(0)),
+        }
+    }
+
+    /// The text of the entry a document names, when it is here.
+    fn other_text(&self, name: &str) -> Result<Option<(Uuid, TextProjection)>> {
+        let Ok(id) = Uuid::parse_str(name) else { return Ok(None) };
+        match self.document(id) {
+            Err(Error::EntryDeleted) => Ok(None),
+            document => Ok(Some((id, document?.projection()))),
+        }
+    }
+
+    /// The share of a book before its reading place, 0 to 1.
+    pub fn book_progress(&self, id: Uuid) -> Result<f64> {
+        let Some(place) = self.folder(id)?.reading_place else { return Ok(0.0) };
+        let chapters = self.read(|store| entries_of(store, id))?;
+        let (mut before, mut total) = (0, 0);
+        for chapter in chapters.iter().filter(|chapter| chapter.is_primary) {
+            if chapter.id == place.entry {
+                before = total + u64::from(place.offset.min(chapter.text_length));
+            }
+            total += u64::from(chapter.text_length);
+        }
+        Ok(if total == 0 { 0.0 } else { before as f64 / total as f64 })
     }
 
     // Notes.
@@ -334,6 +401,11 @@ impl Library {
     /// The notes of an entry in the order of its text; those without a place come last.
     pub fn notes(&self, entry: Uuid) -> Result<Vec<Note>> {
         self.show_notes("WHERE entry_id = ?", [entry])
+    }
+
+    /// The notes of all entries of a folder.
+    pub fn folder_notes(&self, folder: Uuid) -> Result<Vec<Note>> {
+        self.show_notes("WHERE entry_id IN (SELECT id FROM entries WHERE folder_id = ?)", [folder])
     }
 
     /// Every note of the library, those of one entry together.

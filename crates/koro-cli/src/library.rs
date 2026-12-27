@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::time::Instant;
 
-use koro_book::Transcript;
 use koro_library::*;
 
 use crate::Result;
@@ -59,7 +58,8 @@ pub fn add(folder: &Path, files: &[&str]) -> Result<()> {
             }
             continue;
         }
-        let text = Transcript::parse(&koro_book::decode_text(&std::fs::read(file)?)?)?;
+        // One that cannot be read leaves no folder behind.
+        koro_book::decode_text(&std::fs::read(file)?)?;
         let folder = match texts {
             Some(folder) => folder,
             None => {
@@ -68,7 +68,7 @@ pub fn add(folder: &Path, files: &[&str]) -> Result<()> {
                 *texts.insert(library.add_folder(new, None, None)?)
             }
         };
-        library.add_entry(folder, text.title.unwrap_or(name), &text.markdown)?;
+        library.add_text_file(folder, file, &file.file_name().unwrap_or_default().to_string_lossy())?;
     }
     Ok(())
 }

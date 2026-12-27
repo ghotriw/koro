@@ -209,8 +209,9 @@ the reader open.
 phone, across chapters, on iPhone and on Android.
 
 **Behaviour is ported as it is.** No new playback features here. In a book, Next and Previous open the other chapter at
-its beginning, which drops the place it had; on screen the app asks first, from the lock screen it does not. In a
-collection every entry keeps its place. Previous never restarts the current entry. This is the phase with the most to lose.
+its beginning, which drops the place it had: a book has one current place. On screen the app asks first, from the lock
+screen it does not. An item of the contents starts at the section it names. In a collection every entry keeps its place.
+Previous never restarts the current entry. This is the phase with the most to lose.
 
 ### Phase 4. Audio that stays
 

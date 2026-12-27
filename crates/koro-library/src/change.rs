@@ -16,6 +16,7 @@ use crate::time::Time;
 /// What a change touched. The app asks again for what it shows of it; what is gone was deleted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
+    /// Also when only the place of the user in them is another.
     pub folders: HashSet<Uuid>,
     /// Added, deleted, moved, or changed in their title, text or audio.
     pub entries: HashSet<Uuid>,

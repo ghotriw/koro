@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 use std::sync::PoisonError;
 
-use koro_book::{TextEdit, TextIdentity, sha256_hex};
+use koro_book::{TextEdit, TextIdentity, decode_text, header_title, sha256_hex};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -25,6 +26,28 @@ pub struct FolderProperties {
     pub name: String,
     pub icon: String,
     pub continuous_playback: bool,
+}
+
+/// A change of a text in an editor. `from` is what the user started from: another window or device can have changed it
+/// since, and then the change is `ChangedMeanwhile`.
+#[derive(Debug, Clone)]
+pub struct TextChange {
+    pub from: String,
+    pub to: String,
+}
+
+impl TextChange {
+    fn check(&self, current: &str) -> Result<()> {
+        if current == self.from || current == self.to { Ok(()) } else { Err(Error::ChangedMeanwhile) }
+    }
+}
+
+/// What becomes of a folder's cover.
+#[derive(Debug, Clone)]
+pub enum CoverChange {
+    Remove,
+    /// A JPEG.
+    Set(Vec<u8>),
 }
 
 /// A quote the user chose on the screen.
@@ -77,6 +100,18 @@ impl Change<'_> {
         Ok((name, sha256_hex(image)))
     }
 
+    /// Gives the folder another cover, or none.
+    fn replace_cover(&mut self, folder: &mut FolderRecord, image: Option<&[u8]>) -> Result<()> {
+        let (file, hash) = image.map(|image| self.add_cover(image)).transpose()?.unzip();
+        if let Some(old) = std::mem::replace(&mut folder.cover_file, file) {
+            self.replaced.add(self.files.covers.join(old));
+        }
+        folder.cover_hash = hash;
+        // The user's own choice replaces a cover that is still on its way.
+        folder.awaited_cover_hash = None;
+        Ok(())
+    }
+
     pub fn save_folder(&mut self, folder: &FolderRecord) -> Result<()> {
         folder.save(self)?;
         self.changes.folders.insert(folder.id);
@@ -122,28 +157,31 @@ impl Library {
         })
     }
 
-    pub fn change_folder(&self, id: Uuid, new: FolderProperties) -> Result<()> {
+    /// Changes the properties that differ between `from`, which the user started from, and `to`. The others stay as they
+    /// are now, and so does the cover without a change of it.
+    pub fn change_folder(
+        &self,
+        id: Uuid,
+        from: FolderProperties,
+        to: FolderProperties,
+        cover: Option<CoverChange>,
+    ) -> Result<()> {
         self.change(|change| {
             let mut record = folder(change, id)?;
-            record.name = new.name;
-            record.icon = new.icon;
-            record.continuous_playback.choose(new.continuous_playback, change.now);
-            record.mark_updated(change.now);
-            change.save_folder(&record)
-        })
-    }
-
-    /// Gives the folder another cover, a JPEG, or none.
-    pub fn set_cover(&self, id: Uuid, image: Option<&[u8]>) -> Result<()> {
-        self.change(|change| {
-            let mut record = folder(change, id)?;
-            let (file, hash) = image.map(|image| change.add_cover(image)).transpose()?.unzip();
-            if let Some(old) = std::mem::replace(&mut record.cover_file, file) {
-                change.replaced.add(change.files.covers.join(old));
+            if to.name != from.name {
+                record.name = to.name;
             }
-            record.cover_hash = hash;
-            // The user's own choice replaces a cover that is still on its way.
-            record.awaited_cover_hash = None;
+            if to.icon != from.icon {
+                record.icon = to.icon;
+            }
+            if to.continuous_playback != from.continuous_playback {
+                record.continuous_playback.choose(to.continuous_playback, change.now);
+            }
+            match cover {
+                Some(CoverChange::Set(image)) => change.replace_cover(&mut record, Some(&image))?,
+                Some(CoverChange::Remove) => change.replace_cover(&mut record, None)?,
+                None => {}
+            }
             record.mark_updated(change.now);
             change.save_folder(&record)
         })
@@ -227,14 +265,23 @@ impl Library {
         })
     }
 
+    /// Adds a text or Markdown file at the end of the folder, with its directives, which a recording will need. The title is the one the file gives itself, else `name`, the
+    /// one the user knows the file by, without its extension.
+    pub fn add_text_file(&self, folder_id: Uuid, file: &Path, name: &str) -> Result<Uuid> {
+        let source = decode_text(&fs::read(file)?)?.replace("\r\n", "\n").replace('\r', "\n");
+        let title = header_title(&source).ok().flatten();
+        let name = Path::new(name).file_stem().map_or(name.into(), |stem| stem.to_string_lossy().into_owned());
+        self.add_entry(folder_id, title.unwrap_or(name), &source)
+    }
+
     /// Changes an entry's title or text; none leaves it as it is. What becomes of the audio is said at
     /// `EntryRecord::change_text`: without the user's consent an edit that would cost a recording fails with
     /// `RecordingWouldBeLost`.
     pub fn edit_entry(
         &self,
         id: Uuid,
-        title: Option<String>,
-        body: Option<&str>,
+        title: Option<TextChange>,
+        body: Option<TextChange>,
         deleting_recording: bool,
     ) -> Result<()> {
         if title.is_none() && body.is_none() {
@@ -246,11 +293,14 @@ impl Library {
                 if record.kind != ContentKind::Markdown {
                     return Err(Error::ReadOnly);
                 }
-                change.edit = record.change_text(change, body, deleting_recording)?.map(|edit| (id, edit));
+                let source = record.source(change)?;
+                body.check(std::str::from_utf8(&source).map_err(|_| Error::DamagedText)?)?;
+                change.edit = record.change_text(change, &body.to, deleting_recording)?.map(|edit| (id, edit));
                 change.changes.notes.insert(id);
             }
             if let Some(title) = title {
-                record.title = title;
+                title.check(&record.title)?;
+                record.title = title.to;
             }
             record.mark_text_updated(change.now);
             change.save_entry(&record)
@@ -382,8 +432,8 @@ impl Library {
     }
 }
 
-/// Itself in the same text, else the place that came with the new text, else carried over the last edit, or to its start
-/// when the edit touched the place.
+/// Itself in the same text, else carried over the last edit, or to its start when the edit touched the place, else the place
+/// that came with the new text.
 fn offset_now(
     record: &EntryRecord,
     offset: u32,
@@ -393,11 +443,10 @@ fn offset_now(
     if *made_in == *record.text {
         return Some(offset.min(record.text_length));
     }
-    if let Some(place) = record.position().place {
-        return Some(place.offset);
+    if let Some(edit) = edits.get(&record.id).filter(|edit| edit.from == *made_in) {
+        return Some(edit.map(koro_book::Utf16Range::new(offset, 0)).map_or(edit.prefix, |range| range.location));
     }
-    let edit = edits.get(&record.id).filter(|edit| edit.from == *made_in)?;
-    Some(edit.map(koro_book::Utf16Range::new(offset, 0)).map_or(edit.prefix, |range| range.location))
+    record.position().place.map(|place| place.offset)
 }
 
 impl Change<'_> {
@@ -450,11 +499,12 @@ impl Library {
         })
     }
 
-    pub fn set_comment(&self, id: Uuid, comment: String) -> Result<()> {
+    pub fn set_comment(&self, id: Uuid, comment: TextChange) -> Result<()> {
         self.change(|change| {
             let mut record = note(change, id)?;
-            if record.comment != comment {
-                record.comment = comment;
+            comment.check(&record.comment)?;
+            if record.comment != comment.to {
+                record.comment = comment.to;
                 record.mark_updated(change.now);
                 record.save(change)?;
                 change.changes.notes.insert(record.entry_id);
