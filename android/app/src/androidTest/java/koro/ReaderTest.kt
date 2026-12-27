@@ -1,0 +1,188 @@
+package koro
+
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.koro.ImportListener
+import uniffi.koro.ImportRequest
+import uniffi.koro.ImportStep
+import uniffi.koro.KoroLibrary
+import uniffi.koro.ReadingPlace
+
+/** The reader with the core, on a device. */
+@RunWith(AndroidJUnit4::class)
+class ReaderTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val folder = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, UUID.randomUUID().toString())
+    private val library = LibraryModel(
+        object : LibrarySource {
+            override fun open() = KoroLibrary.open(folder.path)
+            override fun startOver() = KoroLibrary.startOver(folder.path)
+        },
+        CoroutineScope(Dispatchers.Main),
+    )
+    private lateinit var book: String
+    private var opening by mutableStateOf<Opening?>(null)
+
+    @Before fun importTheBook() {
+        folder.mkdirs()
+        val file = File(folder.parentFile, "${folder.name}.epub")
+        val words = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor. ".repeat(12)
+        val filler = "<p>$words</p>".repeat(8)
+        writeBook(
+            file,
+            "one" to "<p><a href=\"two.xhtml#mid\">MIDDLE</a></p>$filler",
+            "two" to "<p>SECOND</p>$filler<p>$words<span id=\"mid\">TARGET</span> $words</p>$filler",
+            "three" to "",
+            "four" to "<p>FOUR</p><p>" + (0..<40).joinToString(" ") { "<a href=\"${if (it == 1) "two" else "one"}.xhtml\">here</a>" } + "</p>$filler",
+        )
+        compose.runOnUiThread { library.open() }
+        // Without a library every question to it would wait for ever.
+        compose.waitUntil(10_000) { library.folders != null || library.failure != null }
+        library.failure?.let { throw AssertionError("The library did not open", it) }
+        book = runBlocking {
+            library.ask {
+                it.importBook(ImportRequest(file.path, null, null, null), object : ImportListener {
+                    override fun progress(step: ImportStep, share: Double) = true
+                    override fun cover(image: String): ByteArray? = null
+                }).folder
+            }
+        }
+        file.delete()
+        compose.setContent {
+            CompositionLocalProvider(LocalLibrary provides library) {
+                opening?.let { ReaderScreen(it, open = { opening = it }, close = { opening = null }) }
+            }
+        }
+    }
+
+    private fun chapter(index: Int) = runBlocking { library.ask { it.entries(book)[index].id } }
+
+    /** What is stored, after the changes that were asked for. */
+    private fun place(): ReadingPlace? {
+        compose.waitForIdle()
+        return runBlocking { library.askInOrder { it.folder(book).readingPlace } }
+    }
+
+    private fun open(place: Opening.Place) {
+        compose.runOnIdle { opening = Opening(book, isBook = true, place) }
+        compose.waitUntil(5000) { compose.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    private fun leave() {
+        compose.runOnIdle { opening = null }
+        compose.waitForIdle()
+    }
+
+    private fun waitFor(text: String) =
+        compose.waitUntil(5000) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Longer than the reader waits before it saves. */
+    private fun rest() {
+        compose.mainClock.advanceTimeBy(1000)
+        Thread.sleep(600)
+        compose.waitForIdle()
+    }
+
+    @Test fun aLinkIntoAParagraphSavesNothing() {
+        open(Opening.Place.Chapter(chapter(0), null))
+        compose.onNodeWithText("MIDDLE").performTouchInput { click(centerLeft + Offset(10f, 0f)) }
+        waitFor("Back to where you were")
+        rest()
+        // The words before the target are above the screen, so its paragraph begins there.
+        val top = compose.onNodeWithText("TARGET", substring = true).fetchSemanticsNode().positionInRoot.y
+        assertTrue("$top", top < 0)
+        leave()
+        assertNull(place())
+    }
+
+    @Test fun leavingKeepsTheLine() {
+        val entries = library.entryRevision
+        open(Opening.Place.Chapter(chapter(0), null))
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 500f), 1000) }
+        leave()
+        val first = place()!!
+        // The lists of entries need not be read again for it.
+        assertEquals(entries, library.entryRevision)
+        assertTrue("$first", first.offset > "MIDDLE\n".length.toUInt())
+        // Opened again there, and left without reading.
+        open(Opening.Place.Saved)
+        rest()
+        leave()
+        assertEquals(first, place())
+    }
+
+    @Test fun anEmptyChapterOpensTheNextOne() {
+        open(Opening.Place.Chapter(chapter(2), null))
+        compose.onNodeWithText("FOUR").assertExists()
+        compose.onNodeWithContentDescription("Chapters").performClick()
+        waitFor("one")
+    }
+
+    @Test fun aScreenReaderGetsALongListOfLinks() {
+        open(Opening.Place.Chapter(chapter(3), null))
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun find(node: AccessibilityNodeInfo?): Pair<AccessibilityNodeInfo, Int>? {
+            if (node == null) return null
+            node.actionList.find { it.label == "Show 40 links" }?.let { return node to it.id }
+            return (0..<node.childCount).firstNotNullOfOrNull { find(node.getChild(it)) }
+        }
+        var found: Pair<AccessibilityNodeInfo, Int>? = null
+        // The tree is built once a service asks for it.
+        compose.waitUntil(5000) { find(automation.rootInActiveWindow).also { found = it } != null }
+        found!!.let { (node, action) -> node.performAction(action) }
+        waitFor("here (2)")
+        compose.onNodeWithText("here (2)").performClick()
+        // Its own target, and not that of the first link of this name.
+        waitFor("SECOND")
+        waitFor("Back to where you were")
+    }
+}
+
+/** An EPUB of chapters, each a name and its body. */
+private fun writeBook(file: File, vararg chapters: Pair<String, String>) {
+    val names = chapters.map { it.first }
+    ZipOutputStream(file.outputStream()).use { zip ->
+        fun add(name: String, content: String) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(content.toByteArray())
+        }
+        fun page(body: String) = "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>$body</body></html>"
+        add("mimetype", "application/epub+zip")
+        add("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+        add("c.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">test</dc:identifier><dc:title>Test</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${names.joinToString("") { "<item id=\"$it\" href=\"$it.xhtml\" media-type=\"application/xhtml+xml\"/>" }}</manifest><spine>${names.joinToString("") { "<itemref idref=\"$it\"/>" }}</spine></package>""")
+        add("nav.xhtml", page("<nav epub:type=\"toc\"><ol>${names.joinToString("") { "<li><a href=\"$it.xhtml\">$it</a></li>" }}</ol></nav>"))
+        for ((name, body) in chapters) add("$name.xhtml", page(body))
+    }
+}

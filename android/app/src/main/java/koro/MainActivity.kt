@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,9 +43,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
-        LibraryModel.open(applicationContext)
+        val app = application as KoroApp
+        app.library.open()
         if (state == null) importFrom(intent)
-        setContent { Koro() }
+        setContent {
+            CompositionLocalProvider(LocalLibrary provides app.library, LocalImporter provides app.importer) { Koro() }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -53,25 +57,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importFrom(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { LibraryModel.importBook(it, null) }
+        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { (application as KoroApp).importer.importBook(it, null) }
     }
 }
 
 /** The library could not be opened. It is replaced only when it has another format and the user agrees. */
 @Composable
 private fun NotOpened(failure: LibraryException) {
-    val context = LocalContext.current.applicationContext
-    var asks by remember { mutableStateOf(false) }
+    val library = LocalLibrary.current
+    var asksToDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Text("The library cannot be opened", style = MaterialTheme.typography.titleLarge)
         Text(failure.toString(), Modifier.padding(vertical = 16.dp))
-        Button({ LibraryModel.open(context) }) { Text("Try again") }
-        if (failure is LibraryException.OtherFormat) TextButton({ asks = true }) { Text("Start over…") }
+        Button({ library.open() }) { Text("Try again") }
+        if (failure is LibraryException.OtherFormat) TextButton({ asksToDelete = true }) { Text("Start over…") }
     }
-    if (asks) AlertDialog(
-        onDismissRequest = { asks = false },
-        confirmButton = { TextButton({ LibraryModel.open(context, startOver = true) }) { Text("Delete and start over") } },
-        dismissButton = { TextButton({ asks = false }) { Text("Cancel") } },
+    if (asksToDelete) AlertDialog(
+        onDismissRequest = { asksToDelete = false },
+        confirmButton = { TextButton({ library.open(startOver = true) }) { Text("Delete and start over") } },
+        dismissButton = { TextButton({ asksToDelete = false }) { Text("Cancel") } },
         text = { Text("All books, entries, notes and audio of the library on this phone will be deleted.") },
     )
 }
@@ -80,11 +84,12 @@ private fun NotOpened(failure: LibraryException) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Koro() {
+    val library = LocalLibrary.current
     val context = LocalContext.current
     val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialTheme(colors) {
         Surface {
-            LibraryModel.failure?.let {
+            library.failure?.let {
                 NotOpened(it)
                 return@Surface
             }
@@ -102,7 +107,7 @@ private fun Koro() {
                     null -> LibraryScreen(null, ::open, ::close)
                     is Opening -> ReaderScreen(route, ::open, ::close)
                     is FolderRoute -> {
-                        val folders = LibraryModel.folders
+                        val folders = library.folders
                         val folder = folders?.find { it.id == route.id }
                         when (folder?.kind) {
                             FolderKind.BOOK -> BookScreen(route.id, ::open, ::close)
@@ -116,10 +121,10 @@ private fun Koro() {
                     }
                 }
             }
-            LibraryModel.problem?.let { problem ->
+            library.problem?.let { problem ->
                 AlertDialog(
-                    onDismissRequest = { LibraryModel.problem = null },
-                    confirmButton = { TextButton({ LibraryModel.problem = null }) { Text("OK") } },
+                    onDismissRequest = { library.problem = null },
+                    confirmButton = { TextButton({ library.problem = null }) { Text("OK") } },
                     text = { Text(problem) },
                 )
             }

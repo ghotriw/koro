@@ -14,13 +14,19 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
+    buildTypes {
+        release { signingConfig = signingConfigs.getByName("debug") }
+        // For the tests on a device. They uninstall their app at the end, which must not be the one with the books.
+        debug { applicationIdSuffix = ".test" }
+    }
+    testOptions { unitTests.isReturnDefaultValues = true }
     lint { checkReleaseBuilds = false }
     // scripts/build-android.sh writes both.
     sourceSets.getByName("main") {
@@ -34,4 +40,11 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

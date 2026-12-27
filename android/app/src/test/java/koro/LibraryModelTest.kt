@@ -1,0 +1,63 @@
+package koro
+
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LibraryModelTest {
+    /** Calls to the core that wait until they are let go. */
+    private class Held : CoroutineDispatcher() {
+        val waiting = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { waiting += block }
+    }
+
+    private val core = FakeCore()
+
+    @Test fun foldersAreReadByOneCallAtATime() = runTest {
+        val held = Held()
+        LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), held).open()
+        testScheduler.runCurrent()
+        held.waiting.removeFirst().run()
+        testScheduler.runCurrent()
+        // The first reading waits, and an older answer must not come after a newer one.
+        repeat(3) { core.changed(changes(folders = setOf("a"))) }
+        testScheduler.runCurrent()
+        assertEquals(1, held.waiting.size)
+        while (held.waiting.isNotEmpty()) {
+            held.waiting.removeFirst().run()
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, core.folderReads)
+    }
+
+    @Test fun aSavedPlaceReadsNoEntriesAgain() = runTest {
+        val library = LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
+        library.open()
+        advanceUntilIdle()
+        // As the core says it: the place of a book is in its folder too.
+        core.changed(changes(folders = setOf("book"), places = setOf("a")))
+        advanceUntilIdle()
+        assertEquals(listOf(1, 0, 2), listOf(library.revision, library.entryRevision, core.folderReads))
+        core.changed(changes(entries = setOf("a")))
+        advanceUntilIdle()
+        assertEquals(1, library.entryRevision)
+    }
+
+    @Test fun changesKeepTheirOrder() = runTest {
+        val library = LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
+        val done = mutableListOf<Int>()
+        // Also those that are asked for before the library is open.
+        repeat(3) { number -> library.change { done += number } }
+        library.open()
+        repeat(3) { number -> library.change { done += number + 3 } }
+        assertEquals((0..5).toList(), library.askInOrder { done.toList() })
+    }
+}

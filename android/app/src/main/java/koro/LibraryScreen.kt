@@ -47,14 +47,16 @@ import uniffi.koro.FolderKind
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
-    val folders = LibraryModel.folders
+    val library = LocalLibrary.current
+    val importer = LocalImporter.current
+    val folders = library.folders
     val folder = folders?.find { it.id == folderId }
     var entries by remember(folderId) { mutableStateOf(listOf<Entry>()) }
-    LaunchedEffect(folderId, LibraryModel.revision) {
-        if (folderId != null) LibraryModel.attempt { entries = LibraryModel.ask { it.entries(folderId) } }
+    LaunchedEffect(folderId, library.entryRevision) {
+        if (folderId != null) library.attempt { entries = library.ask { it.entries(folderId) } }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) LibraryModel.importBook(uri, folderId)
+        if (uri != null) importer.importBook(uri, folderId)
     }
     Scaffold(
         topBar = { TopAppBar(title = { Text(folder?.name ?: "Koro") }, navigationIcon = { if (folderId != null) BackButton(close) }) },
@@ -76,10 +78,10 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
                     ListItem(headlineContent = { Text(entry.title) }, modifier = Modifier.clickable { open(Opening(entry.id, isBook = false)) })
                 }
             }
-            LibraryModel.import?.let { (step, share) ->
+            importer.progress?.let { progress ->
                 ListItem(
-                    headlineContent = { Text(step) },
-                    supportingContent = { LinearProgressIndicator({ share }, Modifier.fillMaxWidth()) },
+                    headlineContent = { Text(progress.step) },
+                    supportingContent = { LinearProgressIndicator({ progress.share }, Modifier.fillMaxWidth()) },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
                 )
             }

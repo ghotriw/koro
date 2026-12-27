@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
 import uniffi.koro.ContentsItem
 import uniffi.koro.Entry
 import uniffi.koro.Folder
-import uniffi.koro.KoroLibrary
+import uniffi.koro.KoroLibraryInterface
 
 /** A line of the contents. One without an entry is the title of a group. */
 private class Row(val label: String, val entry: Entry?, val anchor: String?, val depth: Int)
@@ -41,7 +41,7 @@ private class Row(val label: String, val entry: Entry?, val anchor: String?, val
 /** `resumed` is the chapter the book is opened in. */
 private class Book(val folder: Folder, val rows: List<Row>, val progress: Float, val resumed: Entry?)
 
-private fun load(library: KoroLibrary, id: String): Book {
+private fun load(library: KoroLibraryInterface, id: String): Book {
     val folder = library.folder(id)
     val entries = library.entries(id)
     val chapters = entries.associateBy { it.id }
@@ -63,9 +63,10 @@ private fun rows(items: List<ContentsItem>, chapters: Map<String, Entry>, depth:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookScreen(id: String, open: (Opening) -> Unit, close: () -> Unit) {
+    val library = LocalLibrary.current
     var book by remember(id) { mutableStateOf<Book?>(null) }
-    LaunchedEffect(id, LibraryModel.revision) {
-        LibraryModel.attempt { book = LibraryModel.ask { load(it, id) } }
+    LaunchedEffect(id, library.revision) {
+        library.attempt { book = library.ask { load(it, id) } }
     }
     Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(close) }) }) { padding ->
         val shown = book ?: return@Scaffold

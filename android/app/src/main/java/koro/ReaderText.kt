@@ -1,6 +1,5 @@
 package koro
 
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,13 +21,12 @@ import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
 import uniffi.koro.SpanKind
 
-/** How the text of a block is laid out, and where. */
-class ShownBlock(val layout: TextLayoutResult) {
+/** How the text of a block is laid out, and where. `top` is the space above it in its item of the list. */
+class ShownBlock(val layout: TextLayoutResult, val top: Int) {
     var coordinates: LayoutCoordinates? = null
 }
 
 /** The text of an open reader. All offsets are in the whole text, unless a name says otherwise. */
-@Stable
 class ReaderText(private val source: ReadingText) {
     val text: String = source.text
     /** Those of the core, with the longest in pieces: a paragraph is laid out whole, and a million characters take seconds. */

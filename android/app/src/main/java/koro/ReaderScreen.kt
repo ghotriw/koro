@@ -55,7 +55,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -75,7 +74,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,60 +87,24 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.koro.KoroLibrary
 import uniffi.koro.Marker
-import uniffi.koro.NewNote
 import uniffi.koro.ReadingBlockKind
 import uniffi.koro.ReadingChapter
 import uniffi.koro.ReadingSpan
 import uniffi.koro.TextTarget
 
-private class Opened(val title: String, val text: ReaderText, val images: Map<String, String>, val offset: Int)
-
-/** The text of a book, or of one entry. `left` is where it was when this reader was on the screen before. */
-private fun load(library: KoroLibrary, opening: Opening, left: Int?): Opened {
-    val started = System.nanoTime()
-    val title: String
-    val folder: String
-    val text: ReaderText
-    val saved: Int?
-    if (opening.isBook) {
-        val book = library.folder(opening.id)
-        title = book.name
-        folder = book.id
-        text = ReaderText(library.bookText(book.id))
-        saved = book.readingPlace?.let { text.offset(it.entry, it.offset.toInt()) }
-    } else {
-        val entry = library.entry(opening.id)
-        library.setLastEntry(entry.id)
-        title = entry.title
-        folder = entry.folder
-        text = ReaderText(library.entryText(entry.id))
-        saved = entry.place?.toInt()
-    }
-    val offset = left ?: when (val place = opening.place) {
-        Opening.Place.Saved -> saved
-        is Opening.Place.Chapter ->
-            text.offset(place.entry, place.anchor?.let { library.anchorOffset(place.entry, it).toInt() } ?: 0)
-        is Opening.Place.Link -> text.offset(place.entry, place.offset)
-    }
-    log("opened ${text.text.length} characters, ${text.blocks.size} blocks", started)
-    return Opened(title, text, library.resources(folder), (offset ?: 0).coerceIn(0, text.text.length))
-}
-
 @Composable
 fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
     val left = rememberSaveable { mutableStateOf<Int?>(null) }
     val origin = rememberSaveable { mutableStateOf<Int?>(null) }
-    var opened by remember { mutableStateOf<Opened?>(null) }
+    var opened by remember { mutableStateOf<OpenedText?>(null) }
+    val library = LocalLibrary.current
     LaunchedEffect(opening) {
-        LibraryModel.attempt { opened = LibraryModel.askInOrder { load(it, opening, left.value) } }
+        library.attempt { opened = library.askInOrder { openText(it, opening, left.value) } }
         if (opened == null) close()
     }
     val shown = opened
@@ -158,59 +120,30 @@ fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Reader(
-    shown: Opened, isBook: Boolean, left: MutableState<Int?>, origin: MutableState<Int?>, open: (Opening) -> Unit, close: () -> Unit,
+    shown: OpenedText,
+    isBook: Boolean,
+    left: MutableState<Int?>,
+    origin: MutableState<Int?>,
+    open: (Opening) -> Unit,
+    close: () -> Unit,
 ) {
     val text = shown.text
     val list = rememberLazyListState(text.firstBlockAt(shown.offset))
     val selector = remember(text) { Selector(text, list) }
-    val line = remember(text) { ReadingLine(text, list, selector) }
-    val place = remember(text) { ReadingPosition(text, line, left, origin) }
-    KeepPlace(list, place, shown.offset)
+    val line = remember(text) { ListReadingLine(text, list, selector) }
+    val library = LocalLibrary.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val model = remember(text) {
+        ReaderModel(library, scope, text, line, left, origin, open) { address ->
+            if (!browse(context, address)) library.problem = "No app here opens $address"
+        }
+    }
+    KeepPlace(list, model, shown.offset)
 
     val chapter by remember(text) { derivedStateOf { text.chapterAt(line.current()) } }
     val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var note by remember { mutableStateOf<TextTarget.Note?>(null) }
     var showsChapters by remember { mutableStateOf(false) }
-    var moving by remember { mutableStateOf<Job?>(null) }
-    /** One move at a time: the last one the user chose. */
-    fun move(work: suspend () -> Unit) {
-        val before = moving
-        moving = scope.launch {
-            before?.cancelAndJoin()
-            work()
-        }
-    }
-    fun follow(link: ReadingSpan) {
-        // A second tap on the link would take its target for the place the user came from.
-        if (moving?.isActive == true) return
-        val (from, inside) = text.place(link.start.toInt()) ?: return
-        move {
-            LibraryModel.attempt {
-                when (val target = LibraryModel.ask { it.targetAt(from.entry, inside.toUInt()) }) {
-                    is TextTarget.Url -> browse(context, target.v1)
-                    is TextTarget.Note -> note = target
-                    is TextTarget.Place -> {
-                        val (entry, offset) = target.v1.entry to target.v1.offset.toInt()
-                        val here = text.offset(entry, offset)
-                        if (here != null) {
-                            place.follow(here)
-                        } else {
-                            // From the flow of the book to a chapter outside it, or back.
-                            val onward = LibraryModel.ask {
-                                val found = it.entry(entry)
-                                Opening.of(found, it.folder(found.folder), Opening.Place.Link(entry, offset))
-                            }
-                            place.save()
-                            open(onward)
-                        }
-                    }
-                    null -> {}
-                }
-            }
-        }
-    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -222,8 +155,8 @@ private fun Reader(
             )
         },
         floatingActionButton = {
-            origin.value?.let { origin ->
-                ExtendedFloatingActionButton({ move { place.go(origin, saves = true) } }) {
+            if (origin.value != null) {
+                ExtendedFloatingActionButton(model::goBack) {
                     Icon(painterResource(R.drawable.undo), null)
                     Text("Back to where you were", Modifier.padding(start = 12.dp))
                 }
@@ -239,9 +172,9 @@ private fun Reader(
                     text.selection = null
                 }) { Text("Copy") }
                 // A note belongs to one chapter.
-                note(text, selection)?.let { new ->
+                model.newNote(selection)?.let { new ->
                     TextButton({
-                        LibraryModel.change { it.addNote(new) }
+                        model.add(new)
                         text.selection = null
                     }) { Text("Save as a note") }
                 }
@@ -250,24 +183,25 @@ private fun Reader(
         },
     ) { padding ->
         // The last lines can be scrolled out from under the button.
-        TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, ::follow)
+        TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model::follow)
     }
-    note?.let { NoteSheet(it) { note = null } }
+    model.note?.let { NoteSheet(it) { model.note = null } }
     if (showsChapters) ChaptersSheet(text.chapters, chapter, close = { showsChapters = false }) {
         showsChapters = false
-        move { place.go(text.startOf(it), saves = false) }
+        model.goTo(it)
     }
 }
 
-/** A book is someone else's: only what a browser or a mail program opens. */
-private fun browse(context: Context, address: String) {
+/** Says whether an app opened the address. A book is someone else's: only what a browser or a mail program opens. */
+private fun browse(context: Context, address: String): Boolean {
     val uri = address.toUri().normalizeScheme()
-    if (uri.scheme !in listOf("http", "https", "mailto")) return
+    if (uri.scheme !in listOf("http", "https", "mailto")) return true
     val action = if (uri.scheme == "mailto") Intent.ACTION_SENDTO else Intent.ACTION_VIEW
     try {
         context.startActivity(Intent(action, uri))
+        return true
     } catch (_: ActivityNotFoundException) {
-        LibraryModel.problem = "No app here opens $address"
+        return false
     }
 }
 
@@ -320,19 +254,13 @@ private fun LinksSheet(links: List<Pair<String, ReadingSpan>>, close: () -> Unit
     }
 }
 
-private fun note(text: ReaderText, selection: TextRange): NewNote? {
-    val (chapter, start) = text.place(selection.min) ?: return null
-    if (selection.max > chapter.end.toInt()) return null
-    val end = selection.max - chapter.start.toInt()
-    return NewNote(chapter.entry, chapter.text ?: return null, start.toUInt(), end.toUInt(), "")
-}
-
-/** Where the reader is: the first line that is not above the top of the screen. */
-class ReadingLine(private val text: ReaderText, private val list: LazyListState, private val selector: Selector) {
+/** The line at the top of a list. All it needs is in the last measuring of the list, which is there at once after a scroll. */
+class ListReadingLine(private val text: ReaderText, private val list: LazyListState, private val selector: Selector) : ReadingLine {
     /** The one found last: once the screen is gone, nothing says where its lines were. */
     private var last = 0
 
-    fun current(): Int {
+    /** The first line that is not above the top. */
+    override fun current(): Int {
         if (!selector.isGone) last = find()
         return last
     }
@@ -340,122 +268,56 @@ class ReadingLine(private val text: ReaderText, private val list: LazyListState,
     private fun find(): Int {
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 } ?: return 0
         val start = text.blocks[item.index].start.toInt()
-        val layout = text.shown[item.index]?.layout ?: return start
-        val above = -(selector.originOf(item.index) ?: return start).y
+        val shown = text.shown[item.index] ?: return start
+        val above = -(item.offset + shown.top).toFloat()
         if (above <= 0) return start
+        val layout = shown.layout
         var line = layout.getLineForVerticalPosition(above)
         // A line that is cut by a pixel or two is read.
         if (layout.getLineTop(line) < above - 2 && line + 1 < layout.lineCount) line += 1
         return start + layout.getLineStart(line)
     }
 
-    /** Puts the line of the offset at the top. */
-    suspend fun show(offset: Int) {
+    override suspend fun show(offset: Int) {
         val index = text.firstBlockAt(offset)
+        // Both measure the list before they return.
         list.scrollToItem(index)
-        // The block is placed at the end of the frame.
-        withFrameNanos { }
-        withFrameNanos { }
-        val layout = text.shown[index]?.layout ?: return
-        val origin = selector.originOf(index) ?: return
-        val inside = (offset - text.blocks[index].start.toInt()).coerceIn(0, layout.layoutInput.text.length)
-        val line = layout.getLineForOffset(inside)
+        val item = list.layoutInfo.visibleItemsInfo.find { it.index == index } ?: return
+        val shown = text.shown[index] ?: return
+        val inside = (offset - text.blocks[index].start.toInt()).coerceIn(0, shown.layout.layoutInput.text.length)
+        val line = shown.layout.getLineForOffset(inside)
         // The start of a block shows it with the space above it.
-        if (line > 0) {
-            list.scrollBy(origin.y + layout.getLineTop(line))
-            // The coordinates of the block follow with the next layout, and the line is found by them.
-            withFrameNanos { }
-            withFrameNanos { }
-        }
-    }
-}
-
-/**
- * Where the user is in an open text. It is saved only once they read on, unless they chose the place. `left` is where this
- * reader is opened again, and `origin` where the user was before they followed a link.
- */
-class ReadingPosition(
-    private val text: ReaderText,
-    private val line: ReadingLine,
-    private val left: MutableState<Int?>,
-    private val origin: MutableState<Int?>,
-) {
-    /** What was saved, or shown without being saved; none while a place is being shown. */
-    private var known: Int? = null
-    /** Saving failed, so it is tried again at the next occasion. */
-    private var isOwed = false
-
-    /** Saves the place if the user has read on. */
-    fun save() {
-        val now = line.current()
-        if (known == null || known == now && !isOwed) return
-        store(now)
-    }
-
-    private fun store(now: Int) {
-        left.value = now
-        val (chapter, inside) = text.place(now) ?: return
-        val identity = chapter.text ?: return
-        known = now
-        isOwed = false
-        LibraryModel.change(failed = { if (known == now) isOwed = true }) {
-            it.saveReadingPlace(chapter.entry, inside.toUInt(), identity)
-        }
-    }
-
-    suspend fun show(offset: Int) {
-        known = null
-        isOwed = false
-        try {
-            line.show(offset)
-        } finally {
-            // The user can take the text away before it is there.
-            val now = line.current()
-            known = now
-            left.value = now
-        }
-    }
-
-    /** Shows a place the user chose in this text. */
-    suspend fun go(offset: Int, saves: Boolean) {
-        save()
-        show(offset)
-        if (saves) store(line.current())
-        // Only now: a finger can have ended it before.
-        origin.value = null
-    }
-
-    /** Follows a link. It can be an accident, so there is a way back. */
-    suspend fun follow(offset: Int) {
-        save()
-        val before = line.current()
-        try {
-            show(offset)
-        } finally {
-            origin.value = before
-        }
+        if (line > 0) list.scrollBy(item.offset + shown.top + shown.layout.getLineTop(line))
     }
 }
 
 /** Shows the place at the start, and saves it when the user stopped scrolling. Opening alone saves nothing. */
 @Composable
-private fun KeepPlace(list: LazyListState, place: ReadingPosition, offset: Int) {
-    LaunchedEffect(place) {
+private fun KeepPlace(list: LazyListState, model: ReaderModel, offset: Int) {
+    LaunchedEffect(model) {
         // On its own: a finger that takes the text ends it.
-        launch { place.show(offset) }.join()
+        launch { model.show(offset) }.join()
         snapshotFlow { list.isScrollInProgress }.collectLatest { scrolls ->
             if (!scrolls) {
                 delay(400)
-                place.save()
+                model.save()
             }
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { place.save() }
-    DisposableEffect(place) { onDispose { place.save() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.save() }
+    DisposableEffect(model) { onDispose { model.save() } }
 }
 
 @Composable
-private fun TextList(text: ReaderText, list: LazyListState, selector: Selector, images: Map<String, String>, padding: PaddingValues, below: Dp, follow: (ReadingSpan) -> Unit) {
+private fun TextList(
+    text: ReaderText,
+    list: LazyListState,
+    selector: Selector,
+    images: Map<String, String>,
+    padding: PaddingValues,
+    below: Dp,
+    follow: (ReadingSpan) -> Unit,
+) {
     BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
         val height = constraints.maxHeight
         LazyColumn(Modifier.fillMaxSize().selectable(text, selector, follow), list, PaddingValues(bottom = below)) {
@@ -497,7 +359,9 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                 follow(it)
             }
             DisposableEffect(index) { onDispose { text.shown.remove(index) } }
-            Row(inset.padding(top = if (level == null) 0.dp else 24.dp, bottom = if (text.isUnfinished(index)) 0.dp else 10.dp)) {
+            val space = if (level == null) 0.dp else 24.dp
+            val top = with(LocalDensity.current) { space.roundToPx() }
+            Row(inset.padding(top = space, bottom = if (text.isUnfinished(index)) 0.dp else 10.dp)) {
                 if (block.marker is Marker.Bullet) Text("•", Modifier.width(16.dp).offset((-2).dp), color, fontSize = 18.sp)
                 Text(
                     styled,
@@ -510,7 +374,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                     fontWeight = if (level == null) null else FontWeight.Bold,
                     onTextLayout = { layout ->
                         // The same block laid out again stays where it is.
-                        text.shown[index] = ShownBlock(layout).also { it.coordinates = text.shown[index]?.coordinates }
+                        text.shown[index] = ShownBlock(layout, top).also { it.coordinates = text.shown[index]?.coordinates }
                     },
                 )
             }

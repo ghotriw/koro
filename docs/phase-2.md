@@ -24,7 +24,7 @@ differs, and what was measured.
   through the screens; on the Mac the import and a jump into the largest book were looked at.
 - **VoiceOver in the reader of the iPhone.** The system compares the whole text again for each of its paragraphs, so with a
   book it can take minutes. The test hides the text from it (`hidesTextFromTests`). koro-swift has one text view too.
-- Android: the list of notes, editing entries, folders. The links in TalkBack, by ear.
+- Android: the list of notes, editing entries, folders.
 - The phase's check on the devices themselves.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 
@@ -172,3 +172,11 @@ the next one begins.
 
 **A place is taken while the text is on the screen.** Once a screen is gone nothing says where its lines were, and the
 start of the paragraph was saved in place of the line. The place found last is saved now.
+
+`LibraryModel` holds the library for the process and says what changed, `BookImporter` imports, and `ReaderModel` keeps the
+place and follows links. None of them knows a screen, so they are tested on the Mac with a core that is not there.
+`scripts/test-android.sh` runs those tests, and with `emulator` those of the reader with the real core. The latter have an
+app of their own, since a device test uninstalls its app with all its books.
+
+A line is found by the last measuring of the list alone. The coordinates of what is on the screen come a frame later, and to
+wait for frames was a guess.
