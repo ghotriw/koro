@@ -20,7 +20,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::PoisonError;
 
 use koro_book::{TextEdit, sha256_hex};
 use uuid::Uuid;
@@ -470,7 +469,7 @@ impl<'m, 'c> Merge<'m, 'c> {
             if let Some(entry) = EntryRecord::find(self.change, id)? {
                 match entry.projection(self.change) {
                     Ok(text) => {
-                        let known = self.library.edits.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned();
+                        let known = self.library.recent().edits.get(&id).cloned();
                         let edits: Vec<_> = known.into_iter().chain(self.edits.get(&id).cloned()).collect();
                         notes::reanchor(self.change, id, &text, &edits)?;
                     }

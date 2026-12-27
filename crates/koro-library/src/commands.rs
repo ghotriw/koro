@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::PoisonError;
 
 use koro_book::{TextEdit, TextIdentity, decode_text, header_title, sha256_hex};
 use rusqlite::Connection;
@@ -14,8 +13,8 @@ use crate::change::Change;
 use crate::error::{Error, Result};
 use crate::hierarchy::Hierarchy;
 use crate::library::Library;
-use crate::notes::{floor_offset, slice};
-use crate::position::Place;
+use crate::notes::slice;
+use crate::recent::Progress;
 use crate::records::*;
 use crate::store::{Json, Record};
 use crate::time::{Dated, Time};
@@ -372,70 +371,22 @@ impl Library {
 
 // The place of the user.
 impl Library {
-    /// The user opened an entry to read it, or it began to play: a collection resumes at it. A book has its reading place.
+    /// `Progress::Opened`, stored at once.
     pub fn set_last_entry(&self, id: Uuid) -> Result<()> {
-        self.change(|change| {
-            let mut folder = folder(change, entry(change, id)?.folder_id)?;
-            if folder.kind == FolderKind::Book || folder.last_entry.value == Some(id) {
-                return Ok(());
-            }
-            folder.last_entry.set(Some(id), change.now);
-            folder.save(change)
-        })
+        self.note(&[Progress::Opened { entry: id }])?;
+        self.store()
     }
 
-    /// The user read to `offset` in the text with identity `text`, or chose that place. In a book it becomes the reading
-    /// place of the book too. A place in a text that was edited meanwhile moves with the edit.
-    ///
-    /// The place the entry has keeps its date, or it would win over a later one of another device. But only while it is newer
-    /// than the seconds: chosen again after listening, it is where the audio starts.
+    /// `Progress::Read`, stored at once.
     pub fn save_reading_place(&self, id: Uuid, offset: u32, text: &TextIdentity) -> Result<()> {
-        self.change(|change| {
-            let mut record = entry(change, id)?;
-            let edits = self.edits.lock().unwrap_or_else(PoisonError::into_inner);
-            let offset = offset_now(&record, offset, text, &edits).ok_or(Error::OtherText)?;
-            let whole = record.projection(change)?;
-            let offset = floor_offset(whole.text(), offset);
-            // The end of the text would mean that it was played through: the last character instead.
-            let own = floor_offset(whole.text(), offset.min(record.text_length.saturating_sub(1)));
-            let position = record.position();
-            let is_same = position.place.as_ref().is_some_and(|place| place.offset == own);
-            if !(is_same && position.text_is_newer()) {
-                let (text, at) = (record.text.0.clone(), position.next_date(change.now));
-                record.place = Some(Json(Place { offset: own, text, at }));
-                record.save(change)?;
-            }
-            // Also at the same place: that of the book can be in another chapter.
-            change.move_book_place(&record, offset)
-        })
-    }
-
-    /// The user listened to `seconds` of the audio with the hash `audio`, which lasts `duration`, when that is known. What a
-    /// player still says of audio that was replaced meanwhile is `OtherAudio`: its seconds mean nothing in the new one.
-    pub fn save_listened(&self, id: Uuid, audio: &str, seconds: f64, duration: Option<f64>) -> Result<()> {
-        if !(seconds.is_finite() && seconds >= 0.0) {
-            return Err(Error::InvalidNumber);
-        }
-        self.change(|change| {
-            let mut record = entry(change, id)?;
-            if record.audio.as_ref().is_none_or(|own| own.hash != audio) {
-                return Err(Error::OtherAudio);
-            }
-            let mut position = record.position();
-            let (words, text) = (record.words(change)?, record.projection(change)?);
-            let at = position.next_date(change.now);
-            position.listen(seconds, audio, duration, &words, &text, at);
-            let offset = position.place.as_ref().map(|place| place.offset);
-            record.set_position(position);
-            record.save(change)?;
-            offset.map_or(Ok(()), |offset| change.move_book_place(&record, offset))
-        })
+        self.note(&[Progress::Read { entry: id, offset, text: text.clone() }])?;
+        self.store()
     }
 
     /// Where playback of the entry's audio starts; none means its beginning.
     pub fn start_time(&self, id: Uuid) -> Result<Option<f64>> {
         self.read(|store| {
-            let record = entry(store, id)?;
+            let record = store.entry(id)?;
             let Some(audio) = &record.audio else { return Ok(None) };
             let words = record.words(store)?;
             Ok(record.position().start(&audio.hash, is_in_book(store, &record)?, &words, record.text_length))
@@ -443,9 +394,20 @@ impl Library {
     }
 }
 
-/// Where a place made in the text with identity `made_in` is now: itself in the same text, else carried over the last edit,
-/// or to its start when the edit touched the place, else the place that came with the new text.
+/// Where a reader that shows a place made in the text with identity `made_in` is now: as `offset_in`, else at the place that
+/// came with the new text.
 pub fn offset_now(
+    record: &EntryRecord,
+    offset: u32,
+    made_in: &TextIdentity,
+    edits: &HashMap<Uuid, TextEdit>,
+) -> Option<u32> {
+    offset_in(record, offset, made_in, edits).or_else(|| record.position().place.map(|place| place.offset))
+}
+
+/// Where a place made in the text with identity `made_in` is in the text of the entry: itself in the same text, else
+/// carried over the last edit, or at its start when the edit touched the place. None when it is not known.
+pub fn offset_in(
     record: &EntryRecord,
     offset: u32,
     made_in: &TextIdentity,
@@ -454,31 +416,9 @@ pub fn offset_now(
     if *made_in == *record.text {
         return Some(offset.min(record.text_length));
     }
-    if let Some(edit) = edits.get(&record.id).filter(|edit| edit.from == *made_in && edit.to == *record.text) {
-        return Some(edit.map(koro_book::Utf16Range::new(offset, 0)).map_or(edit.prefix, |range| range.location));
-    }
-    record.position().place.map(|place| place.offset)
-}
-
-impl Change<'_> {
-    /// The user read or listened to the entry at `offset`. An auxiliary chapter opens on its own and holds no place of the
-    /// book.
-    fn move_book_place(&mut self, entry: &EntryRecord, offset: u32) -> Result<()> {
-        let mut folder = folder(self, entry.folder_id)?;
-        folder.note_activity(self.now);
-        if folder.kind == FolderKind::Book && entry.is_primary {
-            let stored = folder.reading_place.as_ref();
-            let is_same = stored.is_some_and(|stored| {
-                stored.entry == entry.id && stored.place.offset == offset && stored.place.text == *entry.text
-            });
-            if !is_same {
-                let at = Time::after(self.now, stored.map(|stored| stored.place.at));
-                let place = Place { offset, text: entry.text.0.clone(), at };
-                folder.reading_place = Some(Json(BookPlace { entry: entry.id, place }));
-            }
-        }
-        folder.save(self)
-    }
+    let edit = edits.get(&record.id).filter(|edit| edit.from == *made_in && edit.to == *record.text)?;
+    let place = koro_book::Utf16Range::new(offset.min(edit.old_length), 0);
+    Some(edit.map(place).map_or(edit.prefix, |range| range.location))
 }
 
 // Notes.

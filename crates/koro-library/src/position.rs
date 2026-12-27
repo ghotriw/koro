@@ -3,9 +3,10 @@
 //!
 //! The timings passed in are the current ones: a caller passes none for those of another text or audio.
 
-use koro_book::{TextIdentity, TextProjection};
+use koro_book::{TextEdit, TextIdentity, TextProjection, Utf16Range};
 use serde::{Deserialize, Serialize};
 
+use crate::notes::floor_offset;
 use crate::time::Time;
 use crate::timings::WordTiming;
 
@@ -15,6 +16,16 @@ pub struct Place {
     pub offset: u32,
     pub text: TextIdentity,
     pub at: Time,
+}
+
+impl Place {
+    /// The place after an edit of its text, with its date: at the start of the edit when that touched it. An empty text has
+    /// none.
+    pub fn moved(&self, edit: &TextEdit, new: &TextProjection) -> Option<Self> {
+        let last = new.length().checked_sub(1)?;
+        let moved = edit.map(Utf16Range::new(self.offset, 0)).map_or(edit.prefix, |range| range.location);
+        Some(Self { offset: floor_offset(new.text(), moved.min(last)), text: new.identity(), at: self.at })
+    }
 }
 
 /// Seconds, and the hash of the audio they were measured in.

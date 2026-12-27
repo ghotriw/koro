@@ -4,6 +4,9 @@
 `PlayDecision`, `NextEntry`, `NextChapterPreparation`, `PlaybackFollowing`, `LiveSpeech`, and their 284 tests. This page
 says who does what here.
 
+**State** (27 December 2026): of 3a the noted places in the library are done (`koro-library/src/recent.rs`), with tests but
+not used by the apps yet. Next is the machine.
+
 ## Who does what
 
 | Part | Does | Knows nothing of |
@@ -101,6 +104,7 @@ What the user did is **noted** in the memory of the library as soon as its event
 - **Notes are stored with their own dates.** `save_reading_place` and `save_listened` date a place when it is written, so
   this is new. **Everywhere the later one holds:** when a place is read, stored or merged. A note that is stored late
   never covers a newer place from another device. A note made in another text is carried over the known edit, or dropped.
+  One that comes from a text nobody knows is refused; koro-swift dated the stored place anew instead.
   One of an entry that is gone is dropped.
 - **A note goes only if it is still the same one.** A change takes the notes as they are, writes them, and after its
   commit forgets those that no later one has replaced meanwhile. A place 200 noted while 100 is written stays.
@@ -111,6 +115,10 @@ What the user did is **noted** in the memory of the library as soon as its event
 - **The lists of folders** are read again at every saved place today, which phase 2 left for here. The store notes apart
   when only the place, the activity or the last entry of a folder is another, and a list is then read again only while it
   is on the screen.
+
+In `koro-library` this is `note`, `store` and `has_notes`. A read gets the records with the notes in them, by the same
+code that stores them, so what is shown is what will be stored. Of a note and a stored place with one date the stored one
+holds: other devices may have it already. A manifest has only what is stored, so `store()` comes before it.
 
 After this the readers save nothing themselves, and `save_reading_place` and `set_last_entry` go from the interface.
 

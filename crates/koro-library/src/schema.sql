@@ -2,7 +2,9 @@
 -- values with parts are JSON. A change here raises `FORMAT` in `store.rs`.
 
 CREATE TABLE library (
-    id BLOB PRIMARY KEY
+    id BLOB PRIMARY KEY,
+    -- What played last on this device. It is told to no other.
+    playing_entry BLOB
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE folders (

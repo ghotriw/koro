@@ -81,7 +81,7 @@ final class FakeCore: KoroLibraryProtocol {
     private let observer = Mutex<(any LibraryObserver)?>(nil)
 
     func tell(folders: Set<String> = [], entries: Set<String> = [], notes: Set<String> = []) {
-        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, entries: entries, places: [], notes: notes))
+        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, folderPlaces: [], entries: entries, places: [], notes: notes))
     }
 
     func setObserver(observer: (any LibraryObserver)?) { self.observer.withLock { $0 = observer } }

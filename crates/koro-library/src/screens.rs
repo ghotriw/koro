@@ -3,16 +3,15 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::PoisonError;
 
 use koro_book::TextIdentity;
-use rusqlite::Connection;
 use uuid::Uuid;
 
-use crate::commands::{entries_of, entry, folder, offset_now};
+use crate::commands::offset_now;
 use crate::error::{Error, Result};
 use crate::library::{Entry, Folder, Library, Note, ReadingPlace, reading_place};
 use crate::reading::{ReadingText, Source, book_text};
+use crate::recent::Reading;
 use crate::records::*;
 use crate::store::Record;
 
@@ -91,8 +90,8 @@ impl Library {
     /// The primary chapters of a book as one text. A chapter that cannot be read has a block that says so.
     pub fn open_book(&self, id: Uuid, place: OpeningPlace) -> Result<OpenText> {
         let (title, saved, sources, images) = self.read(|store| {
-            let record = folder(store, id)?;
-            let chapters = entries_of(store, id)?.into_iter().filter(|entry| entry.is_primary);
+            let record = store.folder(id)?;
+            let chapters = store.entries_of(id)?.into_iter().filter(|entry| entry.is_primary);
             let sources = chapters.map(|entry| Source::read(store, entry)).collect::<Result<Vec<_>>>()?;
             Ok((record.name.clone(), reading_place(store, &record)?, sources, self.images(store, id)?))
         })?;
@@ -112,21 +111,19 @@ impl Library {
     /// The entry again, after a change, for a reader that shows it at `offset` in the text with identity `made_in`. It opens
     /// where that place is now.
     pub fn reopen_entry(&self, id: Uuid, offset: u32, made_in: &TextIdentity) -> Result<OpenText> {
-        let (open, source) = {
-            // Held while the entry is read: a new text and its edit are seen together.
-            let edits = self.edits.lock().unwrap_or_else(PoisonError::into_inner);
-            let (mut open, source) = self.read(|store| self.source_of(store, id))?;
-            let offset = offset_now(&source.record, offset, made_in, &edits);
+        let (open, source) = self.read(|store| {
+            let (mut open, source) = self.source_of(store, id)?;
+            let offset = offset_now(&source.record, offset, made_in, store.edits());
             open.place = offset.map(|offset| ReadingPlace { entry: id, offset });
-            (open, source)
-        };
+            Ok((open, source))
+        })?;
         Ok(OpenText { text: source.text(), ..open })
     }
 
     /// The entry without its text, at its saved place, and the source of the text.
-    fn source_of(&self, store: &Connection, id: Uuid) -> Result<(OpenText, Source)> {
-        let record = entry(store, id)?;
-        let folder = folder(store, record.folder_id)?;
+    fn source_of(&self, store: &Reading, id: Uuid) -> Result<(OpenText, Source)> {
+        let record = store.entry(id)?;
+        let folder = store.folder(record.folder_id)?;
         let shown = self.show_entry(record.clone(), folder.kind);
         let open = OpenText {
             title: shown.title.clone(),
@@ -139,7 +136,7 @@ impl Library {
         Ok((open, Source::read(store, record)?))
     }
 
-    fn images(&self, store: &Connection, folder: Uuid) -> Result<HashMap<String, PathBuf>> {
+    fn images(&self, store: &Reading, folder: Uuid) -> Result<HashMap<String, PathBuf>> {
         let Some(book) = BookRecord::find(store, folder)? else { return Ok(HashMap::new()) };
         let directory = self.files.book(folder);
         let files = book.data.0.resources.into_iter().map(|resource| (resource.id, directory.join(resource.hash)));
@@ -161,7 +158,7 @@ impl Library {
             let folder =
                 self.folders_in(store)?.into_iter().find(|folder| folder.id == id).ok_or(Error::FolderDeleted)?;
             let chapters: Vec<_> =
-                entries_of(store, id)?.into_iter().map(|record| self.show_entry(record, folder.kind)).collect();
+                store.entries_of(id)?.into_iter().map(|record| self.show_entry(record, folder.kind)).collect();
             let numbers = (0..).zip(&chapters).map(|(number, chapter)| (chapter.id, number)).collect();
             let contents = BookRecord::find(store, id)?.map(|book| book.data.0.contents).unwrap_or_default();
             let mut rows = vec![];
@@ -228,8 +225,8 @@ impl Library {
             // What is shown together: a book, or one entry.
             let mut wholes: Vec<Vec<NoteSection>> = vec![];
             while let Some(&id) = by_entry.keys().next() {
-                let record = EntryRecord::find(store, id)?;
-                let folder = record.as_ref().map(|record| folder(store, record.folder_id)).transpose()?;
+                let record = store.find_entry(id)?;
+                let folder = record.as_ref().map(|record| store.folder(record.folder_id)).transpose()?;
                 let mut section = |id: Uuid, record: Option<EntryRecord>, folder: Option<&FolderRecord>| {
                     let notes = by_entry.remove(&id)?;
                     let entry = record.zip(folder).map(|(record, folder)| self.show_entry(record, folder.kind));
@@ -237,7 +234,8 @@ impl Library {
                     Some(NoteSection { id, entry, book, notes })
                 };
                 wholes.push(match &folder {
-                    Some(book) if book.kind == FolderKind::Book => entries_of(store, book.id)?
+                    Some(book) if book.kind == FolderKind::Book => store
+                        .entries_of(book.id)?
                         .into_iter()
                         .filter_map(|chapter| section(chapter.id, Some(chapter), Some(book)))
                         .collect(),

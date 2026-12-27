@@ -38,8 +38,8 @@ impl Deref for Change<'_> {
 }
 
 impl Library {
-    /// Runs `work` and stores what it did. If either fails nothing is changed, and the files it added are removed. The
-    /// files it replaced go only once the store no longer names them.
+    /// Stores what was noted, runs `work` and stores what it did. If any of it fails nothing is changed, the notes stay, and
+    /// the files it added are removed. The files it replaced go only once the store no longer names them.
     pub(crate) fn change<T>(&self, work: impl FnOnce(&mut Change) -> Result<T>) -> Result<T> {
         let (result, changes) = {
             let mut store = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
@@ -51,17 +51,20 @@ impl Library {
                 replaced: Replaced::default(),
                 edits: HashMap::new(),
             };
+            // First: a new text, other audio and a merge find the last place of the user.
+            let noted = self.recent().clone();
+            noted.store(&change)?;
             let result = work(&mut change)?;
             let Change { store, added, replaced, edits, .. } = change;
             let changes = notices::take(&store)?;
             checkpoint("before the commit");
-            // Known together with the new text, and before anybody is told of it.
-            let mut known = (!edits.is_empty()).then(|| self.edits.lock().unwrap_or_else(PoisonError::into_inner));
+            // An edit is known together with the new text, and before anybody is told of it.
+            let recent = (!edits.is_empty()).then(|| self.recent());
             store.commit()?;
-            if let Some(known) = &mut known {
-                known.extend(edits);
-            }
-            drop(known);
+            let mut recent = recent.unwrap_or_else(|| self.recent());
+            recent.edits.extend(edits);
+            recent.forget(&noted);
+            drop(recent);
             checkpoint("after the commit");
             added.keep();
             replaced.remove();

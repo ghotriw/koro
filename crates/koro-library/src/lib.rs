@@ -18,6 +18,7 @@ mod notes;
 mod notices;
 mod position;
 mod reading;
+mod recent;
 mod records;
 mod screens;
 mod store;
@@ -36,6 +37,7 @@ pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTa
 pub use merge::{Manifest, Merged, Need, Object, Objects};
 pub use notices::Changes;
 pub use reading::{Marker, ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingSpan, ReadingText, SpanKind};
+pub use recent::Progress;
 pub use records::{ContentKind, Credit, FolderKind, Speech};
 pub use screens::{BookPage, BookRow, NoteSection, NotesScope, OpenText, OpeningPlace};
 pub use time::Time;

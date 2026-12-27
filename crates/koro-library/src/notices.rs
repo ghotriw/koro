@@ -14,8 +14,10 @@ use crate::store::Record;
 /// as it was is not touched.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// Also when only the place of the user in them is another, or an entry came or went.
+    /// Added, deleted, moved, or changed in anything but the place of the user, or an entry came or went.
     pub folders: HashSet<Uuid>,
+    /// Folders where only the place of the user or the time they were here last is another. It is saved often.
+    pub folder_places: HashSet<Uuid>,
     /// Added, deleted, moved, or changed in anything but the place of the user.
     pub entries: HashSet<Uuid>,
     /// Entries where only the place of the user is another. It is saved often.
@@ -24,13 +26,16 @@ pub struct Changes {
     pub notes: HashSet<Uuid>,
 }
 
-/// The columns of an entry with the place of the user.
+/// The columns of an entry and of a folder with the place of the user.
 const PLACE: [&str; 2] = ["place", "listened"];
+const FOLDER_PLACE: [&str; 3] = ["last_entry", "last_activity_at", "reading_place"];
 
 /// Begins to note what is changed through this connection.
 pub fn watch(store: &Connection) -> Result<()> {
     let (places, others): (Vec<&str>, Vec<&str>) =
         EntryRecord::COLUMNS.iter().partition(|column| PLACE.contains(column));
+    let (folder_places, folder_others): (Vec<&str>, Vec<&str>) =
+        FolderRecord::COLUMNS.iter().partition(|column| FOLDER_PLACE.contains(column));
     // In memory: a phone may have no folder for temporary files.
     let mut sql = String::from("PRAGMA temp_store = MEMORY; CREATE TEMP TABLE touched (kind TEXT, id BLOB);");
     let mut trigger = |event: &str, table: &str, changed: &[&str], touched: &[(&str, &str)]| {
@@ -43,7 +48,8 @@ pub fn watch(store: &Connection) -> Result<()> {
     };
     trigger("INSERT", FolderRecord::TABLE, &[], &[("folder", "NEW.id")]);
     trigger("DELETE", FolderRecord::TABLE, &[], &[("folder", "OLD.id")]);
-    trigger("UPDATE", FolderRecord::TABLE, FolderRecord::COLUMNS, &[("folder", "NEW.id")]);
+    trigger("UPDATE", FolderRecord::TABLE, &folder_others, &[("folder", "NEW.id")]);
+    trigger("UPDATE", FolderRecord::TABLE, &folder_places, &[("folder place", "NEW.id")]);
 
     trigger("INSERT", EntryRecord::TABLE, &[], &[("entry", "NEW.id"), ("folder", "NEW.folder_id")]);
     trigger("DELETE", EntryRecord::TABLE, &[], &[("entry", "OLD.id"), ("folder", "OLD.folder_id")]);
@@ -67,6 +73,7 @@ pub fn take(store: &Connection) -> Result<Changes> {
     while let Some(row) = rows.next()? {
         let touched = match row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)? {
             "folder" => &mut changes.folders,
+            "folder place" => &mut changes.folder_places,
             "entry" => &mut changes.entries,
             "place" => &mut changes.places,
             _ => &mut changes.notes,
@@ -74,6 +81,7 @@ pub fn take(store: &Connection) -> Result<Changes> {
         touched.insert(row.get(1)?);
     }
     store.prepare_cached("DELETE FROM touched")?.execute([])?;
+    changes.folder_places.retain(|id| !changes.folders.contains(id));
     changes.places.retain(|id| !changes.entries.contains(id));
     Ok(changes)
 }

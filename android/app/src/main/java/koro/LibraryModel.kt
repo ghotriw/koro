@@ -104,7 +104,7 @@ class LibraryModel(
         if (changes.entries.isNotEmpty()) entryRevision += 1
         if (changes.notes.isNotEmpty()) noteRevision += 1
         revision += 1
-        if (changes.folders.isNotEmpty()) refresh()
+        if (changes.folders.isNotEmpty() || changes.folderPlaces.isNotEmpty()) refresh()
     }
 
     /** Reads the folders again. Changes that come meanwhile are read together, once more, so that the last answer is the newest. */

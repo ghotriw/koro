@@ -84,7 +84,7 @@ impl Objects for Shared<'_> {
 /// The manifest as it is after it was written and read, with all audio that is here shared.
 pub fn published(library: &Library) -> Manifest {
     let mut manifest = library.manifest().unwrap();
-    let entries = library.read(EntryRecord::all).unwrap();
+    let entries = library.read(|store| EntryRecord::all(store)).unwrap();
     let here = entries.into_iter().filter(|entry| entry.audio_file.is_some());
     manifest.shared_audio = here.map(|entry| entry.audio.unwrap().0.hash).collect();
     serde_json::from_slice(&serde_json::to_vec(&manifest).unwrap()).unwrap()
@@ -906,7 +906,7 @@ fn audio_comes_after_the_records_in_changes_of_its_own() {
 fn a_note_made_before_an_edit_here_moves_with_it() {
     for is_known in [true, false] {
         for to_mac_first in [true, false] {
-            let mut pair = Pair::new();
+            let pair = Pair::new();
             let entry = pair.mac().new_entry(pair.mac.new_folder("Mine", None), "x one, one! one.");
             pair.to_phone();
             let text = pair.phone.entry(entry).unwrap().text;
@@ -915,7 +915,7 @@ fn a_note_made_before_an_edit_here_moves_with_it() {
             pair.mac().edit_now(entry, None, Some("y one! one."), false).unwrap();
             if !is_known {
                 // As after the next launch.
-                pair.mac.library.edits.get_mut().unwrap().clear();
+                pair.mac.recent().edits.clear();
             }
             if to_mac_first {
                 pair.to_mac();

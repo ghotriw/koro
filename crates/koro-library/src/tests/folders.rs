@@ -74,7 +74,7 @@ fn a_ring_opens_at_its_least_folder_whatever_the_order() {
     let tree = tree();
     tree.set(tree.a, |a| a.parent_id = Some(tree.c));
     tree.set(tree.d, |d| d.parent_id = Some(tree.c));
-    let records = tree.library.read(FolderRecord::all).unwrap();
+    let records = tree.library.read(|store| FolderRecord::all(store)).unwrap();
     for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
         let records = order.map(|index: usize| records[index].clone());
         assert_eq!(Hierarchy::new(&records).all(), [tree.a, tree.b, tree.c, tree.d]);

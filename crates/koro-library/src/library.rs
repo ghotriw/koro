@@ -6,18 +6,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextEdit, TextIdentity, TextProjection};
+use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextIdentity, TextProjection};
 use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::audio::{AudioOrigin, AudioSource, document};
 use crate::change::Observer;
-use crate::commands::{entries_of, entry, folder};
 use crate::error::{Error, Result};
 use crate::files::{Files, remove_all};
 use crate::hierarchy::{Contents, Hierarchy};
 use crate::lock::Lock;
 use crate::notices;
+use crate::recent::{Reading, Recent};
 use crate::records::*;
 use crate::store::{self, Record};
 use crate::time::{Clock, Time};
@@ -27,12 +27,12 @@ use crate::timings::WordTiming;
 /// wait for them.
 pub struct Library {
     pub(crate) writer: Mutex<Connection>,
-    reader: Mutex<Connection>,
+    pub(crate) reader: Mutex<Connection>,
     pub(crate) files: Files,
     pub(crate) clock: Clock,
     pub(crate) observer: Mutex<Option<Arc<dyn Observer>>>,
-    /// The last edit of each text since the library was opened, to carry the place of an open reader over it.
-    pub(crate) edits: Mutex<HashMap<Uuid, TextEdit>>,
+    /// What the store does not have yet. Reads go through it, see `Library::read`.
+    pub(crate) recent: Mutex<Recent>,
     /// The last field: it is given back once the store is closed.
     _lock: Lock,
 }
@@ -157,7 +157,7 @@ impl Library {
             files,
             clock: Clock::default(),
             observer: Mutex::default(),
-            edits: Mutex::default(),
+            recent: Mutex::default(),
             _lock: lock,
         })
     }
@@ -173,12 +173,6 @@ impl Library {
 
     pub fn set_observer(&self, observer: Option<Arc<dyn Observer>>) {
         *self.observer.lock().unwrap_or_else(PoisonError::into_inner) = observer;
-    }
-
-    /// Reads the library as it is at one moment.
-    pub(crate) fn read<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let mut store = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
-        work(&*store.transaction()?)
     }
 }
 
@@ -201,8 +195,8 @@ impl Library {
         self.read(|store| self.folders_in(store))
     }
 
-    pub(crate) fn folders_in(&self, store: &Connection) -> Result<Vec<Folder>> {
-        let records = FolderRecord::all(store)?;
+    pub(crate) fn folders_in(&self, store: &Reading) -> Result<Vec<Folder>> {
+        let records = store.folders()?;
         let tree = Hierarchy::new(&records);
         let entries = entries_by_folder(store)?;
         let by_id: HashMap<_, _> = records.iter().map(|record| (record.id, record)).collect();
@@ -215,7 +209,7 @@ impl Library {
 
     fn show_folder(
         &self,
-        store: &Connection,
+        store: &Reading,
         record: &FolderRecord,
         tree: &Hierarchy,
         entries: &HashMap<Uuid, Vec<Uuid>>,
@@ -254,15 +248,15 @@ impl Library {
     /// The entries of a folder in their order.
     pub fn entries(&self, folder_id: Uuid) -> Result<Vec<Entry>> {
         self.read(|store| {
-            let kind = folder(store, folder_id)?.kind;
-            Ok(entries_of(store, folder_id)?.into_iter().map(|record| self.show_entry(record, kind)).collect())
+            let kind = store.folder(folder_id)?.kind;
+            Ok(store.entries_of(folder_id)?.into_iter().map(|record| self.show_entry(record, kind)).collect())
         })
     }
 
     pub fn entry(&self, id: Uuid) -> Result<Entry> {
         self.read(|store| {
-            let record = entry(store, id)?;
-            let kind = folder(store, record.folder_id)?.kind;
+            let record = store.entry(id)?;
+            let kind = store.folder(record.folder_id)?.kind;
             Ok(self.show_entry(record, kind))
         })
     }
@@ -301,7 +295,7 @@ impl Library {
     /// The document of an entry, of whichever kind.
     pub fn document(&self, id: Uuid) -> Result<ChapterDocument> {
         let (kind, source) = self.read(|store| {
-            let record = entry(store, id)?;
+            let record = store.entry(id)?;
             Ok((record.kind, record.source(store)?))
         })?;
         document(kind, &source)
@@ -310,7 +304,7 @@ impl Library {
     /// The Markdown of an entry, to be edited.
     pub fn markdown(&self, id: Uuid) -> Result<String> {
         self.read(|store| {
-            let record = entry(store, id)?;
+            let record = store.entry(id)?;
             if record.kind != ContentKind::Markdown {
                 return Err(Error::ReadOnly);
             }
@@ -320,7 +314,7 @@ impl Library {
 
     /// The words of the entry's audio; empty without audio.
     pub fn words(&self, id: Uuid) -> Result<Vec<WordTiming>> {
-        self.read(|store| entry(store, id)?.words(store))
+        self.read(|store| store.entry(id)?.words(store))
     }
 
     /// Where the link or the note reference at an offset of the entry's text leads; none where there is none, or when what

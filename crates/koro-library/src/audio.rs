@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use koro_book::{TextEdit, TextIdentity, TextProjection, Utf16Range, sha256_hex, text_document};
+use koro_book::{TextEdit, TextIdentity, TextProjection, sha256_hex, text_document};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::files::Unfinished;
 use crate::library::Library;
 use crate::notes;
-use crate::position::{Place, Position};
+use crate::position::Position;
 use crate::records::{ContentKind, EntryRecord, FolderKind, FolderRecord};
 use crate::store::{Json, Record, value, words};
 use crate::timings::{self, WordTiming};
@@ -216,11 +216,7 @@ impl EntryRecord {
 
     /// The place moves with the text around it, and keeps its date: an edit is no reading.
     pub fn move_place(&mut self, edit: &TextEdit, new: &TextProjection) {
-        self.place = self.position().place.filter(|_| new.length() > 0).map(|place| {
-            let moved = edit.map(Utf16Range::new(place.offset, 0)).map_or(edit.prefix, |range| range.location);
-            let offset = notes::floor_offset(new.text(), moved.min(new.length() - 1));
-            Json(Place { offset, text: new.identity(), at: place.at })
-        });
+        self.place = self.position().place.and_then(|place| place.moved(edit, new)).map(Json);
     }
 
     /// Stores the source of the text, and what is known of the text without reading it.

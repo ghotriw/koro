@@ -78,7 +78,7 @@ impl Fixture {
 
     /// What must be the same everywhere.
     fn state(&self) -> Vec<String> {
-        let folders = self.read(FolderRecord::all).unwrap();
+        let folders = self.read(|store| FolderRecord::all(store)).unwrap();
         let tree = Hierarchy::new(&folders);
         let name = |id: Uuid| folders.iter().find(|folder| folder.id == id).map_or("-", |folder| folder.name.as_str());
         let label = |id: Uuid| match id {
@@ -98,16 +98,16 @@ impl Fixture {
             .iter()
             .map(|f| format!("folder {} in {} v{}", f.name, tree.parent(f.id).map_or("-", name), f.version))
             .collect();
-        for entry in self.read(EntryRecord::all).unwrap() {
+        for entry in self.read(|store| EntryRecord::all(store)).unwrap() {
             let body = self.markdown(entry.id).unwrap_or_else(|_| entry.source_hash.clone());
             let (title, folder, version) = (&entry.title, name(entry.folder_id), entry.version);
             state.push(format!("entry {} {title} [{body}] in {folder} v{version}", label(entry.id)));
         }
-        for note in self.read(NoteRecord::all).unwrap() {
+        for note in self.read(|store| NoteRecord::all(store)).unwrap() {
             let range = note.range.map(|range| range.location);
             state.push(format!("note {} [{}] at {range:?} v{}", note.quote, note.comment, note.version));
         }
-        for tombstone in self.read(Tombstone::all).unwrap() {
+        for tombstone in self.read(|store| Tombstone::all(store)).unwrap() {
             let with: Vec<_> = tombstone.with_folders.iter().map(|with| (label(with.folder), with.version)).collect();
             state.push(format!("tombstone {} {:?} with {with:?}", label(tombstone.id), tombstone.version));
         }
@@ -161,6 +161,8 @@ fn whole(device: &Library) -> Vec<String> {
 /// Syncs the devices in `order` until nothing should change, and returns the one state.
 #[track_caller]
 fn converge(devices: &Devices, order: [usize; 3]) -> Vec<String> {
+    // What the user did last may be noted only.
+    devices.all.iter().for_each(|device| device.store().unwrap());
     for _ in 0..3 {
         for reader in order {
             for writer in order.into_iter().filter(|&writer| writer != reader) {
@@ -604,25 +606,25 @@ fn a_book_stays_with_the_folder_it_is_in() {
     }
 }
 
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
-    fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let value = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         let value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         value ^ (value >> 31)
     }
 
-    fn below(&mut self, end: usize) -> usize {
+    pub fn below(&mut self, end: usize) -> usize {
         (self.next() % end as u64) as usize
     }
 }
 
 /// Moves, deletes or edits something; the same for the same numbers. Returns what it did.
 fn change_anything(device: &Fixture, random: &mut Random) -> String {
-    let mut folders = device.read(FolderRecord::all).unwrap();
-    let mut entries = device.read(EntryRecord::all).unwrap();
+    let mut folders = device.read(|store| FolderRecord::all(store)).unwrap();
+    let mut entries = device.read(|store| EntryRecord::all(store)).unwrap();
     folders.sort_by_key(|folder| folder.id);
     entries.sort_by_key(|entry| entry.id);
     let kind = random.below(10);
@@ -705,7 +707,7 @@ fn any_changes_on_two_devices_end_the_same_and_lose_nothing() {
 /// What holds in every library, whatever was merged into it.
 fn assert_sound(device: &Fixture, when: &str) {
     let mut files = vec![];
-    for entry in device.read(EntryRecord::all).unwrap() {
+    for entry in device.read(|store| EntryRecord::all(store)).unwrap() {
         let source = device.read(|store| entry.source(store));
         let text = crate::audio::project(entry.kind, &source.unwrap()).unwrap();
         assert_eq!((&text.identity(), text.length()), (&entry.text.0, entry.text_length), "{when}");
@@ -729,7 +731,7 @@ fn assert_sound(device: &Fixture, when: &str) {
             files.push(file.clone());
         }
     }
-    for note in device.read(NoteRecord::all).unwrap() {
+    for note in device.read(|store| NoteRecord::all(store)).unwrap() {
         let entry = device.entry_record(note.entry_id);
         let text = device.read(|store| entry.projection(store)).unwrap();
         if let Some(range) = &note.range {
@@ -737,14 +739,14 @@ fn assert_sound(device: &Fixture, when: &str) {
             assert_eq!(crate::notes::slice(text.text(), range.0), Some(note.quote.as_str()), "{when}: {note:?}");
         }
     }
-    for folder in device.read(FolderRecord::all).unwrap() {
+    for folder in device.read(|store| FolderRecord::all(store)).unwrap() {
         if let Some(file) = &folder.cover_file {
             let bytes = std::fs::read(device.files.covers.join(file)).unwrap();
             assert_eq!(Some(sha256_hex(&bytes)), folder.cover_hash, "{when}");
             files.push(file.clone());
         }
     }
-    for book in device.read(BookRecord::all).unwrap() {
+    for book in device.read(|store| BookRecord::all(store)).unwrap() {
         let chapters: HashSet<_> = device.entries(book.folder_id).unwrap().iter().map(|entry| entry.id).collect();
         assert!(book.data.source_refs.iter().all(|reference| chapters.contains(&reference.entry)), "{when}");
         for image in &book.data.resources {
@@ -771,7 +773,10 @@ fn change_a_field(device: &Fixture, id: Uuid, random: &mut Random, may_record: b
     let (text, folder, is_chapter) = (entry.text, entry.folder, entry.kind == ContentKind::Document);
     let kind = random.below(17);
     match kind {
-        0..=2 if is_chapter => device.save_reading_place(id, random.below(9) as u32, &text).unwrap(),
+        0..=2 if is_chapter => {
+            let offset = random.below(9) as u32;
+            device.note(&[Progress::Read { entry: id, offset, text }]).unwrap();
+        }
         0..=2 => {
             let body = texts[random.below(texts.len())];
             device.edit_now(id, None, Some(body), false).unwrap();
@@ -807,7 +812,10 @@ fn change_a_field(device: &Fixture, id: Uuid, random: &mut Random, may_record: b
                 device.listen(id, random.below(1_000_000) as f64 / 999_983.0, None).unwrap();
             }
         }
-        9 => device.save_reading_place(id, random.below(9) as u32, &text).unwrap(),
+        9 => {
+            let offset = random.below(9) as u32;
+            device.note(&[Progress::Read { entry: id, offset, text }]).unwrap();
+        }
         10 => {
             device.set_cover(folder, [None, Some(&b"a"[..]), Some(b"b")][random.below(3)]).unwrap();
             device.set_finished(id, random.below(2) == 0).unwrap();
@@ -829,7 +837,7 @@ fn change_a_field(device: &Fixture, id: Uuid, random: &mut Random, may_record: b
             }
         }
         // As at the next launch.
-        14 => device.edits.lock().unwrap().clear(),
+        14 => device.recent().edits.clear(),
         15 => {
             device.raise_entry(id, 3);
             device.raise_folder(folder, random.below(3));

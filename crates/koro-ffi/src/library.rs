@@ -347,6 +347,7 @@ pub struct WordTiming {
 #[uniffi::remote(Record)]
 pub struct Changes {
     pub folders: HashSet<Uuid>,
+    pub folder_places: HashSet<Uuid>,
     pub entries: HashSet<Uuid>,
     pub places: HashSet<Uuid>,
     pub notes: HashSet<Uuid>,

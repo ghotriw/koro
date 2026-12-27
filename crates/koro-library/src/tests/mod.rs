@@ -12,6 +12,7 @@ mod notices;
 mod opening;
 mod positions;
 mod reading;
+mod recent;
 mod screens;
 
 use std::io::Write;
@@ -88,6 +89,12 @@ impl Library {
     fn listen(&self, id: Uuid, seconds: f64, duration: Option<f64>) -> Result<()> {
         let audio = self.entry(id).unwrap().audio_hash.unwrap();
         self.save_listened(id, &audio, seconds, duration)
+    }
+
+    fn save_listened(&self, id: Uuid, audio: &str, seconds: f64, duration: Option<f64>) -> Result<()> {
+        let audio = audio.to_owned();
+        self.note(&[Progress::Listened { entry: id, audio, seconds, duration, moves_book: true }])?;
+        self.store()
     }
 
     /// An edit of what the entry says now.

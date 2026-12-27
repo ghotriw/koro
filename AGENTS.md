@@ -98,6 +98,9 @@ Records carry what a sync needs: versions, values with a date of their own (`Dat
 them right. `Library::merge` (`merge/`) takes the records of another device. A new field needs a rule there, or
 `#[serde(skip)]` when it stays on its device: in the end all devices have to say the same of every field. `KORO_SEED=n cargo test any_changes` tries other random changes.
 
+Where the user is, is noted first (`Library::note`, `recent.rs`) and stored by the next change, whichever it is, or by
+`store()`. `Library::read` gives a `Reading`: `reading.entry(id)` has the notes in it, `EntryRecord::find` only what is stored.
+
 A failed read is not a missing record: a screen closes only on `EntryDeleted`, `FolderDeleted` or `NoteDeleted`, and a store
 that cannot be opened is left as it is until the user agrees to start over.
 

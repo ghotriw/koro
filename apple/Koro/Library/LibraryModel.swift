@@ -45,7 +45,7 @@ final class LibraryModel {
         if !changes.entries.isEmpty { entryRevision += 1 }
         if !changes.notes.isEmpty { noteRevision += 1 }
         revision += 1
-        if !changes.folders.isEmpty { Task { await refresh() } }
+        if !changes.folders.isEmpty || !changes.folderPlaces.isEmpty { Task { await refresh() } }
     }
 
     /// Reads the folders again. Changes that come meanwhile are read together, once more.
