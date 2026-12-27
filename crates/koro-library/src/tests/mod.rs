@@ -264,12 +264,12 @@ impl Fixture {
     }
 }
 
-fn word(start_offset: u32, end_offset: u32, start: f64, end: f64) -> WordTiming {
-    WordTiming { start_offset, end_offset, start, end }
+fn word(start_offset: u32, end_offset: u32, start: f64, end: f64) -> TimedWord {
+    TimedWord { start_offset, end_offset, start, end }
 }
 
 /// "one two three", a word every `pace` seconds.
-fn timings(pace: f64) -> Vec<WordTiming> {
+fn timings(pace: f64) -> Vec<TimedWord> {
     vec![word(0, 3, 0.0, pace), word(4, 7, pace, 2.0 * pace), word(8, 13, 2.0 * pace, 3.0 * pace)]
 }
 

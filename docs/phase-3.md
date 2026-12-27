@@ -4,8 +4,8 @@
 `PlayDecision`, `NextEntry`, `NextChapterPreparation`, `PlaybackFollowing`, `LiveSpeech`, and their 284 tests. This page
 says who does what here.
 
-**State** (27 December 2026): of 3a the noted places in the library are done (`koro-library/src/recent.rs`), with tests but
-not used by the apps yet. Next is the machine.
+**State** (27 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`) and the machine
+(`koro-playback`) are done, with tests but not used by the apps yet. Next is `Player` in `koro-ffi`.
 
 ## Who does what
 
@@ -28,7 +28,7 @@ writes.
 
 ## How long a command lives
 
-Every command has a number, one higher than the last. A report carries the number of the command it is about, taken **when
+Every command has a number, higher than those before it. A report carries the number of the command it is about, taken **when
 the report is made** and not when it is handled.
 
 - **What sounds** belongs to the last `Load` or `Speak`. A new one, or `Unload`, ends the one before with all it had
@@ -39,8 +39,10 @@ the report is made** and not when it is handled.
   one is open no `Time` counts: the player can still tell a time from before the seek, and it would carry a number that is
   right. A seek that another one replaced is never confirmed. Nor does `Ended`: one that was sent just before the user
   went back would start the next chapter. `Load` has its start inside, so its first times come after `Loaded`. If a
-  confirmation is missing for 2 s, the next `Time` counts again, or the place would stand still for good.
+  confirmation is missing for 2 s, the next `Time` or `Ended` counts again, or the place would stand still for good.
 - **`Seek` says whether the sound goes on.** After its end `AVPlayer` stands still, and a seek alone does not start it.
+- **`Time` never goes back** without a seek: a report can be late, and its number is right. Only after a seek whose end was
+  not told every time counts, or a wrong one would stand for good.
 - **`Time` counts only while the sound is started.** Stopped sound is where it was sought, whatever the player rounds it
   to.
 - **An activation** has a number too. `ActivationFailed` of an earlier one stops nothing.
@@ -56,7 +58,7 @@ the report is made** and not when it is handled.
 | From | Event |
 |---|---|
 | The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (seconds, or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
-| A reader, with its ID | `ReaderOpened(entry, place)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed(place)`, `WentBack` |
+| A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack` |
 | The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `Ended`, `Prepared`, `PrepareFailed` |
 | The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
 | The library | `LibraryChanged(changes)` |
@@ -144,6 +146,30 @@ that the app gives it, and names it in its events.
 - The sound outlives its readers. An entry that was only previewed goes with the last reader that shows it, as in
   koro-swift.
 
+- **A reader opens at a chosen place or where the user was.** Opened from the contents or a note while its book plays it is
+  free, and its bar is that of the chapter it shows. Scrolling while the book plays changes nothing, so it stays free; in
+  koro-swift the scroll made it follow.
+- **A button outside the readers** takes along every reader that shows what sounds; one in a reader takes only that one.
+  Next and Previous end a link as a tapped word does: the user chose another chapter.
+- **A reader without the sound** has seconds of its own, which its bar moves and Play takes. They end with the last word,
+  since nobody knows how long audio is that was never loaded. In other audio they are at the same word.
+
+## What the machine does otherwise than koro-swift
+
+- An unreadable library is shown as the reason, with the entry; koro-swift emptied the player.
+- A chapter opened from the contents is noted whole with the first reading or Play. In koro-swift the book went there and
+  the chapter kept its old seconds, where the next launch then started.
+- Audio that is replaced while it plays goes on at the word heard last, not at the one of the last note, up to 15 s old.
+  When the library has the new audio and the player was not told yet, what is noted is the place in the text.
+- Reading on in a part of the text without word times is noted where the user reads. koro-swift went back to the last word
+  that has one.
+- What was heard before a read of the library failed is noted as soon as it can be read again.
+- A chapter that was only opened is not what the next launch brings back. In koro-swift it was.
+- The end of audio that was replaced meanwhile finishes nothing: the new audio goes on at the last word that was heard.
+- After the end, a place in the last word is a place to play from. In koro-swift Play then started over.
+- What an edit does to a place that waits for audio is the library's work alone: Play notes the place, and the audio starts
+  where the library says.
+
 ## Settled here
 
 1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
@@ -200,5 +226,9 @@ events or fails, and changes of the library in between. After every event has to
 - A reader that opens now is at the later one of the last place noted and the one stored.
 - Audio, text or a deletion that comes between a note and its storing loses no place that still means something.
 - Once storing works again and one more event came, every last place is stored, with the date it was noted at.
+
+The machine is tested with a real library and a model of a player (`koro-playback/src/tests`). `KORO_SEED=n KORO_COUNT=m
+cargo test any_history` tries other histories; they found five faults that no written case had. Not ported: the tests of
+speech (3b), of what the system shows and of restores, which are not here yet.
 
 Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.

@@ -134,7 +134,7 @@ final class FakeCore: KoroLibraryProtocol {
     func setComment(id: String, comment: TextChange) throws { throw Broken() }
     func setFinished(id: String, isFinished: Bool) throws { throw Broken() }
     func setSpeech(id: String, speech: Speech) throws { throw Broken() }
-    func words(id: String) throws -> [WordTiming] { throw Broken() }
+    func words(id: String) throws -> [TimedWord] { throw Broken() }
 }
 
 /// Waits until what `value` reads is there.

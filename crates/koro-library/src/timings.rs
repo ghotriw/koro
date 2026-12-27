@@ -3,45 +3,22 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use koro_book::TextProjection;
-use serde::{Deserialize, Serialize};
+use koro_book::{TextProjection, TimedWord};
 
 use crate::error::{Error, Result};
 
-/// A word of the text and when it is spoken. Offsets in UTF-16, times in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(from = "(u32, u32, f64, f64)", into = "(u32, u32, f64, f64)")]
-pub struct WordTiming {
-    pub start_offset: u32,
-    pub end_offset: u32,
-    pub start: f64,
-    pub end: f64,
-}
-
-impl From<(u32, u32, f64, f64)> for WordTiming {
-    fn from((start_offset, end_offset, start, end): (u32, u32, f64, f64)) -> Self {
-        Self { start_offset, end_offset, start, end }
-    }
-}
-
-impl From<WordTiming> for (u32, u32, f64, f64) {
-    fn from(word: WordTiming) -> Self {
-        (word.start_offset, word.end_offset, word.start, word.end)
-    }
-}
-
-pub fn encode(words: &[WordTiming]) -> Vec<u8> {
+pub fn encode(words: &[TimedWord]) -> Vec<u8> {
     serde_json::to_vec(words).expect("numbers are always JSON")
 }
 
-pub fn decode(json: &[u8]) -> Result<Vec<WordTiming>> {
+pub fn decode(json: &[u8]) -> Result<Vec<TimedWord>> {
     serde_json::from_slice(json).map_err(|_| Error::UnusableTimings)
 }
 
 /// Refuses timings that place no word in a text of `length`, or one outside it. Audio always has timings of its text, so
 /// that every place in the text has its second.
-pub fn require_usable(words: &[WordTiming], length: u32) -> Result<()> {
-    let fits = |word: &WordTiming| {
+pub fn require_usable(words: &[TimedWord], length: u32) -> Result<()> {
+    let fits = |word: &TimedWord| {
         word.start_offset < word.end_offset
             && word.end_offset <= length
             && word.start >= 0.0
@@ -52,7 +29,7 @@ pub fn require_usable(words: &[WordTiming], length: u32) -> Result<()> {
 }
 
 /// The timings of the words of `old` that `new` still has.
-pub fn carried(words: &[WordTiming], old: &TextProjection, new: &TextProjection) -> Vec<WordTiming> {
+pub fn carried(words: &[TimedWord], old: &TextProjection, new: &TextProjection) -> Vec<TimedWord> {
     let before: Vec<u16> = old.text().encode_utf16().collect();
     let after: Vec<u16> = new.text().encode_utf16().collect();
     let limit = before.len().min(after.len());
@@ -75,7 +52,7 @@ pub fn carried(words: &[WordTiming], old: &TextProjection, new: &TextProjection)
         let span = &spans[spans.partition_point(|span| span.old.end <= index)..].first()?;
         span.old.contains(&index).then(|| index - span.old.start + span.new_start)
     };
-    let moved = |word: &WordTiming| {
+    let moved = |word: &TimedWord| {
         let (start, end) = (word.start_offset as usize, word.end_offset as usize);
         if start >= end || end > before.len() {
             return None;
@@ -83,7 +60,7 @@ pub fn carried(words: &[WordTiming], old: &TextProjection, new: &TextProjection)
         let new_start = mapped(start)?;
         let new_end = new_start + end - start;
         // The whole word, and in one piece.
-        (mapped(end - 1)? + 1 == new_end && before[start..end] == after[new_start..new_end]).then_some(WordTiming {
+        (mapped(end - 1)? + 1 == new_end && before[start..end] == after[new_start..new_end]).then_some(TimedWord {
             start_offset: new_start as u32,
             end_offset: new_end as u32,
             ..*word

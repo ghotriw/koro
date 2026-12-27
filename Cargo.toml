@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 koro-book = { path = "crates/koro-book" }
 koro-library = { path = "crates/koro-library" }
+koro-playback = { path = "crates/koro-playback" }
 koro-speech = { path = "crates/koro-speech" }
 # Phonon, from the branch koro-integration of the fork.
 ptts-ffi = { git = "https://github.com/ghotriw/xn-ptts", rev = "cdc43e1ab10d1e7a58013fe831dfc10aab670998" }

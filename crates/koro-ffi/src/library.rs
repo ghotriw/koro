@@ -10,7 +10,7 @@ use koro_library::{
     AudioOrigin, AudioSource, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit,
     Entry, Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText, OpeningPlace,
     ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech,
-    TextChange, TextTarget, Time, Uuid, WordTiming,
+    TextChange, TextTarget, Time, TimedWord, Uuid,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -335,14 +335,6 @@ pub enum SpanKind {
     NoteReference,
 }
 
-#[uniffi::remote(Record)]
-pub struct WordTiming {
-    pub start_offset: u32,
-    pub end_offset: u32,
-    pub start: f64,
-    pub end: f64,
-}
-
 /// What a change touched. Ask again for what is shown of it.
 #[uniffi::remote(Record)]
 pub struct Changes {
@@ -640,7 +632,7 @@ impl KoroLibrary {
         Ok(self.0.save_reading_place(id, offset, &text)?)
     }
 
-    pub fn words(&self, id: Uuid) -> Result<Vec<WordTiming>> {
+    pub fn words(&self, id: Uuid) -> Result<Vec<TimedWord>> {
         Ok(self.0.words(id)?)
     }
 

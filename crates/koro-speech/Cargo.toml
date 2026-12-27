@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+koro-book.workspace = true
 ptts-ffi.workspace = true
 thiserror.workspace = true
 

@@ -7,6 +7,7 @@ use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use koro_book::TimedWord;
 use koro_speech::{Flow, Speech};
 
 uniffi::setup_scaffolding!();
@@ -37,19 +38,13 @@ impl From<koro_speech::Error> for CoreError {
     }
 }
 
-/// A word that is spoken. Offsets are in UTF-16 units of the text, times in seconds.
-#[derive(uniffi::Record)]
+/// A word of a text and when it is spoken. Offsets are in UTF-16 units, times in seconds.
+#[uniffi::remote(Record)]
 pub struct TimedWord {
     pub start_offset: u32,
     pub end_offset: u32,
     pub start: f64,
     pub end: f64,
-}
-
-impl From<koro_speech::TimedWord> for TimedWord {
-    fn from(word: koro_speech::TimedWord) -> Self {
-        Self { start_offset: word.start_offset, end_offset: word.end_offset, start: word.start, end: word.end }
-    }
 }
 
 /// Gets the speech while it is made, on the thread of the call. Every answer says whether to go on.
@@ -89,7 +84,7 @@ impl Phonon {
             Speech::Sound(samples) => blocks.add(samples, &*listener),
             Speech::Group { end, words } => {
                 blocks.flush(&*listener)?;
-                flow(listener.group(end, words.into_iter().map(Into::into).collect()))
+                flow(listener.group(end, words))
             }
         })?;
         Ok(())
@@ -189,7 +184,7 @@ impl Aligner {
     ) -> Result<Vec<WordInRecording>, CoreError> {
         let mut aligner = self.0.take()?;
         let words = aligner.align(Path::new(&recording), &text, |seconds| flow(listener.heard(seconds)))?;
-        Ok(words.into_iter().map(|found| WordInRecording { word: found.word.into(), spoken: found.spoken }).collect())
+        Ok(words.into_iter().map(|found| WordInRecording { word: found.word, spoken: found.spoken }).collect())
     }
 }
 

@@ -1047,9 +1047,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "koro-playback"
+version = "0.1.0"
+dependencies = [
+ "koro-book",
+ "koro-library",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "koro-speech"
 version = "0.1.0"
 dependencies = [
+ "koro-book",
  "ptts-ffi",
  "speech-align",
  "thiserror 2.0.24",

@@ -1,0 +1,17 @@
+[package]
+name = "koro-playback"
+description = "Listening in Koro: which entry plays, where it starts, and what is remembered of it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+koro-book.workspace = true
+koro-library.workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

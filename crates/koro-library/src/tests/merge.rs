@@ -743,7 +743,7 @@ fn of_two_audios_or_timings_of_one_moment_both_devices_take_the_same() {
     }
 }
 
-fn entry_words(store: &rusqlite::Connection, id: Uuid) -> Result<Vec<WordTiming>> {
+fn entry_words(store: &rusqlite::Connection, id: Uuid) -> Result<Vec<TimedWord>> {
     entry(store, id)?.words(store)
 }
 

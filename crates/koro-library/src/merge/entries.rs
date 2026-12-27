@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use koro_book::{TextEdit, TextProjection};
+use koro_book::{TextEdit, TextProjection, TimedWord};
 use uuid::Uuid;
 
 use super::{Merge, Need, Object, is_later};
@@ -11,17 +11,17 @@ use crate::audio::{is_in_book, project};
 use crate::error::{Error, Result};
 use crate::records::*;
 use crate::store::{Json, Record};
-use crate::timings::{self, WordTiming};
+use crate::timings;
 
 /// What becomes of the entry's audio.
 enum NewAudio {
     /// The recording here stays, with these timings of the new text.
-    Kept(Vec<WordTiming>),
+    Kept(Vec<TimedWord>),
     Removed,
     /// Theirs, with the name of its file when that is here now. `json` are the timings as they came, unless they are the
     /// ones that are here.
     Theirs {
-        words: Vec<WordTiming>,
+        words: Vec<TimedWord>,
         json: Option<Vec<u8>>,
         file: Option<String>,
     },
@@ -30,7 +30,7 @@ enum NewAudio {
 /// What becomes of the recording here when another copy of the entry is taken.
 enum Fate {
     GivesWay,
-    Stays(Vec<WordTiming>),
+    Stays(Vec<TimedWord>),
     /// It can stay with neither their text nor their audio, so the entry stays as it is.
     Blocks,
 }
@@ -374,7 +374,7 @@ impl Merge<'_, '_> {
         mine: &mut EntryRecord,
         theirs: &EntryRecord,
         file: String,
-        words: &[WordTiming],
+        words: &[TimedWord],
     ) -> Result<()> {
         let Some(hash) = audio_hash(mine).map(str::to_owned) else { return Ok(()) };
         mine.audio_file = Some(file);
@@ -408,6 +408,6 @@ fn audio_hash(entry: &EntryRecord) -> Option<&str> {
 }
 
 /// Audio never comes without the timings of the text it is with.
-fn fits(audio: &Json<crate::audio::Audio>, words: &[WordTiming], text: &TextProjection) -> bool {
+fn fits(audio: &Json<crate::audio::Audio>, words: &[TimedWord], text: &TextProjection) -> bool {
     audio.text == text.identity() && timings::require_usable(words, text.length()).is_ok()
 }

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextIdentity, TextProjection};
+use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, TextIdentity, TextProjection, TimedWord};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -21,7 +21,6 @@ use crate::recent::{Reading, Recent};
 use crate::records::*;
 use crate::store::{self, Record};
 use crate::time::{Clock, Time};
-use crate::timings::WordTiming;
 
 /// The library in one folder on the disk. It can be used from any thread: changes wait for each other, reading does not
 /// wait for them.
@@ -313,7 +312,7 @@ impl Library {
     }
 
     /// The words of the entry's audio; empty without audio.
-    pub fn words(&self, id: Uuid) -> Result<Vec<WordTiming>> {
+    pub fn words(&self, id: Uuid) -> Result<Vec<TimedWord>> {
         self.read(|store| store.entry(id)?.words(store))
     }
 

@@ -3,12 +3,11 @@
 //!
 //! The timings passed in are the current ones: a caller passes none for those of another text or audio.
 
-use koro_book::{TextEdit, TextIdentity, TextProjection, Utf16Range};
+use koro_book::{TextEdit, TextIdentity, TextProjection, TimedWord, Utf16Range};
 use serde::{Deserialize, Serialize};
 
 use crate::notes::floor_offset;
 use crate::time::Time;
-use crate::timings::WordTiming;
 
 /// An offset in UTF-16 and the text it was made in. The length of the text is the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +60,7 @@ impl Position {
     }
 
     /// Where playback of the audio starts; none means its beginning.
-    pub fn start(&self, audio: &str, is_book: bool, words: &[WordTiming], length: u32) -> Option<f64> {
+    pub fn start(&self, audio: &str, is_book: bool, words: &[TimedWord], length: u32) -> Option<f64> {
         let seconds = self.seconds_in(audio);
         let Some(place) = &self.place else { return seconds };
         if seconds.is_some() && !self.text_is_newer() {
@@ -80,16 +79,12 @@ impl Position {
         seconds: f64,
         audio: &str,
         duration: Option<f64>,
-        words: &[WordTiming],
+        words: &[TimedWord],
         text: &TextProjection,
         at: Time,
     ) {
         self.listened = Some(Listened { seconds, audio: audio.into(), at });
-        // As close to the end as playback from the start allows. Where the timings stop short of the text, the end of the
-        // audio says nothing about the rest of it.
-        let ended = duration.is_some_and(|duration| seconds >= duration - 0.5) && reach_end(words, text);
-        let offset = if ended && !words.is_empty() { Some(text.length()) } else { offset_at(seconds, words, text) };
-        if let Some(offset) = offset {
+        if let Some(offset) = heard_place(seconds, duration, words, text.length(), || reach_end(words, text)) {
             self.place = Some(Place { offset, text: text.identity(), at });
         }
     }
@@ -99,7 +94,7 @@ impl Position {
     ///
     /// `timings_changed`: the same audio has new timings, which may place an equally recent position better, such as
     /// beyond where the earlier ones stopped.
-    pub fn derive_place(&mut self, audio: &str, timings_changed: bool, words: &[WordTiming], text: &TextProjection) {
+    pub fn derive_place(&mut self, audio: &str, timings_changed: bool, words: &[TimedWord], text: &TextProjection) {
         let Some(Listened { seconds, at, .. }) = self.listened.clone().filter(|listened| listened.audio == audio)
         else {
             return;
@@ -111,7 +106,7 @@ impl Position {
                 return;
             }
         }
-        if let Some(offset) = offset_at(seconds, words, text) {
+        if let Some(offset) = heard_place(seconds, None, words, text.length(), || reach_end(words, text)) {
             self.place = Some(Place { offset, text: text.identity(), at });
         }
     }
@@ -137,7 +132,7 @@ impl Position {
 
     /// Settles the seconds for the audio that was just installed. They keep the date of what the user did: other audio is
     /// no progress through the text.
-    pub fn settle(&mut self, audio: &str, is_book: bool, words: &[WordTiming], length: u32) {
+    pub fn settle(&mut self, audio: &str, is_book: bool, words: &[TimedWord], length: u32) {
         let belongs = self.seconds_in(audio).is_some();
         if belongs && !self.text_is_newer() {
             return;
@@ -153,18 +148,27 @@ impl Position {
     }
 }
 
-/// The place of the word spoken at `seconds`, or of the last one before it. Past the last word it is the end of the text,
-/// if the timings get that far.
-fn offset_at(seconds: f64, words: &[WordTiming], text: &TextProjection) -> Option<u32> {
+/// The place in the text once `seconds` of the audio were heard. As close to its end as playback from the start allows it is
+/// the end of the text. Where the timings stop short of the text (`reach_end`), the end of the audio says nothing about the
+/// rest of it.
+pub fn heard_place(
+    seconds: f64,
+    duration: Option<f64>,
+    words: &[TimedWord],
+    length: u32,
+    reach_end: impl Fn() -> bool,
+) -> Option<u32> {
     let end = words.iter().map(|word| word.end).reduce(f64::max)?;
-    if seconds >= end && reach_end(words, text) {
-        return Some(text.length());
+    let ended = seconds >= end || duration.is_some_and(|duration| seconds >= duration - 0.5);
+    if ended && reach_end() {
+        return Some(length);
     }
+    // The word spoken then, or the last one before it.
     Some(words.iter().rfind(|word| word.start <= seconds).map_or(0, |word| word.start_offset))
 }
 
 /// Whether no word of the text is left after the last timed one.
-fn reach_end(words: &[WordTiming], text: &TextProjection) -> bool {
+pub fn reach_end(words: &[TimedWord], text: &TextProjection) -> bool {
     let covered = words.iter().map(|word| word.end_offset).max().unwrap_or(0);
     let mut offset = 0;
     text.text().chars().all(|character| {
@@ -175,12 +179,12 @@ fn reach_end(words: &[WordTiming], text: &TextProjection) -> bool {
 
 /// Where audio resumes for a saved place: the time of its word, except that the start of a chapter of a book is the start
 /// of the audio, whether or not a pause comes before the first word.
-pub fn resume_time(offset: u32, words: &[WordTiming], is_book: bool) -> Option<f64> {
+pub fn resume_time(offset: u32, words: &[TimedWord], is_book: bool) -> Option<f64> {
     if is_book && offset == 0 && !words.is_empty() { Some(0.0) } else { time_of(offset, words) }
 }
 
 /// When the word at `offset` is spoken: the one containing it, else the nearest after it, else the last one.
-pub fn time_of(offset: u32, words: &[WordTiming]) -> Option<f64> {
+pub fn time_of(offset: u32, words: &[TimedWord]) -> Option<f64> {
     let following = || words.iter().filter(|word| word.start_offset > offset).min_by_key(|word| word.start_offset);
     words
         .iter()

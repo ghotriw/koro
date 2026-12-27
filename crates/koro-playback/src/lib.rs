@@ -1,0 +1,208 @@
+//! Listening: a machine that takes one event after the other and answers with commands for the app and with what to show.
+//! It has no threads, plays nothing and opens no file. docs/phase-3.md says what every event and command means.
+
+mod machine;
+mod next;
+mod shown;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use koro_book::TextIdentity;
+use koro_library::{Changes, Library, Progress, QueueItem, Result, Track, Uuid, Whereabouts};
+
+pub use machine::Machine;
+pub use next::Direction;
+pub use shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
+
+/// What the machine asks of the library, and what it tells it. Nothing here waits for a change that is being made.
+pub trait Shelf {
+    fn track(&self, id: Uuid) -> Result<Option<Track>>;
+    fn whereabouts(&self, id: Uuid) -> Result<Option<Whereabouts>>;
+    fn queue(&self, folder: Uuid) -> Result<Vec<QueueItem>>;
+    fn playing_entry(&self) -> Result<Option<Uuid>>;
+    fn note(&self, progress: &[Progress]) -> Result<()>;
+    fn has_notes(&self) -> bool;
+}
+
+impl Shelf for Library {
+    fn track(&self, id: Uuid) -> Result<Option<Track>> {
+        self.track(id)
+    }
+    fn whereabouts(&self, id: Uuid) -> Result<Option<Whereabouts>> {
+        self.whereabouts(id)
+    }
+    fn queue(&self, folder: Uuid) -> Result<Vec<QueueItem>> {
+        self.queue(folder)
+    }
+    fn playing_entry(&self) -> Result<Option<Uuid>> {
+        self.playing_entry()
+    }
+    fn note(&self, progress: &[Progress]) -> Result<()> {
+        self.note(progress)
+    }
+    fn has_notes(&self) -> bool {
+        self.has_notes()
+    }
+}
+
+/// A place in the text of an entry, and the text it was made in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub entry: Uuid,
+    pub offset: u32,
+    pub text: TextIdentity,
+}
+
+/// Names a reader. The app gives it and never uses it again.
+pub type ReaderId = u64;
+
+/// Where a button is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Reader(ReaderId),
+    MiniPlayer,
+    /// The lock screen, headphones, a media key.
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Button {
+        from: Source,
+        button: Button,
+    },
+    Reader {
+        reader: ReaderId,
+        event: ReaderEvent,
+    },
+    /// About the command with this number.
+    Sound {
+        number: u64,
+        report: Report,
+    },
+    InterruptionBegan,
+    /// `resumes`: the system says that the sound may go on.
+    InterruptionEnded {
+        resumes: bool,
+    },
+    /// Headphones were pulled out.
+    OutputLost,
+    WentToBackground,
+    CameToFront,
+    LibraryChanged(Changes),
+    Launched,
+    Quitting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Button {
+    Play,
+    Pause,
+    Seek(Target),
+    /// Seconds of the audio, back when negative.
+    Skip(f64),
+    Next,
+    Previous,
+    /// The answers to `Shown::question`.
+    Confirm,
+    Decline,
+    /// Of the mini player: the sound ends and is forgotten.
+    Close,
+    SetRate(f64),
+}
+
+/// In the entry that the bar with the button controls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    Seconds(f64),
+    Offset(u32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReaderEvent {
+    /// `book` is the book the reader shows whole; without it the reader shows the entry of `place` alone. `is_chosen`: the
+    /// user named the place, by a row of the contents or a note, and it is not where they were.
+    Opened {
+        book: Option<Uuid>,
+        place: Place,
+        is_chosen: bool,
+    },
+    Closed,
+    /// It is in front again.
+    Shown,
+    /// The user scrolled there, and the text is still.
+    ReadTo(Place),
+    /// The user named a place in the open text, such as a note.
+    PlaceChosen(Place),
+    WordTapped(Place),
+    /// The user opened a chapter, or a section of it, from the contents. That is no reading yet.
+    ChapterOpened(Place),
+    LinkFollowed,
+    /// Back from where a link led.
+    WentBack,
+}
+
+/// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it
+/// is about, taken when the report is made: `Load` for the sound, `Seek`, `Prepare` or `Activate`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Report {
+    /// With its length in seconds, when that is known.
+    Loaded(Option<f64>),
+    /// Before `Loaded` it cannot be played, after it the sound broke off.
+    Failed,
+    Sought,
+    Time(f64),
+    Ended,
+    Prepared,
+    PrepareFailed,
+    Activated,
+    ActivationFailed,
+}
+
+/// Each has a higher number than those before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub number: u64,
+    pub action: Action,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Ends the sound before it, with all that it had begun. `prepared` is the number of the `Prepare` that is taken over.
+    Load {
+        file: PathBuf,
+        start: f64,
+        rate: f64,
+        plays: bool,
+        prepared: Option<u64>,
+    },
+    Start,
+    Stop,
+    /// `plays`: the sound goes on, also when it had come to its end.
+    Seek {
+        seconds: f64,
+        plays: bool,
+    },
+    SetRate(f64),
+    Unload,
+    /// The next chapter, before this one ends.
+    Prepare {
+        file: PathBuf,
+    },
+    DropPrepared,
+    /// The audio session of iOS, the audio focus of Android.
+    Activate,
+    Deactivate,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// In their order.
+    pub commands: Vec<Command>,
+    /// None when it is as before.
+    pub shown: Option<Shown>,
+    /// The library has notes to store: `Library::store`, where the app makes its changes.
+    pub stores: bool,
+}

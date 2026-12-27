@@ -7,16 +7,8 @@ mod words;
 use std::ops::ControlFlow;
 
 pub use align::{Aligner, WordInRecording};
+pub use koro_book::TimedWord;
 pub use phonon::{Phonon, SAMPLE_RATE, Speech};
-
-/// A word that is spoken: its place in the text, in UTF-16 units, and its time in seconds.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TimedWord {
-    pub start_offset: u32,
-    pub end_offset: u32,
-    pub start: f64,
-    pub end: f64,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

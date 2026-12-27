@@ -59,7 +59,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
   again, so a field that differs does not compile.
 - `koro-cli`: the core from a terminal.
-- `koro-playback` of the plan does not exist yet (phase 3).
+- `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
+  No app uses it yet.
 
 ### The boundary
 

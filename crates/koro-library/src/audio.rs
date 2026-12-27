@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use koro_book::{TextEdit, TextIdentity, TextProjection, sha256_hex, text_document};
+use koro_book::{TextEdit, TextIdentity, TextProjection, TimedWord, sha256_hex, text_document};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use crate::notes;
 use crate::position::Position;
 use crate::records::{ContentKind, EntryRecord, FolderKind, FolderRecord};
 use crate::store::{Json, Record, value, words};
-use crate::timings::{self, WordTiming};
+use crate::timings;
 
 words! {
     /// Where an entry's audio is meant to come from, apart from the audio it has.
@@ -57,7 +57,7 @@ pub struct NewAudio {
     pub origin: AudioOrigin,
     /// The text it was made for.
     pub text: TextIdentity,
-    pub words: Vec<WordTiming>,
+    pub words: Vec<TimedWord>,
 }
 
 /// The text of an entry as its source gives it.
@@ -96,7 +96,7 @@ impl EntryRecord {
     }
 
     /// The timings of the audio, when they are of the text the entry has.
-    pub fn words(&self, store: &Connection) -> Result<Vec<WordTiming>> {
+    pub fn words(&self, store: &Connection) -> Result<Vec<TimedWord>> {
         if self.audio.as_ref().is_none_or(|audio| audio.text != *self.text) {
             return Ok(vec![]);
         }
@@ -104,7 +104,7 @@ impl EntryRecord {
     }
 
     /// The timings, whatever text they are of.
-    pub fn stored_words(&self, store: &Connection) -> Result<Vec<WordTiming>> {
+    pub fn stored_words(&self, store: &Connection) -> Result<Vec<TimedWord>> {
         let json: Option<Vec<u8>> = value(store, "SELECT words FROM timings WHERE entry_id = ?", self.id)?;
         json.map_or(Ok(vec![]), |json| timings::decode(&json))
     }
@@ -137,7 +137,7 @@ impl EntryRecord {
         Ok(())
     }
 
-    pub fn set_words(&mut self, store: &Connection, words: &[WordTiming]) -> Result<String> {
+    pub fn set_words(&mut self, store: &Connection, words: &[TimedWord]) -> Result<String> {
         let json = timings::encode(words);
         self.store_words(store, &json)?;
         Ok(sha256_hex(&json))

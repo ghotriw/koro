@@ -1,0 +1,113 @@
+//! What the mini player, the readers and the lock screen show. They work out nothing themselves.
+
+use koro_book::TextIdentity;
+use koro_library::Uuid;
+
+use crate::{Direction, Place, ReaderId, Source};
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shown {
+    pub state: State,
+    /// What the player holds; none when it is idle.
+    pub entry: Option<Uuid>,
+    pub title: String,
+    pub folder: Option<Uuid>,
+    /// The folder is a book, and the entry a chapter.
+    pub in_book: bool,
+    /// The user wants it to play: the button is Pause, also while it loads or waits.
+    pub is_wanted: bool,
+    /// It was never played, only opened: no mini player and nothing on the lock screen.
+    pub is_preview: bool,
+    pub seconds: f64,
+    pub duration: Option<f64>,
+    /// Of the entry, 0 to 1.
+    pub share: f64,
+    pub rate: f64,
+    /// The word that is spoken, or where the sound rests.
+    pub word: Option<SpokenWord>,
+    pub can_seek: bool,
+    pub can_go_next: bool,
+    pub can_go_previous: bool,
+    pub question: Option<Question>,
+    /// The title of an entry that was passed over, since its audio could not be played.
+    pub skipped: Option<String>,
+    pub readers: Vec<ShownReader>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum State {
+    #[default]
+    Idle,
+    /// It plays once it is loaded.
+    Preparing,
+    Playing,
+    Paused,
+    Waiting(Waiting),
+    /// The entry ended, and nothing follows.
+    Finished,
+    Failed(Failure),
+}
+
+/// What an entry without audio here waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    /// To be spoken.
+    Speech,
+    /// The user's own file, which was not chosen yet.
+    File,
+    /// Another device has it.
+    Missing,
+    /// The user freed its space.
+    Freed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// There is no audio, or its file is gone.
+    NoAudio,
+    Unplayable,
+    /// The library could not be read, and why.
+    Library(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokenWord {
+    pub entry: Uuid,
+    pub start: u32,
+    pub end: u32,
+    pub text: TextIdentity,
+}
+
+/// Whether to leave a chapter the user is in: the other one opens at its beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Question {
+    pub direction: Direction,
+    /// Where it is asked.
+    pub from: Source,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownReader {
+    pub reader: ReaderId,
+    /// The text goes with the spoken word, and with the entry when another one plays.
+    pub follows: bool,
+    /// It shows where a link led: the text stays there.
+    pub is_away: bool,
+    /// What its bar controls.
+    pub entry: Uuid,
+    /// The bar controls the sound, so its buttons are those of the sound.
+    pub controls_sound: bool,
+    pub seconds: f64,
+    /// By the words of the audio, while that is not loaded.
+    pub duration: Option<f64>,
+    pub share: f64,
+    /// Where the text has to go, when its number is another one than before.
+    pub go: Option<Go>,
+}
+
+/// The paused sound was moved, by a button or from another device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Go {
+    pub number: u64,
+    pub place: Place,
+}

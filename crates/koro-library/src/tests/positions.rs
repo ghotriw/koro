@@ -24,11 +24,11 @@ fn device() -> Device {
 }
 
 impl Device {
-    fn install(&self, name: &str, words: Vec<WordTiming>) {
+    fn install(&self, name: &str, words: Vec<TimedWord>) {
         self.try_install(name, words).unwrap();
     }
 
-    fn try_install(&self, name: &str, words: Vec<WordTiming>) -> Result<()> {
+    fn try_install(&self, name: &str, words: Vec<TimedWord>) -> Result<()> {
         let text = self.library.entry(self.entry).unwrap().text;
         let audio = NewAudio { file: self.library.staged(name), origin: generated(), text, words };
         self.library.install_audio(self.entry, audio)
@@ -261,7 +261,7 @@ fn fuller_timings_of_the_same_audio_place_the_same_position_again() {
 
 #[test]
 fn offsets_count_utf16_and_marks_after_the_last_word_belong_to_the_end() {
-    let heard = |markdown: &str, seconds: f64, words: &[WordTiming]| {
+    let heard = |markdown: &str, seconds: f64, words: &[TimedWord]| {
         let mut position = Position::default();
         position.listen(seconds, "A", None, words, &markdown_document(markdown).projection(), EARLIER);
         position.place.map(|place| place.offset)
