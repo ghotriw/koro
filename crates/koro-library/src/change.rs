@@ -1,5 +1,6 @@
 //! One change to the library that is stored whole or not at all, files included.
 
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::PoisonError;
 
@@ -25,8 +26,8 @@ pub struct Change<'a> {
     pub now: Time,
     pub added: Unfinished,
     pub replaced: Replaced,
-    /// What the change did to the text of an entry.
-    pub edit: Option<(Uuid, TextEdit)>,
+    /// What the change did to the texts of entries.
+    pub edits: HashMap<Uuid, TextEdit>,
 }
 
 impl Deref for Change<'_> {
@@ -48,19 +49,19 @@ impl Library {
                 now: self.clock.now(),
                 added: Unfinished::default(),
                 replaced: Replaced::default(),
-                edit: None,
+                edits: HashMap::new(),
             };
             let result = work(&mut change)?;
-            let Change { store, added, replaced, edit, .. } = change;
+            let Change { store, added, replaced, edits, .. } = change;
             let changes = notices::take(&store)?;
             checkpoint("before the commit");
             // Known together with the new text, and before anybody is told of it.
-            let mut edits = edit.is_some().then(|| self.edits.lock().unwrap_or_else(PoisonError::into_inner));
+            let mut known = (!edits.is_empty()).then(|| self.edits.lock().unwrap_or_else(PoisonError::into_inner));
             store.commit()?;
-            if let (Some(edits), Some((entry, edit))) = (&mut edits, edit) {
-                edits.insert(entry, edit);
+            if let Some(known) = &mut known {
+                known.extend(edits);
             }
-            drop(edits);
+            drop(known);
             checkpoint("after the commit");
             added.keep();
             replaced.remove();

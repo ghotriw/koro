@@ -1,5 +1,5 @@
 //! What the store says about folders, entries and notes. A sync and a backup will carry these fields, so each says how
-//! two devices agree on it: with the record's `version`, or by a date of its own.
+//! two devices agree on it: with the record's `version`, or by a date of its own. What is skipped stays on its device.
 
 use koro_book::TextIdentity;
 use serde::{Deserialize, Serialize};
@@ -51,9 +51,11 @@ record! {
         /// Dates `parent_id`; none when it was never moved.
         moved_at: Option<Time>,
         /// The name of the cover on this device.
+        #[serde(skip)]
         cover_file: Option<String>,
         cover_hash: Option<String>,
         /// The cover another device gave it, while its file has not arrived. The one here is an older one.
+        #[serde(skip)]
         awaited_cover_hash: Option<String>,
         continuous_playback: Json<Dated<bool>>,
         credits: Json<Vec<Credit>>,
@@ -85,8 +87,8 @@ record! {
         created_at: Time,
         updated_at: Time,
         version: i64,
-        /// Counts the changes of the title and the text. Compared before the version: audio made for a text raises only
-        /// that, and never wins over a text edited elsewhere meanwhile.
+        /// Counts the changes of the title and the text. Compared before everything else: audio made for a text never
+        /// wins over a text edited elsewhere meanwhile.
         text_version: i64,
         text_updated_at: Option<Time>,
         sort_order: Json<SortOrder>,
@@ -103,8 +105,10 @@ record! {
         listened: Option<Json<Listened>>,
         audio: Option<Json<Audio>>,
         /// The name of the file of `audio` on this device.
+        #[serde(skip)]
         audio_file: Option<String>,
         /// The user freed the space of the file. It is fetched again only when they ask.
+        #[serde(skip)]
         audio_is_freed: bool,
         audio_source: Json<Dated<AudioSource>>,
         /// The recordings the user deleted or replaced, by hash, once for each time. Another device gives up its recording,
@@ -289,7 +293,8 @@ impl FolderRecord {
 impl EntryRecord {
     pub fn mark_updated(&mut self, now: Time) {
         self.version += 1;
-        self.updated_at = now;
+        // Of two copies with one text the later one holds, also when this clock is behind.
+        self.updated_at = Time::after(now, Some(self.updated_at));
     }
 
     /// The title or the text changed, alone or with the audio.

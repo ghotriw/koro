@@ -105,6 +105,25 @@ impl Position {
         }
     }
 
+    /// Takes what is later in the position of another device. Its place has to be in the text the entry has, and seconds
+    /// are taken only of the audio it has, `audio`: until other audio comes, those of the audio here stay.
+    ///
+    /// Of one moment the one further on, so that every device takes the same.
+    pub fn merge(&mut self, other: &Self, audio: Option<&str>) {
+        let rank = |place: &Place| (place.at, place.offset);
+        if other.place.as_ref().map(rank) > self.place.as_ref().map(rank) {
+            self.place.clone_from(&other.place);
+        }
+        let Some(theirs) = other.listened.as_ref().filter(|theirs| Some(theirs.audio.as_str()) == audio) else {
+            return;
+        };
+        // Those of audio that was replaced here say nothing, however late: the place has what they said.
+        let mine = self.listened.as_ref().filter(|mine| mine.audio == theirs.audio);
+        if mine.is_none_or(|mine| (theirs.at, theirs.seconds) > (mine.at, mine.seconds)) {
+            self.listened = Some(theirs.clone());
+        }
+    }
+
     /// Settles the seconds for the audio that was just installed. They keep the date of what the user did: other audio is
     /// no progress through the text.
     pub fn settle(&mut self, audio: &str, is_book: bool, words: &[WordTiming], length: u32) {

@@ -97,12 +97,12 @@ fn a_repeated_quote_is_not_guessed() {
     edited.edit("a dog sat. the cat ran. the cat sat.");
     assert_eq!(edited.range(note), None);
 
-    // One that is still at its place stays.
+    // Not even at its old place: what was done to the text is not known.
     let edited = entry_with("the cat sat. the cat ran.");
     let note = edited.note(13, 20);
     edited.made_elsewhere(note);
     edited.edit("the cat sat. the cat ran!");
-    assert_eq!(edited.range(note), Some((13, 20)));
+    assert_eq!(edited.range(note), None);
 
     // Occurrences that overlap are two.
     let edited = entry_with("- aaa b");

@@ -19,6 +19,11 @@ impl Tombstone {
         Self { id, kind, deleted_at: now, version: Some(version + 1), with_folders: Json(vec![]) }
     }
 
+    /// The deletion of an entry with its folder, as `with`.
+    pub fn with_folder(entry: &EntryRecord, now: Time) -> Self {
+        Self::with(entry.folder_id, entry.id, ItemKind::Entry, entry.version, entry.moved_at, now)
+    }
+
     /// The deletion of an item in the version it has, with the folder it is in: a change made to it elsewhere, such as a
     /// move out of here, is of a higher one and keeps it.
     fn with(folder: Uuid, id: Uuid, kind: ItemKind, version: i64, moved_at: Option<Time>, now: Time) -> Self {
@@ -53,6 +58,9 @@ impl Library {
                     None => Tombstone::alone(inner, ItemKind::Folder, folder.version, change.now),
                 };
                 tombstone.save(change)?;
+                for entry in entries_of(change, inner)? {
+                    Tombstone::with_folder(&entry, change.now).save(change)?;
+                }
                 change.remove_folder(folder)?;
             }
             Ok(())
@@ -67,19 +75,15 @@ impl Library {
                 return Err(Error::ReadOnly);
             }
             Tombstone::alone(id, ItemKind::Entry, record.version, change.now).save(change)?;
-            change.remove_belongings(&mut record)?;
-            change.execute("DELETE FROM entries WHERE id = ?", [id])?;
-            Ok(())
+            change.remove_entry(&mut record)
         })
     }
 }
 
 impl Change<'_> {
-    /// Deletes the folder and its entries, without the folders inside it.
-    fn remove_folder(&mut self, folder: &FolderRecord) -> Result<()> {
+    /// Deletes the folder and its entries, without the folders inside it. It writes no tombstones.
+    pub fn remove_folder(&mut self, folder: &FolderRecord) -> Result<()> {
         for mut entry in entries_of(self, folder.id)? {
-            Tombstone::with(folder.id, entry.id, ItemKind::Entry, entry.version, entry.moved_at, self.now)
-                .save(self)?;
             self.remove_belongings(&mut entry)?;
         }
         if let Some(cover) = &folder.cover_file {
@@ -90,6 +94,13 @@ impl Change<'_> {
         }
         // Its entries and their texts go with it.
         self.execute("DELETE FROM folders WHERE id = ?", [folder.id])?;
+        Ok(())
+    }
+
+    /// Deletes the entry with its notes. It writes no tombstone.
+    pub fn remove_entry(&mut self, entry: &mut EntryRecord) -> Result<()> {
+        self.remove_belongings(entry)?;
+        self.execute("DELETE FROM entries WHERE id = ?", [entry.id])?;
         Ok(())
     }
 

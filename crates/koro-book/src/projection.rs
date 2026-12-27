@@ -473,6 +473,8 @@ pub(crate) fn list_number(number: i64, style: ListStyle) -> String {
 pub struct TextEdit {
     /// The text before the edit: only places made in it can be mapped.
     pub from: TextIdentity,
+    /// The text after it.
+    pub to: TextIdentity,
     pub prefix: u32,
     pub old_length: u32,
     pub new_length: u32,
@@ -495,6 +497,7 @@ impl TextEdit {
         }
         Self {
             from: old.identity(),
+            to: new.identity(),
             prefix: prefix as u32,
             old_length: before.len() as u32,
             new_length: after.len() as u32,

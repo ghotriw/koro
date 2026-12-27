@@ -1,6 +1,6 @@
 //! Finds the quotes of notes again after the text around them changed.
 
-use koro_book::{TextEdit, TextProjection, Utf16Range};
+use koro_book::{TextEdit, TextIdentity, TextProjection, Utf16Range};
 use rusqlite::Connection;
 use uuid::Uuid;
 
@@ -21,18 +21,18 @@ impl From<Span> for Utf16Range {
 }
 
 /// Finds the notes of the entry that were made in another text in `text`. One whose quote is not found keeps its quote
-/// and comment, without a place. `edit` made this text, when it is known.
+/// and comment, without a place. `edits` are those that are known, in their order.
 ///
 /// No version moves: a place follows from the text, and a version raised for it would win over a comment edited on
 /// another device.
-pub fn reanchor(store: &Connection, entry: Uuid, text: &TextProjection, edit: Option<&TextEdit>) -> Result<()> {
+pub fn reanchor(store: &Connection, entry: Uuid, text: &TextProjection, edits: &[TextEdit]) -> Result<()> {
     let identity = text.identity();
     for mut note in NoteRecord::select(store, "WHERE entry_id = ?", [entry])? {
         // Made in this very text: the range is exact.
         if *note.text == identity && note.range.is_some() {
             continue;
         }
-        let found = locate(&note, text.text(), edit);
+        let found = locate(&note, text.text(), &identity, edits);
         if found.is_some() {
             note.text = Json(identity.clone());
         }
@@ -42,24 +42,26 @@ pub fn reanchor(store: &Connection, entry: Uuid, text: &TextProjection, edit: Op
     Ok(())
 }
 
-/// A note made in the text before the edit moves with it, and its quote must be there: a "the" elsewhere is not taken for
-/// it. Otherwise the quote must still be at its old place. Failing that its only occurrence is taken. A quote that occurs
-/// more than once cannot be told from its twins, so it is not guessed.
-fn locate(note: &NoteRecord, text: &str, edit: Option<&TextEdit>) -> Option<Span> {
+/// A note made in the text before a known edit moves with it, and its quote must be there: a "the" elsewhere is not taken for
+/// it. Failing that its only occurrence is taken. A quote that occurs more than once cannot be told from its twins, so it is
+/// not guessed, not even where the note was in another text.
+fn locate(note: &NoteRecord, text: &str, identity: &TextIdentity, edits: &[TextEdit]) -> Option<Span> {
     let quote = note.quote.as_str();
     if quote.is_empty() {
         return None;
     }
-    if let Some(Json(old)) = note.range {
-        let expected = match edit.filter(|edit| edit.from == *note.text) {
-            Some(edit) => edit.map(old.into()).map(Span::from),
-            None => Some(old),
-        };
-        if let Some(expected) = expected
-            && byte_offset(text, expected.location).is_some_and(|start| text[start..].starts_with(quote))
-        {
-            return Some(expected);
+    // Only edits that lead from its text to this one without a gap: the entry can have got another text in between.
+    let mut made_in = &*note.text;
+    let mut range = note.range.as_ref().map(|range| range.0.into());
+    for edit in edits {
+        if edit.from == *made_in {
+            (made_in, range) = (&edit.to, range.and_then(|range| edit.map(range)));
         }
+    }
+    if let Some(moved) = range.filter(|_| *made_in == *identity).map(Span::from)
+        && byte_offset(text, moved.location).is_some_and(|start| text[start..].starts_with(quote))
+    {
+        return Some(moved);
     }
     let first = text.find(quote)?;
     let next = first + text[first..].chars().next().map_or(1, char::len_utf8);

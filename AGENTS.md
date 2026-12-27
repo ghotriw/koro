@@ -94,8 +94,9 @@ synced first and registered in `added`, old ones in `replaced`; those are delete
 removes files that nothing names, so only one `Library` may be open for a folder (`InUse`). `tests/crash.rs` kills a process
 at the `checkpoint`s to prove this.
 
-Records already carry what a sync will need: versions, values with a date of their own (`Dated`), tombstones. Every command
-has to keep them right.
+Records carry what a sync needs: versions, values with a date of their own (`Dated`), tombstones. Every command has to keep
+them right. `Library::merge` (`merge/`) takes the records of another device. A new field needs a rule there, or
+`#[serde(skip)]` when it stays on its device: in the end all devices have to say the same of every field. `KORO_SEED=n cargo test any_changes` tries other random changes.
 
 A failed read is not a missing record: a screen closes only on `EntryDeleted`, `FolderDeleted` or `NoteDeleted`, and a store
 that cannot be opened is left as it is until the user agrees to start over.

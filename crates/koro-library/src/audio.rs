@@ -100,6 +100,11 @@ impl EntryRecord {
         if self.audio.as_ref().is_none_or(|audio| audio.text != *self.text) {
             return Ok(vec![]);
         }
+        self.stored_words(store)
+    }
+
+    /// The timings, whatever text they are of.
+    pub fn stored_words(&self, store: &Connection) -> Result<Vec<WordTiming>> {
         let json: Option<Vec<u8>> = value(store, "SELECT words FROM timings WHERE entry_id = ?", self.id)?;
         json.map_or(Ok(vec![]), |json| timings::decode(&json))
     }
@@ -122,7 +127,7 @@ impl EntryRecord {
 
     /// Brings the place in the text up to the seconds. Only while the audio, the timings and the text belong together:
     /// before the audio is replaced, and once there are new timings.
-    fn keep_place(&mut self, store: &Connection, timings_changed: bool) -> Result<()> {
+    pub fn keep_place(&mut self, store: &Connection, timings_changed: bool) -> Result<()> {
         let mut position = self.position();
         let Some(audio) = self.audio.as_ref().filter(|audio| position.seconds_in(&audio.hash).is_some()) else {
             return Ok(());
@@ -132,12 +137,18 @@ impl EntryRecord {
         Ok(())
     }
 
-    fn set_words(&mut self, store: &Connection, words: &[WordTiming]) -> Result<String> {
+    pub fn set_words(&mut self, store: &Connection, words: &[WordTiming]) -> Result<String> {
         let json = timings::encode(words);
+        self.store_words(store, &json)?;
+        Ok(sha256_hex(&json))
+    }
+
+    /// Stores timings as they came, so that they keep their hash.
+    pub fn store_words(&self, store: &Connection, json: &[u8]) -> Result<()> {
         store
             .prepare_cached("INSERT OR REPLACE INTO timings (entry_id, words) VALUES (?, ?)")?
-            .execute((self.id, &json))?;
-        Ok(sha256_hex(&json))
+            .execute((self.id, json))?;
+        Ok(())
     }
 
     /// Removes the audio. The seconds were measured in it, so they go too; the place in the text stays.
@@ -195,17 +206,21 @@ impl EntryRecord {
                 self.remove_audio(change)?;
             }
             let change = TextEdit::between(&old, &new);
-            // The place moves with the text around it, and keeps its date: an edit is no reading.
-            self.place = self.position().place.filter(|_| new.length() > 0).map(|place| {
-                let moved = change.map(Utf16Range::new(place.offset, 0)).map_or(change.prefix, |range| range.location);
-                let offset = notes::floor_offset(new.text(), moved.min(new.length() - 1));
-                Json(Place { offset, text: new.identity(), at: place.at })
-            });
+            self.move_place(&change, &new);
             edit = Some(change);
         }
         self.set_source(change, body.as_bytes(), &new)?;
-        notes::reanchor(change, self.id, &new, edit.as_ref())?;
+        notes::reanchor(change, self.id, &new, edit.as_slice())?;
         Ok(edit)
+    }
+
+    /// The place moves with the text around it, and keeps its date: an edit is no reading.
+    pub fn move_place(&mut self, edit: &TextEdit, new: &TextProjection) {
+        self.place = self.position().place.filter(|_| new.length() > 0).map(|place| {
+            let moved = edit.map(Utf16Range::new(place.offset, 0)).map_or(edit.prefix, |range| range.location);
+            let offset = notes::floor_offset(new.text(), moved.min(new.length() - 1));
+            Json(Place { offset, text: new.identity(), at: place.at })
+        });
     }
 
     /// Stores the source of the text, and what is known of the text without reading it.

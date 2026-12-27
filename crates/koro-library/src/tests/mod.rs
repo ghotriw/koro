@@ -2,10 +2,12 @@
 //! what a killed app leaves.
 
 mod audio;
+mod convergence;
 mod crash;
 mod edits;
 mod folders;
 mod import;
+mod merge;
 mod notices;
 mod opening;
 mod positions;

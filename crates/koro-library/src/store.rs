@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -108,7 +108,7 @@ macro_rules! record {
         $name:ident in $table:literal { $($(#[$field_attribute:meta])* $field:ident: $type:ty,)* }
     ) => {
         $(#[$attribute])*
-        #[derive(Debug, Clone, PartialEq)]
+        #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
         pub struct $name { $($(#[$field_attribute])* pub $field: $type,)* }
 
         impl $crate::store::Record for $name {
@@ -128,7 +128,8 @@ macro_rules! record {
 pub(crate) use record;
 
 /// A value that is stored whole, as JSON: its parts mean nothing apart.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Json<T>(pub T);
 
 impl<T> Deref for Json<T> {

@@ -114,14 +114,19 @@ impl Change<'_> {
         if is_same && folder.awaited_cover_hash.is_none() {
             return Ok(false);
         }
-        let (file, hash) = image.map(|image| self.add_cover(image)).transpose()?.unzip();
+        let cover = image.map(|image| self.add_cover(image)).transpose()?;
+        self.set_cover(folder, cover);
+        Ok(true)
+    }
+
+    /// Gives the folder a cover that `add_cover` made, or none. One that was still on its way is awaited no more.
+    pub fn set_cover(&mut self, folder: &mut FolderRecord, cover: Option<(String, String)>) {
+        let (file, hash) = cover.unzip();
         if let Some(old) = std::mem::replace(&mut folder.cover_file, file) {
             self.replaced.add(self.files.covers.join(old));
         }
         folder.cover_hash = hash;
-        // The user's own choice replaces a cover that is still on its way.
         folder.awaited_cover_hash = None;
-        Ok(true)
     }
 
     fn note_activity(&mut self, id: Uuid) -> Result<()> {
@@ -300,7 +305,8 @@ impl Library {
                 let source = record.source(change)?;
                 body.check(std::str::from_utf8(&source).map_err(|_| Error::DamagedText)?)?;
                 if source != body.to.as_bytes() {
-                    change.edit = record.change_text(change, &body.to, deleting_recording)?.map(|edit| (id, edit));
+                    let edit = record.change_text(change, &body.to, deleting_recording)?;
+                    change.edits.extend(edit.map(|edit| (id, edit)));
                     is_updated = true;
                 }
             }
@@ -448,7 +454,7 @@ pub fn offset_now(
     if *made_in == *record.text {
         return Some(offset.min(record.text_length));
     }
-    if let Some(edit) = edits.get(&record.id).filter(|edit| edit.from == *made_in) {
+    if let Some(edit) = edits.get(&record.id).filter(|edit| edit.from == *made_in && edit.to == *record.text) {
         return Some(edit.map(koro_book::Utf16Range::new(offset, 0)).map_or(edit.prefix, |range| range.location));
     }
     record.position().place.map(|place| place.offset)

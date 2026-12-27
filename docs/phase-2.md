@@ -1,4 +1,4 @@
-# Phase 2a: the library and the screens
+# Phase 2: the library, the screens and the merge
 
 In work, begun 27 December 2026. The rules come from `KoroLibrary` of koro-swift; what is said here is where this library
 differs, and what was measured.
@@ -6,7 +6,7 @@ differs, and what was measured.
 ## Done
 
 - `koro-library`: folders, books, entries, notes, places, covers, deletion, import, what an edit does, and audio with its
-  timings. 112 tests.
+  timings. 182 tests, with those of the merge.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
 - Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
@@ -42,9 +42,56 @@ Known, and left for now:
 - Once a test of the interface let go of the scroll bar and the app did not notice, so the place was not saved. XCUITest had
   stopped the app for seconds at the time. It did not come again, and the cause is not proven.
 
-**Phase 2b is begun.** The library is ready for a merge: the store itself notes what a change touched, a test sets the clock
-of each library, and `observed_version` is gone. The merge rules are next, from `docs/icloud-sync.md` and
-`SyncConvergenceTests` of koro-swift, its tests first.
+## The merge (phase 2b)
+
+`Library::merge` takes the `Manifest` of another device: its records, without what is true on that device alone. The rules
+are those of `docs/icloud-sync.md` in koro-swift. Its `SyncConvergenceTests` came first (`tests/convergence.rs`): three
+devices change a library apart and sync in every order. `tests/merge.rs` has what one device takes from another: texts,
+audio, covers and books, some of them late, damaged or missing.
+
+- **The records are one change of the library, and nothing is remembered between two merges.** The caller gives a place where
+  objects are looked for by their hash (`Objects`), and gets back what was not there (`Need`). Once more has arrived it
+  merges again. koro-swift kept half-arrived records in memory and had to compare them again with what the user did meanwhile.
+- **Audio follows in changes of its own,** 16 files at a time, copied and checked with no lock held. A file that cannot be
+  copied, as on a full disk, is needed again and holds back nothing else.
+- **Of an entry the version counts last.** The later text wins, then the later date. koro-swift compared the version, which stays
+  high when an older record takes a newer text: that record then won over the audio made for the text, and deleted it.
+- **A recording that goes with neither the text nor the recording of the other device blocks that entry.** The merge names it
+  (`Merged::blocked`), and its notes come all the same. The app has to say it, in phase 5.
+- **A recording comes in place of freed speech:** only speech was freed.
+- **A quote that is in a text twice is never guessed,** not even where it was before. A note moves over the edits that are
+  known, and else waits without a place until the device that made the edit has told of it.
+- **An edit is applied only from the text it began with to the one it led to** (`TextEdit::to`). An entry that was deleted and
+  came back has another text than the last edit made.
+- **The objects are looked for before the change,** with no lock held: the app finds them, may take its time and may use the
+  library.
+- **A record is taken with all it needs or stays as it was,** and holds back no other. Only audio that is missing here
+  can come later, and a book is taken whole.
+- **It waits for no screen.** Screens show copies, and an editor keeps what is being written.
+- **The place and the notes move with a text that comes,** as with an edit made here, also in an open reader.
+- **The place of a note is taken apart from its comment.** One made in the very text that is here is exact, whichever comment
+  is the later one. koro-swift took both together, and a quote that is in the text twice could go to the wrong one.
+- **Covers and audio count between records of one version and moment,** by their hashes. In koro-swift each device kept its own.
+- **A recording that was deleted goes everywhere,** whichever text is the later one. koro-swift only noted the deletion when its
+  own record was later, and kept the recording. From then on both devices refused each other's copy for ever.
+- **What comes is stored as it came.** Timings that were read and written anew had another hash, and a third device refused
+  them. Numbers are read exactly (`float_roundtrip`).
+- **How it is tested.** Written cases say what each rule does. Random histories look for what nobody thought of:
+  `any_changes_on_two_devices…` for folders, `any_changes_of_fields…` for everything in an entry and a book, with objects that
+  are late, missing or damaged, deletions and restarts. In the end all devices have to say the same of every field, and after
+  every merge each library has to be sound: texts, timings, audio and covers with their hashes, notes on their words, no file
+  that nothing names. Devices can also agree on a loss, so `audio_made_for_the_last_text…` says what has to be there.
+  Mistakes put back on purpose are nearly all found by the written cases, and only some by the random ones: a new rule needs a case.
+- **Of one moment the greater value holds,** for all values with a date. Two devices whose clocks once ran ahead can give two
+  changes the same one, and each would have kept its own.
+- **Known, as in koro-swift:** one device deletes a folder with an entry, another moves that entry into a folder that is
+  deleted too, and the first folder stays. Then it depends on who syncs first whether the copy of a third device brings
+  the entry back. All devices still end with the same library, and what nobody deleted is never lost. In 672 random runs, in every
+  order, this was the only difference.
+- **Measured on a Mac:** 39 books with 2,232 chapters are taken in 2.4 s, and compared again in 22 ms.
+
+The backup test of that suite, the manifest as a file, publication, iCloud and the screen belong to phase 5. So do the
+fetching of objects, and the questions what is news to another device and what to keep of a lost library.
 
 ## The reader on Apple systems
 
@@ -185,7 +232,6 @@ do, first of all to keep the list of the system until the text changes.
 | The caller says what a note quotes | The library cuts it from the text | It cannot differ from its range |
 
 The rules for a sync are kept from the start: versions, dates of their own, tombstones with the folder something went with.
-The merge itself is phase 2b.
 
 The source of a text keeps its directives (`{skip}`, `{ignore}`, `{unspoken}`): a recording can come long after the text.
 They are taken out only where the text is shown. A mistake in them loses nothing: the header is then shown as it is
