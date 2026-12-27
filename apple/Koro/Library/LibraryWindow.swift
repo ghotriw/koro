@@ -41,6 +41,9 @@ struct Opening: Hashable {
 final class WindowModel {
     /// What it tells the user: why something they did here failed, or what an import left out.
     var problem: String?
+    /// The user has written something here that is not saved. A screen whose text or folder was deleted elsewhere then stays,
+    /// since its editor would close with it.
+    var isWriting = false
 }
 
 struct LibraryWindow: View {
@@ -69,6 +72,9 @@ struct LibraryWindow: View {
             if let importing = library.importing { ImportBanner(importing: importing, cancel: library.cancelImport) }
         }
         .onChange(of: library.folders.map(\.id)) { leaveDeletedFolders() }
+        .onChange(of: window.isWriting) { leaveDeletedFolders() }
+        // A reader whose text is gone goes back by itself, at the same moment, and its step can be the one that holds.
+        .onChange(of: path) { leaveDeletedFolders() }
         .alert("Koro", isPresented: .isSet($window.problem), presenting: window.problem) { _ in
         } message: {
             Text($0)
@@ -81,6 +87,7 @@ struct LibraryWindow: View {
 
     /// A folder that is gone takes the screens above it along.
     private func leaveDeletedFolders() {
+        guard !window.isWriting else { return }
         let gone = path.firstIndex {
             switch $0 {
             case .folder(let id): library.folder(id) == nil
@@ -137,12 +144,17 @@ extension View {
 }
 
 enum Clipboard {
-    static func copy(_ text: String) {
+    static let failure = "The text could not be copied. It is still here."
+
+    /// Says whether it was copied. What has no other copy must not be given up before that. iOS does not tell of a failure.
+    @discardableResult
+    static func copy(_ text: String) -> Bool {
         #if os(macOS)
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            return NSPasteboard.general.setString(text, forType: .string)
         #else
             UIPasteboard.general.string = text
+            return true
         #endif
     }
 }

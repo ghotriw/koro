@@ -188,6 +188,8 @@ private struct CommentEditor: View {
     /// What the user started from.
     @State private var started: String
     @State private var error: String?
+    /// The note was deleted elsewhere meanwhile.
+    @State private var isDeleted = false
 
     init(note: EntryNote) {
         self.note = note
@@ -216,6 +218,15 @@ private struct CommentEditor: View {
                 Button("Replace It with Mine", role: .destructive) { save(replacing: true) }
                 Button("Keep Editing", role: .cancel) {}
             }
+            .confirmationDialog("This note was deleted", isPresented: $isDeleted, titleVisibility: .visible) {
+                Button("Copy the Comment and Close") {
+                    guard Clipboard.copy(text) else { return error = Clipboard.failure }
+                    dismiss()
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("It was deleted in another window or on another device while you were writing.")
+            }
             .alert("The comment was not saved", isPresented: .isSet($error), presenting: error) { _ in
             } message: {
                 Text($0)
@@ -236,6 +247,8 @@ private struct CommentEditor: View {
                 dismiss()
             } catch LibraryError.ChangedMeanwhile {
                 asksToReplace = true
+            } catch LibraryError.NoteDeleted {
+                isDeleted = true
             } catch {
                 self.error = error.text
             }

@@ -386,7 +386,7 @@ private struct Reader: View {
             }
         }
         .onChange(of: style) { Task { await model.restyle(style) } }
-        .onChange(of: model.isGone) { if model.isGone { dismiss() } }
+        .onChange(of: model.isGone && !window.isWriting) { _, leaves in if leaves { dismiss() } }
         .sheet(item: $model.note) { NoteTextSheet(note: $0) }
         .sheet(isPresented: $showsChapters) { chapters }
         .sheet(isPresented: $showsNotes) { notes }
