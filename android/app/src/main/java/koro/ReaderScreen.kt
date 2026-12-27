@@ -137,6 +137,11 @@ private fun Reader(
         }
     }
     KeepPlace(list, model, shown.offset)
+    LaunchedEffect(text, library.noteRevision) {
+        library.attempt {
+            text.noted = text.places(library.ask { if (opening.isBook) it.folderNotes(opening.id) else it.notes(opening.id) })
+        }
+    }
 
     val chapter by remember(text) { derivedStateOf { text.chapterAt(line.current()) } }
     val copy = rememberCopy()
@@ -369,7 +374,10 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                 if (block.marker is Marker.Bullet) Text("•", Modifier.width(16.dp).offset((-2).dp), color, fontSize = 18.sp)
                 Text(
                     styled,
-                    Modifier.onPlaced { text.shown[index]?.coordinates = it }.drawBehind { drawSelection(text, index, highlight) }
+                    Modifier.onPlaced { text.shown[index]?.coordinates = it }.drawBehind {
+                        drawSelection(text, index, highlight)
+                        drawNotes(text, index)
+                    }
                         .semantics { if (actions.isNotEmpty()) customActions = actions },
                     color,
                     fontSize = size.sp,

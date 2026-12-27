@@ -23,7 +23,7 @@ differs, and what was measured.
 - **Koro on the iPhone,** and by hand on the Mac: scrolling, selection, notes, drag and drop. Only the simulator was driven
   through the screens; on the Mac the import and a jump into the largest book were looked at.
 - **VoiceOver in the reader of the iPhone,** by ear and with a whole book (see below). The keyboard of an iPad too.
-- Android: the notes of the whole library, notes underlined in the text, editing entries, folders.
+- Android: the notes of the whole library, editing entries, folders.
 - The phase's check on the devices themselves.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 

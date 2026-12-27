@@ -19,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -28,6 +30,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -227,10 +230,56 @@ private val SIZE = 40.dp
 
 /** The part of the selection that is in the block. */
 fun DrawScope.drawSelection(text: ReaderText, index: Int, color: Color) {
-    val selection = text.selection ?: return
-    val block = text.blocks[index]
     val layout = text.shown[index]?.layout ?: return
-    val start = maxOf(selection.min, block.start.toInt()) - block.start.toInt()
-    val end = minOf(selection.max, block.end.toInt(), block.start.toInt() + layout.layoutInput.text.length) - block.start.toInt()
-    if (start < end) drawPath(layout.getPathForRange(start, end), color)
+    val part = text.selection?.let { part(it, text, index, layout) } ?: return
+    drawPath(layout.getPathForRange(part.min, part.max), color)
+}
+
+private val underline = Color(0xFFFFCC00)
+
+/** A line under the words of each note. */
+fun DrawScope.drawNotes(text: ReaderText, index: Int) {
+    val layout = text.shown[index]?.layout ?: return
+    val height = 2.dp.toPx()
+    for (note in text.noted) {
+        val part = part(note, text, index, layout) ?: continue
+        for (line in underlines(layout, part)) drawRect(underline, line.topLeft.copy(y = line.top + 1.5f * height), Size(line.width, height))
+    }
+}
+
+/** What to underline of a range: a rectangle without a height at each line it is in, and more where the line changes its
+ * direction. By the characters, as the path of a selection goes on to the edge of a line that is broken inside a word. */
+fun underlines(layout: TextLayoutResult, range: TextRange): List<Rect> {
+    val boxes = FloatArray(4 * range.length)
+    layout.multiParagraph.fillBoundingBoxes(range, boxes, 0)
+    val found = ArrayList<Rect>()
+    for (line in layout.getLineForOffset(range.min)..layout.getLineForOffset(range.max - 1)) {
+        val y = layout.getLineBaseline(line)
+        var words: Rect? = null
+        // Without the space the line was broken at.
+        for (offset in maxOf(range.min, layout.getLineStart(line))..<minOf(range.max, layout.getLineEnd(line, visibleEnd = true))) {
+            val left = boxes[4 * (offset - range.min)]
+            val right = boxes[4 * (offset - range.min) + 2]
+            // A part of the letter before it.
+            if (right <= left) continue
+            val before = words
+            if (before != null && left <= before.right + 1 && right >= before.left - 1) {
+                words = Rect(minOf(left, before.left), y, maxOf(right, before.right), y)
+            } else {
+                before?.let(found::add)
+                words = Rect(left, y, right, y)
+            }
+        }
+        words?.let(found::add)
+    }
+    return found
+}
+
+/** The part of a range that is in a block, in the text of the block. */
+private fun part(range: TextRange, text: ReaderText, index: Int, layout: TextLayoutResult): TextRange? {
+    val block = text.blocks[index]
+    val from = block.start.toInt()
+    val start = maxOf(range.min, from) - from
+    val end = minOf(range.max, block.end.toInt(), from + layout.layoutInput.text.length) - from
+    return if (start < end) TextRange(start, end) else null
 }

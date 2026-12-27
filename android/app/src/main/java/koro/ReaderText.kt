@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.unit.em
 import java.text.BreakIterator
+import uniffi.koro.EntryNote
 import uniffi.koro.Marker
 import uniffi.koro.ReadingBlock
 import uniffi.koro.ReadingChapter
@@ -38,6 +39,9 @@ class ReaderText(private val source: ReadingText) {
 
     /** What is selected, across any number of blocks. */
     var selection by mutableStateOf<TextRange?>(null)
+
+    /** Where the notes are, drawn underlined. */
+    var noted by mutableStateOf(listOf<TextRange>())
 
     /** The blocks on the screen, by their index. Only those: a book has tens of thousands. */
     val shown = HashMap<Int, ShownBlock>()
@@ -91,6 +95,16 @@ class ReaderText(private val source: ReadingText) {
     fun offset(entry: String, place: Int): Int? = chapters.find { it.entry == entry }?.let {
         val inside = place.coerceAtMost((it.end - it.start).toInt())
         if (inside == 0) startOf(it) else it.start.toInt() + inside
+    }
+
+    /** The places of notes. A chapter that cannot be read has notes with places, and no text to underline. */
+    fun places(notes: List<EntryNote>): List<TextRange> {
+        val readable = chapters.filter { it.text != null }.associateBy { it.entry }
+        return notes.mapNotNull { note ->
+            val chapter = readable[note.entry] ?: return@mapNotNull null
+            val range = note.range?.takeIf { it.end <= chapter.end - chapter.start } ?: return@mapNotNull null
+            TextRange((chapter.start + range.start).toInt(), (chapter.start + range.end).toInt())
+        }
     }
 
     /** Where a chapter begins on the screen. One with nothing in it begins where the next one does. */

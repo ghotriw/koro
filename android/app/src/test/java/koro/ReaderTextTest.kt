@@ -1,9 +1,11 @@
 package koro
 
+import androidx.compose.ui.text.TextRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.koro.ReadingBlockKind
+import uniffi.koro.TextRange as NoteRange
 
 class ReaderTextTest {
     @Test fun aLongParagraphIsShownInPiecesThatEndWithSentences() {
@@ -46,6 +48,16 @@ class ReaderTextTest {
         val text = ReaderText(unreadable(book(listOf("One"), listOf(""), listOf("Three and more")), 1))
         assertEquals(text.chapters[1].start.toInt(), text.offset("1", 9))
         assertEquals("1", text.chapterAt(text.offset("1", 9)!!)?.entry)
+    }
+
+    @Test fun theNotesOfChaptersThatAreReadHaveAPlace() {
+        val text = ReaderText(unreadable(book(listOf("One"), listOf(""), listOf("Three and more")), 1))
+        val start = text.chapters[2].start.toInt()
+        val notes = listOf(
+            note("a", "2", NoteRange(0u, 5u)), note("b", "1", NoteRange(3u, 6u)), note("c", "0", null),
+            note("d", "0", NoteRange(0u, 9u)), note("e", "aux", NoteRange(0u, 1u)),
+        )
+        assertEquals(listOf(TextRange(start, start + 5)), text.places(notes))
     }
 
     @Test fun noTwoLinksOfAParagraphHaveOneName() {
