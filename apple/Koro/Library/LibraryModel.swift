@@ -1,5 +1,6 @@
 import KoroBindings
 import SwiftUI
+import Synchronization
 
 /// The library for the screens. All they show are copies; after a change they ask again (`revision`).
 @Observable
@@ -22,17 +23,19 @@ final class LibraryModel {
     /// There are other notes, or they have other places.
     private(set) var noteRevision = 0
     private(set) var importing: Import?
-    /// Why the last change was not made, or what an import could not do.
-    var problem: String?
 
-    @ObservationIgnored private let core: KoroLibrary
+    /// The open windows. The one the user turned to last is at the end.
+    @ObservationIgnored private var windows: [WindowModel] = []
+    /// What there was no window to say it in.
+    @ObservationIgnored private var unsaid: String?
+    @ObservationIgnored private let core: any KoroLibraryProtocol
     /// One change at a time, in the order they were asked for: of two places the later one stays.
     @ObservationIgnored private let changes = DispatchQueue(label: "ghotriw.Koro.changes", qos: .userInitiated)
     @ObservationIgnored private let isCancelled = Flag()
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var isStale = false
 
-    init(_ core: KoroLibrary) {
+    init(_ core: any KoroLibraryProtocol) {
         self.core = core
         core.setObserver(observer: Observer(library: self))
         Task { await refresh() }
@@ -59,7 +62,7 @@ final class LibraryModel {
                 failure = nil
             } catch {
                 // What was read before stays; without anything the screen says why.
-                if isLoaded { problem = error.text } else { failure = error.text }
+                if isLoaded { show(error.text) } else { failure = error.text }
             }
         }
     }
@@ -67,16 +70,46 @@ final class LibraryModel {
     func folder(_ id: String?) -> Folder? { folders.first { $0.id == id } }
     func folders(in parent: String?) -> [Folder] { folders.filter { $0.parent == parent } }
 
+    // MARK: - Windows
+
+    /// The user turned to this window, or it opened.
+    func use(_ window: WindowModel) {
+        close(window)
+        windows.append(window)
+        if let unsaid { window.problem = unsaid }
+        unsaid = nil
+    }
+
+    func close(_ window: WindowModel) { windows.removeAll { $0 === window } }
+
+    /// Says what went wrong in the window it was asked for in. Without one, or when it is closed by now, in the one the user
+    /// turned to last.
+    func show(_ problem: String, in window: WindowModel? = nil) {
+        guard let place = windows.first(where: { $0 === window }) ?? windows.last else {
+            unsaid = problem
+            return
+        }
+        place.problem = problem
+    }
+
     // MARK: - Calls
 
-    /// Asks the core for something to show.
-    func ask<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T {
-        try await blocking { [core] in try work(core) }
+    /// Asks the core for something to show. It only reads: the core does not notice that a task is cancelled, and what comes
+    /// for a cancelled one is out of date and dropped, also an error. A change must not go this way, as it is made all the same.
+    func ask<T: Sendable>(_ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> T) async throws -> T {
+        do {
+            let found = try await blocking { [core] in try work(core) }
+            try Task.checkCancellation()
+            return found
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
     }
 
     /// As `ask`, for something that can be gone: none when it was deleted. Any other failure is an error, and says nothing
     /// about whether it is there.
-    func find<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T? {
+    func find<T: Sendable>(_ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> T) async throws -> T? {
         do {
             return try await ask(work)
         } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted, LibraryError.NoteDeleted {
@@ -84,51 +117,53 @@ final class LibraryModel {
         }
     }
 
-    /// Runs `work` after the changes asked for before.
-    func inOrder<T: Sendable>(_ work: @escaping @Sendable (KoroLibrary) throws -> T) async throws -> T {
+    /// Runs `work` after the changes asked for before. Its result comes also when the task was cancelled.
+    func inOrder<T: Sendable>(_ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> T) async throws -> T {
         try await blocking(on: changes) { [core] in try work(core) }
     }
 
-    /// Makes a change that outlives the screen that asked for it, and shows why it failed.
-    func change(_ work: @escaping @Sendable (KoroLibrary) throws -> Void) {
+    /// Makes a change that outlives the screen that asked for it, and shows in `window` why it failed.
+    func change(in window: WindowModel, _ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> Void) {
         // Put into the queue here and now, so that the order is that of the calls.
         changes.async { [core] in
             let result = Result { try work(core) }
             Task { @MainActor in
                 guard case .failure(let error) = result else { return }
-                self.problem = error.text
+                self.show(error.text, in: window)
             }
         }
     }
 
-    /// Says whether `work` was done; if not, shows why.
+    /// Says whether `work` was done; if not, shows why in `window`.
     @discardableResult
-    func attempt(_ work: () async throws -> Void) async -> Bool {
+    func attempt(in window: WindowModel?, _ work: () async throws -> Void) async -> Bool {
         do {
             try await work()
             return true
         } catch is CancellationError {
         } catch LibraryError.Cancelled {
         } catch {
-            problem = error.text
+            show(error.text, in: window)
         }
         return false
     }
 
     // MARK: - Files
 
-    /// Imports a book. One at a time: another one meanwhile is refused with a message.
-    func importBook(_ file: URL, into parent: String? = nil) {
+    /// Imports a book. One at a time: another one meanwhile is refused with a message. Without a window
+    /// another app opened the file.
+    @discardableResult
+    func importBook(_ file: URL, into parent: String? = nil, in window: WindowModel? = nil) -> Task<Void, Never>? {
         guard importing == nil else {
-            problem = "Another book is being imported. Try again when it is done."
-            return
+            show("Another book is being imported. Try again when it is done.", in: window)
+            return nil
         }
         importing = Import(step: "Copying", share: 0)
         isCancelled.set(false)
-        Task {
-            await attempt {
+        return Task {
+            await attempt(in: window) {
                 let listener = Listener(library: self, isCancelled: isCancelled)
-                let outcome = try await ask { core in
+                let outcome = try await blocking { [core] in
                     let scoped = file.startAccessingSecurityScopedResource()
                     defer { if scoped { file.stopAccessingSecurityScopedResource() } }
                     let path = file.path(percentEncoded: false)
@@ -138,7 +173,7 @@ final class LibraryModel {
                 if !outcome.losses.isEmpty {
                     let some = outcome.losses.prefix(8).joined(separator: ", ")
                     let more = outcome.losses.count > 8 ? " and more" : ""
-                    problem = "“\(outcome.title)” is imported. Shown more simply or left out: \(some)\(more)."
+                    show("“\(outcome.title)” is imported. Shown more simply or left out: \(some)\(more).", in: window)
                 }
             }
             Self.discardInboxCopy(file)
@@ -155,9 +190,9 @@ final class LibraryModel {
         try? FileManager.default.removeItem(at: file)
     }
 
-    func addTextFiles(_ files: [URL], to folder: String) {
+    func addTextFiles(_ files: [URL], to folder: String, in window: WindowModel) {
         Task {
-            await attempt {
+            await attempt(in: window) {
                 let failed = try await inOrder { core in
                     files.compactMap { file -> String? in
                         let scoped = file.startAccessingSecurityScopedResource()
@@ -171,7 +206,7 @@ final class LibraryModel {
                         }
                     }
                 }
-                if !failed.isEmpty { problem = "Not added:\n" + failed.joined(separator: "\n") }
+                if !failed.isEmpty { show("Not added:\n" + failed.joined(separator: "\n"), in: window) }
             }
         }
     }
@@ -216,11 +251,10 @@ final class LibraryModel {
 }
 
 /// A switch that any thread can read.
-nonisolated final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set(_ value: Bool) { lock.withLock { self.value = value } }
+nonisolated final class Flag: Sendable {
+    private let value = Mutex(false)
+    var isSet: Bool { value.withLock { $0 } }
+    func set(_ value: Bool) { self.value.withLock { $0 = value } }
 }
 
 extension Folder: @retroactive Identifiable {}

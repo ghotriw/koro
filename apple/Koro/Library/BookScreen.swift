@@ -7,6 +7,7 @@ struct BookScreen: View {
     let open: (Route) -> Void
 
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @State private var shown: Shown?
     @State private var actions = FolderActions()
     /// Under a reader it does not follow every place that is saved.
@@ -55,7 +56,7 @@ struct BookScreen: View {
 
     private func load() async {
         var loaded: (Folder, [Entry], [ContentsItem], Double)?
-        await library.attempt {
+        await library.attempt(in: window) {
             loaded = try await library.find { [id] core in
                 (try core.folder(id: id), try core.entries(folder: id), try core.contents(book: id), try core.bookProgress(id: id))
             }

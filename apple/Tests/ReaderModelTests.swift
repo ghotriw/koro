@@ -1,0 +1,259 @@
+import KoroBindings
+import SwiftUI
+import Testing
+
+@testable import Koro
+
+/// What a user does with an open text while the core or the making of the text takes its time.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct ReaderModelTests {
+    let core = FakeCore()
+    let library: LibraryModel
+    let window = WindowModel()
+    let builds = Calls<ReaderStyle, Void> { _ in }
+    let openURL = OpenURLAction { _ in .handled }
+
+    init() {
+        library = LibraryModel(core)
+        library.use(window)
+    }
+
+    private func reader(_ place: Opening.Place = .saved) -> ReaderModel {
+        ReaderModel(Opening(id: "book", isBook: true, place: place), library: library, window: window) { [builds] in
+            try! builds.call($2)
+            return ShownText($0, images: $1, style: $2)
+        }
+    }
+
+    private func openedEntry() async -> ReaderModel {
+        let model = ReaderModel(Opening(id: "a", isBook: false), library: library, window: window) { [builds] in
+            try! builds.call($2)
+            return ShownText($0, images: $1, style: $2)
+        }
+        await model.open(style: ReaderStyle())
+        return model
+    }
+
+    private func opened() async -> ReaderModel {
+        let model = reader()
+        await model.open(style: ReaderStyle())
+        return model
+    }
+
+    private func style(_ size: Double) -> ReaderStyle { ReaderStyle(size: size) }
+
+    /// Waits for the changes asked for so far.
+    private func changesAreMade() async throws { try await library.inOrder { _ in } }
+
+    // MARK: - Notes
+
+    @Test func notesReadEarlierDoNotReplaceLaterOnes() async {
+        let model = await opened()
+        core.noteCalls.hold()
+        let first = Task { await model.loadNotes() }
+        let old = await core.noteCalls.next()
+        let second = Task { await model.loadNotes() }
+        let new = await core.noteCalls.next()
+
+        new.answer([.sample(5, 7)])
+        await second.value
+        #expect(model.notes == [NSRange(location: 5, length: 2)])
+        old.answer([.sample(0, 3)])
+        await first.value
+        #expect(model.notes == [NSRange(location: 5, length: 2)])
+    }
+
+    @Test func anErrorOfNotesReadEarlierIsNotSaid() async {
+        let model = await opened()
+        core.noteCalls.hold()
+        let first = Task { await model.loadNotes() }
+        let old = await core.noteCalls.next()
+        let second = Task { await model.loadNotes() }
+        let new = await core.noteCalls.next()
+        new.answer([.sample(5, 7)])
+        await second.value
+        old.fail(Broken())
+        await first.value
+        #expect(window.problem == nil)
+        #expect(model.notes == [NSRange(location: 5, length: 2)])
+    }
+
+    @Test func notesStayAfterAnError() async {
+        core.noteCalls.answer { _ in [.sample(0, 3)] }
+        let model = await opened()
+        core.noteCalls.answer { _ in throw Broken() }
+        await model.loadNotes()
+        #expect(model.notes == [NSRange(location: 0, length: 3)])
+        #expect(window.problem == "Broken")
+    }
+
+    // MARK: - Links
+
+    @Test func aSecondTapDoesNotLoseTheWayBack() async {
+        let model = await opened()
+        model.read(to: 2)
+        core.targetCalls.hold()
+        let first = Task { await model.tap(3, openURL: openURL) }
+        let call = await core.targetCalls.next()
+        // Were it followed too, it would come first.
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "a", offset: 8)) }
+        await model.tap(3, openURL: openURL)
+        call.answer(.place(ReadingPlace(entry: "b", offset: 4)))
+        await first.value
+
+        #expect(core.targetCalls.asked == [3])
+        #expect(model.jump.offset == 15)
+        #expect(model.origin == 2)
+        model.goBack()
+        #expect(model.jump.offset == 2)
+        #expect(model.origin == nil)
+    }
+
+    @Test func aLinkWorksAgainAfterAnError() async {
+        let model = await opened()
+        core.targetCalls.answer { _ in throw Broken() }
+        await model.tap(3, openURL: openURL)
+        #expect(window.problem == "Broken")
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "b", offset: 4)) }
+        await model.tap(3, openURL: openURL)
+        #expect(model.jump.offset == 15)
+    }
+
+    @Test func aLinkIsSavedOnlyOnceTheUserReadsOn() async throws {
+        let model = await opened()
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "b", offset: 4)) }
+        await model.tap(3, openURL: openURL)
+        try await changesAreMade()
+        #expect(core.placeCalls.asked.isEmpty)
+        model.read(to: 16)
+        try await changesAreMade()
+        #expect(core.placeCalls.asked == [ReadingPlace(entry: "b", offset: 5)])
+    }
+
+    // MARK: - Style
+
+    @Test func oneTextIsMadeAtATimeAndTheLastStyleIsShown() async {
+        let model = await opened()
+        let jumps = model.jump.number
+        builds.hold()
+        let first = Task { await model.restyle(style(20)) }
+        let build = await builds.next()
+        builds.answer { _ in }
+        // Each runs at once up to where it waits.
+        let others = [21.0, 22, 23].map { size in Task.immediate { await model.restyle(style(size)) } }
+        build.answer(())
+        await first.value
+        for other in others { await other.value }
+
+        #expect(builds.asked.map(\.size) == [19, 20, 23])
+        #expect(model.shown?.style.size == 23)
+        #expect(model.jump.number == jumps + 1)
+    }
+
+    @Test func aStyleChosenWhileTheTextIsMadeIsTaken() async {
+        let model = reader()
+        builds.hold()
+        let opening = Task { await model.open(style: ReaderStyle()) }
+        let build = await builds.next()
+        builds.answer { _ in }
+        await model.restyle(style(30))
+        build.answer(())
+        await opening.value
+        #expect(model.shown?.style.size == 30)
+    }
+
+    @Test func aStyleChosenWhileThePlaceIsLookedUpIsTaken() async {
+        let model = reader(.section(entry: "b", anchor: "x"))
+        core.anchorCalls.hold()
+        let opening = Task { await model.open(style: ReaderStyle()) }
+        let anchor = await core.anchorCalls.next()
+        await model.restyle(style(30))
+        anchor.answer(6)
+        await opening.value
+        #expect(model.shown?.style.size == 30)
+        #expect(model.jump.offset == 17)
+    }
+
+    @Test func aStyleChosenWhileAChangedTextIsMadeWaitsForIt() async {
+        let model = await openedEntry()
+        core.entryCalls.answer { .sample($0, source: "2") }
+        core.textCalls.answer { _ in .changed }
+        builds.hold()
+        let refresh = Task { await model.refreshEntry() }
+        let build = await builds.next()
+        builds.answer { _ in }
+        let restyle = Task.immediate { await model.restyle(style(30)) }
+        #expect(builds.asked.map(\.size) == [19, 19])
+        build.answer(())
+        await refresh.value
+        await restyle.value
+        // The old text was not made in the new style.
+        #expect(builds.asked.map(\.size) == [19, 19, 30])
+        #expect(model.shown?.source == .changed)
+        #expect(model.shown?.style.size == 30)
+        #expect(model.entry?.sourceHash == "2")
+    }
+
+    @Test func aTextThatChangesWhileAStyleIsMadeComesAfterIt() async {
+        let model = await openedEntry()
+        core.entryCalls.answer { .sample($0, source: "2") }
+        core.textCalls.answer { _ in .changed }
+        builds.hold()
+        let restyle = Task { await model.restyle(style(30)) }
+        let build = await builds.next()
+        builds.answer { _ in }
+        let refresh = Task { await model.refreshEntry() }
+        build.answer(())
+        await restyle.value
+        await refresh.value
+        #expect(builds.asked.map(\.size) == [19, 30, 30])
+        #expect(model.shown?.source == .changed)
+        #expect(model.shown?.style.size == 30)
+    }
+
+    // MARK: - Places and errors
+
+    @Test func aPlaceThatIsNotSavedIsSaidAndTheNextOneIs() async throws {
+        let model = await opened()
+        core.placeCalls.answer { _ in throw Broken() }
+        model.read(to: 5)
+        #expect(await appears { window.problem } == "Broken")
+        core.placeCalls.answer { _ in }
+        model.read(to: 14)
+        try await changesAreMade()
+        #expect(core.placeCalls.asked == [ReadingPlace(entry: "a", offset: 5), ReadingPlace(entry: "b", offset: 3)])
+    }
+
+    @Test func aTextIsOpenedAgainAfterAnError() async {
+        core.textCalls.answer { _ in throw Broken() }
+        let model = await opened()
+        #expect(model.failure == "Broken")
+        #expect(!model.isGone)
+        core.textCalls.answer { _ in .sample }
+        await model.open(style: ReaderStyle())
+        #expect(model.failure == nil)
+        #expect(model.shown != nil)
+    }
+
+    @Test func aDeletedTextIsLeft() async {
+        core.textCalls.answer { _ in throw LibraryError.FolderDeleted }
+        let model = await opened()
+        #expect(model.isGone)
+        #expect(model.failure == nil)
+    }
+
+    /// Whether the later read of the entry stays, whatever comes of the earlier one.
+    @Test(arguments: [false, true]) func anEntryReadEarlierDoesNotReplaceALaterOne(fails: Bool) async {
+        let model = await openedEntry()
+        core.entryCalls.hold()
+        let first = Task { await model.refreshEntry() }
+        let old = await core.entryCalls.next()
+        let second = Task { await model.refreshEntry() }
+        let new = await core.entryCalls.next()
+        new.answer(.sample("a", source: "3"))
+        await second.value
+        if fails { old.fail(Broken()) } else { old.answer(.sample("a", source: "2")) }
+        await first.value
+        #expect(model.entry?.sourceHash == "3")
+        #expect(window.problem == nil)
+    }
+}

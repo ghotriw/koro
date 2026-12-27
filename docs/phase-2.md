@@ -103,7 +103,12 @@ What belongs to playback (the spoken word, following it, its keys) comes with ph
 - **A saved place is not a change of everything.** It comes all the time, so a reader asks again only for notes and
   entries that changed.
 - **What was asked for last is shown.** A text takes a moment to be made; one that is overtaken by an edit, another style
-  or another choice is dropped.
+  or another choice is dropped, and so is its error. The Apple reader makes one text at a time.
+- **A read of a cancelled task is dropped, a change is not.** The core does not notice that a Swift task was cancelled. So
+  `LibraryModel.ask` only reads, and drops what comes too late; imports and changes go other ways and always tell how they
+  ended.
+- **A message belongs to a window.** What fails is said in the window it was asked for in; what no window asked for, or whose
+  window is closed, in the one the user turned to last (`LibraryModel.show`).
 - **The last thing the user did holds.** A new place is dated after the old one, also within one millisecond.
 - **A player names the audio its seconds are of.** What it still says of audio that was replaced is refused.
 - **A deletion names what the user agreed to** by `Folder.members`, which stands for the very entries. Counts can stay the

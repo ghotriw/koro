@@ -10,6 +10,7 @@ struct FolderScreen: View {
     let open: (Route) -> Void
 
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @AppStorage("displayMode") private var mode = DisplayMode.grid
     @State private var entries: [Entry] = []
     @State private var actions = FolderActions()
@@ -46,7 +47,7 @@ struct FolderScreen: View {
         }
         .task(id: library.entryRevision) {
             guard let id else { return }
-            await library.attempt {
+            await library.attempt(in: window) {
                 // The window leaves a folder that was deleted.
                 if let found = try await library.find({ try $0.entries(folder: id) }) { entries = found }
             }
@@ -58,7 +59,7 @@ struct FolderScreen: View {
         ) { result in
             switch result {
             case .success(let files): add(files)
-            case .failure(let error): library.problem = error.localizedDescription
+            case .failure(let error): library.show(error.localizedDescription, in: window)
             }
         }
         .dropDestination(for: URL.self) { files, _ in
@@ -71,7 +72,7 @@ struct FolderScreen: View {
             "Delete “\(deleted?.title ?? "")”?", isPresented: .isSet($deleted), titleVisibility: .visible,
             presenting: deleted
         ) { entry in
-            Button("Delete", role: .destructive) { library.change { try $0.deleteEntry(id: entry.id) } }
+            Button("Delete", role: .destructive) { library.change(in: window) { try $0.deleteEntry(id: entry.id) } }
         } message: { _ in
             Text("Its notes go with it. This cannot be undone.")
         }
@@ -80,12 +81,12 @@ struct FolderScreen: View {
     private func add(_ files: [URL]) {
         let (books, others) = (files.filter { $0.pathExtension.lowercased() == "epub" }, files)
         if let book = books.first {
-            library.importBook(book, into: id)
-            if files.count > 1 { library.problem = "One book is imported at a time. The other files were not added." }
+            library.importBook(book, into: id, in: window)
+            if files.count > 1 { library.show("One book is imported at a time. The other files were not added.", in: window) }
         } else if let id {
-            library.addTextFiles(others, to: id)
+            library.addTextFiles(others, to: id, in: window)
         } else if !others.isEmpty {
-            library.problem = "Texts go into a folder. Open one, or make a new one, and add them there."
+            library.show("Texts go into a folder. Open one, or make a new one, and add them there.", in: window)
         }
     }
 
@@ -157,7 +158,7 @@ struct FolderScreen: View {
         FinishedButton(entry: entry)
         Button("Copy Text", systemImage: "doc.on.doc") {
             Task {
-                await library.attempt {
+                await library.attempt(in: window) {
                     let text = try await library.ask { try $0.markdown(id: entry.id) }
                     Clipboard.copy("\(entry.title)\n\n\(text)")
                 }
@@ -173,7 +174,7 @@ struct FolderScreen: View {
 
     private func edit(_ entry: Entry) {
         Task {
-            await library.attempt {
+            await library.attempt(in: window) {
                 let text = try await library.ask { try $0.markdown(id: entry.id) }
                 edited = .entry(entry, markdown: text)
             }
@@ -185,7 +186,7 @@ struct FolderScreen: View {
         // Shown at once; the core says the same a moment later.
         entries.move(fromOffsets: source, toOffset: destination)
         let order = entries.map(\.id)
-        library.change { try $0.orderEntries(folder: id, order: order) }
+        library.change(in: window) { try $0.orderEntries(folder: id, order: order) }
     }
 
     // MARK: - Toolbar
@@ -268,6 +269,7 @@ struct FinishedMark: View {
 struct FinishedButton: View {
     let entry: Entry
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
 
     var body: some View {
         if entry.finishedAt == nil {
@@ -278,7 +280,7 @@ struct FinishedButton: View {
     }
 
     private func set(_ isFinished: Bool) {
-        library.change { [id = entry.id] in try $0.setFinished(id: id, isFinished: isFinished) }
+        library.change(in: window) { [id = entry.id] in try $0.setFinished(id: id, isFinished: isFinished) }
     }
 }
 

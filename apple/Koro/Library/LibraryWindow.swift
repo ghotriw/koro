@@ -36,12 +36,20 @@ struct Opening: Hashable {
     }
 }
 
+/// What belongs to one window.
+@Observable
+final class WindowModel {
+    /// What it tells the user: why something they did here failed, or what an import left out.
+    var problem: String?
+}
+
 struct LibraryWindow: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(\.appearsActive) private var isActive
+    @State private var window = WindowModel()
     @State private var path: [Route] = []
 
     var body: some View {
-        @Bindable var library = library
         NavigationStack(path: $path) {
             FolderScreen(id: nil, open: { path.append($0) })
                 .navigationDestination(for: Route.self) { route in
@@ -61,10 +69,14 @@ struct LibraryWindow: View {
             if let importing = library.importing { ImportBanner(importing: importing, cancel: library.cancelImport) }
         }
         .onChange(of: library.folders.map(\.id)) { leaveDeletedFolders() }
-        .alert("Koro", isPresented: .isSet($library.problem), presenting: library.problem) { _ in
+        .alert("Koro", isPresented: .isSet($window.problem), presenting: window.problem) { _ in
         } message: {
             Text($0)
         }
+        .environment(window)
+        .onAppear { library.use(window) }
+        .onDisappear { library.close(window) }
+        .onChange(of: isActive) { if isActive { library.use(window) } }
     }
 
     /// A folder that is gone takes the screens above it along.

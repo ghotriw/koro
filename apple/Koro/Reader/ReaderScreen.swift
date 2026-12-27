@@ -29,16 +29,32 @@ final class ReaderModel {
 
     @ObservationIgnored private let opening: Opening
     @ObservationIgnored private let library: LibraryModel
+    @ObservationIgnored private let window: WindowModel
+    /// Makes the text with its styles.
+    @ObservationIgnored private let build: Build
     @ObservationIgnored private var images: [String: String] = [:]
     /// The place at the reading line, or the one that was chosen last.
     @ObservationIgnored private var offset = 0
     @ObservationIgnored private var style = ReaderStyle()
     /// The refresh asked for last: an earlier one that takes longer shows nothing.
     @ObservationIgnored private var refreshes = 0
+    /// As `refreshes`, for the notes.
+    @ObservationIgnored private var noteLoads = 0
+    @ObservationIgnored private var isOpening = false
+    /// The text that is made now.
+    @ObservationIgnored private var making: Task<Void, Never>?
+    @ObservationIgnored private var isFollowing = false
 
-    init(_ opening: Opening, library: LibraryModel) {
+    typealias Build = @Sendable (ReadingText, [String: String], ReaderStyle) -> ShownText
+
+    init(
+        _ opening: Opening, library: LibraryModel, window: WindowModel,
+        build: @escaping Build = { ShownText($0, images: $1, style: $2) }
+    ) {
         self.opening = opening
         self.library = library
+        self.window = window
+        self.build = build
     }
 
     private nonisolated struct Loaded: Sendable {
@@ -50,6 +66,9 @@ final class ReaderModel {
 
     func open(style: ReaderStyle) async {
         self.style = style
+        guard !isOpening, shown == nil else { return }
+        isOpening = true
+        defer { isOpening = false }
         failure = nil
         let started = ContinuousClock.now
         do {
@@ -81,6 +100,8 @@ final class ReaderModel {
             }
             show(text)
             if case .offset = opening.place { save() }
+            // The user can have chosen another style while the place was looked up.
+            await restyle(self.style)
         } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted {
             isGone = true
             return
@@ -98,9 +119,9 @@ final class ReaderModel {
     /// In the style the user wants when it is done: they can choose another one meanwhile.
     private func make(_ text: ReadingText) async -> ShownText {
         while true {
-            let (images, style) = (images, style)
+            let (images, style, build) = (images, style, build)
             // It cannot fail.
-            let made = try! await blocking { ShownText(text, images: images, style: style) }
+            let made = try! await blocking { build(text, images, style) }
             if style == self.style { return made }
         }
     }
@@ -111,17 +132,25 @@ final class ReaderModel {
         shown = text
     }
 
+    /// Runs `work`, which makes a text and shows it, after the one that is made now: a large one takes much memory, and what
+    /// is shown must be known before the next one is made.
+    private func inTurn(_ work: @escaping () async -> Void) async {
+        while let making { await making.value }
+        let task = Task {
+            await work()
+            making = nil
+        }
+        making = task
+        await task.value
+    }
+
+    /// Of several styles chosen quickly only the last one is made: the others find it shown.
     func restyle(_ style: ReaderStyle) async {
-        guard style != self.style else { return }
         self.style = style
-        // Without a text yet, the one that is being made takes it.
-        while let shown {
-            let text = await make(shown.source)
-            if self.shown === shown {
-                show(text)
-                return
-            }
-            // Another text came meanwhile, perhaps still in the old style.
+        await inTurn { [self] in
+            // Without a text yet, the one that is being made takes it.
+            guard let shown, shown.style != self.style else { return }
+            show(await make(shown.source))
         }
     }
 
@@ -130,7 +159,7 @@ final class ReaderModel {
         guard entry != nil, shown != nil else { return }
         refreshes += 1
         let number = refreshes
-        await library.attempt {
+        await latest({ number == self.refreshes }) { [self] in
             guard let entry, let shown else { return }
             let found = try await library.find { try $0.entry(id: entry.id) }
             guard number == refreshes else { return }
@@ -148,12 +177,15 @@ final class ReaderModel {
                 (try core.entryText(id: entry.id), try core.currentOffset(id: entry.id, offset: place, madeIn: old))
             }
             guard let (source, moved) = loaded else { return }
-            let text = await make(source)
-            guard number == refreshes else { return }
-            offset = Int(moved ?? 0)
-            // Only with its text: after a failed read the next change must find that the text is an old one.
-            self.entry = now
-            show(text)
+            await inTurn { [self] in
+                guard number == refreshes else { return }
+                let text = await make(source)
+                guard number == refreshes else { return }
+                offset = Int(moved ?? 0)
+                // Only with its text: after a failed read the next change must find that the text is an old one.
+                self.entry = now
+                show(text)
+            }
         }
         // Those read meanwhile were for the text before.
         await loadNotes()
@@ -161,11 +193,15 @@ final class ReaderModel {
 
     /// After an error those that are shown stay.
     func loadNotes() async {
-        guard let shown else { return }
-        await library.attempt {
+        guard shown != nil else { return }
+        noteLoads += 1
+        let number = noteLoads
+        await latest({ number == self.noteLoads }) { [self] in
             let all = try await library.ask { [id = opening.id, isBook = opening.isBook] core in
                 try isBook ? core.folderNotes(folder: id) : core.notes(entry: id)
             }
+            // One that was asked for later knows more, and may have come already.
+            guard number == noteLoads, let shown else { return }
             let chapters = Dictionary(shown.source.chapters.map { ($0.entry, $0) }, uniquingKeysWith: { first, _ in first })
             notes = all.compactMap { note in
                 // A chapter that cannot be read has notes with places, and no text to underline.
@@ -174,6 +210,13 @@ final class ReaderModel {
                 else { return nil }
                 return NSRange(location: Int(chapter.start + range.start), length: Int(range.end - range.start))
             }
+        }
+    }
+
+    /// As `attempt`, for a read that another one can overtake: then its error is of no interest any more either.
+    private func latest(_ isLatest: () -> Bool, _ work: () async throws -> Void) async {
+        await library.attempt(in: window) {
+            do { try await work() } catch { if isLatest() { throw error } }
         }
     }
 
@@ -220,7 +263,7 @@ final class ReaderModel {
     private func save() {
         guard let chapter, let text = chapter.text else { return }
         let place = UInt32(max(0, min(offset - Int(chapter.start), Int(chapter.end - chapter.start))))
-        library.change { try $0.saveReadingPlace(id: chapter.entry, offset: place, text: text) }
+        library.change(in: window) { try $0.saveReadingPlace(id: chapter.entry, offset: place, text: text) }
     }
 
     func addNote(_ range: NSRange) {
@@ -228,14 +271,18 @@ final class ReaderModel {
         let start = UInt32(range.location) - chapter.start
         let new = NewNote(
             entry: chapter.entry, text: text, startOffset: start, endOffset: start + UInt32(range.length), comment: "")
-        library.change { _ = try $0.addNote(new: new) }
+        library.change(in: window) { _ = try $0.addNote(new: new) }
     }
 
-    /// Follows a link or a note reference. Any other place does nothing until there is sound.
+    /// Follows a link or a note reference. Any other place does nothing until there is sound. A second tap waits for nothing:
+    /// it would take the place the first one leads to for the one the user came from.
     func tap(_ offset: Int, openURL: OpenURLAction) async {
+        guard !isFollowing else { return }
+        isFollowing = true
+        defer { isFollowing = false }
         guard let chapter = shown?.chapter(at: offset), offset < Int(chapter.end) else { return }
         let place = UInt32(offset) - chapter.start
-        await library.attempt {
+        await library.attempt(in: window) {
             switch try await library.find({ try $0.targetAt(id: chapter.entry, offset: place) }) ?? nil {
             case .url(let address)?:
                 // A book is someone else's: only what a browser or a mail program opens.
@@ -260,13 +307,14 @@ struct ReaderScreen: View {
     let opening: Opening
     let open: (Opening) -> Void
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @State private var model: ReaderModel?
 
     var body: some View {
         Group {
             if let model { Reader(opening: opening, model: model, open: open) } else { Color.clear }
         }
-        .onAppear { if model == nil { model = ReaderModel(opening, library: library) } }
+        .onAppear { if model == nil { model = ReaderModel(opening, library: library, window: window) } }
     }
 }
 
@@ -275,6 +323,7 @@ private struct Reader: View {
     @Bindable var model: ReaderModel
     let open: (Opening) -> Void
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("readerStyle") private var style = ReaderStyle()
@@ -315,7 +364,8 @@ private struct Reader: View {
         .navigationTitle(model.chapter?.title ?? "")
         .inlineTitle()
         .toolbar { toolbar }
-        .task { if model.shown == nil { await model.open(style: style) } }
+        // Not a `task`: another screen on top would cancel it, and the text would stay without its notes.
+        .onAppear { if model.shown == nil { Task { await model.open(style: style) } } }
         .onChange(of: library.entryRevision) { Task { await model.refreshEntry() } }
         .onChange(of: library.noteRevision) { Task { await model.loadNotes() } }
         .onChange(of: model.onward) {
@@ -354,7 +404,7 @@ private struct Reader: View {
             if let entry = model.entry, !entry.isReadOnly {
                 Button("Edit", systemImage: "pencil") {
                     Task {
-                        await library.attempt {
+                        await library.attempt(in: window) {
                             let text = try await library.ask { try $0.markdown(id: entry.id) }
                             edited = .entry(entry, markdown: text)
                         }

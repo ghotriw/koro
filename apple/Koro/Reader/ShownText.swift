@@ -8,6 +8,7 @@ import SwiftUI
 /// type and the view counts in the text of the core.
 nonisolated final class ShownText: @unchecked Sendable {
     let source: ReadingText
+    let style: ReaderStyle
     /// Never changed after `init`.
     let attributed: NSAttributedString
     private let insertions: [Insertion]
@@ -22,6 +23,7 @@ nonisolated final class ShownText: @unchecked Sendable {
 
     init(_ source: ReadingText, images: [String: String], style: ReaderStyle) {
         self.source = source
+        self.style = style
         var looks = Looks(style: style)
         let text = source.text as NSString
         let result = NSMutableAttributedString()

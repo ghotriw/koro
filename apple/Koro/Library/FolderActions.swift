@@ -35,6 +35,7 @@ private struct FolderActionsModifier: ViewModifier {
     @Bindable var actions: FolderActions
     let parent: String?
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
 
     func body(content: Content) -> some View {
         content
@@ -46,7 +47,7 @@ private struct FolderActionsModifier: ViewModifier {
                 titleVisibility: .visible, presenting: actions.deleted
             ) { folder in
                 Button("Delete", role: .destructive) {
-                    library.change { try $0.deleteFolder(id: folder.id, agreed: folder.members) }
+                    library.change(in: window) { try $0.deleteFolder(id: folder.id, agreed: folder.members) }
                 }
             } message: {
                 Text(Self.warning(about: $0))
@@ -231,6 +232,7 @@ struct MoveSheet: View {
 
     let item: Item
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -280,10 +282,10 @@ struct MoveSheet: View {
         let isCurrent = folder?.id == current
         return Button {
             switch item {
-            case .folder(let moved): library.change { [to = folder?.id] in try $0.moveFolder(id: moved.id, parent: to) }
+            case .folder(let moved): library.change(in: window) { [to = folder?.id] in try $0.moveFolder(id: moved.id, parent: to) }
             case .entry(let moved):
                 guard let folder else { return }
-                library.change { try $0.moveEntry(id: moved.id, folder: folder.id) }
+                library.change(in: window) { try $0.moveEntry(id: moved.id, folder: folder.id) }
             }
             dismiss()
         } label: {

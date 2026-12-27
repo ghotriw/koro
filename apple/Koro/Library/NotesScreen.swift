@@ -15,6 +15,7 @@ struct NotesScreen: View {
     let open: (Opening) -> Void
 
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @State private var sections: [Group]?
     @State private var edited: EntryNote?
 
@@ -71,7 +72,7 @@ struct NotesScreen: View {
     }
 
     private func load() async {
-        await library.attempt {
+        await library.attempt(in: window) {
             sections = try await library.ask { [scope] core in
                 let notes =
                     switch scope {
@@ -84,7 +85,7 @@ struct NotesScreen: View {
         }
     }
 
-    private nonisolated static func sections(of notes: [EntryNote], _ core: KoroLibrary) throws -> [Group] {
+    private nonisolated static func sections(of notes: [EntryNote], _ core: any KoroLibraryProtocol) throws -> [Group] {
         // Each group is in the order of its text already.
         let byEntry = Dictionary(grouping: notes, by: \.entry)
         let folders = Dictionary(uniqueKeysWithValues: try core.folders().map { ($0.id, $0) })
@@ -148,7 +149,7 @@ struct NotesScreen: View {
         }
     }
 
-    private func delete(_ note: EntryNote) { library.change { try $0.deleteNote(id: note.id) } }
+    private func delete(_ note: EntryNote) { library.change(in: window) { try $0.deleteNote(id: note.id) } }
 }
 
 extension EntryNote {
