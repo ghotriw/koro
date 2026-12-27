@@ -1,24 +1,19 @@
 package koro
 
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryModelTest {
-    /** Calls to the core that wait until they are let go. */
-    private class Held : CoroutineDispatcher() {
-        val waiting = ArrayDeque<Runnable>()
-        override fun dispatch(context: CoroutineContext, block: Runnable) { waiting += block }
-    }
-
     private val core = FakeCore()
 
     @Test fun foldersAreReadByOneCallAtATime() = runTest {
@@ -59,5 +54,26 @@ class LibraryModelTest {
         library.open()
         repeat(3) { number -> library.change { done += number + 3 } }
         assertEquals((0..5).toList(), library.askInOrder { done.toList() })
+    }
+
+    @Test fun anErrorOfAnOlderQuestionIsNotSaid() = runTest {
+        val main = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val library = LibraryModel(FakeSource(core), main, StandardTestDispatcher(testScheduler))
+        library.open()
+        lateinit var older: Job
+        older = main.launch {
+            library.attempt {
+                library.ask {
+                    // The core goes on, whatever happens to the question.
+                    older.cancel()
+                    throw IOException("Older")
+                }
+            }
+        }
+        advanceUntilIdle()
+        assertNull(library.problem)
+        main.launch { library.attempt { library.ask { throw IOException("Broken") } } }
+        advanceUntilIdle()
+        assertEquals("Broken", library.problem)
     }
 }

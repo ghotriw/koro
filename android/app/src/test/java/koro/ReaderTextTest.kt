@@ -42,6 +42,12 @@ class ReaderTextTest {
         assertEquals(text.text.length, text.startOf(text.chapters[3]))
     }
 
+    @Test fun aPlaceInAChapterThatCannotBeReadStaysInIt() {
+        val text = ReaderText(unreadable(book(listOf("One"), listOf(""), listOf("Three and more")), 1))
+        assertEquals(text.chapters[1].start.toInt(), text.offset("1", 9))
+        assertEquals("1", text.chapterAt(text.offset("1", 9)!!)?.entry)
+    }
+
     @Test fun noTwoLinksOfAParagraphHaveOneName() {
         val text = ReaderText(book(listOf("[here] [here] [here (2)] [there]")))
         val names = text.linkNames(0).map { it.first }

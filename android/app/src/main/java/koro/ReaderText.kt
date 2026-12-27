@@ -87,8 +87,11 @@ class ReaderText(private val source: ReadingText) {
         return chapter to (offset - chapter.start.toInt()).coerceIn(0, (chapter.end - chapter.start).toInt())
     }
 
-    fun offset(entry: String, place: Int): Int? =
-        chapters.find { it.entry == entry }?.let { if (place == 0) startOf(it) else it.start.toInt() + place }
+    /** Never outside the chapter: one that cannot be read has no text, but its notes keep their places. */
+    fun offset(entry: String, place: Int): Int? = chapters.find { it.entry == entry }?.let {
+        val inside = place.coerceAtMost((it.end - it.start).toInt())
+        if (inside == 0) startOf(it) else it.start.toInt() + inside
+    }
 
     /** Where a chapter begins on the screen. One with nothing in it begins where the next one does. */
     fun startOf(chapter: ReadingChapter): Int =

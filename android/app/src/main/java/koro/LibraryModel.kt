@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.koro.Changes
@@ -68,6 +70,9 @@ class LibraryModel(
     /** Entries were added, moved or deleted, or have another title or text. */
     var entryRevision by mutableIntStateOf(0)
         private set
+    /** There are other notes, or they have other places. */
+    var noteRevision by mutableIntStateOf(0)
+        private set
     /** What the user has to be told, such as why a change was not made. */
     var problem by mutableStateOf<String?>(null)
 
@@ -97,6 +102,7 @@ class LibraryModel(
 
     private suspend fun noteChanges(changes: Changes) {
         if (changes.entries.isNotEmpty()) entryRevision += 1
+        if (changes.notes.isNotEmpty()) noteRevision += 1
         revision += 1
         if (changes.folders.isNotEmpty()) refresh()
     }
@@ -133,15 +139,18 @@ class LibraryModel(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { if (!attempt { askInOrder(work) }) failed() }
     }
 
-    /** Says whether `work` was done; if not, shows why. */
+    /** Says whether `work` was done; if not, shows why. Once the caller is cancelled nobody wants to know: a later question was
+     * asked instead, or the screen is gone. */
     suspend fun attempt(work: suspend () -> Unit): Boolean {
         try {
             work()
             return true
         } catch (_: LibraryException.Cancelled) {
         } catch (error: LibraryException) {
+            currentCoroutineContext().ensureActive()
             problem = error.toString()
         } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
             problem = error.message
         }
         return false

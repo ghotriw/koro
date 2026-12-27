@@ -7,13 +7,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,11 +35,14 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.koro.FolderProperties
 import uniffi.koro.ImportListener
 import uniffi.koro.ImportRequest
 import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
+import uniffi.koro.NewNote
 import uniffi.koro.ReadingPlace
+import uniffi.koro.TextChange
 
 /** The reader with the core, on a device. */
 @RunWith(AndroidJUnit4::class)
@@ -52,6 +58,7 @@ class ReaderTest {
         CoroutineScope(Dispatchers.Main),
     )
     private lateinit var book: String
+    private var entry = ""
     private var opening by mutableStateOf<Opening?>(null)
 
     @Before fun importTheBook() {
@@ -65,6 +72,7 @@ class ReaderTest {
             "two" to "<p>SECOND</p>$filler<p>$words<span id=\"mid\">TARGET</span> $words</p>$filler",
             "three" to "",
             "four" to "<p>FOUR</p><p>" + (0..<40).joinToString(" ") { "<a href=\"${if (it == 1) "two" else "one"}.xhtml\">here</a>" } + "</p>$filler",
+            "aux" to "<p>AUX</p>",
         )
         compose.runOnUiThread { library.open() }
         // Without a library every question to it would wait for ever.
@@ -105,8 +113,9 @@ class ReaderTest {
         compose.waitForIdle()
     }
 
+    /** An emulator that has just started takes its time. */
     private fun waitFor(text: String) =
-        compose.waitUntil(5000) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
     /** Longer than the reader waits before it saves. */
     private fun rest() {
@@ -150,6 +159,106 @@ class ReaderTest {
         waitFor("one")
     }
 
+    private fun note(chapter: String, start: Int, end: Int) = runBlocking {
+        library.ask { it.addNote(NewNote(chapter, it.entry(chapter).text, start.toUInt(), end.toUInt(), "")) }
+    }
+
+    private fun notes() = runBlocking { library.askInOrder { it.folderNotes(book) } }
+
+    @Test fun theNotesOfTheBookAreListedAndLeadToTheirPlaces() {
+        note(chapter(1), 0, 6)
+        note(chapter(0), 0, 6)
+        open(Opening.Place.Chapter(chapter(3), null))
+        compose.onNodeWithContentDescription("Notes").performClick()
+        waitFor("Copy all")
+        // Those of the first chapter come first, though they were made later.
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("one") < top("MIDDLE") && top("MIDDLE") < top("two") && top("two") < top("SECOND"))
+        compose.onNodeWithText("SECOND").performClick()
+        compose.waitUntil(5000) { compose.onAllNodes(hasText("Copy all")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("SECOND").assertExists()
+        assertEquals(ReadingPlace(chapter(1), 0u), place())
+    }
+
+    @Test fun aChapterOnItsOwnHasTheNotesOfTheBook() {
+        note(chapter(0), 0, 6)
+        note(chapter(4), 0, 3)
+        compose.runOnIdle { opening = Opening(chapter(4), isBook = false) }
+        waitFor("AUX")
+        compose.onNodeWithContentDescription("Notes").performClick()
+        waitFor("MIDDLE")
+        compose.onNodeWithText("MIDDLE").performClick()
+        compose.waitUntil(5000) { opening?.isBook == true }
+        waitFor("Lorem")
+        assertEquals(ReadingPlace(chapter(0), 0u), place())
+    }
+
+    @Test fun tooMuchToCopyIsSaid() {
+        runBlocking {
+            library.ask {
+                val id = it.addEntry(it.addFolder(FolderProperties("Folder", "folder.fill", true), null, null), "Long", "word ".repeat(300_000))
+                it.addNote(NewNote(id, it.entry(id).text, 0u, 1_400_000u, ""))
+                it.addNote(NewNote(id, it.entry(id).text, 0u, 1_400_000u, ""))
+                entry = id
+            }
+        }
+        compose.runOnIdle { opening = Opening(entry, isBook = false) }
+        waitFor("word")
+        compose.onNodeWithContentDescription("Notes").performClick()
+        waitFor("Copy all")
+        compose.onNodeWithText("Copy all").performClick()
+        compose.waitUntil(5000) { library.problem != null }
+        assertEquals("This is too much text to copy at once.", library.problem)
+    }
+
+    @Test fun aCommentOutlivesItsNote() {
+        val id = note(chapter(0), 0, 6)
+        open(Opening.Place.Chapter(chapter(3), null))
+        compose.onNodeWithContentDescription("Notes").performClick()
+        waitFor("Copy all")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Add a comment").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Mine")
+        runBlocking { library.ask { it.deleteNote(id) } }
+        waitFor("This note was deleted")
+        compose.onNode(hasSetTextAction()).assertTextContains("Mine")
+        compose.onNodeWithText("Copy").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Discard").performClick()
+        waitFor("There are no notes yet")
+        assertTrue(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun aNoteGetsACommentAndIsDeleted() {
+        note(chapter(0), 0, 6)
+        open(Opening.Place.Chapter(chapter(3), null))
+        compose.onNodeWithContentDescription("Notes").performClick()
+        waitFor("Copy all")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Add a comment").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Mine")
+        // What was written is not lost by accident.
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Keep editing").performClick()
+        // Meanwhile it is changed elsewhere.
+        val id = notes().single().id
+        runBlocking { library.ask { it.setComment(id, TextChange("", "Theirs")) } }
+        waitFor("Theirs")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("Replace it with mine")
+        assertEquals("Theirs", notes().single().comment)
+        compose.onNodeWithText("Replace it with mine").performClick()
+        compose.waitUntil(5000) { notes().single().comment == "Mine" }
+        compose.waitUntil(5000) { compose.onAllNodes(hasText("Save")).fetchSemanticsNodes().isEmpty() }
+        // The list is read again after the change.
+        waitFor("Mine")
+
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        waitFor("There are no notes yet")
+        assertEquals(emptyList<Any>(), notes())
+    }
+
     @Test fun aScreenReaderGetsALongListOfLinks() {
         open(Opening.Place.Chapter(chapter(3), null))
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -181,7 +290,7 @@ private fun writeBook(file: File, vararg chapters: Pair<String, String>) {
         fun page(body: String) = "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>$body</body></html>"
         add("mimetype", "application/epub+zip")
         add("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
-        add("c.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">test</dc:identifier><dc:title>Test</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${names.joinToString("") { "<item id=\"$it\" href=\"$it.xhtml\" media-type=\"application/xhtml+xml\"/>" }}</manifest><spine>${names.joinToString("") { "<itemref idref=\"$it\"/>" }}</spine></package>""")
+        add("c.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">test</dc:identifier><dc:title>Test</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${names.joinToString("") { "<item id=\"$it\" href=\"$it.xhtml\" media-type=\"application/xhtml+xml\"/>" }}</manifest><spine>${names.joinToString("") { "<itemref idref=\"$it\"${if (it == "aux") " linear=\"no\"" else ""}/>" }}</spine></package>""")
         add("nav.xhtml", page("<nav epub:type=\"toc\"><ol>${names.joinToString("") { "<li><a href=\"$it.xhtml\">$it</a></li>" }}</ol></nav>"))
         for ((name, body) in chapters) add("$name.xhtml", page(body))
     }

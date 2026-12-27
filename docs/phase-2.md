@@ -14,8 +14,8 @@ differs, and what was measured.
   `scripts/apple-app.sh` the app; `scripts/test-apple.sh` tests it.
 - The check of the phase on an iPhone simulator, as a test: the largest book is imported, read, closed after the app was
   ended, and opened again on the very same line; and an edit moves the line under a note with its word.
-- Android: the list, the import, the book screen with its contents, and the reader with selection, links, footnotes and its
-  chapters. The test app of phase 0 is the module `probe`.
+- Android: the list, the import, the book screen with its contents, and the reader with selection, links, footnotes, its
+  chapters and the notes of the book. The test app of phase 0 is the module `probe`.
 
 ## Still to do
 
@@ -23,7 +23,7 @@ differs, and what was measured.
 - **Koro on the iPhone,** and by hand on the Mac: scrolling, selection, notes, drag and drop. Only the simulator was driven
   through the screens; on the Mac the import and a jump into the largest book were looked at.
 - **VoiceOver in the reader of the iPhone,** by ear and with a whole book (see below). The keyboard of an iPad too.
-- Android: the list of notes, editing entries, folders.
+- Android: the notes of the whole library, notes underlined in the text, editing entries, folders.
 - The phase's check on the devices themselves.
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 

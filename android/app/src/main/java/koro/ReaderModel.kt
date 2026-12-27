@@ -9,33 +9,36 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import uniffi.koro.EntryNote
+import uniffi.koro.Folder
+import uniffi.koro.FolderKind
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.NewNote
 import uniffi.koro.ReadingChapter
 import uniffi.koro.ReadingSpan
 import uniffi.koro.TextTarget
 
-/** A text that was read to be shown, and the offset it opens at. */
-class OpenedText(val title: String, val text: ReaderText, val images: Map<String, String>, val offset: Int)
+/** A text that was read to be shown, and the offset it opens at. `book` is the one it is a part of, also when it is a chapter
+ * that is read on its own. */
+class OpenedText(val title: String, val book: String?, val text: ReaderText, val images: Map<String, String>, val offset: Int)
 
 /** The text of a book, or of one entry. `left` is where it was when this reader was on the screen before. */
 fun openText(library: KoroLibraryInterface, opening: Opening, left: Int?): OpenedText {
     val started = System.nanoTime()
     val title: String
-    val folder: String
+    val folder: Folder
     val text: ReaderText
     val saved: Int?
     if (opening.isBook) {
-        val book = library.folder(opening.id)
-        title = book.name
-        folder = book.id
-        text = ReaderText(library.bookText(book.id))
-        saved = book.readingPlace?.let { text.offset(it.entry, it.offset.toInt()) }
+        folder = library.folder(opening.id)
+        title = folder.name
+        text = ReaderText(library.bookText(folder.id))
+        saved = folder.readingPlace?.let { text.offset(it.entry, it.offset.toInt()) }
     } else {
         val entry = library.entry(opening.id)
         library.setLastEntry(entry.id)
         title = entry.title
-        folder = entry.folder
+        folder = library.folder(entry.folder)
         text = ReaderText(library.entryText(entry.id))
         saved = entry.place?.toInt()
     }
@@ -46,7 +49,8 @@ fun openText(library: KoroLibraryInterface, opening: Opening, left: Int?): Opene
         is Opening.Place.Link -> text.offset(place.entry, place.offset)
     }
     log("opened ${text.text.length} characters, ${text.blocks.size} blocks", started)
-    return OpenedText(title, text, library.resources(folder), (offset ?: 0).coerceIn(0, text.text.length))
+    val book = folder.id.takeIf { folder.kind == FolderKind.BOOK }
+    return OpenedText(title, book, text, library.resources(folder.id), (offset ?: 0).coerceIn(0, text.text.length))
 }
 
 /** The line at the top of the screen, where the user reads. */
@@ -77,10 +81,12 @@ class ReaderModel(
     /** The text of a note reference the user tapped. */
     var note by mutableStateOf<TextTarget.Note?>(null)
 
-    /** What was saved, or shown without being saved; none while a place is being shown. */
+    /** The line that was there when a place was saved, or shown without being saved; none while a place is being shown. */
     private var known: Int? = null
-    /** Saving failed, so it is tried again at the next occasion. */
-    private var isUnsaved = false
+    /** The place that could not be saved, so it is tried again at the next occasion. */
+    private var unsaved: Int? = null
+    /** Grows with each place. One that could not be saved is of no interest once there is another. */
+    private var places = 0
     private var moving: Job? = null
 
     // The place.
@@ -88,17 +94,21 @@ class ReaderModel(
     /** Saves the place if the user has read on. */
     fun save() {
         val now = line.current()
-        if (known == null || known == now && !isUnsaved) return
-        store(now)
+        if (known == null) return
+        if (known != now) store(now) else unsaved?.let(::store)
     }
 
-    private fun store(now: Int) {
+    /** The end of a text does not come up to the reading line, so a place the user chose there is not the one at the line. */
+    private fun store(place: Int) {
+        val now = line.current()
         left.value = now
-        val (chapter, inside) = text.place(now) ?: return
+        val (chapter, inside) = text.place(place) ?: return
         val identity = chapter.text ?: return
         known = now
-        isUnsaved = false
-        library.change(failed = { if (known == now) isUnsaved = true }) {
+        unsaved = null
+        places += 1
+        val number = places
+        library.change(failed = { if (number == places) unsaved = place }) {
             it.saveReadingPlace(chapter.entry, inside.toUInt(), identity)
         }
     }
@@ -106,7 +116,8 @@ class ReaderModel(
     /** Shows a place without saving it. */
     suspend fun show(offset: Int) {
         known = null
-        isUnsaved = false
+        unsaved = null
+        places += 1
         try {
             line.show(offset)
         } finally {
@@ -131,13 +142,29 @@ class ReaderModel(
     private suspend fun go(offset: Int, saves: Boolean) {
         save()
         show(offset)
-        if (saves) store(line.current())
+        if (saves) store(offset)
         // Only now: a finger can have ended it before.
         origin.value = null
     }
 
     /** The start of a chapter is saved only once they read on. */
     fun goTo(chapter: ReadingChapter) = move { go(text.startOf(chapter), saves = false) }
+
+    /** The user chose it, so its place is saved. One that is no longer in the text, or whose chapter cannot be read,
+     * leads to its chapter. */
+    fun goTo(note: EntryNote) = move {
+        val offset = note.range?.start?.toInt()
+        val here = text.offset(note.entry, offset ?: 0)
+        val isRead = text.chapters.any { it.entry == note.entry && it.text != null }
+        if (here != null) go(here, saves = offset != null && isRead)
+        // In a chapter outside the flow of the book, or back from there.
+        else library.attempt {
+            val (entry, folder) = library.ask { core -> core.entry(note.entry).let { it to core.folder(it.folder) } }
+            save()
+            if (offset != null) library.change { it.saveReadingPlace(entry.id, offset.toUInt(), entry.text) }
+            open(Opening.of(entry, folder, Opening.Place.Link(entry.id, offset ?: 0)))
+        }
+    }
 
     /** Back to where they were before they followed a link. */
     fun goBack() {

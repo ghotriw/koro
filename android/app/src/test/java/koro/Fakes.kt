@@ -2,8 +2,18 @@ package koro
 
 import java.io.IOException
 import java.lang.reflect.Proxy
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import uniffi.koro.AudioSource
+import uniffi.koro.AudioState
 import uniffi.koro.Changes
+import uniffi.koro.ContentKind
+import uniffi.koro.Contents
+import uniffi.koro.Entry
+import uniffi.koro.EntryNote
 import uniffi.koro.Folder
+import uniffi.koro.FolderKind
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryObserver
 import uniffi.koro.Marker
@@ -15,11 +25,18 @@ import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
 import uniffi.koro.SpanKind
 import uniffi.koro.TextIdentity
+import uniffi.koro.TextRange
 import uniffi.koro.TextTarget
 
 private val nothing = Proxy.newProxyInstance(
     KoroLibraryInterface::class.java.classLoader, arrayOf(KoroLibraryInterface::class.java),
 ) { _, method, _ -> error("${method.name} is not expected") } as KoroLibraryInterface
+
+/** Calls to the core that wait until they are let go. */
+class Held : CoroutineDispatcher() {
+    val waiting = ArrayDeque<Runnable>()
+    override fun dispatch(context: CoroutineContext, block: Runnable) { waiting += block }
+}
 
 /** A core that does only what the tests need. */
 class FakeCore : KoroLibraryInterface by nothing {
@@ -30,14 +47,26 @@ class FakeCore : KoroLibraryInterface by nothing {
     val notes = mutableListOf<NewNote>()
     var target: TextTarget? = null
     var isFull = false
+    /** How many of the next places are not saved. */
+    var failures = 0
     var folderReads = 0
+    var folderNotes = listOf<EntryNote>()
+    var entries = listOf<Entry>()
 
     override fun setObserver(observer: LibraryObserver?) { this.observer = observer }
     override fun folders(): List<Folder> { folderReads += 1; return emptyList() }
     override fun targetAt(id: String, offset: UInt) = target
+    override fun entries(folder: String) = entries
+    override fun entry(id: String) = entries.first { it.id == id }
+    override fun folder(id: String) = folder
+    override fun folderNotes(folder: String) = folderNotes
     override fun addNote(new: NewNote): String { notes += new; return "note" }
     override fun saveReadingPlace(id: String, offset: UInt, text: TextIdentity) {
         // An error of the core asks its library for its text, which is not here.
+        if (failures > 0) {
+            failures -= 1
+            throw IOException("Not now")
+        }
         if (isFull) throw IOException("No space")
         places += id to offset.toInt()
     }
@@ -47,6 +76,27 @@ class FakeSource(val core: FakeCore) : LibrarySource {
     override fun open() = core
     override fun startOver() = core
 }
+
+/** The text with a chapter that cannot be read. */
+fun unreadable(book: ReadingText, chapter: Int): ReadingText {
+    val broken = book.chapters[chapter]
+    val blocks = book.blocks.toMutableList()
+    blocks[broken.firstBlock.toInt()] = blocks[broken.firstBlock.toInt()].copy(kind = ReadingBlockKind.Unreadable)
+    return book.copy(blocks = blocks, chapters = book.chapters.map { if (it == broken) it.copy(text = null) else it })
+}
+
+private val folder = Folder(
+    "book", null, "Book", "book.fill", FolderKind.BOOK, true, 0, null, true, emptyList(), null, null,
+    Contents(0u, 0u, 4u), 0uL, 4u, 0, null, null, null,
+)
+
+/** A chapter of the book. An auxiliary one is not in its flow. */
+fun chapter(id: String, isPrimary: Boolean = true) = Entry(
+    id, "book", "Chapter $id", ContentKind.DOCUMENT, isPrimary, 0, null, "", TextIdentity(1u, id), 10u, null,
+    AudioState.None, null, null, null, AudioSource.FILE,
+)
+
+fun note(id: String, entry: String, range: TextRange?, comment: String = "") = EntryNote(id, entry, "Quote $id", comment, range, 0)
 
 fun changes(folders: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
     Changes(folders, entries, places, emptySet())

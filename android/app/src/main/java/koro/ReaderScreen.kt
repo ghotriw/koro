@@ -1,7 +1,6 @@
 package koro
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.Canvas
@@ -65,8 +64,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -114,14 +111,14 @@ fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
         }
         return
     }
-    Reader(shown, opening.isBook, left, origin, open, close)
+    Reader(shown, opening, left, origin, open, close)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Reader(
     shown: OpenedText,
-    isBook: Boolean,
+    opening: Opening,
     left: MutableState<Int?>,
     origin: MutableState<Int?>,
     open: (Opening) -> Unit,
@@ -142,15 +139,17 @@ private fun Reader(
     KeepPlace(list, model, shown.offset)
 
     val chapter by remember(text) { derivedStateOf { text.chapterAt(line.current()) } }
-    val clipboard = LocalClipboard.current
+    val copy = rememberCopy()
     var showsChapters by remember { mutableStateOf(false) }
+    var showsNotes by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(chapter?.title ?: shown.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton(close) },
                 actions = {
-                    if (isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
+                    if (opening.isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
+                    IconButton({ showsNotes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
                 },
             )
         },
@@ -167,8 +166,7 @@ private fun Reader(
             val selection = text.selection
             if (selection != null) BottomAppBar {
                 TextButton({
-                    val clip = ClipData.newPlainText("", text.text.substring(selection.min, selection.max))
-                    scope.launch { clipboard.setClipEntry(ClipEntry(clip)) }
+                    copy(text.text.substring(selection.min, selection.max))
                     text.selection = null
                 }) { Text("Copy") }
                 // A note belongs to one chapter.
@@ -189,6 +187,12 @@ private fun Reader(
     if (showsChapters) ChaptersSheet(text.chapters, chapter, close = { showsChapters = false }) {
         showsChapters = false
         model.goTo(it)
+    }
+    // Those of the whole book, also in a chapter that is read on its own.
+    if (showsNotes) NotesSheet(shown.book ?: opening.id, shown.book != null, chapter?.entry, close = { showsNotes = false }) {
+        showsNotes = false
+        // An entry whose note is no longer in it stays where it is.
+        if (shown.book != null || it.range != null) model.goTo(it)
     }
 }
 

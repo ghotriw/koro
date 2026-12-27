@@ -440,9 +440,16 @@ private struct Reader: View {
         }
     }
 
+    /// Those of the whole book, also in a chapter that is read on its own.
+    private var notesScope: NotesScreen.Scope {
+        let folder = library.folder(opening.isBook ? opening.id : model.entry?.folder)
+        guard let folder, folder.kind == .book else { return .entry(opening.id) }
+        return .book(folder.id, current: model.chapter?.entry)
+    }
+
     private var notes: some View {
         NavigationStack {
-            NotesScreen(scope: opening.isBook ? .book(opening.id, current: model.chapter?.entry) : .entry(opening.id)) {
+            NotesScreen(scope: notesScope) {
                 // One without a place leads to its chapter. A chapter outside the flow of the book is another text.
                 let isHere =
                     switch $0.place {

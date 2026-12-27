@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -14,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.koro.ReadingPlace
+import uniffi.koro.TextRange as NoteRange
 import uniffi.koro.TextTarget
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -24,10 +26,12 @@ class ReaderModelTest {
         var isTaken = false
         /** Waited for before a place is shown. */
         var gate: CompletableDeferred<Unit>? = null
+        /** Where the last screen of the text begins. */
+        var end = Int.MAX_VALUE
         override fun current() = offset
         override suspend fun show(offset: Int) {
             gate?.await()
-            this.offset = offset
+            this.offset = minOf(offset, end)
             if (isTaken) throw CancellationException()
         }
     }
@@ -39,14 +43,19 @@ class ReaderModelTest {
     private val text = ReaderText(book(listOf("One [link] one", "More"), listOf("Two two two"), listOf("Three")))
     private val second = text.chapters[1].start.toInt()
 
-    private suspend fun TestScope.reader(): ReaderModel {
+    private suspend fun TestScope.reader(
+        text: ReaderText = this@ReaderModelTest.text,
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+    ): ReaderModel {
         val main = CoroutineScope(StandardTestDispatcher(testScheduler))
-        val library = LibraryModel(FakeSource(core), main, StandardTestDispatcher(testScheduler))
+        val library = LibraryModel(FakeSource(core), main, io)
         library.open()
-        val model = ReaderModel(library, main, text, line, left, origin, open = {}, browse = {})
+        val model = ReaderModel(library, main, text, line, left, origin, open = { opened += it }, browse = {})
         model.show(0)
         return model
     }
+
+    private val opened = mutableListOf<Opening>()
 
     private fun linkTo(entry: String, offset: Int) { core.target = TextTarget.Place(ReadingPlace(entry, offset.toUInt())) }
 
@@ -122,6 +131,88 @@ class ReaderModelTest {
         model.save()
         advanceUntilIdle()
         assertEquals(1, core.places.size)
+    }
+
+    @Test fun theChosenPlaceOfANoteIsSaved() = runTest {
+        val model = reader()
+        origin.value = 3
+        model.goTo(note("n", "1", NoteRange(4u, 7u)))
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        assertEquals("1" to 4, core.places.last())
+        assertNull(origin.value)
+    }
+
+    @Test fun aNoteOnTheLastScreenIsSavedAndNotTheTopOfIt() = runTest {
+        val model = reader()
+        line.end = 2
+        core.isFull = true
+        model.goTo(note("n", "2", NoteRange(3u, 5u)))
+        advanceUntilIdle()
+        core.isFull = false
+        // Also when it could be saved only later.
+        repeat(2) {
+            model.save()
+            advanceUntilIdle()
+        }
+        assertEquals(listOf("2" to 3), core.places)
+        line.offset = 1
+        model.save()
+        advanceUntilIdle()
+        assertEquals("0" to 1, core.places.last())
+    }
+
+    @Test fun anOlderPlaceThatWasNotSavedDoesNotReplaceANewerOne() = runTest {
+        val held = Held()
+        val model = reader(io = held)
+        fun letGo() {
+            testScheduler.runCurrent()
+            while (held.waiting.isNotEmpty()) {
+                held.waiting.removeFirst().run()
+                testScheduler.runCurrent()
+            }
+        }
+        letGo()
+        // Two notes on the last screen, so the line is the same.
+        line.end = 2
+        core.failures = 1
+        for (place in listOf(1u, 3u)) {
+            model.goTo(note("n", "2", NoteRange(place, 5u)))
+            testScheduler.runCurrent()
+        }
+        letGo()
+        model.save()
+        letGo()
+        assertEquals(listOf("2" to 3), core.places)
+    }
+
+    @Test fun aNoteWithoutAPlaceLeadsToItsChapter() = runTest {
+        val model = reader()
+        model.goTo(note("n", "1", null))
+        advanceUntilIdle()
+        assertEquals(second, line.offset)
+        assertEquals(emptyList<Any>(), core.places)
+    }
+
+    @Test fun aNoteInAChapterThatCannotBeReadSavesNoPlace() = runTest {
+        val text = ReaderText(unreadable(book(listOf("One"), listOf(""), listOf("Three and more")), 1))
+        val model = reader(text)
+        model.goTo(note("n", "1", NoteRange(9u, 12u)))
+        advanceUntilIdle()
+        assertEquals(text.chapters[1].start.toInt(), line.offset)
+        assertEquals(emptyList<Any>(), core.places)
+    }
+
+    @Test fun aNoteOutsideTheFlowOpensItsChapter() = runTest {
+        val model = reader()
+        core.entries = listOf(chapter("aux", isPrimary = false))
+        line.offset = 4
+        model.goTo(note("n", "aux", NoteRange(2u, 5u)))
+        advanceUntilIdle()
+        assertEquals(listOf(Opening("aux", isBook = false, Opening.Place.Link("aux", 2))), opened)
+        // Where the user was, and then where they went.
+        assertEquals(listOf("0" to 4, "aux" to 2), core.places)
+        assertEquals(4, line.offset)
     }
 
     @Test fun aNoteStaysInItsChapter() = runTest {
