@@ -8,7 +8,7 @@ use std::ops::ControlFlow;
 
 pub use align::{Aligner, WordInRecording};
 pub use koro_book::TimedWord;
-pub use phonon::{Phonon, SAMPLE_RATE, speeds};
+pub use phonon::{Phonon, SAMPLE_RATE, UNITS, Unit, speeds};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

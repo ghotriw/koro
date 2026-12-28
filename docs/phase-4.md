@@ -4,7 +4,8 @@
 
 **State:** of 4a the core is there (`koro-work`), and on Apple the download with pause, the end of the app in the middle, the settings with the
 voice, and the offer of the model where a text waits for it. Android has the same, with "Cancel" in the place of the pause. Both were tried
-with the published pack of Phonon, which then spoke, in a simulator and in an emulator; not yet on the phones. All packs are published;
+with the published pack of Phonon, which then spoke, in a simulator and in an emulator, and by the developer on the Redmi and on the iPhone. On the
+iPhone it is not known whether a pause, or the end of the app in the middle, was tried. All packs are published;
 `scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 

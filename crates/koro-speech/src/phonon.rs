@@ -17,6 +17,17 @@ const VOICES: &str = "phonon:";
 const SPEEDS: [(f64, f32); 8] =
     [(0.87, 0.4), (0.91, 0.2), (0.94, 0.1), (1.0, 0.0), (1.09, -0.1), (1.16, -0.2), (1.2, -0.3), (1.26, -0.4)];
 
+/// What computes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// With the CPU for what it cannot do. It takes half the time of the CPU, but iOS can refuse it to an app in the background.
+    NeuralEngine,
+    Cpu,
+}
+
+/// Those of this system, the best one first. All take the same model.
+pub const UNITS: &[Unit] = if cfg!(target_vendor = "apple") { &[Unit::NeuralEngine, Unit::Cpu] } else { &[Unit::Cpu] };
+
 /// Phonon, on Core ML on Apple systems and on the CPU elsewhere. The C interface is the one that offers both.
 pub struct Phonon {
     handle: *mut PttsHandle,
@@ -31,8 +42,11 @@ unsafe impl Send for Phonon {}
 
 impl Phonon {
     /// Loads the model in the folder `model`: a Core ML bundle on Apple systems, a checkpoint elsewhere.
-    pub fn load(model: &Path) -> Result<Self, Error> {
-        let unit = if cfg!(target_vendor = "apple") { PTTS_UNIT_ANE } else { PTTS_UNIT_CPU };
+    pub fn load(model: &Path, unit: Unit) -> Result<Self, Error> {
+        let unit = match unit {
+            Unit::NeuralEngine => PTTS_UNIT_ANE,
+            Unit::Cpu => PTTS_UNIT_CPU,
+        };
         let handle = unsafe { ptts_new(string(&model.to_string_lossy()).as_ptr(), unit, c"en".as_ptr()) };
         let phonon = Self { handle, voice: None, duration_delta: 0.0 };
         if handle.is_null() { Err(phonon.failure()) } else { Ok(phonon) }

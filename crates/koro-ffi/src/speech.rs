@@ -147,7 +147,7 @@ mod tests {
 
     use koro_library::{FolderProperties, Library};
     use koro_playback::{Action, Button, Command, Event, Place, ReaderEvent, Report, Source, State, Waiting};
-    use koro_speech::{Error, Flow, Speaker, Speech, TimedWord};
+    use koro_speech::{Error, Flow, Speaker, Speech, TimedWord, Unit};
     use koro_work::PackFile;
     use tempfile::TempDir;
 
@@ -164,6 +164,8 @@ mod tests {
         fails_at: Option<&'static str>,
         /// Before each word it says that it is there, and waits until it may go on.
         gate: Option<(Sender<()>, Receiver<()>)>,
+        /// It fails after so many words of a call.
+        fails_after: usize,
     }
 
     impl Speaker for Fake {
@@ -180,6 +182,9 @@ mod tests {
             }
             let (mut words, mut offset) = (vec![], 0);
             for (index, word) in text.split_inclusive(' ').enumerate() {
+                if index == self.fails_after {
+                    return Err(Error::Phonon("it is refused".into()));
+                }
                 if let Some((there, goes_on)) = &self.gate {
                     there.send(()).unwrap();
                     goes_on.recv_timeout(WAIT).unwrap();
@@ -205,11 +210,17 @@ mod tests {
         player: Arc<KoroPlayer>,
         place: Place,
         loads: Arc<AtomicUsize>,
+        /// What each load was for.
+        used: Arc<Mutex<Vec<Unit>>>,
         _root: TempDir,
     }
 
-    /// The app, with an entry of this text open. Each load gives the next speaker.
     fn test(text: &str, speakers: Vec<Fake>) -> Test {
+        test_on(&[Unit::Cpu], text, speakers)
+    }
+
+    /// The app, with an entry of this text open. Each load gives the next speaker.
+    fn test_on(units: &'static [Unit], text: &str, speakers: Vec<Fake>) -> Test {
         let root = tempfile::tempdir().unwrap();
         let library = Library::open(root.path()).unwrap();
         let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
@@ -217,21 +228,23 @@ mod tests {
         let entry = library.add_entry(folder, "One".into(), text).unwrap();
         let place = Place { entry, offset: 0, text: library.entry(entry).unwrap().text };
         let loads = Arc::new(AtomicUsize::new(0));
-        let (count, speakers) = (loads.clone(), Mutex::new(speakers));
-        let engine = SpeechEngine::new(move |name| {
+        let used = Arc::new(Mutex::new(vec![]));
+        let (count, speakers, uses) = (loads.clone(), Mutex::new(speakers), used.clone());
+        let engine = SpeechEngine::new(units, move |name, unit| {
+            uses.lock().unwrap().push(unit);
             assert_eq!(name, "phonon");
             count.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(speakers.lock().unwrap().remove(0)))
         });
         let player = KoroPlayer::with(Arc::new(KoroLibrary(library)), vec!["phonon".into()], Arc::new(engine));
-        let test = Test { player: Arc::new(player), place, loads, _root: root };
+        let test = Test { player: Arc::new(player), place, loads, used, _root: root };
         let event = ReaderEvent::Opened { book: None, place: test.place.clone(), is_chosen: false };
         test.player.handle(Event::Reader { reader: 1, event });
         test
     }
 
     fn speaks() -> Fake {
-        Fake { fails_at: None, gate: None }
+        Fake { fails_at: None, gate: None, fails_after: usize::MAX }
     }
 
     impl Test {
@@ -300,7 +313,7 @@ mod tests {
     fn a_pause_ends_the_call_at_once_and_sound_is_taken_meanwhile() {
         let ((there, is_there), (go_on, goes_on)) = (channel(), channel());
         let gate = Some((there, goes_on));
-        let test = test("Alpha beta. Gamma delta.", vec![Fake { fails_at: None, gate }]);
+        let test = test("Alpha beta. Gamma delta.", vec![Fake { fails_at: None, gate, fails_after: usize::MAX }]);
         let (speak, first) = test.play();
         let player = test.player.clone();
         let making = thread::spawn(move || player.make(first));
@@ -337,7 +350,10 @@ mod tests {
     fn a_jump_ends_the_call_at_once() {
         let ((there, is_there), (go_on, goes_on)) = (channel(), channel());
         let gate = Some((there, goes_on));
-        let test = test("Alpha beta. Gamma delta. Epsilon zeta.", vec![Fake { fails_at: None, gate }]);
+        let test = test(
+            "Alpha beta. Gamma delta. Epsilon zeta.",
+            vec![Fake { fails_at: None, gate, fails_after: usize::MAX }],
+        );
         let (_, first) = test.play();
         let player = test.player.clone();
         let making = thread::spawn(move || player.make(first));
@@ -362,7 +378,7 @@ mod tests {
 
     #[test]
     fn an_engine_that_failed_is_loaded_again() {
-        let broken = Fake { fails_at: Some("Alpha"), gate: None };
+        let broken = Fake { fails_at: Some("Alpha"), gate: None, fails_after: usize::MAX };
         let test = test("Alpha beta.", vec![broken, speaks()]);
         let (_, make) = test.play();
         let (is_made, state) = test.make(make);
@@ -371,6 +387,58 @@ mod tests {
         assert!(test.make(make).0);
         assert_eq!(test.take(speak, None, 10), Some((0, 0.0, 10)));
         assert_eq!(test.loads.load(Ordering::Relaxed), 2);
+    }
+
+    const BOTH: &[Unit] = &[Unit::NeuralEngine, Unit::Cpu];
+
+    /// The system can refuse the Neural Engine to an app in the background.
+    #[test]
+    fn where_the_neural_engine_is_refused_the_cpu_goes_on() {
+        let refused = Fake { fails_at: None, gate: None, fails_after: 3 };
+        let test = test_on(BOTH, "Alpha beta. Gamma delta.", vec![refused, speaks(), speaks()]);
+        let (speak, first) = test.play();
+        assert!(test.make(first).0);
+        // Two words of the first engine, and the second sentence of the other one, once.
+        let second = SECOND as u64;
+        let heard = (0..4).map(|at| test.take(speak, Some(second * at), SECOND).unwrap().1).collect::<Vec<_>>();
+        assert_eq!(heard, [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(test.player.take(speak, Some(second * 4), 10), SpeechSound::End);
+        // It stays there, also when the model is loaded anew.
+        test.press(Button::Pause);
+        assert!(test.player.unload_model());
+        test.player.handle(Event::VoiceChosen(koro_library::Speech { voice: "phonon:Teddy".into(), speed: 1.2 }));
+        let (_, next) = test.play();
+        assert!(test.make(next).0);
+        assert_eq!(*test.used.lock().unwrap(), [Unit::NeuralEngine, Unit::Cpu, Unit::Cpu]);
+    }
+
+    /// Then it is not the unit that is wrong.
+    #[test]
+    fn what_fails_on_both_is_said_and_tried_on_both_again() {
+        let broken = || Fake { fails_at: Some("Alpha"), gate: None, fails_after: usize::MAX };
+        let test = test_on(BOTH, "Alpha beta.", vec![broken(), broken(), speaks()]);
+        let (_, make) = test.play();
+        let (is_made, state) = test.make(make);
+        assert!(!is_made && matches!(state, State::Failed(_)), "{state:?}");
+        let (_, make) = test.play();
+        assert!(test.make(make).0);
+        assert_eq!(*test.used.lock().unwrap(), [Unit::NeuralEngine, Unit::Cpu, Unit::NeuralEngine]);
+    }
+
+    #[test]
+    fn a_command_that_ended_is_not_taken_over() {
+        let ((there, is_there), (go_on, goes_on)) = (channel(), channel());
+        let refused = Fake { fails_at: None, gate: Some((there, goes_on)), fails_after: 1 };
+        let test = test_on(BOTH, "Alpha beta.", vec![refused]);
+        let (_, first) = test.play();
+        // It is about to speak the first word, whose sound is given, and fails at the second.
+        let player = test.player.clone();
+        let making = thread::spawn(move || player.make(first));
+        is_there.recv_timeout(WAIT).unwrap();
+        test.press(Button::Pause);
+        go_on.send(()).unwrap();
+        let _ = making.join().unwrap();
+        assert_eq!(*test.used.lock().unwrap(), [Unit::NeuralEngine]);
     }
 
     #[test]
@@ -395,7 +463,7 @@ mod tests {
     fn a_new_model_waits_for_the_engine_and_takes_its_place() {
         let (there, is_there) = channel();
         let (go_on, goes_on) = channel();
-        let slow = Fake { fails_at: None, gate: Some((there, goes_on)) };
+        let slow = Fake { fails_at: None, gate: Some((there, goes_on)), fails_after: usize::MAX };
         let test = test("Alpha beta. Gamma delta.", vec![slow, speaks()]);
         let folder = test._root.path().join("Models");
         std::fs::create_dir_all(folder.join("phonon")).unwrap();

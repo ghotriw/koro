@@ -23,8 +23,19 @@ Left over from 3a and 3b:
   times real time and the Neural Engine 38, with the same memory and twice the CPU time: 12.5 s for 152 s of speech.
   iOS watches the CPU of apps in the background too: an [old guide](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/EnergyGuide-iOS/WorkLessInTheBackground.html)
   has the example of 80 % over 60 s. The worst case is a first filling at 2 times speed, 4 minutes of speech at once: about 20 s of CPU time on
-  the Mac. To measure on the iPhone 14 Pro with the screen locked: speed, warmth, the first loading, and the CPU time of a
-  minute at 1 and 2 times speed, with the first filling. If that is well, the CPU always: to change over at every lock would load the model anew.
+  the Mac. **Measured on the iPhone 14 Pro** (29 December
+  2026, a book, the screen locked, no cable, 21 minutes at 1 and 1.75 times speed, the most the player offers): the CPU makes speech at 23 times
+  real time, with 5.6 s of CPU time for a minute of speech. With the playback the app takes 9 s of CPU time a minute at 1 and 12 to 14 s at
+  1.75. The busiest minute, a filling of 215 s of speech at once, took 45 % of one core. The model was loaded in 2.3 s, the first sound came
+  0.06 s after the engine began. The system called the phone's warmth normal all the time and never stopped the app. The battery went from 50
+  to 45 %, told in steps of five, so that says little. The same book with
+  `PTTS_UNIT_ANE`, which is Core ML's "CPU and Neural Engine", at 1 time speed: 2.9 s of CPU time for a minute of speech with the screen on, and
+  2.7 s behind the locked screen (6 fillings, 7 minutes of speech). So this phone uses the Neural Engine in the background too, and it halves
+  the CPU time of speech; the speed is the same, 25 times real time. Its first loading after an installation took 10 s. While the text
+  follows the sound on the screen the app takes 11 s of CPU time a minute beside the speech, more than speech on either.
+  How Core ML behaves where iOS refuses the Neural Engine is not known: it can go over to the CPU by itself, or fail.
+  **So the Neural Engine stays, and where it fails the CPU takes over**: `SpeechEngine` loads the same model anew, goes on from the last whole
+  group, and stays on the CPU until the app starts again. A refill has more than a minute for that. Tried with a fake engine only.
 - Before the release: a full review of the merge and of the machine, and the checks by hand of `phase-2.md`.
 
 ## Who does what

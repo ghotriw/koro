@@ -39,7 +39,7 @@ fn test() -> Test {
 }
 
 fn open(root: &TempDir, packs: Vec<Pack>) -> Models {
-    let engine = SpeechEngine::new(|name| Err(Error::Voice(name.into())));
+    let engine = SpeechEngine::new(koro_speech::UNITS, |name, _| Err(Error::Voice(name.into())));
     Models::open(root.path().join("Models"), packs, Arc::new(engine))
 }
 

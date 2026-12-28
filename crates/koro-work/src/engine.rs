@@ -2,11 +2,11 @@
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, TryLockError};
 
 use koro_playback::{Spoken, Stop};
-use koro_speech::{Error, Phonon, Speaker, Speech};
+use koro_speech::{Error, Phonon, Speaker, Speech, UNITS, Unit};
 
 // The buffer counts the samples of the engine.
 const _: () = assert!(koro_playback::SAMPLE_RATE == koro_speech::SAMPLE_RATE as usize);
@@ -14,11 +14,15 @@ const _: () = assert!(koro_playback::SAMPLE_RATE == koro_speech::SAMPLE_RATE as 
 /// The engines there are, by the names their voices begin with. The model of each is in a folder of that name.
 pub(crate) const ENGINES: [&str; 1] = ["phonon"];
 
-type Load = Box<dyn Fn(&str) -> Result<Box<dyn Speaker>, Error> + Send + Sync>;
+type Load = Box<dyn Fn(&str, Unit) -> Result<Box<dyn Speaker>, Error> + Send + Sync>;
 
 /// One engine at a time, which is loaded when it is needed first.
 pub struct SpeechEngine {
     load: Load,
+    /// What it can compute on, the best one first.
+    units: &'static [Unit],
+    /// The one it uses. One that failed where the next one did not is not tried again until the app starts anew.
+    unit: AtomicUsize,
     /// A call takes it out, so one that breaks off or fails leaves none, and the next one loads it anew.
     loaded: Mutex<Option<Loaded>>,
     /// The player wants speech, also while nothing is made for it at this moment.
@@ -31,22 +35,41 @@ struct Loaded {
 }
 
 impl SpeechEngine {
-    pub fn new(load: impl Fn(&str) -> Result<Box<dyn Speaker>, Error> + Send + Sync + 'static) -> Self {
-        Self { load: Box::new(load), loaded: Mutex::default(), is_wanted: AtomicBool::new(false) }
+    pub fn new(
+        units: &'static [Unit],
+        load: impl Fn(&str, Unit) -> Result<Box<dyn Speaker>, Error> + Send + Sync + 'static,
+    ) -> Self {
+        let (loaded, is_wanted) = (Mutex::default(), AtomicBool::new(false));
+        Self { load: Box::new(load), units, unit: AtomicUsize::new(0), loaded, is_wanted }
     }
 
     /// With the models in the folder `models`.
     pub fn of(models: PathBuf) -> Self {
-        Self::new(move |name| match name {
-            "phonon" => Ok(Box::new(Phonon::load(&models.join(name))?)),
+        Self::new(UNITS, move |name, unit| match name {
+            "phonon" => Ok(Box::new(Phonon::load(&models.join(name), unit)?)),
             _ => Err(Error::Voice(name.into())),
         })
     }
 
     /// Speaks what the command `number` is for into its buffer, until enough is there, the text is over or the command has
-    /// ended. One call waits for the other.
+    /// ended. One call waits for the other. Where the engine fails, it goes on with the next unit from the last whole group on:
+    /// iOS can refuse the Neural Engine once the screen is locked.
     pub fn make(&self, number: u64, spoken: &Spoken) -> Result<(), Error> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut unit = self.unit.load(Ordering::Relaxed);
+        loop {
+            let result = self.speak(self.units[unit], &mut loaded, number, spoken);
+            if result.is_ok() {
+                self.unit.store(unit, Ordering::Relaxed);
+            }
+            if result.is_ok() || unit + 1 == self.units.len() || !spoken.buffer().begin_again(number) {
+                return result;
+            }
+            unit += 1;
+        }
+    }
+
+    fn speak(&self, unit: Unit, loaded: &mut Option<Loaded>, number: u64, spoken: &Spoken) -> Result<(), Error> {
         if spoken.text_for(number).is_none() {
             return Ok(());
         }
@@ -57,7 +80,7 @@ impl SpeechEngine {
             other => {
                 // Never two in memory.
                 drop(other);
-                (self.load)(name)?
+                (self.load)(name, unit)?
             }
         };
         // Loading takes seconds, and the command can have ended meanwhile.

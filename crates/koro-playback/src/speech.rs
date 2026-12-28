@@ -123,6 +123,16 @@ impl SpeechBuffer {
         self.call = Some(Call { number, start: self.whole, offset: self.next, is_broken: false });
     }
 
+    /// The engine of this call has failed, and another one takes it over from the last whole group on. False when there is nothing
+    /// to take over: the command has ended or the text is spoken.
+    pub fn begin_again(&mut self, number: u64) -> bool {
+        let goes_on = self.live(number).is_ok() && !self.is_made();
+        if goes_on {
+            self.begin(number);
+        }
+        goes_on
+    }
+
     /// Where in the text the call speaks from; none when its command has ended.
     pub fn speaks_from(&self, number: u64) -> Option<u32> {
         self.call.as_ref().filter(|call| call.number == number).map(|call| call.offset)
