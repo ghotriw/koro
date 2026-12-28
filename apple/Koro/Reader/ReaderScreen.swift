@@ -93,14 +93,18 @@ final class ReaderModel {
             book = loaded.book
             let text = await make(loaded.text)
             var place = loaded.place
+            var isChosen = false
             switch opening.place {
-            case .offset(let id, let chosen), .link(let id, let chosen): place = ReadingPlace(entry: id, offset: chosen)
+            case .link(let id, let offset): place = ReadingPlace(entry: id, offset: offset)
+            case .offset(let id, let chosen, let made):
+                isChosen = text.has(made, for: id)
+                place = ReadingPlace(entry: id, offset: isChosen ? chosen : 0)
             case .saved, .chapter, .section: break
             }
             offset = place.flatMap { text.offset(entry: $0.entry, $0.offset) } ?? 0
             show(text)
             tellOpened(isChosen: opening.place != .saved)
-            if case .offset = opening.place { tell { .placeChosen($0) } }
+            if isChosen { tell { .placeChosen($0) } }
         } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted {
             isGone = true
             return
@@ -270,13 +274,20 @@ final class ReaderModel {
         return true
     }
 
+    /// As `choose`, for the place of a note. The text can have been edited since: then it leads to its chapter.
+    @discardableResult
+    func choose(entry: String, _ place: UInt32, in made: TextIdentity) -> Bool {
+        let isHere = shown?.has(made, for: entry) == true
+        return choose(entry: entry, isHere ? place : 0, isChapter: !isHere)
+    }
+
     /// A button of the player bar.
     func press(_ button: PlayerButton) {
-        if case .seek(.offset(let place)) = button, let status = playback.status,
+        if case .seek(let entry, .offset(let place)) = button, let status = playback.status,
             !status.controlsSound || library.player.held.hasFailed
         {
             // There is only the text, and the player does not wait there for its audio.
-            choose(entry: status.entry, place, isChapter: false)
+            choose(entry: entry, place, isChapter: false)
         } else {
             playback.press(button)
         }
@@ -396,6 +407,8 @@ final class ReaderModel {
                 }
             case .note(let label, let text)?: note = NoteText(label: label, text: text)
             case nil:
+                // What was just scrolled to would come after the word, and be taken for the place.
+                playback.tellPlace()
                 guard let text = chapter.text else { return }
                 let word = TextPlace(entry: chapter.entry, offset: place, text: text)
                 register(at: word)
@@ -560,7 +573,7 @@ private struct Reader: View {
                 // One without a place leads to its chapter. A chapter outside the flow of the book is another text.
                 let isHere =
                     switch $0.place {
-                    case .offset(let entry, let place): model.choose(entry: entry, place, isChapter: false)
+                    case .offset(let entry, let place, let made): model.choose(entry: entry, place, in: made)
                     case .chapter(let entry): model.choose(entry: entry, 0, isChapter: true)
                     // An entry whose note has no place stays where it is.
                     case .saved: true

@@ -110,6 +110,21 @@ class Selector(private val text: ReaderText, private val list: LazyListState) {
         return block.start.toInt() + shown.layout.getOffsetForPosition(point - origin)
     }
 
+    /** The character under a finger; none beside the text. */
+    fun characterAt(point: Offset): Int? {
+        val item = list.layoutInfo.visibleItemsInfo.lastOrNull { it.offset <= point.y } ?: return null
+        val layout = text.shown[item.index]?.layout ?: return null
+        val at = point - (originOf(item.index) ?: return null)
+        val line = layout.getLineForVerticalPosition(at.y)
+        if (at.y < layout.getLineTop(line) || at.y > layout.getLineBottom(line)) return null
+        // The place between two characters that is nearest.
+        val near = layout.getOffsetForPosition(at)
+        val found = listOf(near, near - 1).find {
+            it in 0..<layout.layoutInput.text.length && layout.getBoundingBox(it).run { at.x in left..right && layout.getLineForOffset(it) == line }
+        } ?: return null
+        return text.blocks[item.index].start.toInt() + found
+    }
+
     /** The link or the note reference under a finger, or beside it by no more than `slop`: the number of a note is narrower
      * than a finger. */
     fun linkAt(point: Offset, slop: Float): ReadingSpan? {
@@ -153,12 +168,17 @@ class Selector(private val text: ReaderText, private val list: LazyListState) {
 }
 
 @Composable
-fun Modifier.selectable(text: ReaderText, selector: Selector, follow: (ReadingSpan) -> Unit): Modifier {
+fun Modifier.selectable(text: ReaderText, selector: Selector, model: ReaderModel): Modifier {
     val haptics = LocalHapticFeedback.current
     return onPlaced(selector::placed)
         .pointerInput(text) {
             detectTapGestures {
-                if (text.selection != null) text.selection = null else selector.linkAt(it, 16.dp.toPx())?.let(follow)
+                val link = if (text.selection == null) selector.linkAt(it, 16.dp.toPx()) else null
+                when {
+                    text.selection != null -> text.selection = null
+                    link != null -> model.follow(link)
+                    else -> selector.characterAt(it)?.let(model::tap)
+                }
             }
         }
         .pointerInput(text) {
@@ -228,10 +248,10 @@ private fun Handle(text: ReaderText, selector: Selector, isStart: Boolean) {
 
 private val SIZE = 40.dp
 
-/** The part of the selection that is in the block. */
-fun DrawScope.drawSelection(text: ReaderText, index: Int, color: Color) {
+/** The part of a range that is in the block. */
+fun DrawScope.drawRange(range: TextRange?, text: ReaderText, index: Int, color: Color) {
     val layout = text.shown[index]?.layout ?: return
-    val part = text.selection?.let { part(it, text, index, layout) } ?: return
+    val part = range?.let { part(it, text, index, layout) } ?: return
     drawPath(layout.getPathForRange(part.min, part.max), color)
 }
 

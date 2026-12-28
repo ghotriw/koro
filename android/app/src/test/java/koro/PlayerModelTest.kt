@@ -1,0 +1,109 @@
+package koro
+
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import uniffi.koro.ButtonSource
+import uniffi.koro.PlayerAction
+import uniffi.koro.PlayerAnswer
+import uniffi.koro.PlayerButton
+import uniffi.koro.PlayerCommand
+import uniffi.koro.PlayerEvent
+import uniffi.koro.PlayerFailure
+import uniffi.koro.PlayerState
+import uniffi.koro.SoundReport
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerModelTest {
+    private val core = FakeCore()
+    private val player = FakePlayer()
+    private val sound = FakeSound()
+    private val settings = FakeSettings()
+
+    private fun TestScope.library(): LibraryModel {
+        val main = CoroutineScope(StandardTestDispatcher(testScheduler))
+        return library(core, main, StandardTestDispatcher(testScheduler), player, sound, settings)
+    }
+
+    @Test fun eventsAndCommandsKeepTheirOrder() = runTest {
+        settings.rate = 1.5
+        val library = library()
+        player.answer = { event ->
+            val number = (event as? PlayerEvent.Sound)?.number
+            PlayerAnswer(listOfNotNull(number?.let { PlayerCommand(it, PlayerAction.Start) }), null, false)
+        }
+        // Also what comes before the library is open.
+        for (number in 1uL..50uL) sound.report(number, SoundReport.Ended)
+        library.open()
+        for (number in 51uL..100uL) sound.report(number, SoundReport.Ended)
+        library.player.settle()
+        assertEquals((1uL..100uL).toList(), sound.commands.map { it.number })
+        val rate = PlayerEvent.Button(ButtonSource.System, PlayerButton.SetRate(1.5))
+        assertEquals(listOf(rate, PlayerEvent.Launched), player.events.take(2))
+    }
+
+    @Test fun theRateIsKept() = runTest {
+        library().player.press(PlayerButton.SetRate(0.8), ButtonSource.MiniPlayer)
+        assertEquals(0.8, settings.rate)
+    }
+
+    @Test fun aFailureToStoreIsSaidAndStoringGoesOn() = runTest {
+        val library = library()
+        library.open()
+        advanceUntilIdle()
+        player.answer = { PlayerAnswer(emptyList(), null, true) }
+        player.failure = IOException("Broken")
+        library.player.send(PlayerEvent.CameToFront)
+        advanceUntilIdle()
+        assertEquals("Broken", library.problem)
+        library.problem = null
+        player.failure = null
+        library.player.send(PlayerEvent.CameToFront)
+        advanceUntilIdle()
+        assertNull(library.problem)
+        assertEquals(2, player.stored)
+    }
+
+    @Test fun theAppLeavesOnceAllIsStored() = runTest {
+        val library = library()
+        library.open()
+        library.leave().join()
+        assertEquals(PlayerEvent.WentToBackground, player.events.last())
+        assertEquals(1, player.stored)
+    }
+
+    @Test fun theCoreHearsOfChanges() = runTest {
+        val library = library()
+        library.open()
+        advanceUntilIdle()
+        val changes = changes(entries = setOf("a"))
+        core.changed(changes)
+        advanceUntilIdle()
+        assertEquals(PlayerEvent.LibraryChanged(changes), player.events.last())
+    }
+
+    @Test fun whatWasPassedOverIsSaidWhateverPlays() {
+        val held = HeldEntry(PlayerState.Playing)
+        assertEquals(0, held.messages.size)
+        assertEquals(listOf("Skipped “Broken”: the audio can't be played"), held.copy(skipped = "Broken").messages.map { it.text })
+        val failed = held.copy(state = PlayerState.Failed(PlayerFailure.Unplayable), skipped = "Broken")
+        assertEquals(listOf(true, false), failed.messages.map { it.isFailure })
+    }
+
+    @Test fun theMiniPlayerIsForWhatTheScreenDoesNotShow() {
+        val held = HeldEntry(PlayerState.Paused, entry = "a")
+        assertEquals(listOf(true, true, false), listOf(null, "b", "a").map(held::hasMiniPlayer))
+        assertEquals(listOf(false, false), listOf(held.copy(isPreview = true), HeldEntry()).map { it.hasMiniPlayer(null) })
+    }
+
+    @Test fun timesAreWrittenShort() {
+        assertEquals(listOf("0:00", "0:59", "1:00:01", "0:00"), listOf(-1.0, 59.9, 3601.0, Double.NaN).map(::time))
+    }
+}

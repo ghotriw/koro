@@ -190,7 +190,7 @@ fn what_was_prepared_is_dropped_when_something_else_comes_next() {
     let drops: [fn(&mut Test); 5] = [
         |test| _ = test.press(Button::Pause),
         |test| {
-            test.press(Button::Seek(Target::Seconds(10.0)));
+            test.seek(Target::Seconds(10.0));
             test.settle();
             test.listen(1);
         },

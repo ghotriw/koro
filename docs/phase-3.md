@@ -5,8 +5,8 @@
 says who does what here.
 
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
-(`koro-playback`), `KoroPlayer` in `koro-ffi` and Apple with `AVPlayer` are done. Apple was tried on the Mac and in a
-simulator, not on an iPhone. Next is Android with Media3.
+(`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
+Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b, after its details are settled here.
 
 ## Who does what
 
@@ -44,7 +44,7 @@ the report is made** and not when it is handled.
   is right. A seek that another one replaced is never confirmed. Nor does `Ended`: one that was sent just before the
   user went back would start the next chapter. Only after a seek to the end, of sound that plays, it counts at once: a
   player tells the end one time, and which of the two comes first is its affair. `AVPlayer` told `Sought` first, and
-  `Ended` 40 to 250 ms later, also when it stood at the end already (measured on the Mac). Media3 is not measured.
+  `Ended` 40 to 250 ms later, also when it stood at the end already (measured on the Mac). With Media3 the app tells both, in this order.
   `Load` has its start inside, so its first times come after `Loaded`. If a confirmation is missing for 2 s, the next
   `Time` or `Ended` counts again, or the place would stand still for good.
 - **`Seek` says whether the sound goes on.** After its end `AVPlayer` stands still, and a seek alone does not start it.
@@ -64,7 +64,7 @@ the report is made** and not when it is handled.
 
 | From | Event |
 |---|---|
-| The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (seconds, or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
+| The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (the entry its bar showed, and seconds or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
 | A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack(place)` |
 | The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `Ended`, `Prepared`, `PrepareFailed` |
 | The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
@@ -73,6 +73,9 @@ the report is made** and not when it is handled.
 
 **Where a button is decides what it does.** Play in a free reader starts at the place it shows, and in the mini player
 goes on with the sound. Next in a book asks first on a screen, in the window it was pressed in, and never from the system.
+
+**A seek names its entry,** since its seconds mean something only there. What the user had just read, or the end of a chapter,
+can come first and take the bar to another one: then nothing moves.
 
 Every reader that has a place it has not told of yet tells it before the event of any button, also one of the mini player
 or the system, and before `WentToBackground` and `Quitting`. So the core has no timer for a text that is being scrolled.
@@ -129,7 +132,7 @@ In `koro-library` this is `note`, `store` and `has_notes`. A read gets the recor
 code that stores them, so what is shown is what will be stored. Of a note and a stored place with one date the stored one
 holds: other devices may have it already. A manifest has only what is stored, so `store()` comes before it.
 
-After this the readers save nothing themselves, and `save_reading_place` and `set_last_entry` go from the interface.
+The readers save nothing themselves, and `save_reading_place` and `set_last_entry` are gone from the interface.
 
 ## Several readers
 
@@ -196,6 +199,26 @@ that the app gives it, and names it in its events.
   headphones before 3c.
 - With `-mutesSound YES` nothing is heard.
 
+## Android
+
+- `SoundOutput.kt` carries the commands out with one `ExoPlayer` for each file, on the main thread. A seek is done when the
+  player is ready again, which it is not before all seeks that were asked for. Paused sound that is brought to its end tells
+  `Ended` only when it should play, as `AVPlayer` does. `FileSoundTest` plays real, silent files on a device.
+- **An MP3 is read by `ExactMp3.kt`,** which counts its frames before it plays. Media3 finds a place by the table of a hundred
+  entries in the file, or takes the bit rate for constant: in an hour of speech with a variable bit rate that is 3 s beside
+  the word in the median and up to 12. Its own exact way (`FLAG_ENABLE_INDEX_SEEKING`) is left out as soon as there is such a
+  table, or the bit rate only looks constant.
+- `PlayerModel` is there from the start of the process, and its events wait until the library is open. An event is handled
+  once the answer to the one before is taken, on the main thread.
+- A text under another screen is not kept, but its `ReaderPlayback` is: for the core it stays open until the user goes back
+  from it, as on Apple. After the end of the activity or the process it opens anew where it was. One that followed the sound opens at
+  the place of the sound, and not at its line, or the core would take it for a chosen place. If it was where a link led, the core first gets the place from before it and then the link, so it is still no reading.
+- The text goes along with the word at the top line, since that is where this reader reads and opens (Apple: at a third of
+  the height). It waits for 3 s after a touch, as on Apple.
+- The app stores in `onStop`, in the scope of the process.
+- Without a service the system can stop the sound any time once the app is not on the screen, and another app that takes the
+  audio focus is not heard of. Both come with 3c.
+
 ## Settled here
 
 1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
@@ -220,8 +243,8 @@ that the app gives it, and names it in its events.
    stopped and started again for a refill, and how the app says how much was heard and not only handed over.
 8. **What played last is a row of the library** (`playing_entry`), as `UserDefaults` had it. It stays on its device and is
    in no manifest. The format has just changed and is on no device yet, so this costs nothing now.
-9. **The library is opened by the process, not by a window.** On Android the service calls `LibraryModel.open()`, which is
-   there. On Apple `Launcher` opens it from the app and no more from the `.task` of a window. A failure is still shown by
+9. **The library is opened by the process, not by a window.** On Android the service will call `LibraryModel.open()` (3c); until then
+   the activity does. On Apple `Launcher` opens it from the app and no more from the `.task` of a window. A failure is still shown by
    the first window.
 
 ## Order of the work
@@ -275,3 +298,6 @@ Nearly all of it is reading the entry with its words (`Library::track`, 1.4 ms),
 is short enough on a queue of its own, so nothing is kept in memory for it.
 
 After its end, `AVPlayer` takes a third of a second to sound again (on the Mac).
+
+In the emulator, with a debug build, an MP3 of 56 minutes (30 to 50 MB) is ready after half a second, since its frames are
+counted first; an M4A does not need that.

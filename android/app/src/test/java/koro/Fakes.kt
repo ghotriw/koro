@@ -4,6 +4,7 @@ import java.io.IOException
 import java.lang.reflect.Proxy
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Runnable
 import uniffi.koro.AudioSource
 import uniffi.koro.AudioState
@@ -13,18 +14,30 @@ import uniffi.koro.Entry
 import uniffi.koro.EntryNote
 import uniffi.koro.Folder
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.KoroPlayerInterface
 import uniffi.koro.LibraryObserver
 import uniffi.koro.Marker
 import uniffi.koro.NewNote
 import uniffi.koro.OpenText
 import uniffi.koro.OpeningPlace
+import uniffi.koro.PlayerAnswer
+import uniffi.koro.PlayerCommand
+import uniffi.koro.PlayerEvent
+import uniffi.koro.PlayerShown
+import uniffi.koro.PlayerState
+import uniffi.koro.ReaderEvent
 import uniffi.koro.ReadingBlock
 import uniffi.koro.ReadingBlockKind
 import uniffi.koro.ReadingChapter
+import uniffi.koro.ReadingPlace
 import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
+import uniffi.koro.ShownReader
+import uniffi.koro.SoundReport
 import uniffi.koro.SpanKind
+import uniffi.koro.SpokenWord
 import uniffi.koro.TextIdentity
+import uniffi.koro.TextPlace
 import uniffi.koro.TextRange
 import uniffi.koro.TextTarget
 
@@ -42,16 +55,12 @@ class Held : CoroutineDispatcher() {
 class FakeCore : KoroLibraryInterface by nothing {
     private var observer: LibraryObserver? = null
     fun changed(changes: Changes) = observer!!.changed(changes)
-    /** The chapter and the offset of each saved place. */
-    val places = mutableListOf<Pair<String, Int>>()
     val notes = mutableListOf<NewNote>()
     var target: TextTarget? = null
-    var isFull = false
-    /** How many of the next places are not saved. */
-    var failures = 0
     var folderReads = 0
     var entries = listOf<Entry>()
     var text = book(listOf("Text"))
+    var saved: ReadingPlace? = null
     /** Why a text cannot be read. */
     var unreadable: Exception? = null
 
@@ -62,24 +71,48 @@ class FakeCore : KoroLibraryInterface by nothing {
     override fun entry(id: String) = entries.first { it.id == id }
     override fun openBook(id: String, place: OpeningPlace): OpenText {
         unreadable?.let { throw it }
-        return OpenText("Book", id, null, text, null, emptyMap())
+        return OpenText("Book", id, null, text, saved, emptyMap())
     }
     override fun addNote(new: NewNote): String { notes += new; return "note" }
-    override fun saveReadingPlace(id: String, offset: UInt, text: TextIdentity) {
-        // An error of the core asks its library for its text, which is not here.
-        if (failures > 0) {
-            failures -= 1
-            throw IOException("Not now")
-        }
-        if (isFull) throw IOException("No space")
-        places += id to offset.toInt()
-    }
 }
 
-class FakeSource(val core: FakeCore) : LibrarySource {
-    override fun open() = core
-    override fun startOver() = core
+/** A player that answers as the test says. */
+class FakePlayer : KoroPlayerInterface {
+    val events = mutableListOf<PlayerEvent>()
+    /** What the readers did after they opened. */
+    val read get() = events.mapNotNull { (it as? PlayerEvent.Reader)?.event }.filter { it !is ReaderEvent.Opened }
+    var answer: (PlayerEvent) -> PlayerAnswer = { PlayerAnswer(emptyList(), null, false) }
+    /** An error of the core asks its library for its text, which is not here. */
+    var failure: IOException? = null
+    var stored = 0
+    override fun handle(event: PlayerEvent): PlayerAnswer { events += event; return answer(event) }
+    override fun store() { stored += 1; failure?.let { throw it } }
 }
+
+class FakeSound : SoundOutput {
+    override var report: (ULong, SoundReport) -> Unit = { _, _ -> }
+    val commands = mutableListOf<PlayerCommand>()
+    override fun carryOut(command: PlayerCommand) { commands += command }
+}
+
+class FakeSettings(override var rate: Double? = null, override var showsRemainingTime: Boolean = false) : PlayerSettings
+
+class FakeSource(val core: FakeCore, val player: FakePlayer = FakePlayer()) : LibrarySource {
+    override fun open() = Core(core, player)
+    override fun startOver() = open()
+}
+
+fun library(
+    core: FakeCore, scope: CoroutineScope, io: CoroutineDispatcher, player: FakePlayer = FakePlayer(), sound: SoundOutput = FakeSound(),
+    settings: PlayerSettings = FakeSettings(),
+) = LibraryModel(FakeSource(core, player), sound, settings, scope, io)
+
+fun shown(entry: String?, vararg readers: ShownReader, word: SpokenWord? = null, isWanted: Boolean = true) = PlayerShown(
+    if (isWanted) PlayerState.Playing else PlayerState.Paused, entry, "", "book", true, isWanted, false, 0.0, 10.0, 0.0, 1.0, word, true, true,
+    false, null, null, readers.toList(),
+)
+
+fun placeIn(entry: String, offset: Int) = TextPlace(entry, offset.toUInt(), TextIdentity(1u, entry))
 
 /** The text with a chapter that cannot be read. */
 fun unreadable(book: ReadingText, chapter: Int): ReadingText {
@@ -98,8 +131,8 @@ fun chapter(id: String, isPrimary: Boolean = true) = Entry(
 fun note(id: String, entry: String, range: TextRange?, comment: String = "") =
     EntryNote(id, entry, "Quote $id", comment, range, TextIdentity(1u, entry), 0)
 
-fun changes(folders: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
-    Changes(folders, emptySet(), entries, places, emptySet())
+fun changes(folders: Set<String> = emptySet(), folderPlaces: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
+    Changes(folders, folderPlaces, entries, places, emptySet())
 
 /** A book of chapters named 0, 1, 2, each of paragraphs. A link is written as `[link]`, brackets included in its text. */
 fun book(vararg chapters: List<String>): ReadingText {

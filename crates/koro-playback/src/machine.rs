@@ -493,14 +493,22 @@ impl Turn<'_> {
     // Buttons.
 
     fn press(&mut self, from: Source, button: Button) -> Result<()> {
-        let controls = match from {
+        let held = self.machine.held.as_ref();
+        let (controls, controlled) = match from {
             Source::Reader(id) => {
                 let reader = self.machine.readers.iter().find(|reader| reader.id == id);
                 let Some(reader) = reader else { return Ok(()) };
-                self.machine.held.as_ref().is_some_and(|held| reader.controls(held))
+                let held = held.filter(|held| reader.controls(held));
+                (held.is_some(), Some(held.map_or(reader.place.entry, |held| held.track.id)))
             }
-            Source::MiniPlayer | Source::System => self.machine.held.is_some(),
+            Source::MiniPlayer | Source::System => (held.is_some(), held.map(|held| held.track.id)),
         };
+        if let Button::Seek { entry, .. } = button
+            && controlled != Some(entry)
+        {
+            // The seconds are those of another entry.
+            return Ok(());
+        }
         if button == Button::Play
             || controls && !matches!(button, Button::SetRate(_) | Button::Confirm | Button::Decline)
         {
@@ -510,12 +518,12 @@ impl Turn<'_> {
         match button {
             Button::Play => self.play(from),
             Button::Pause if controls => self.pause(),
-            Button::Seek(target) if controls => self.seek(from, target),
+            Button::Seek { to, .. } if controls => self.seek(from, to),
             Button::Skip(seconds) if controls => {
                 let now = self.machine.held.as_ref().map_or(0.0, |held| held.seconds);
                 self.seek(from, Target::Seconds(now + seconds))
             }
-            Button::Seek(target) => self.move_reader(from, |reader, track| match target {
+            Button::Seek { to, .. } => self.move_reader(from, |reader, track| match to {
                 Target::Seconds(seconds) => Some(seconds),
                 Target::Offset(offset) => track.resume_time(offset).or(Some(reader.seconds)),
             }),

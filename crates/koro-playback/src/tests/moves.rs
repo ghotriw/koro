@@ -40,7 +40,7 @@ fn a_collection_goes_back_to_the_saved_place_of_the_entry_before() {
     test.settle();
     assert_eq!((test.held(), test.shown.seconds), (Some(0), 30.0));
     // There is none before it, and it never starts over.
-    test.press(Button::Seek(Target::Seconds(40.0)));
+    test.seek(Target::Seconds(40.0));
     let loads = test.player.loads;
     assert!(!test.shown.can_go_previous);
     test.press(Button::Previous);
@@ -205,7 +205,7 @@ fn an_answer_moves_or_changes_nothing() {
     assert_eq!((test.held(), test.shown.seconds, test.shown.question), (Some(1), 0.0, None));
     // Nowhere to go: nothing is asked.
     test.settle();
-    test.press(Button::Seek(Target::Seconds(50.0)));
+    test.seek(Target::Seconds(50.0));
     test.press(Button::Next);
     assert_eq!(test.shown.question, None);
 }

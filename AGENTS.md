@@ -62,7 +62,7 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
   again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile.
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
-  `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. Only Apple uses it yet.
+  `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps.
 
 ### The boundary
 
@@ -110,8 +110,8 @@ that cannot be opened is left as it is until the user agrees to start over.
 ### The apps
 
 Both have the same shape: one `LibraryModel` for the process, a `ReaderModel` for each open text, and screens on top. The
-models know no screen and are tested with a fake core. On Apple `PlayerModel` takes events to the player of the core on a
-queue of its own and its commands to a `SoundOutput`; the reader saves no place itself, it tells the player. In the reader a link is not reading: the place is saved only once the
+models know no screen and are tested with a fake core. `PlayerModel` takes events to the player of the core, one after the
+other, and its commands to a `SoundOutput`; the reader saves no place itself, it tells the player. In the reader a link is not reading: the place is saved only once the
 user reads on, and there is a way back.
 
 - Apple: one text view with TextKit 2. On the Mac it holds the whole book, only the text around the place laid out; on iOS

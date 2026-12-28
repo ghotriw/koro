@@ -13,7 +13,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryException
 
 @RunWith(AndroidJUnit4::class)
@@ -25,10 +24,10 @@ class NotOpenedTest {
         val failure = LibraryException.Failed("The disk does not answer. ".repeat(200))
         var attempts = 0
         val source = object : LibrarySource {
-            override fun open(): KoroLibraryInterface { attempts += 1; throw failure }
+            override fun open(): Core { attempts += 1; throw failure }
             override fun startOver() = open()
         }
-        val library = LibraryModel(source, CoroutineScope(Dispatchers.Main))
+        val library = LibraryModel(source, FileSound(compose.activity), StoredSettings(compose.activity), CoroutineScope(Dispatchers.Main))
         compose.setContent { CompositionLocalProvider(LocalLibrary provides library) { NotOpened(failure) } }
         compose.onNodeWithText("Try again").performScrollTo().performClick()
         compose.waitUntil(5000) { library.failure != null }

@@ -10,7 +10,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +30,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import uniffi.koro.FolderKind
 import uniffi.koro.LibraryException
+import uniffi.koro.PlayerEvent
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
@@ -51,6 +56,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalLibrary provides app.library, LocalImporter provides app.importer) { Koro() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as KoroApp).library.player.send(PlayerEvent.CameToFront)
+    }
+
+    /** From here on the system can end the process any time. */
+    override fun onStop() {
+        super.onStop()
+        (application as KoroApp).library.leave()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -100,30 +116,41 @@ private fun Koro() {
             var path by rememberSaveable { mutableStateOf(listOf<Route>()) }
             // What a screen under others keeps, such as how far it is scrolled.
             val screens = rememberSaveableStateHolder()
+            // The player of each text in the path, by its place there. A text under others stays open for the core.
+            val readers = remember { HashMap<Int, ReaderPlayback>() }
+            DisposableEffect(library) { onDispose { readers.values.forEach(library.player::close) } }
             fun open(route: Route) { path = path + route }
             fun close() {
+                readers.remove(path.size)?.let(library.player::close)
                 screens.removeState(path.size)
                 path = path.dropLast(1)
             }
             BackHandler(path.isNotEmpty(), ::close)
-            screens.SaveableStateProvider(path.size) {
-                when (val route = path.lastOrNull()) {
-                    null -> LibraryScreen(null, ::open, ::close)
-                    is Opening -> ReaderScreen(route, ::open, ::close)
-                    is FolderRoute -> {
-                        val folders = library.folders
-                        val folder = folders?.find { it.id == route.id }
-                        when (folder?.kind) {
-                            FolderKind.BOOK -> BookScreen(route.id, ::open, ::close)
-                            FolderKind.COLLECTION -> LibraryScreen(route.id, ::open, ::close)
-                            // Not read yet, or gone, such as one of a library that was started over.
-                            null -> {
-                                Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(::close) }) }) { Box(Modifier.padding(it)) }
-                                LaunchedEffect(folders != null) { if (folders != null) close() }
+            val playback = if (path.lastOrNull() is Opening) readers.getOrPut(path.size, library.player::reader) else null
+            val hasMiniPlayer = library.player.held.hasMiniPlayer(playback?.status?.entry)
+            Column {
+                Box(Modifier.weight(1f).then(if (hasMiniPlayer) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                    screens.SaveableStateProvider(path.size) {
+                        when (val route = path.lastOrNull()) {
+                            null -> LibraryScreen(null, ::open, ::close)
+                            is Opening -> ReaderScreen(route, playback!!, ::open, ::close)
+                            is FolderRoute -> {
+                                val folders = library.folders
+                                val folder = folders?.find { it.id == route.id }
+                                when (folder?.kind) {
+                                    FolderKind.BOOK -> BookScreen(route.id, ::open, ::close)
+                                    FolderKind.COLLECTION -> LibraryScreen(route.id, ::open, ::close)
+                                    // Not read yet, or gone, such as one of a library that was started over.
+                                    null -> {
+                                        Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(::close) }) }) { Box(Modifier.padding(it)) }
+                                        LaunchedEffect(folders != null) { if (folders != null) close() }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if (hasMiniPlayer) MiniPlayer(::open)
             }
             library.problem?.let { problem ->
                 AlertDialog(

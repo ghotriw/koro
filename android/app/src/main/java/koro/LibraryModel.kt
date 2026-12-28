@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -21,23 +22,31 @@ import uniffi.koro.Changes
 import uniffi.koro.Folder
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.KoroPlayer
+import uniffi.koro.KoroPlayerInterface
 import uniffi.koro.LibraryException
 import uniffi.koro.LibraryObserver
+import uniffi.koro.PlayerEvent
 
 /** The library of the app, for the screens. */
 val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no library here") }
 
+/** An open library, and what plays from it. */
+class Core(val library: KoroLibraryInterface, val player: KoroPlayerInterface) {
+    constructor(library: KoroLibrary) : this(library, KoroPlayer(library))
+}
+
 /** Makes a library ready in a folder. */
 interface LibrarySource {
-    fun open(): KoroLibraryInterface
+    fun open(): Core
     /** Deletes what is there first. */
-    fun startOver(): KoroLibraryInterface
+    fun startOver(): Core
 }
 
 class LibraryFolder(context: Context) : LibrarySource {
     private val path = File(context.filesDir, "library").path
-    override fun open() = KoroLibrary.open(path)
-    override fun startOver() = KoroLibrary.startOver(path)
+    override fun open() = Core(KoroLibrary.open(path))
+    override fun startOver() = Core(KoroLibrary.startOver(path))
 }
 
 /**
@@ -46,15 +55,26 @@ class LibraryFolder(context: Context) : LibrarySource {
  */
 class LibraryModel(
     private val source: LibrarySource,
+    sound: SoundOutput,
+    settings: PlayerSettings,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val library = CompletableDeferred<KoroLibraryInterface>()
+    private val core = CompletableDeferred<Core>()
     /** One change at a time, in the order they were asked for: of two places the later one stays. */
     private val changes = io.limitedParallelism(1)
     private var isOpening = false
     private var isRefreshing = false
     private var isStale = false
+    /** How many lists of folders are on the screen, and whether only places have changed since the folders were read. A place is
+     * saved all the time while a text is open, and then nobody sees a list. */
+    private var lists = 0
+    private var hasOldPlaces = false
+    /** The notes of the player are about to be stored. */
+    private val isStoring = AtomicBoolean()
+
+    /** What plays. */
+    val player = PlayerModel(sound, settings, scope, io, ::store) { core.await().player }
 
     /** Why the library could not be opened. */
     var failure by mutableStateOf<LibraryException?>(null)
@@ -78,19 +98,19 @@ class LibraryModel(
 
     /** Opens the library. After a failure it can be called again. */
     fun open(startOver: Boolean = false) {
-        if (isOpening || library.isCompleted) return
+        if (isOpening || core.isCompleted) return
         isOpening = true
         failure = null
         scope.launch {
             try {
                 val opened = withContext(io) { if (startOver) source.startOver() else source.open() }
-                opened.setObserver(object : LibraryObserver {
+                opened.library.setObserver(object : LibraryObserver {
                     // On the thread of the call that made the change.
                     override fun changed(changes: Changes) {
                         scope.launch { noteChanges(changes) }
                     }
                 })
-                library.complete(opened)
+                core.complete(opened)
                 refresh()
             } catch (error: LibraryException) {
                 failure = error
@@ -104,7 +124,15 @@ class LibraryModel(
         if (changes.entries.isNotEmpty()) entryRevision += 1
         if (changes.notes.isNotEmpty()) noteRevision += 1
         revision += 1
-        if (changes.folders.isNotEmpty() || changes.folderPlaces.isNotEmpty()) refresh()
+        player.send(PlayerEvent.LibraryChanged(changes))
+        if (changes.folderPlaces.isNotEmpty()) hasOldPlaces = true
+        if (changes.folders.isNotEmpty() || hasOldPlaces && lists > 0) refresh()
+    }
+
+    /** A list of folders came on the screen, or left it. */
+    fun showsList(isShown: Boolean) {
+        lists += if (isShown) 1 else -1
+        if (isShown && hasOldPlaces) scope.launch { refresh() }
     }
 
     /** Reads the folders again. Changes that come meanwhile are read together, once more, so that the last answer is the newest. */
@@ -115,6 +143,7 @@ class LibraryModel(
         try {
             while (isStale) {
                 isStale = false
+                hasOldPlaces = false
                 attempt { folders = ask { it.folders() } }
             }
         } finally {
@@ -128,9 +157,40 @@ class LibraryModel(
     /** As `ask`, after every change that was asked for before. */
     suspend fun <T> askInOrder(work: (KoroLibraryInterface) -> T): T = call(changes, work)
 
+    /** As `askInOrder`, also after what the user did in the player and in other texts: for a text that is opened. */
+    suspend fun <T> askInOrderWithPlayer(work: (KoroLibraryInterface) -> T): T {
+        player.tellPlaces()
+        player.settle()
+        return askInOrder(work)
+    }
+
     private suspend fun <T> call(dispatcher: CoroutineDispatcher, work: (KoroLibraryInterface) -> T): T {
-        val library = library.await()
+        val library = core.await().library
         return withContext(dispatcher) { work(library) }
+    }
+
+    /** Stores where the user is, with the changes. The core says once why it fails, and keeps the places. */
+    private fun store() {
+        if (isStoring.getAndSet(true)) return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            attempt {
+                val player = core.await().player
+                withContext(changes) {
+                    // Before it: what is noted from now on may come too late for this one.
+                    isStoring.set(false)
+                    player.store()
+                }
+            }
+        }
+    }
+
+    /** The app leaves the screen, and can be stopped any time: stores all that the user did. */
+    fun leave() = scope.launch {
+        player.tellPlaces()
+        player.send(PlayerEvent.WentToBackground)
+        player.settle()
+        store()
+        askInOrder { }
     }
 
     /** Makes a change. It outlives the screen that asked for it, and shows why it failed. */

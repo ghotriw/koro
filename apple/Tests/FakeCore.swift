@@ -111,8 +111,6 @@ final class FakeCore: KoroLibraryProtocol {
     func importBook(request: ImportRequest, listener: any ImportListener) throws -> ImportOutcome {
         try importCalls.call(request.fileName ?? "")
     }
-    func saveReadingPlace(id: String, offset: UInt32, text: TextIdentity) throws { throw Broken() }
-    func setLastEntry(id: String) throws { throw Broken() }
 
     func addEntry(folder: String, title: String, markdown: String) throws -> String { throw Broken() }
     func addFolder(new: FolderProperties, cover: Data?, parent: String?) throws -> String { throw Broken() }

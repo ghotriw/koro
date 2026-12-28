@@ -3,8 +3,11 @@ package koro
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -12,6 +15,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -46,6 +50,7 @@ import uniffi.koro.ImportRequest
 import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.KoroPlayer
 import uniffi.koro.NewNote
 import uniffi.koro.NotesScope
 import uniffi.koro.OpeningPlace
@@ -62,14 +67,20 @@ class ReaderTest {
     @Volatile private var unreadable: String? = null
     private val library = LibraryModel(
         object : LibrarySource {
-            override fun open(): KoroLibraryInterface {
+            override fun open(): Core {
                 val core = KoroLibrary.open(folder.path)
-                return object : KoroLibraryInterface by core {
+                val library = object : KoroLibraryInterface by core {
                     override fun openBook(id: String, place: OpeningPlace) =
                         unreadable?.let { throw IOException(it) } ?: core.openBook(id, place)
                 }
+                return Core(library, KoroPlayer(core))
             }
-            override fun startOver() = KoroLibrary.startOver(folder.path)
+            override fun startOver() = Core(KoroLibrary.startOver(folder.path))
+        },
+        FileSound(InstrumentationRegistry.getInstrumentation().targetContext, isMuted = true),
+        object : PlayerSettings {
+            override var rate: Double? = null
+            override var showsRemainingTime = false
         },
         CoroutineScope(Dispatchers.Main),
     )
@@ -105,7 +116,14 @@ class ReaderTest {
         file.delete()
         compose.setContent {
             CompositionLocalProvider(LocalLibrary provides library) {
-                opening?.let { ReaderScreen(it, open = { opening = it }, close = { opening = null }) }
+                // As in the app, a text that is opened from another has a screen of its own.
+                key(opening) {
+                    opening?.let {
+                        val playback = remember { library.player.reader() }
+                        DisposableEffect(Unit) { onDispose { library.player.close(playback) } }
+                        ReaderScreen(it, playback, open = { opening = it }, close = { opening = null })
+                    }
+                }
             }
         }
     }
@@ -115,7 +133,7 @@ class ReaderTest {
     /** What is stored, after the changes that were asked for. */
     private fun place(): ReadingPlace? {
         compose.waitForIdle()
-        return runBlocking { library.askInOrder { it.folder(book).readingPlace } }
+        return runBlocking { library.askInOrderWithPlayer { it.folder(book).readingPlace } }
     }
 
     private fun open(place: Opening.Place) {
@@ -176,6 +194,19 @@ class ReaderTest {
         rest()
         leave()
         assertEquals(first, place())
+    }
+
+    /** There is no audio yet, so it says that, and the text can be moved all the same. */
+    @Test fun aTappedWordIsWhereItWaits() {
+        open(Opening.Place.Chapter(chapter(1), null))
+        compose.onNodeWithText("SECOND").performTouchInput { click(centerLeft + Offset(10f, 0f)) }
+        waitFor("This text has no audio yet")
+        compose.onNodeWithContentDescription("Pause").performClick()
+        compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Play")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(ReadingPlace(chapter(1), 0u), place())
+        compose.onNodeWithContentDescription("Chapter progress").performTouchInput { click(center) }
+        compose.waitUntil(5000) { place()!!.offset > 1000u }
+        assertEquals(chapter(1), place()!!.entry)
     }
 
     @Test fun anEmptyChapterOpensTheNextOne() {

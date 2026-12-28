@@ -49,10 +49,12 @@ fn play_in_a_reader_that_follows_goes_on_and_in_a_free_one_starts_where_it_is() 
 
 #[test]
 fn reading_on_a_pause_frees_the_reader_and_a_button_takes_it_back() {
-    let buttons =
-        [Button::Play, Button::Skip(10.0), Button::Seek(Target::Seconds(10.0)), Button::Next, Button::Previous];
+    let seek = |test: &Test| Button::Seek { entry: test.entries[1], to: Target::Seconds(10.0) };
+    let buttons: [fn(&Test) -> Button; 5] =
+        [|_| Button::Play, |_| Button::Skip(10.0), seek, |_| Button::Next, |_| Button::Previous];
     for button in buttons {
         let mut test = book(&[Audio, Audio, Audio]);
+        let button = button(&test);
         test.play_at(1, 0.0, false);
         test.read(101, 1, 1);
         assert!(!test.reader(101).follows);
@@ -138,7 +140,7 @@ fn a_reader_without_the_sound_has_a_place_of_its_own() {
     // Nobody knows its length yet, so it ends with its words.
     test.press_in(1, Button::Skip(500.0));
     assert_eq!(test.reader(1).seconds, LENGTH);
-    test.press_in(1, Button::Seek(Target::Seconds(60.0)));
+    test.seek_in(1, Target::Seconds(60.0));
     // It is not noted before it plays.
     assert_eq!(test.saved(1), 25.0);
     test.press_in(1, Button::Play);
@@ -282,7 +284,7 @@ fn the_word_is_shown_while_it_is_spoken_and_where_the_sound_rests() {
     test.install_words(test.entries[0], words);
     test.tell();
     test.settle();
-    test.press(Button::Seek(Target::Seconds(40.0)));
+    test.seek(Target::Seconds(40.0));
     assert_eq!(word(&test), None);
     test.press(Button::Pause);
     assert_eq!(word(&test), Some((6, 10)));
@@ -299,7 +301,7 @@ fn a_reader_that_followed_stays_where_the_sound_left_it() {
     test.settle();
     test.end();
     test.settle();
-    test.press_in(1, Button::Seek(Target::Seconds(60.0)));
+    test.seek_in(1, Target::Seconds(60.0));
     test.settle();
     let (book, chapters) = (test.folder, std::mem::replace(&mut test.entries, vec![entry]));
     test.folder = other;
@@ -320,13 +322,44 @@ fn a_reader_of_a_text_without_audio_shows_how_far_it_is_in_the_text() {
     assert_eq!((test.reader(1).duration, test.reader(1).share), (None, 0.5));
 }
 
+/// The user moves the slider, and what they had just read or the end of the chapter comes first.
+#[test]
+fn a_seek_in_another_chapter_than_the_bar_showed_moves_nothing() {
+    for to in [Target::Seconds(80.0), Target::Offset(WORDS[3])] {
+        let mut test = book(&[Audio, Audio]);
+        test.play_at(0, 40.0, false);
+        let seek = seek_of(&test, to);
+        test.read(100, 1, WORDS[1]);
+        assert_eq!(test.reader(100).entry, test.entries[1]);
+        let before = (test.held(), test.shown.seconds, test.reader(100).seconds);
+        assert_eq!(test.press_in(100, seek), []);
+        assert_eq!((test.held(), test.shown.seconds, test.reader(100).seconds), before);
+
+        let mut test = book(&[Audio, Audio]);
+        test.play_at(0, 90.0, true);
+        test.press(Button::Next);
+        test.press(Button::Confirm);
+        test.settle();
+        assert_eq!((test.held(), test.shown.seconds), (Some(1), 0.0));
+        for from in [Source::MiniPlayer, Source::System, Source::Reader(100)] {
+            assert_eq!(test.press_at(from, seek_of(&test, to)), []);
+        }
+        assert_eq!(test.shown.seconds, 0.0);
+    }
+}
+
+/// A seek in the first chapter.
+fn seek_of(test: &Test, to: Target) -> Button {
+    Button::Seek { entry: test.entries[0], to }
+}
+
 /// Another window plays the first chapter.
 #[test]
 fn a_free_reader_that_scrolls_on_leaves_the_seconds_of_the_chapter_before() {
     let mut test = book(&[Audio, Audio, Audio]);
     test.play(0);
     test.open_chosen(1, 1);
-    test.press_in(1, Button::Seek(Target::Seconds(80.0)));
+    test.seek_in(1, Target::Seconds(80.0));
     test.read(1, 2, WORDS[1]);
     let reader = test.reader(1);
     assert_eq!((reader.entry, reader.seconds, reader.share), (test.entries[2], 25.0, 0.25));

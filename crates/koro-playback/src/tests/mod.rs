@@ -368,6 +368,18 @@ impl Test {
         self.press_at(Source::Reader(reader), button)
     }
 
+    /// In what the mini player shows.
+    fn seek(&mut self, to: Target) -> Vec<Command> {
+        let entry = self.shown.entry.unwrap();
+        self.press(Button::Seek { entry, to })
+    }
+
+    /// In what the bar of the reader shows.
+    fn seek_in(&mut self, reader: ReaderId, to: Target) -> Vec<Command> {
+        let entry = self.reader(reader).entry;
+        self.press_in(reader, Button::Seek { entry, to })
+    }
+
     fn in_reader(&mut self, reader: ReaderId, event: ReaderEvent) -> Vec<Command> {
         self.send(Event::Reader { reader, event })
     }
@@ -417,7 +429,7 @@ impl Test {
     /// The entry is played from `seconds`, and paused if `playing` says so.
     fn play_at(&mut self, index: usize, seconds: f64, playing: bool) {
         self.play(index);
-        self.press(Button::Seek(Target::Seconds(seconds)));
+        self.seek(Target::Seconds(seconds));
         if !playing {
             self.press(Button::Pause);
         }

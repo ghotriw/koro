@@ -8,7 +8,7 @@ fn paused(chapters: &[Chapter]) -> Test {
     test.open(1, 0);
     test.press_in(1, Button::Play);
     test.settle();
-    test.press(Button::Seek(Target::Seconds(30.0)));
+    test.seek(Target::Seconds(30.0));
     test.press(Button::Pause);
     test.settle();
     test
@@ -49,9 +49,9 @@ fn a_pause_the_background_another_entry_and_quitting_note_the_place() {
 fn a_seek_notes_its_place_at_once() {
     let mut test = book(&[Audio, Audio]);
     test.play(0);
-    test.press(Button::Seek(Target::Seconds(60.0)));
+    test.seek(Target::Seconds(60.0));
     assert_eq!((test.saved(0), test.book_place()), (60.0, Some((0, WORDS[2]))));
-    test.press(Button::Seek(Target::Offset(WORDS[3])));
+    test.seek(Target::Offset(WORDS[3]));
     assert_eq!((test.saved(0), test.book_place()), (75.0, Some((0, WORDS[3]))));
 }
 
@@ -76,7 +76,7 @@ fn a_place_beyond_the_end_is_noted_at_the_end_once_that_is_known() {
     let mut test = book(&[Audio, Audio]);
     test.start(0);
     test.press(Button::Pause);
-    test.press(Button::Seek(Target::Seconds(150.0)));
+    test.seek(Target::Seconds(150.0));
     test.settle();
     assert_eq!((test.shown.seconds, test.saved(0)), (LENGTH, LENGTH));
     let at = test.library().whereabouts(test.entries[0]).unwrap();
@@ -428,7 +428,7 @@ fn a_seek_in_the_text_of_a_chapter_that_waits_is_where_its_audio_starts() {
         if !playing {
             test.press(Button::Pause);
         }
-        test.press(Button::Seek(Target::Offset(WORDS[2])));
+        test.seek(Target::Offset(WORDS[2]));
         assert_eq!((test.shown.share, test.shown.is_wanted), (0.5, playing));
         assert_eq!((test.entry(1).place, test.book_place()), (Some(WORDS[2]), Some((1, WORDS[2]))));
         test.install(test.entries[1], 1.0);

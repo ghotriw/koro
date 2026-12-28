@@ -86,7 +86,7 @@ struct NotesScreen: View {
         Button {
             guard let entry = section.entry else { return }
             // Without a place: the chapter of a book, and an entry where the user left it.
-            let place = note.range.map { Opening.Place.offset(entry: entry.id, $0.start) }
+            let place = note.range.map { Opening.Place.offset(entry: entry.id, $0.start, in: note.text) }
                 ?? (section.book != nil ? .chapter(entry.id) : .saved)
             open(.entry(entry, at: place))
         } label: {

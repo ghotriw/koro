@@ -1,0 +1,241 @@
+package koro
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import uniffi.koro.ButtonSource
+import uniffi.koro.PlayDirection
+import uniffi.koro.PlayerButton
+import uniffi.koro.PlayerState
+import uniffi.koro.SeekTarget
+
+private const val SKIP = 10.0
+private val rates = listOf(0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 1.75)
+
+/** The player of a reader: the time, a slider and the buttons, for the chapter that the core says. `length` is that of its
+ * text, to move in one without audio. */
+@Composable
+fun PlayerBar(playback: ReaderPlayback, length: Int, press: (PlayerButton) -> Unit) {
+    val held = LocalLibrary.current.player.held
+    val controlsSound = playback.status?.controlsSound == true
+    val isWanted = controlsSound && held.isWanted
+    val hasAudio = playback.progress.duration != null || controlsSound && held.canSeek
+    Surface(tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.Top, Alignment.CenterHorizontally) {
+            if (controlsSound) PlayerMessages(held)
+            Row(Modifier.widthIn(max = 480.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                // Another chapter must not get what the user drags in this one.
+                val (entry, progress) = playback.status?.entry to playback.progress
+                key(entry) {
+                    PlayerProgress(progress, hasAudio, Modifier.weight(1f)) { share ->
+                        val duration = progress.duration
+                        val target =
+                            if (duration != null) SeekTarget.Seconds(share * duration)
+                            else SeekTarget.Offset((share * length).toInt().toUInt())
+                        if (entry != null) press(PlayerButton.Seek(entry, target))
+                    }
+                }
+                Rate(held.rate) { press(PlayerButton.SetRate(it)) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button("Previous", R.drawable.previous, 24.dp, controlsSound && held.canGoPrevious) { press(PlayerButton.Previous) }
+                Button("Skip back 10 seconds", R.drawable.back_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(-SKIP)) }
+                Button(if (isWanted) "Pause" else "Play", if (isWanted) R.drawable.pause else R.drawable.play, 40.dp) {
+                    press(if (isWanted) PlayerButton.Pause else PlayerButton.Play)
+                }
+                Button("Skip forward 10 seconds", R.drawable.forward_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(SKIP)) }
+                Button("Next", R.drawable.next, 24.dp, controlsSound && held.canGoNext) { press(PlayerButton.Next) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Button(name: String, icon: Int, size: Dp, isEnabled: Boolean = true, inside: String? = null, act: () -> Unit) {
+    IconButton(act, Modifier.size(56.dp), isEnabled) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), name, Modifier.size(size))
+            if (inside != null) Text(inside, Modifier.padding(top = 3.dp), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun Rate(rate: Double, choose: (Double) -> Unit) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        val spoken = Modifier.semantics {
+            contentDescription = "Playback speed"
+            stateDescription = named(rate)
+        }
+        TextButton({ isOpen = true }, spoken) { Text(named(rate), style = MaterialTheme.typography.labelMedium) }
+        DropdownMenu(isOpen, { isOpen = false }) {
+            for (one in rates) DropdownMenuItem(
+                text = { Text(named(one)) },
+                trailingIcon = if (one == rate) ({ Icon(painterResource(R.drawable.check), "Current") }) else null,
+                onClick = {
+                    isOpen = false
+                    choose(one)
+                },
+            )
+        }
+    }
+}
+
+private fun named(rate: Double) = "${"$rate".removeSuffix(".0")}×"
+
+@Composable
+private fun PlayerProgress(progress: ReaderPlayback.Progress, hasAudio: Boolean, modifier: Modifier, seek: (Double) -> Unit) {
+    val settings = LocalLibrary.current.player.settings
+    var showsRemaining by remember { mutableStateOf(settings.showsRemainingTime) }
+    /** Where the user holds the slider. */
+    var dragged by remember { mutableStateOf<Float?>(null) }
+    val share = dragged ?: progress.share.toFloat()
+    val seconds = progress.duration?.let { duration -> dragged?.let { it * duration } } ?: progress.seconds
+    val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (hasAudio) Text(time(seconds), style = style)
+        Slider(
+            share.coerceIn(0f, 1f),
+            { dragged = it },
+            Modifier.weight(1f).semantics { contentDescription = "Chapter progress" },
+            onValueChangeFinished = {
+                dragged?.let { seek(it.toDouble()) }
+                dragged = null
+            },
+        )
+        val duration = progress.duration
+        if (duration != null) {
+            val name = if (showsRemaining) "Remaining time" else "Total time"
+            Text(
+                if (showsRemaining) "−" + time(ceil(duration - seconds)) else time(duration),
+                Modifier.clickable {
+                    showsRemaining = !showsRemaining
+                    settings.showsRemainingTime = showsRemaining
+                }.semantics { stateDescription = name },
+                style = style,
+            )
+        } else {
+            Text(if (hasAudio) "–:––" else "${(share * 100).roundToInt()}%", style = style)
+        }
+    }
+}
+
+fun time(seconds: Double): String {
+    if (!seconds.isFinite() || seconds <= 0) return "0:00"
+    val all = seconds.toInt()
+    val (hours, minutes, rest) = Triple(all / 3600, all % 3600 / 60, all % 60)
+    return if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, rest) else String.format(Locale.ROOT, "%d:%02d", minutes, rest)
+}
+
+/** What the user has to know of the sound, in the bar of a reader and in the mini player. */
+@Composable
+fun PlayerMessages(held: HeldEntry) {
+    for (message in held.messages) Text(
+        message.text,
+        color = if (message.isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Asks before Next or Previous leaves a chapter the user is in, in the reader where the button is. */
+@Composable
+fun AsksToLeaveChapter(playback: ReaderPlayback) {
+    val question = LocalLibrary.current.player.held.question?.takeIf { it.from == ButtonSource.Reader(playback.id) } ?: return
+    val isBack = question.direction == PlayDirection.BACKWARD
+    AlertDialog(
+        onDismissRequest = { playback.press(PlayerButton.Decline) },
+        confirmButton = {
+            TextButton({ playback.press(PlayerButton.Confirm) }) { Text(if (isBack) "Go to the previous chapter" else "Go to the next chapter") }
+        },
+        dismissButton = { TextButton({ playback.press(PlayerButton.Decline) }) { Text("Stay here") } },
+        title = { Text(if (isBack) "Go to the previous chapter?" else "Go to the next chapter?") },
+        text = { Text("It starts from the beginning. You have already gone through part of this chapter.") },
+    )
+}
+
+/** Whether the mini player is there: something plays that the screen does not show. `shown` is the entry whose player it does. */
+fun HeldEntry.hasMiniPlayer(shown: String?) = entry != null && !isPreview && entry != shown
+
+/** What plays, on screens that do not show it. A tap opens its text. */
+@Composable
+fun MiniPlayer(open: (Opening) -> Unit) {
+    val library = LocalLibrary.current
+    val scope = rememberCoroutineScope()
+    val held = library.player.held
+    val folder = library.folders?.find { it.id == held.folder }
+    fun press(button: PlayerButton) = library.player.press(button, ButtonSource.MiniPlayer)
+    fun show() {
+        val entry = held.entry ?: return
+        scope.launch { library.attempt { open(Opening.of(library.ask { it.entry(entry) }, Opening.Place.Saved)) } }
+    }
+    Surface(tonalElevation = 3.dp) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = "Open the text", onClick = ::show).navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterVertically,
+        ) {
+            Cover(folder?.cover, 44.dp)
+            Column(Modifier.weight(1f)) {
+                Text(held.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                if (folder != null) {
+                    Text(folder.name, color = quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (held.state == PlayerState.Finished) Text("Finished", color = quiet, style = MaterialTheme.typography.bodySmall)
+                PlayerMessages(held)
+            }
+            when (held.state) {
+                is PlayerState.Failed, PlayerState.Finished, PlayerState.Idle -> {}
+                PlayerState.Preparing -> Box(Modifier.size(56.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+                PlayerState.Playing, PlayerState.Paused, is PlayerState.Waiting ->
+                    if (held.isWanted) Button("Pause", R.drawable.pause, 32.dp) { press(PlayerButton.Pause) }
+                    else Button("Play", R.drawable.play, 32.dp) { press(PlayerButton.Play) }
+            }
+            Button("Close", R.drawable.close, 24.dp) { press(PlayerButton.Close) }
+        }
+    }
+}

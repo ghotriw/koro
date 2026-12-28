@@ -18,14 +18,15 @@ class LibraryModelTest {
 
     @Test fun foldersAreReadByOneCallAtATime() = runTest {
         val held = Held()
-        LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), held).open()
+        library(core, CoroutineScope(StandardTestDispatcher(testScheduler)), held).open()
         testScheduler.runCurrent()
         held.waiting.removeFirst().run()
         testScheduler.runCurrent()
         // The first reading waits, and an older answer must not come after a newer one.
         repeat(3) { core.changed(changes(folders = setOf("a"))) }
         testScheduler.runCurrent()
-        assertEquals(1, held.waiting.size)
+        // One is the first event of the player.
+        assertEquals(2, held.waiting.size)
         while (held.waiting.isNotEmpty()) {
             held.waiting.removeFirst().run()
             testScheduler.runCurrent()
@@ -34,7 +35,7 @@ class LibraryModelTest {
     }
 
     @Test fun aSavedPlaceReadsNoEntriesAgain() = runTest {
-        val library = LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
+        val library = library(core, CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
         library.open()
         advanceUntilIdle()
         // As the core says it: the place of a book is in its folder too.
@@ -47,7 +48,7 @@ class LibraryModelTest {
     }
 
     @Test fun changesKeepTheirOrder() = runTest {
-        val library = LibraryModel(FakeSource(core), CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
+        val library = library(core, CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
         val done = mutableListOf<Int>()
         // Also those that are asked for before the library is open.
         repeat(3) { number -> library.change { done += number } }
@@ -58,7 +59,7 @@ class LibraryModelTest {
 
     @Test fun anErrorOfAnOlderQuestionIsNotSaid() = runTest {
         val main = CoroutineScope(StandardTestDispatcher(testScheduler))
-        val library = LibraryModel(FakeSource(core), main, StandardTestDispatcher(testScheduler))
+        val library = library(core, main, StandardTestDispatcher(testScheduler))
         library.open()
         lateinit var older: Job
         older = main.launch {
@@ -75,5 +76,20 @@ class LibraryModelTest {
         main.launch { library.attempt { library.ask { throw IOException("Broken") } } }
         advanceUntilIdle()
         assertEquals("Broken", library.problem)
+    }
+
+    @Test fun placesAloneAreReadOnlyForAListOnTheScreen() = runTest {
+        val library = library(core, CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
+        library.open()
+        advanceUntilIdle()
+        core.changed(changes(folderPlaces = setOf("book")))
+        advanceUntilIdle()
+        assertEquals(listOf(1, 1), listOf(library.revision, core.folderReads))
+        library.showsList(true)
+        advanceUntilIdle()
+        assertEquals(2, core.folderReads)
+        core.changed(changes(folderPlaces = setOf("book")))
+        advanceUntilIdle()
+        assertEquals(3, core.folderReads)
     }
 }

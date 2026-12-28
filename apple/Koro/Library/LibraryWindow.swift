@@ -18,8 +18,9 @@ struct Opening: Hashable {
         case chapter(String)
         /// A section the contents name inside a chapter. It is saved as the start of a chapter is.
         case section(entry: String, anchor: String)
-        /// A place the user chose, such as a note.
-        case offset(entry: String, UInt32)
+        /// A place the user chose, such as a note, in the text it was read in. In another text it means nothing any more, and
+        /// leads to the start of the chapter.
+        case offset(entry: String, UInt32, in: TextIdentity)
         /// Where a link of another text leads. It is saved only once the user reads on.
         case link(entry: String, UInt32)
     }

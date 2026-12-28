@@ -31,13 +31,13 @@ fn reports_of_sound_that_was_replaced_change_nothing() {
 fn times_and_the_end_from_before_a_seek_do_not_count() {
     let mut test = book(&[Audio, Audio]);
     test.play_at(0, 98.0, true);
-    test.press(Button::Seek(Target::Seconds(10.0)));
+    test.seek(Target::Seconds(10.0));
     let seek = test.player.sound.as_ref().unwrap().seek.unwrap();
     test.report(Report::Time(99.0));
     test.report(Report::Ended);
     assert_eq!((test.held(), test.shown.seconds, test.is_finished(0)), (Some(0), 10.0, false));
     // That of a seek which another one replaced ends nothing.
-    test.press(Button::Seek(Target::Seconds(20.0)));
+    test.seek(Target::Seconds(20.0));
     test.send(Event::Sound { number: seek, report: Report::Sought });
     test.report(Report::Time(99.0));
     assert_eq!(test.shown.seconds, 20.0);
@@ -49,10 +49,10 @@ fn times_and_the_end_from_before_a_seek_do_not_count() {
 /// Which of the two comes first is up to the player, and the end is told once.
 #[test]
 fn the_end_counts_while_a_seek_to_the_end_is_open() {
-    let ends = |playing: bool, button: Button, is_sought_first: bool| {
+    let ends = |playing: bool, moves: fn(&mut Test) -> Vec<Command>, is_sought_first: bool| {
         let mut test = book(&[Audio, Audio]);
         test.play_at(0, 90.0, playing);
-        test.press(button);
+        moves(&mut test);
         let sound = test.player.sound.as_mut().unwrap();
         let (number, seek) = (sound.number, sound.seek.take().unwrap());
         let mut reports = [(number, Report::Ended), (seek, Report::Sought)];
@@ -65,12 +65,12 @@ fn the_end_counts_while_a_seek_to_the_end_is_open() {
         (test.held(), test.is_finished(0), test.shown.is_wanted)
     };
     for is_sought_first in [false, true] {
-        assert_eq!(ends(true, Button::Skip(15.0), is_sought_first), (Some(1), true, true));
-        assert_eq!(ends(true, Button::Seek(Target::Seconds(LENGTH)), is_sought_first), (Some(1), true, true));
+        assert_eq!(ends(true, |test| test.press(Button::Skip(15.0)), is_sought_first), (Some(1), true, true));
+        assert_eq!(ends(true, |test| test.seek(Target::Seconds(LENGTH)), is_sought_first), (Some(1), true, true));
     }
     // Before the end it can be from before the seek, and paused sound does not end.
-    assert_eq!(ends(true, Button::Skip(5.0), false), (Some(0), false, true));
-    assert_eq!(ends(false, Button::Skip(15.0), false), (Some(0), false, false));
+    assert_eq!(ends(true, |test| test.press(Button::Skip(5.0)), false), (Some(0), false, true));
+    assert_eq!(ends(false, |test| test.press(Button::Skip(15.0)), false), (Some(0), false, false));
 }
 
 /// The last entry stays, and what is told of the seek afterwards changes nothing.
@@ -95,7 +95,7 @@ fn a_seek_to_the_end_of_the_last_entry_finishes_it() {
 fn a_seek_whose_end_was_never_told_ends_after_two_seconds() {
     let mut test = collection(&[Audio]);
     test.play(0);
-    test.press(Button::Seek(Target::Seconds(50.0)));
+    test.seek(Target::Seconds(50.0));
     test.now += 1_999;
     test.report(Report::Time(51.0));
     assert_eq!(test.shown.seconds, 50.0);
@@ -103,7 +103,7 @@ fn a_seek_whose_end_was_never_told_ends_after_two_seconds() {
     test.report(Report::Time(52.0));
     assert_eq!(test.shown.seconds, 52.0);
     // Also when the next that is told is the end.
-    test.press(Button::Seek(Target::Seconds(99.0)));
+    test.seek(Target::Seconds(99.0));
     test.now += 2_000;
     test.end();
     assert_eq!(test.shown.state, State::Finished);
@@ -193,7 +193,7 @@ fn a_late_time_does_not_take_the_place_back() {
 
     // After a seek back whose end was not told, one from before it can have counted. The next ones have to as well.
     test.press(Button::Play);
-    test.press(Button::Seek(Target::Seconds(10.0)));
+    test.seek(Target::Seconds(10.0));
     test.now += 2_000;
     test.report(Report::Time(46.0));
     test.report(Report::Time(12.0));

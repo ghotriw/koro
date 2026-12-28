@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,10 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
     var entries by remember(folderId) { mutableStateOf(listOf<Entry>()) }
     LaunchedEffect(folderId, library.entryRevision) {
         if (folderId != null) library.attempt { entries = library.ask { it.entries(folderId) } }
+    }
+    DisposableEffect(library) {
+        library.showsList(true)
+        onDispose { library.showsList(false) }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importer.importBook(uri, folderId)

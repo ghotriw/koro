@@ -183,6 +183,11 @@ nonisolated final class ShownText: @unchecked Sendable {
         source.chapters.last { Int($0.start) <= offset }
     }
 
+    /// Whether the chapter still has the text a place was made in.
+    func has(_ made: TextIdentity, for entry: String) -> Bool {
+        source.chapters.contains { $0.entry == entry && $0.text == made }
+    }
+
     func offset(entry: String, _ place: UInt32) -> Int? {
         source.chapters.first { $0.entry == entry }.map { Int($0.start) + min(Int(place), Int($0.end - $0.start)) }
     }

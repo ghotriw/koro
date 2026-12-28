@@ -59,7 +59,7 @@ fn a_seek_in_audio_that_was_just_replaced_is_a_place_in_the_text() {
     let mut test = book(&[Audio]);
     test.play_at(0, 10.0, true);
     test.install(test.entries[0], 4.0);
-    test.press(Button::Seek(Target::Seconds(60.0)));
+    test.seek(Target::Seconds(60.0));
     assert_eq!((test.entry(0).place, test.book_place()), (Some(WORDS[2]), Some((0, WORDS[2]))));
     test.tell();
     assert_eq!((test.shown.seconds, test.shown.is_wanted), (200.0, true));
@@ -221,7 +221,7 @@ fn a_reader_that_was_moved_is_at_the_same_word_of_new_audio() {
         let mut test = collection(&[Audio, Audio]);
         test.play(1);
         test.open(1, 0);
-        test.press_in(1, Button::Seek(Target::Seconds(60.0)));
+        test.seek_in(1, Target::Seconds(60.0));
         test.install(test.entries[0], 4.0);
         if is_told {
             test.tell();
@@ -234,7 +234,7 @@ fn a_reader_that_was_moved_is_at_the_same_word_of_new_audio() {
     let mut test = collection(&[Audio, Audio]);
     test.play(1);
     test.open(1, 0);
-    test.press_in(1, Button::Seek(Target::Seconds(60.0)));
+    test.seek_in(1, Target::Seconds(60.0));
     test.edit(test.entries[0], "another text");
     test.tell();
     assert_eq!(test.reader(1).seconds, 0.0);

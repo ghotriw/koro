@@ -19,15 +19,14 @@ struct PlayerBar: View {
         VStack(spacing: 0) {
             if controlsSound { PlayerMessages(held: player.held) }
             // Another chapter must not get what the user drags in this one.
+            let (entry, progress) = (playback.status?.entry, playback.progress)
             HStack(spacing: 10) {
-                PlayerProgress(progress: playback.progress, hasAudio: hasAudio) { share in
-                    if let duration = playback.progress.duration {
-                        press(.seek(.seconds(share * duration)))
-                    } else {
-                        press(.seek(.offset(UInt32(share * Double(length)))))
-                    }
+                PlayerProgress(progress: progress, hasAudio: hasAudio) { share in
+                    guard let entry else { return }
+                    let target = progress.duration.map { SeekTarget.seconds(share * $0) }
+                    press(.seek(entry: entry, to: target ?? .offset(UInt32(share * Double(length)))))
                 }
-                .id(playback.status?.entry)
+                .id(entry)
                 rate
             }
             .font(.system(size: 12, weight: .medium).monospacedDigit())

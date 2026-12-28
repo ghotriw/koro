@@ -88,6 +88,15 @@ import Testing
         ])
     }
 
+    /// Else the place would come after the word, and a chapter that waits for its audio would start there.
+    @Test func aPlaceComesBeforeTheTap() async {
+        let model = await opened()
+        model.playback.tellPlace = { model.read(to: 15) }
+        await model.tap(13, openURL: .init { _ in .handled })
+        await library.player.settle()
+        #expect(player.read == [.readTo(.sample("b", 4)), .wordTapped(.sample("b", 2))])
+    }
+
     @Test func aTextIsOpenedAfterWhatWasReadInAnother() async {
         let other = await opened()
         other.playback.tellPlace = { other.read(to: 3) }
@@ -114,11 +123,24 @@ import Testing
     }
 
     @Test func aNoteIsAPlaceTheUserChose() async {
-        let model = await opened(.offset(entry: "b", 4))
+        let model = await opened(.offset(entry: "b", 4, in: TextIdentity(version: 1, hash: "b")))
         #expect(player.read == [.placeChosen(.sample("b", 4))])
         model.choose(entry: "a", 0, isChapter: true)
         await library.player.settle()
         #expect(player.read.last == .chapterOpened(.sample("a", 0)))
+    }
+
+    /// The text was edited after the note was read.
+    @Test func thePlaceOfANoteInAnotherTextIsNotTaken() async {
+        let before = TextIdentity(version: 1, hash: "before")
+        let model = await opened(.offset(entry: "b", 4, in: before))
+        #expect(player.read.isEmpty && model.jump.offset == 11)
+        #expect(player.calls.asked.contains(
+            .reader(reader: model.playback.id, event: .opened(book: "book", place: .sample("b", 0), isChosen: true))))
+        model.choose(entry: "b", 4, in: before)
+        model.choose(entry: "b", 4, in: TextIdentity(version: 1, hash: "b"))
+        await library.player.settle()
+        #expect(player.read == [.chapterOpened(.sample("b", 0)), .placeChosen(.sample("b", 4))])
     }
 
     @Test func aTapThatIsNoLinkPlays() async {
@@ -226,14 +248,14 @@ import Testing
         var free = reader(model, "b", follows: false)
         (free.controlsSound, free.duration) = (false, nil)
         await show(.sample(nil, readers: [free], isWanted: false))
-        model.press(.seek(.offset(6)))
+        model.press(.seek(entry: "b", to: .offset(6)))
         await library.player.settle()
         #expect(model.jump.offset == 17)
         #expect(player.read == [.placeChosen(.sample("b", 6))])
         await show(.sample("b", readers: [reader(model, "b")], isWanted: false))
-        model.press(.seek(.offset(2)))
+        model.press(.seek(entry: "b", to: .offset(2)))
         await library.player.settle()
-        #expect(player.calls.asked.last == .button(from: .reader(model.playback.id), button: .seek(.offset(2))))
+        #expect(player.calls.asked.last == .button(from: .reader(model.playback.id), button: .seek(entry: "b", to: .offset(2))))
     }
 
     @Test func theSliderOfWhatFailedMovesTheText() async {
@@ -241,7 +263,7 @@ import Testing
         var shown = PlayerShown.sample("b", readers: [reader(model, "b", follows: false)], isWanted: false)
         (shown.state, shown.canSeek, shown.duration, shown.readers[0].duration) = (.failed(.unplayable), false, nil, nil)
         await show(shown)
-        model.press(.seek(.offset(6)))
+        model.press(.seek(entry: "b", to: .offset(6)))
         await library.player.settle()
         #expect(player.read == [.placeChosen(.sample("b", 6))])
     }

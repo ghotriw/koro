@@ -249,9 +249,17 @@ impl History {
             13 => {
                 let anywhere = self.random.below(110) as f64;
                 let seconds = self.random.one(&[anywhere, LENGTH]);
+                // The bar can have shown another one.
+                let shown = match from {
+                    Source::Reader(id) => {
+                        self.test.shown.readers.iter().find(|one| one.reader == id).map(|one| one.entry)
+                    }
+                    _ => self.test.shown.entry,
+                };
+                let entry = self.random.one(&[shown, shown, shown, None]).unwrap_or(self.test.entries[index]);
                 let button = self.random.one(&[
-                    Button::Seek(Target::Seconds(seconds)),
-                    Button::Seek(Target::Offset(offset)),
+                    Button::Seek { entry, to: Target::Seconds(seconds) },
+                    Button::Seek { entry, to: Target::Offset(offset) },
                     Button::Skip(15.0),
                     Button::Skip(-30.0),
                     Button::SetRate(2.0),
@@ -290,7 +298,7 @@ impl History {
     fn press(&mut self, from: Source, button: Button) {
         let notes = match button {
             Button::SetRate(_) | Button::Decline => Notes::Nothing,
-            Button::Pause | Button::Close | Button::Seek(_) | Button::Skip(_) => Notes::Heard,
+            Button::Pause | Button::Close | Button::Seek { .. } | Button::Skip(_) => Notes::Heard,
             _ => Notes::Anything,
         };
         self.send(Event::Button { from, button }, notes);

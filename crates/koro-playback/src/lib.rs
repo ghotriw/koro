@@ -100,7 +100,11 @@ pub enum Event {
 pub enum Button {
     Play,
     Pause,
-    Seek(Target),
+    /// In `entry`, which the bar showed. When its reader has gone on to another one meanwhile, nothing moves.
+    Seek {
+        entry: Uuid,
+        to: Target,
+    },
     /// Seconds of the audio, back when negative.
     Skip(f64),
     Next,
@@ -113,7 +117,6 @@ pub enum Button {
     SetRate(f64),
 }
 
-/// In the entry that the bar with the button controls.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target {
     Seconds(f64),

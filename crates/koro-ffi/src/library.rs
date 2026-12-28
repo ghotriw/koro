@@ -623,15 +623,6 @@ impl KoroLibrary {
         Ok(self.0.markdown(id)?)
     }
 
-    pub fn set_last_entry(&self, id: Uuid) -> Result<()> {
-        Ok(self.0.set_last_entry(id)?)
-    }
-
-    /// The user read to `offset` in the text of the entry with identity `text`.
-    pub fn save_reading_place(&self, id: Uuid, offset: u32, text: TextIdentity) -> Result<()> {
-        Ok(self.0.save_reading_place(id, offset, &text)?)
-    }
-
     pub fn words(&self, id: Uuid) -> Result<Vec<TimedWord>> {
         Ok(self.0.words(id)?)
     }

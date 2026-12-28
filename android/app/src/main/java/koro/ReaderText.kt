@@ -40,6 +40,9 @@ class ReaderText(private val source: ReadingText) {
     /** What is selected, across any number of blocks. */
     var selection by mutableStateOf<TextRange?>(null)
 
+    /** The word that is spoken, or where the sound rests. */
+    var spoken by mutableStateOf<TextRange?>(null)
+
     /** Where the notes are, drawn underlined. */
     var noted by mutableStateOf(listOf<TextRange>())
 

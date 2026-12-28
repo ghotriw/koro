@@ -6,6 +6,9 @@ import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
@@ -83,8 +87,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -98,9 +101,10 @@ import uniffi.koro.ReadingSpan
 import uniffi.koro.TextTarget
 
 @Composable
-fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
+fun ReaderScreen(opening: Opening, playback: ReaderPlayback, open: (Opening) -> Unit, close: () -> Unit) {
     val left = rememberSaveable { mutableStateOf<Int?>(null) }
     val origin = rememberSaveable { mutableStateOf<Int?>(null) }
+    val was = rememberSaveable { mutableStateOf<Known?>(null) }
     var opened by remember { mutableStateOf<Opened?>(null) }
     var attempts by remember { mutableIntStateOf(0) }
     val library = LocalLibrary.current
@@ -120,7 +124,7 @@ fun ReaderScreen(opening: Opening, open: (Opening) -> Unit, close: () -> Unit) {
         }
         return
     }
-    Reader(shown, opening, left, origin, open, close)
+    Reader(shown, opening, playback, left, origin, was, open, close)
 }
 
 /** The text could not be read. It is not gone, so the user stays and can try again. */
@@ -143,8 +147,10 @@ private fun CannotOpen(reason: String, close: () -> Unit, retry: () -> Unit) {
 private fun Reader(
     shown: OpenedText,
     opening: Opening,
+    playback: ReaderPlayback,
     left: MutableState<Int?>,
     origin: MutableState<Int?>,
+    was: MutableState<Known?>,
     open: (Opening) -> Unit,
     close: () -> Unit,
 ) {
@@ -156,11 +162,11 @@ private fun Reader(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val model = remember(text) {
-        ReaderModel(library, scope, text, line, left, origin, open) { address ->
+        ReaderModel(library, scope, text, line, playback, opening.id.takeIf { opening.isBook }, left, origin, was, open) { address ->
             if (!browse(context, address)) library.problem = "No app here opens $address"
         }
     }
-    KeepPlace(list, model, shown.offset)
+    KeepPlace(list, model, shown, opening.place)
     LaunchedEffect(text, library.noteRevision) {
         library.attempt {
             text.noted = text.places(library.ask { loadNotes(it, opening.id, opening.isBook) }.flatMap { it.notes })
@@ -206,12 +212,15 @@ private fun Reader(
                     }) { Text("Save as a note") }
                 }
                 TextButton({ text.selection = null }) { Text("Cancel") }
+            } else if (playback.status != null) {
+                PlayerBar(playback, model.playedLength, model::press)
             }
         },
     ) { padding ->
         // The last lines can be scrolled out from under the button.
-        TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model::follow)
+        TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model)
     }
+    AsksToLeaveChapter(playback)
     model.note?.let { NoteSheet(it) { model.note = null } }
     if (showsChapters) ChaptersSheet(text.chapters, chapter, close = { showsChapters = false }) {
         showsChapters = false
@@ -321,23 +330,35 @@ class ListReadingLine(private val text: ReaderText, private val list: LazyListSt
         // The start of a block shows it with the space above it.
         if (line > 0) list.scrollBy(item.offset + shown.top + shown.layout.getLineTop(line))
     }
+
+    override suspend fun reveal(offset: Int) {
+        val index = text.blockAt(offset).coerceAtLeast(0)
+        val item = list.layoutInfo.visibleItemsInfo.find { it.index == index }
+        val layout = text.shown[index]?.layout
+        if (item == null || layout == null) return show(offset)
+        val line = layout.getLineForOffset((offset - text.blocks[index].start.toInt()).coerceIn(0, layout.layoutInput.text.length))
+        val way = item.offset + if (line > 0) text.shown.getValue(index).top + layout.getLineTop(line) else 0f
+        if (abs(way) > 2) list.animateScrollBy(way)
+    }
 }
 
-/** Shows the place at the start, and saves it when the user stopped scrolling. Opening alone saves nothing. */
+/** Shows the place at the start, and tells it when the user stopped scrolling. Opening alone is no reading. */
 @Composable
-private fun KeepPlace(list: LazyListState, model: ReaderModel, offset: Int) {
+private fun KeepPlace(list: LazyListState, model: ReaderModel, shown: OpenedText, place: Opening.Place) {
     LaunchedEffect(model) {
-        // On its own: a finger that takes the text ends it.
-        launch { model.show(offset) }.join()
         snapshotFlow { list.isScrollInProgress }.collectLatest { scrolls ->
-            if (!scrolls) {
+            if (scrolls) {
+                model.scrolled()
+            } else {
                 delay(400)
-                model.save()
+                model.tellPlace()
             }
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.save() }
-    DisposableEffect(model) { onDispose { model.save() } }
+    DisposableEffect(model) {
+        model.begin(shown, place)
+        onDispose(model::end)
+    }
 }
 
 @Composable
@@ -348,13 +369,25 @@ private fun TextList(
     images: Map<String, String>,
     padding: PaddingValues,
     below: Dp,
-    follow: (ReadingSpan) -> Unit,
+    model: ReaderModel,
 ) {
-    BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+    // Also a finger that moves nothing, or holds the thumb at the edge.
+    val held = Modifier.pointerInput(model) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, PointerEventPass.Initial)
+            model.held(true)
+            try {
+                while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) continue
+            } finally {
+                model.held(false)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.padding(padding).fillMaxSize().then(held)) {
         val height = constraints.maxHeight
-        LazyColumn(Modifier.fillMaxSize().selectable(text, selector, follow), list, PaddingValues(bottom = below)) {
+        LazyColumn(Modifier.fillMaxSize().selectable(text, selector, model), list, PaddingValues(bottom = below)) {
             items(text.blocks.size, key = { it }, contentType = { text.blocks[it].kind::class }) { index ->
-                Block(text, index, images, follow)
+                Block(text, index, images, model::follow)
             }
         }
         Handles(text, list, selector)
@@ -379,6 +412,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
             val size = if (level == null) 18 else (30 - 2 * level).coerceAtLeast(18)
             val color = if (block.quotes > 0u) quiet else MaterialTheme.colorScheme.onSurface
             val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+            val spoken = MaterialTheme.colorScheme.tertiaryContainer
             // A screen reader has no finger to put on a link.
             val links = remember(block) { text.linkNames(index) }
             var showsLinks by remember { mutableStateOf(false) }
@@ -398,7 +432,8 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                 Text(
                     styled,
                     Modifier.onPlaced { text.shown[index]?.coordinates = it }.drawBehind {
-                        drawSelection(text, index, highlight)
+                        drawRange(text.spoken, text, index, spoken)
+                        drawRange(text.selection, text, index, highlight)
                         drawNotes(text, index)
                     }
                         .semantics { if (actions.isNotEmpty()) customActions = actions },

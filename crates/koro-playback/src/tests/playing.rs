@@ -198,7 +198,7 @@ fn when_nothing_after_it_can_be_played_the_last_entry_stays_at_its_end() {
     test.end();
     test.report(Report::Failed);
     assert_eq!(test.held(), Some(0));
-    test.press(Button::Seek(Target::Seconds(25.0)));
+    test.seek(Target::Seconds(25.0));
     test.settle();
     assert_eq!((&test.shown.state, test.shown.seconds), (&State::Paused, 25.0));
 }
@@ -255,7 +255,7 @@ fn moving_past_the_end_stops_at_the_end() {
     assert_eq!(test.shown.seconds, 0.0);
     // Before the end is known.
     test.start(1);
-    test.press(Button::Seek(Target::Seconds(500.0)));
+    test.seek(Target::Seconds(500.0));
     test.settle();
     assert_eq!(test.shown.seconds, LENGTH);
 }
@@ -287,7 +287,7 @@ fn an_interruption_starts_nothing_that_the_user_stopped() {
     test.send(ends.clone());
     assert!(!test.shown.is_wanted);
 
-    for button in [Button::Pause, Button::Seek(Target::Seconds(5.0)), Button::Close] {
+    for button in [Button::Pause, Button::Seek { entry: test.entries[0], to: Target::Seconds(5.0) }, Button::Close] {
         test.press_in(100, Button::Play);
         test.send(Event::InterruptionBegan);
         test.press(button);
@@ -502,7 +502,7 @@ fn a_chapter_that_was_only_opened_is_not_what_played_last() {
         |test| _ = test.press_in(100, Button::Play),
         |test| _ = test.press_in(100, Button::Skip(5.0)),
         |test| test.read(100, 1, 1),
-        |test| _ = test.press(Button::Seek(Target::Offset(WORDS[1]))),
+        |test| _ = test.seek(Target::Offset(WORDS[1])),
     ];
     for chapter in [Audio, Silent] {
         for act in acts {
