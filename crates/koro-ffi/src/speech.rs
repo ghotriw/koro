@@ -182,12 +182,12 @@ mod tests {
             }
             let (mut words, mut offset) = (vec![], 0);
             for (index, word) in text.split_inclusive(' ').enumerate() {
-                if index == self.fails_after {
-                    return Err(Error::Phonon("it is refused".into()));
-                }
                 if let Some((there, goes_on)) = &self.gate {
                     there.send(()).unwrap();
                     goes_on.recv_timeout(WAIT).unwrap();
+                }
+                if index == self.fails_after {
+                    return Err(Error::Phonon("it is refused".into()));
                 }
                 if give(Speech::Sound(&[index as f32; SECOND])).is_break() {
                     return Ok(());
@@ -206,12 +206,16 @@ mod tests {
         }
     }
 
+    type Loading = Arc<Mutex<Option<(Unit, Sender<()>, Receiver<()>)>>>;
+
     struct Test {
         player: Arc<KoroPlayer>,
         place: Place,
         loads: Arc<AtomicUsize>,
         /// What each load was for.
         used: Arc<Mutex<Vec<Unit>>>,
+        /// A load for this unit says that it began, and waits until it may go on.
+        loading: Loading,
         _root: TempDir,
     }
 
@@ -229,15 +233,21 @@ mod tests {
         let place = Place { entry, offset: 0, text: library.entry(entry).unwrap().text };
         let loads = Arc::new(AtomicUsize::new(0));
         let used = Arc::new(Mutex::new(vec![]));
+        let loading = Loading::default();
+        let waits = loading.clone();
         let (count, speakers, uses) = (loads.clone(), Mutex::new(speakers), used.clone());
         let engine = SpeechEngine::new(units, move |name, unit| {
             uses.lock().unwrap().push(unit);
+            if let Some((_, there, goes_on)) = waits.lock().unwrap().as_ref().filter(|waits| waits.0 == unit) {
+                there.send(()).unwrap();
+                goes_on.recv_timeout(WAIT).unwrap();
+            }
             assert_eq!(name, "phonon");
             count.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(speakers.lock().unwrap().remove(0)))
         });
         let player = KoroPlayer::with(Arc::new(KoroLibrary(library)), vec!["phonon".into()], Arc::new(engine));
-        let test = Test { player: Arc::new(player), place, loads, used, _root: root };
+        let test = Test { player: Arc::new(player), place, loads, used, loading, _root: root };
         let event = ReaderEvent::Opened { book: None, place: test.place.clone(), is_chosen: false };
         test.player.handle(Event::Reader { reader: 1, event });
         test
@@ -428,17 +438,36 @@ mod tests {
     #[test]
     fn a_command_that_ended_is_not_taken_over() {
         let ((there, is_there), (go_on, goes_on)) = (channel(), channel());
-        let refused = Fake { fails_at: None, gate: Some((there, goes_on)), fails_after: 1 };
+        let refused = Fake { fails_at: None, gate: Some((there, goes_on)), fails_after: 0 };
         let test = test_on(BOTH, "Alpha beta.", vec![refused]);
         let (_, first) = test.play();
-        // It is about to speak the first word, whose sound is given, and fails at the second.
         let player = test.player.clone();
         let making = thread::spawn(move || player.make(first));
         is_there.recv_timeout(WAIT).unwrap();
         test.press(Button::Pause);
         go_on.send(()).unwrap();
-        let _ = making.join().unwrap();
+        assert!(making.join().unwrap().is_err(), "it has to fail");
         assert_eq!(*test.used.lock().unwrap(), [Unit::NeuralEngine]);
+    }
+
+    /// Nothing says then that the CPU can speak what the Neural Engine could not.
+    #[test]
+    fn a_pause_while_the_cpu_is_loaded_decides_nothing() {
+        let refused = Fake { fails_at: None, gate: None, fails_after: 0 };
+        let test = test_on(BOTH, "Alpha beta.", vec![refused, speaks(), speaks()]);
+        let ((there, is_there), (go_on, goes_on)) = (channel(), channel());
+        *test.loading.lock().unwrap() = Some((Unit::Cpu, there, goes_on));
+        let (_, first) = test.play();
+        let player = test.player.clone();
+        let making = thread::spawn(move || player.make(first));
+        is_there.recv_timeout(WAIT).unwrap();
+        test.press(Button::Pause);
+        go_on.send(()).unwrap();
+        making.join().unwrap().unwrap();
+        *test.loading.lock().unwrap() = None;
+        let second = make(&test.press(Button::Play));
+        assert!(test.make(second).0);
+        assert_eq!(*test.used.lock().unwrap(), [Unit::NeuralEngine, Unit::Cpu, Unit::NeuralEngine]);
     }
 
     #[test]

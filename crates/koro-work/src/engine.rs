@@ -31,6 +31,7 @@ pub struct SpeechEngine {
 
 struct Loaded {
     name: String,
+    unit: Unit,
     speaker: Box<dyn Speaker>,
 }
 
@@ -59,36 +60,41 @@ impl SpeechEngine {
         let mut unit = self.unit.load(Ordering::Relaxed);
         loop {
             let result = self.speak(self.units[unit], &mut loaded, number, spoken);
-            if result.is_ok() {
+            if let Ok(true) = result {
                 self.unit.store(unit, Ordering::Relaxed);
             }
             if result.is_ok() || unit + 1 == self.units.len() || !spoken.buffer().begin_again(number) {
-                return result;
+                return result.map(|_| ());
             }
             unit += 1;
         }
     }
 
-    fn speak(&self, unit: Unit, loaded: &mut Option<Loaded>, number: u64, spoken: &Spoken) -> Result<(), Error> {
+    /// Says whether it spoke anything: the command can have ended before, and then nobody knows whether the unit can.
+    fn speak(&self, unit: Unit, loaded: &mut Option<Loaded>, number: u64, spoken: &Spoken) -> Result<bool, Error> {
         if spoken.text_for(number).is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let voice = &spoken.speech.voice;
         let name = voice.split(':').next().unwrap_or_default();
         let mut speaker = match loaded.take() {
-            Some(there) if there.name == name => there.speaker,
+            Some(there) if there.name == name && there.unit == unit => there.speaker,
             other => {
                 // Never two in memory.
                 drop(other);
                 (self.load)(name, unit)?
             }
         };
+        let mut has_spoken = false;
         // Loading takes seconds, and the command can have ended meanwhile.
         if let Some(text) = spoken.text_for(number) {
-            speaker.speak(text, voice, spoken.speech.speed, &mut |given| flow(give(number, spoken, given)))?;
+            speaker.speak(text, voice, spoken.speech.speed, &mut |given| {
+                has_spoken |= matches!(given, Speech::Group { .. });
+                flow(give(number, spoken, given))
+            })?;
         }
-        *loaded = Some(Loaded { name: name.into(), speaker });
-        Ok(())
+        *loaded = Some(Loaded { name: name.into(), unit, speaker });
+        Ok(has_spoken)
     }
 
     /// Lets the model go. False while it speaks or somebody wants to listen.
