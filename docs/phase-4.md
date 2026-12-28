@@ -1,0 +1,226 @@
+# Phase 4: audio that stays
+
+**Agreed before code** (28 December 2026). The behaviour is that of
+koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
+`AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
+differs.
+
+After this phase the user can download the models in the app, choose a voice, make the audio of a chapter or a whole book, give
+a chapter their own recording, and free the space again.
+
+What is there already: speech on the fly, `install_audio` and `free_audio` with their crash tests, the voice of a book, the directives of a transcript, and an `Aligner` that finds words in a file. The core
+decodes MP3, AAC, ALAC, FLAC, Vorbis and WAV itself. The encoder is the system's.
+
+## Who does what
+
+| Part | Does |
+|---|---|
+| `koro-library` | Keeps the jobs and the chosen files. Installs a result together with the end of its job, if it still fits |
+| `koro-work`, new | Everything about doing jobs: which is next, whether it is still needed, what interrupts it, what goes on and what starts over. It owns the loaded models, for the player too. Tested with a real library and a fake speaker, aligner and tools |
+| `koro-speech` | Speaks and aligns |
+| `koro-playback` | What plays, whether speech is wanted, and what a chapter waits for |
+| `koro-ffi` | Hands the calls through, and nothing more. `SpeechEngine` moves from here to `koro-work` |
+| The app | Encodes and converts audio, downloads files, shows the screens. It decides nothing about jobs |
+
+The core still starts no thread. The app has one thread for this work, beside that of `make`:
+
+- **`work(tools)`** does the next job and returns what became of it, or that there is nothing to do. The app calls it again until there
+  is nothing. The core tells when it is worth another call: a job was added, a model came, the speech ended.
+- **`tools`** is what the core needs of the system, called on the same thread and with no lock held:
+  - an encoder: open a file, take samples, finish or drop it;
+  - a conversion of a recording into the final file, with what to leave out at its start and its tempo;
+  - the samples of a final file, for the aligner, if the core cannot decode it itself (18);
+  - the free space;
+  - the progress, for the screen only, at most once for a percent.
+- **Whether to go on** is another matter than the progress. The core looks after every block of sound, without a call to the app. A
+  conversion, which the app does, asks the core for every buffer. On the Redmi the engine has to be free within a second after Play;
+  a pause of speech takes 0.3 to 0.6 s there today. For the aligner that is ten seconds of the recording, about 0.7 s; its last step
+  cannot be stopped, and is measured.
+
+## Jobs
+
+1. **One job for an entry at most, one at a time in the app,** stored in the library and told to no other device. Asking again raises
+   the one that is there; one that failed is tried again only by the user.
+2. **Single entries use the same queue.** In koro-swift their work was lost with the process. One way for both is simpler, and an
+   entry's audio is then also made after a restart.
+3. **The store knows only "queued" and "failed, and why".** Which job runs is known by the process that runs it, and whether a model is
+   missing is seen when the job is looked at. So nothing has to be put right after a crash: a job that was running is queued.
+4. **What a job is for** is stored: *create* (there is no audio), *replace* (it is outdated), *regenerate* (the user's "Generate
+   Again"), *align* (this chosen file). So is the audio the entry had. Before every start it is checked that the job is still
+   needed. One that is not goes without a word:
+
+   | Job | Still needed while |
+   |---|---|
+   | *create* | there is no audio, and no file is chosen |
+   | *replace* | the audio is the one it had, it is still outdated, and no file is chosen |
+   | *regenerate* | the audio is the one it had, and no file is chosen |
+   | *align* | this file is chosen, and the entry has the recording it had, or still none |
+
+   So generated audio that comes from another device does not end an *align*: the result replaces it. That device could not know of the
+   file. Another recording does end it, and the chosen file stays. Choosing a file removes a job that would speak,
+   and "Generate" and "Generate Again" are not offered until "Use the Book's Voice" gives the file up.
+5. **A job remembers what it was begun with** (`JobInput`): its ID, the identity of the text, the audio the entry had (for an alignment only a recording), and the voice, speed
+   and version of the model, or the chosen file with its tempo and encoding. It is compared at the start, after every change of the library that
+   touches the entry or its book, when the job goes on, and in the transaction that installs the result. What does not fit ends
+   the work at once, and the job is looked at anew. So no chapter has two voices, and nobody waits 20 minutes for nothing. IDs
+   are random and never used again. Another choice of file or a cancelled job removes the job, so its ID tells an old result.
+6. **The order:** first what the user listens to and waits for, then what was asked for a single entry, then the chapters of a book in
+   their order. A higher one interrupts.
+7. **Listening comes first.** No job runs while speech on the fly plays or is wanted, also between its refills. A file that plays holds
+   up nothing.
+
+### Going on instead of starting over
+
+8. **Speech that is interrupted goes on from its last whole group,** and does not start over as in koro-swift. A chapter of an hour takes the
+   Redmi about 25 minutes, and every Play would throw them away.
+   - **One such unfinished file at most.** It is kept while the user listens or the app is in the background.
+   - **It is dropped** when another job starts, its input changes, its encoder fails, or its model is deleted. The job then starts over.
+   - After the end of the process every job starts over. An alignment always does: 10 s on the iPhone, 4 minutes on the Redmi.
+   - An encoder on the Mac bears a pause (15 s tried). The phones, longer pauses and the background are tried first in 4b. Where it does not
+     go, a job starts over as in koro-swift.
+9. **Samples go straight to the encoder,** group by group, and no uncompressed file is written. Koro-swift wrote one of 350 MB for an hour
+   and encoded it afterwards. That came from its first version, whose code calls the file "safe and simple"; no other reason is
+   recorded. The last group is held back until it is whole, which is some megabytes at most. So there is also no
+   second stage in the progress.
+10. **Half-made files are in a folder of the library** that is emptied when it opens.
+
+## Generating
+
+11. **Audio of a book is outdated** when its voice, speed or model is not what the book has now. It stays and plays until the user makes it
+    anew. Editing the text removes it, as today, so no hash of the input is needed: `AudioOrigin::Generated` has all three.
+    **"Generate" for several chapters** takes those with text and without a chosen file that have no audio or outdated audio. The others
+    are passed over: with a recording, a chosen file, current audio, or audio that was freed or is on another device.
+12. **The version of a model is a name of its own in the manifest,** the same for Core ML and the CPU. The commit of the download differs
+    between them, so audio made on the Mac would be outdated on Android after a sync. Files can also
+    be packed anew without making every book outdated.
+13. **A book gets the app's voice when it is imported,** as in koro-swift, and keeps its own from then on. Today the apps
+    pass none, and such a book follows that of the app; it gets it for good with its first job.
+    **An entry outside a book** has no voice. "Generate Audio…" asks for voice and speed, beginning with those of the app, and the job keeps
+    what was chosen. A later change of the app's voice neither changes the job nor makes the audio outdated, as in koro-swift. There "Start" also made it the voice of the app; here that is changed only in the settings, so
+    that audio for one text does not change how the others are spoken.
+14. **Speech is AAC, 64 kbit/s, mono, 24 kHz,** as in koro-swift. The words must be where they are heard: an encoder puts some silence
+    first, and whether the file says so is the affair of each system. On the Mac `AVAudioFile`, given blocks
+    as they come, keeps them within 0.3 ms over five minutes, and the length to the sample (28 December). The phones are measured first in 4b.
+15. **"Generate Again" over a recording** asks first, since the recording may be the only copy.
+16. **A text with nothing to say** fails with that reason and leaves the entry as it was.
+    **So does a job without enough free space,** which says how much it needs, and the next one follows. It is looked at before a job begins or
+    goes on, and before a chosen file is copied; a disk that fills up later fails the job in the same way. The estimates, half as much again
+    for safety: speech takes 29 MB an hour, its length guessed by the characters a second of the chapters made here, at first 15; a
+    recording takes its length after `{skip}` and the tempo at the bit rate chosen, or its own size when it is only copied; a copy its size.
+
+## The user's own recording
+
+17. **Choosing a file copies it** into the library's folder at once and is known to this device alone. Nothing is aligned
+    before "Align", or Play on a chapter that has a chosen file. The copy goes when its audio is installed, when another one is
+    chosen, with "Use the Book's Voice", and with the entry. A failed or cancelled job keeps it.
+    **The synced `AudioSource` goes.** In koro-swift the choice of a file is told to the other devices at once: there the chapter can no longer be
+    spoken, and no recording comes until it is aligned. Now an entry is of a recording once it has one, which `AudioOrigin`
+    says already. Without audio it is spoken everywhere but on the device where a file is chosen. A recording is given up by
+    "Generate Again", with a question (15), and no more by a switch.
+18. **First the final file, then the alignment on it.** The system leaves out the start (`{skip}`), changes the tempo and encodes. A
+    file that fits is only copied. **AAC or Opus,** with bit rate, and stereo if wanted, as in koro-swift; AAC with 64 kbit/s, mono, is
+    the default. Koro-swift puts Opus into a CAF file, which Android does not know. Here it is an MP4 file: the Mac makes and plays one
+    (tried on 28 December), and the Redmi has an encoder and a decoder for Opus. Both phones are tried first in 4c. `speech-align` cannot
+    decode Opus, so for it the app gives the samples, or `speech-align` learns it.
+19. **`{ignore}` is silenced in the samples given to the model,** with its times divided by the tempo. No second file is made.
+20. **What is not spoken is not looked for:** the parts from `Transcript::unspoken` are blanked in the text for the aligner, so every
+    place stays the same.
+21. **A mistake in the directives is said before the work begins,** with the line it is in.
+22. **Words the recording leaves out get no time.** If the recording has too few of the words, the job fails and the audio stays as it
+    was. Koro-swift installs whatever comes out, also for the wrong file. The limit is found with recordings of other chapters, first in 4c.
+23. **A new entry with a recording** is there at once, with its text and a job. In koro-swift it came only after the alignment, and a
+    failure left the user with nothing but the open window.
+
+## Models
+
+24. **Two packs for each system,** `phonon` and `aligner`, each with a manifest in the core: address, commit, size and SHA-256 of every
+    file, and the version of the model, and how much it takes once it was used: Core ML keeps a compiled copy beside the files of `phonon`,
+    242 MB together. That is what the check of the space, the settings and "Delete" count. The voices are read from it, so one can be chosen before the download. Offered
+    are the 25 narrators, as in koro-swift; the pack for Apple also has 12 characters.
+
+    | | Apple | Android |
+    |---|---|---|
+    | `phonon` | On Hugging Face, from koro-swift, 135 MB | To be published: the q8 weights and 25 voices, about 81 MB |
+    | `aligner` | To be published, 26 MB | To be published, 44 MB |
+
+25. **The core says which files are missing and where they go, checks them and installs the pack with one rename.** The app only downloads.
+    A file that was checked is not loaded again, and one that is damaged is. The manifest is part of the app, so a new version comes only with a new app: at
+    a launch, when nothing is loaded. The old one goes once the new one is there.
+26. **The download goes on without the app:** a background `URLSession` on Apple, as in koro-swift, and the system's `DownloadManager`
+    on Android. The latter cannot be paused by the app: "Cancel" there keeps the whole files and begins the current one again.
+27. **A job without its model waits** and says which one is missing, with the download beside it. The others go on. The player's
+    `Waiting(Model)` gets the same button.
+28. **One owner of the loaded models,** in `koro-work`: the player, the jobs and the settings ask it. One model is in memory at a time. "Delete" is
+    refused while speech is wanted or a job runs; an unfinished file (8) is dropped. Models are never backed up.
+
+## What the player says
+
+`Waiting` gets what koro-swift had: a job that is queued or running, with its progress; one that failed, with "Try Again"; a file that
+is chosen and can be aligned. The rest is there already. When the audio comes, playback starts at the place the user chose, if
+they still want it to play. That rule and its tests are there since 3a.
+
+Fetching freed audio from another device needs a sync and comes with phase 5. Until then a freed chapter is spoken on the fly or made again.
+
+## Away from the screen
+
+29. **iPhone:** work stops in the background, as in koro-swift, and goes on when the app is back. An hour of speech takes it 2.5
+    minutes. The system has a way to go on (`BGContinuedProcessingTask`), but the Neural Engine needs an entitlement there; it is left
+    for later. By Apple's documentation iOS 27 wants that entitlement for any use of the Neural Engine in the background, so also for speech on
+    the fly. On the iPhone 14 Pro it speaks behind the locked screen without it (`phase-3.md`).
+30. **Mac:** work goes on, and the Mac does not fall asleep meanwhile.
+31. **Android:** work goes on with the screen off, with a notification (4d).
+
+## Screens
+
+Both systems get all of them, on Android in a plain form:
+
+- **The audio of a book:** voice and speed, and for each chapter its audio, its chosen file and its job. Generate selected, all, or from here
+  to the end; align the chosen files; free; cancel; for one chapter also "Generate Again", "Choose File…" and "Use the Book's Voice". A
+  question comes before audio is replaced.
+- **An entry outside a book:** "Generate Audio…" and "Align with Audio File…" with a tempo, in the reader. A new entry can be begun with a
+  recording.
+- **Settings:** the app's voice and speed, the encoding of recordings, and the models with their size and "Delete".
+
+## Order
+
+Each step ends with something to try on both systems, and with a commit once it is agreed.
+
+1. **4a. Models.** Manifests and checks in the core with the tests of `KoroModels`; the downloads; settings with models and voice. Publishing
+   the packs comes first and needs the developer's yes. *Check:* a fresh installation speaks without a cable, and a download survives the
+   end of the app.
+2. **4b. Generating.** First the encoders on both phones: the place of the words, a pause of ten minutes, the background, and a file of each
+   played on the other. Then the queue with the tests of `AudioQueue` and `SpeechWork`; the
+   screen of a book. *Check:* a book on each system, with Play in the middle of the work, and the time until the Redmi's
+   engine is free; the app killed during a job leaves no
+   half-made audio, and the job starts again.
+3. **4c. Recordings.** First Opus in MP4 on both phones, and the share of words found in recordings of another chapter, reader or book. Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
+   whole chapter on the Redmi with its time and memory; the lock screen's slider, which waits for this since 3c.
+4. **4d. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
+   hours a day, and MIUI has rules of its own), and long runs on both phones.
+
+## How it is tested
+
+- The rules of the queue against a real library with a fake speaker and a fake encoder, the tests of koro-swift first.
+- Random histories, as for the player: jobs, interruptions, edits, deletions, merges, models that come and go, and the end of the app at
+  any moment. Always: one job for an entry; no recording lost without a yes; no audio installed for another text, voice or
+  file; no file that nothing names; and whatever was asked for is made in the end, has failed with a reason, or is no longer needed.
+- An interrupted and continued text gives every word once and in order, with times that fit the sound.
+- The crash tests get the end of a job.
+
+## Not in this phase
+
+Kokoro, sharing a chapter as a file, fetching from another device, and generating ahead, which koro-swift dropped too.
+
+## Agreed on 28 December 2026
+
+All seven as proposed.
+
+1. **Does Android go on with the screen off?** A book of ten hours takes the Redmi over four hours, so with the screen on only it is of little
+   use there. yes, with a notification that shows the progress and can cancel, as the last step (4d).
+2. **Opus for recordings (18).** keep it beside AAC, in an MP4 file, if the phones play it well.
+3. **Going on after an interruption (8)** instead of starting over. yes, within the limits there.
+4. **A recording that does not fit the text (22)** fails instead of being installed. yes.
+5. **The model of the aligner on Apple** could also be a part of the app, 26 MB larger for everyone. download it, as on Android.
+6. **No synced source of the audio (17).** yes.
+7. **Where the three new packs are published.** on Hugging Face beside that of koro-swift, with the licenses and credits their
+   authors ask for (Gradium: CC BY-NC 4.0; NVIDIA: CC BY 4.0).

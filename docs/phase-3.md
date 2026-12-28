@@ -15,6 +15,16 @@ Left over from 3a and 3b:
 - The memory with the reader open is not measured, and headphones that change while speech sounds were not tried.
 - Android: when the last chapter is very short, its last line can be under the player bar until the user scrolls.
 - The way back after a link is kept by both apps. It could move into the core.
+- **Speech behind the locked screen without the Neural Engine.** iOS 27 keeps it from apps in the background that lack the capability
+  [Background Inference](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.background-tasks.continued-processing.inference).
+  That page names no devices; the [release notes](https://developer.apple.com/documentation/ios-ipados-release-notes/ios-ipados-27-release-notes)
+  (174796039) speak of those with Apple Intelligence. The iPhone 14 Pro speaks without it. By the list in Xcode 27.3 only teams of the paid
+  programs can have it. The way out is the CPU: Phonon takes `PTTS_UNIT_CPU` with the same model. On the Mac (M2 Pro) it makes 30
+  times real time and the Neural Engine 38, with the same memory and twice the CPU time: 12.5 s for 152 s of speech.
+  iOS watches the CPU of apps in the background too: an [old guide](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/EnergyGuide-iOS/WorkLessInTheBackground.html)
+  has the example of 80 % over 60 s. The worst case is a first filling at 2 times speed, 4 minutes of speech at once: about 20 s of CPU time on
+  the Mac. To measure on the iPhone 14 Pro with the screen locked: speed, warmth, the first loading, and the CPU time of a
+  minute at 1 and 2 times speed, with the first filling. If that is well, the CPU always: to change over at every lock would load the model anew.
 - Before the release: a full review of the merge and of the machine, and the checks by hand of `phase-2.md`.
 
 ## Who does what

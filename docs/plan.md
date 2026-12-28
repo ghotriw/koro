@@ -2,7 +2,8 @@
 
 Draft of 26 December 2026. Phase 0 is done ([results](phase-0.md)), and phase 1 too, except for the developer's look at
 some entries in Markdown ([results](phase-1.md)). The code of phase 2a is there,
-and its checks by hand are left ([state](phase-2.md)). The merge of phase 2b is done. Of phase 3, files and speech play in both apps ([state](phase-3.md)); 3c is next.
+and its checks by hand are left ([state](phase-2.md)). The merge of phase 2b is done. Phase 3 is done but for some checks before the release ([state](phase-3.md)).
+Phase 4 has begun ([page](phase-4.md)).
 
 Koro becomes one Rust core with two native apps: SwiftUI for iOS and macOS, Jetpack Compose for Android. The behaviour
 comes from [koro-swift](../../koro-swift), which stays the reference until the new app replaces it. Alignment comes from
@@ -28,7 +29,7 @@ Systems: iOS 27 and macOS 27, as koro-swift, since its screens are reused. Andro
 | Alignment, Phonon, text preparation for speech, word timings | Later: Kokoro on Apple (Core ML and Metal, already in Swift) |
 | Queue of speech jobs, what Play does, the next chapter, reading place | Audio output, audio session, Now Playing and MediaSession, background work |
 | Model manifests, checksums, installation | The download itself, which must go on in the background |
-| | AAC encoding: AVFoundation, MediaCodec |
+| | AAC and Opus encoding: AVFoundation, MediaCodec |
 
 Rules for the interface between the languages:
 
@@ -72,6 +73,7 @@ crates/
   koro-library    SQLite, files, commands, sync, backup
   koro-speech     engines, alignment, text preparation, stream, models
   koro-playback   what plays, from where, and what comes next; no sound
+  koro-work       phase 4: jobs that make audio, and the loaded models
   koro-ffi        the UniFFI interface, the only library the apps link
   koro-cli        import, align, speak and sync from a terminal, for tests without an app
 apple/            the Xcode project
@@ -218,8 +220,8 @@ Previous never restarts the current entry. This is the phase with the most to lo
 
 - The queue of jobs, generation to a file, encoding, alignment with the user's recording, freeing audio.
 - Before an alignment the app makes the final file, as today: it cuts the start (`{skip}`), changes the tempo and encodes
-  AAC, with AVFoundation or Media3. A file that fits already is only copied. The core aligns that final file, so it never
-  meets a format that the system can read and speech-align cannot, such as Opus. It silences the `{ignore}` ranges in the
+  AAC or Opus, with the system's means. A file that fits already is only copied. The core aligns that final file; Opus, which
+  speech-align cannot decode, is settled in [the page of the phase](phase-4.md). It silences the `{ignore}` ranges in the
   samples it gives to the model; no second file is made.
 - Model downloads with checksums on both systems.
 
