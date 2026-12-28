@@ -4,11 +4,18 @@
 `PlayDecision`, `NextEntry`, `NextChapterPreparation`, `PlaybackFollowing`, `LiveSpeech`, and their 284 tests. This page
 says who does what here.
 
-**State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
-(`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
-Mac and in a simulator, Android in an emulator; neither on a phone. Of 3b
-(see "Speech") all is written, and both apps speak: Apple was tried on the Mac and in a simulator, Android in an emulator. What
-is left is step 5 there, to measure it on the iPhone and the Redmi. Then comes 3c.
+**State** (28 December 2026): 3a and 3b are done, on both systems: files and speech play, and the text goes along. Both were
+tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **Next is 3c,** which has
+no agreed details yet: write them down here first, as for speech. Until then the model is placed by hand (20 under "Speech").
+
+Left over from 3a and 3b:
+
+- A text with nothing to say, such as `* * *` alone, stops the book. The fix belongs into the fork xn-ptts, and waits for the
+  user's word (see "How texts and words are cut").
+- The memory with the reader open is not measured, and headphones that change while speech sounds were not tried.
+- Android: when the last chapter is very short, its last line can be under the player bar until the user scrolls.
+- The way back after a link is kept by both apps. It could move into the core.
+- Before the release: a full review of the merge and of the machine, and the checks by hand of `phase-2.md`.
 
 ## Who does what
 
@@ -393,7 +400,7 @@ measured.
 
 ### Order
 
-Steps 1 to 4 are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
+All five steps are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers of step 5 but
 for those that need a sound.
 
 1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).

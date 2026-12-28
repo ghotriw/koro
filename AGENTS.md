@@ -27,7 +27,7 @@ scripts/apple-app.sh macos|ios|simulator           # the app; TEAM=... signs it 
 scripts/test-apple.sh macos                        # unit tests
 scripts/test-apple.sh ios                          # unit tests in a simulator, with those of the iPhone's reader
 scripts/test-apple.sh compile                      # builds the iOS-only code and the UI tests, runs nothing
-scripts/test-apple.sh simulator BOOK.epub          # UI tests; ONLY=testName runs one, DEVICE=id picks the simulator
+scripts/test-apple.sh simulator BOOK.epub          # UI tests; ONLY=testName, DEVICE=id; MODELS=folder also speaks
 xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platform=macOS' -derivedDataPath target/xcode \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:KoroTests/ReaderModelTests   # one suite
 
@@ -115,6 +115,10 @@ Both have the same shape: one `LibraryModel` for the process, a `ReaderModel` fo
 models know no screen and are tested with a fake core. `PlayerModel` takes events to the player of the core, one after the
 other, and its commands to a `SoundOutput`; the reader saves no place itself, it tells the player. In the reader a link is not reading: the place is saved only once the
 user reads on, and there is a way back.
+
+Both read, open and follow the sound at one line, a third down the screen. Text that moves without the user, by another size or a
+picture that loads, is no reading. While something plays its time changes 20 times a second: only the view that shows it may
+read it, or an open menu beside it closes.
 
 - Apple: one text view with TextKit 2. On the Mac it holds the whole book, only the text around the place laid out; on iOS
   a window of the book, all laid out, which moves on when the text rests. The app target is `MainActor` by default, with
