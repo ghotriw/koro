@@ -915,8 +915,9 @@ impl Turn<'_> {
             Phase::Waiting => State::Waiting(match held.track.audio {
                 TrackAudio::Freed => Waiting::Freed,
                 TrackAudio::Missing | TrackAudio::Lost => Waiting::Missing,
-                _ if held.track.audio_source == AudioSource::Speech => Waiting::Model,
-                _ => Waiting::File,
+                _ if held.track.audio_source != AudioSource::Speech => Waiting::File,
+                _ if held.track.text_length == 0 => Waiting::NoText,
+                _ => Waiting::Model,
             }),
             Phase::Failed(FailedFor::NoAudio) => State::Failed(Failure::NoAudio),
             Phase::Failed(FailedFor::Unplayable) => State::Failed(Failure::Unplayable),

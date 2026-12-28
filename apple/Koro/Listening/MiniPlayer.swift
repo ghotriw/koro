@@ -22,6 +22,9 @@ struct MiniPlayer: View {
                             Text(held.title).font(.subheadline.weight(.medium)).lineLimit(1)
                             if let folder { Text(folder.name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                             if held.state == .finished { Text("Finished").font(.caption).foregroundStyle(.secondary) }
+                            if held.preparesSpeech {
+                                Text("Preparing speech…").font(.caption).foregroundStyle(.secondary)
+                            }
                             PlayerMessages(held: held)
                         }
                         Spacer(minLength: 0)

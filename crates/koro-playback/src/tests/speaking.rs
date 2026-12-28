@@ -170,6 +170,32 @@ fn a_voice_without_a_model_waits_for_it() {
     assert_eq!(test.shown.state, State::Playing);
 }
 
+/// Such as one of nothing but asterisks.
+#[test]
+fn a_chapter_that_makes_no_sound_is_over_at_once() {
+    let mut test = spoken(&[Silent, Silent]);
+    test.start(0);
+    let number = test.player.makes.remove(0);
+    test.speech().buffer().complete(number, END, vec![]).unwrap();
+    test.send(Event::Sound { number, report: Report::Made });
+    assert_eq!(test.speech().buffer().take(None, 1), Taken::End);
+    test.report(Report::Loaded(None));
+    test.end();
+    test.settle();
+    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Playing));
+}
+
+#[test]
+fn a_chapter_without_text_waits_for_no_model() {
+    let mut test = spoken(&[Picture, Silent]);
+    test.start(0);
+    assert_eq!(test.shown.state, State::Waiting(Waiting::NoText));
+    assert!(!test.shown.can_skip && test.shown.can_go_next);
+    test.press(Button::Next);
+    test.settle();
+    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Playing));
+}
+
 #[test]
 fn a_chapter_opened_while_the_model_is_awaited_is_noted_once_it_is_spoken() {
     let mut test = book(&[Silent, Silent]);

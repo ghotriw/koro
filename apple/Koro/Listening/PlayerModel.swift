@@ -19,6 +19,8 @@ final class PlayerModel {
         var question: PlayerQuestion?
         var skipped: String?
         var rate = 1.0
+        /// The engine works, and nothing can sound yet.
+        var preparesSpeech = false
     }
 
     private(set) var held = Held()
@@ -82,7 +84,8 @@ final class PlayerModel {
     private func show(_ shown: PlayerShown) {
         let now = Held(
             state: shown.state, entry: shown.entry, title: shown.title, folder: shown.folder, isWanted: shown.isWanted,
-            isPreview: shown.isPreview, question: shown.question, skipped: shown.skipped, rate: shown.rate)
+            isPreview: shown.isPreview, question: shown.question, skipped: shown.skipped, rate: shown.rate,
+            preparesSpeech: shown.state == .preparing && !shown.canSeek)
         if now != held { held = now }
         if shown.word != word { word = shown.word }
         readers.removeAll { $0.reader == nil }
@@ -113,6 +116,7 @@ final class ReaderPlayback {
         var isWanted: Bool
         /// Else the bar moves in the text.
         var hasAudio: Bool
+        var canSkip: Bool
         var canGoNext: Bool
         var canGoPrevious: Bool
     }
@@ -153,7 +157,8 @@ final class ReaderPlayback {
     fileprivate func show(_ shown: ShownReader) {
         let now = Status(
             follows: shown.follows, isAway: shown.isAway, entry: shown.entry, controlsSound: shown.controlsSound,
-            isWanted: shown.isWanted, hasAudio: shown.hasAudio, canGoNext: shown.canGoNext, canGoPrevious: shown.canGoPrevious)
+            isWanted: shown.isWanted, hasAudio: shown.hasAudio, canSkip: shown.canSkip, canGoNext: shown.canGoNext,
+            canGoPrevious: shown.canGoPrevious)
         let isOther = now != status
         if isOther { status = now }
         let new = Progress(seconds: shown.seconds, duration: shown.duration, share: shown.share)

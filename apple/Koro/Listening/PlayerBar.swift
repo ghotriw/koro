@@ -40,14 +40,14 @@ struct PlayerBar: View {
                 button("Previous", "backward.end.fill", 14) { press(.previous) }
                     .disabled(playback.status?.canGoPrevious != true)
                 button("Skip back 10 seconds", "gobackward.10", 21) { press(.skip(-Self.skip)) }
-                    .disabled(!hasAudio)
+                    .disabled(playback.status?.canSkip != true)
                     .playerKey(.leftArrow)
                 button(isWanted ? "Pause" : "Play", isWanted ? "pause.fill" : "play.fill", 29) {
                     press(isWanted ? .pause : .play)
                 }
                 .playerKey(.space)
                 button("Skip forward 10 seconds", "goforward.10", 21) { press(.skip(Self.skip)) }
-                    .disabled(!hasAudio)
+                    .disabled(playback.status?.canSkip != true)
                     .playerKey(.rightArrow)
                 button("Next", "forward.end.fill", 14) { press(.next) }
                     .disabled(playback.status?.canGoNext != true)
@@ -59,6 +59,11 @@ struct PlayerBar: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity)
         .background(.bar)
+        .overlay(alignment: .top) {
+            // Above the bar and not in it, or the text would move at every tapped word.
+            PreparingSpeech(isShown: controlsSound && player.held.preparesSpeech)
+                .alignmentGuide(.top) { $0[.bottom] + 12 }
+        }
     }
 
     private var rate: some View {
@@ -122,6 +127,33 @@ struct PlayerMessages: View {
     }
 }
 
+/// Only when it takes long enough to be asked about.
+private struct PreparingSpeech: View {
+    let isShown: Bool
+    @State private var isLate = false
+
+    var body: some View {
+        ZStack {
+            if isShown, isLate {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text("Preparing speech…")
+                }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(in: .rect(cornerRadius: 20))
+            }
+        }
+        .allowsHitTesting(false)
+        .task(id: isShown) {
+            isLate = false
+            guard isShown, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+            isLate = true
+        }
+    }
+}
+
 private struct PlayerProgress: View {
     let progress: ReaderPlayback.Progress
     let hasAudio: Bool
@@ -178,7 +210,8 @@ extension PlayerModel.Held {
 
     private var notice: (text: String, isFailure: Bool)? {
         switch state {
-        case .waiting(.model): ("This text has no audio yet", false)
+        case .waiting(.model): ("The voice is not on this device yet", false)
+        case .waiting(.noText): ("There is no text to speak here", false)
         case .waiting(.file): ("Its audio file was not chosen yet", false)
         case .waiting(.missing): ("Its audio is not on this device", false)
         case .waiting(.freed): ("Its audio was removed from this device", false)

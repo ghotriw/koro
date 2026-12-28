@@ -85,8 +85,11 @@ final class Launcher {
         ? URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
         : URL.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
 
-    /// The models that speak, each in a folder of its name. They do not go with the library: starting over keeps them.
-    static let models = folder.deletingLastPathComponent().appending(path: "Models", directoryHint: .isDirectory)
+    /// The models that speak, each in a folder of its name. They do not go with the library: starting over keeps them. The
+    /// interface tests have theirs elsewhere: `-modelsFolder PATH`.
+    static let models =
+        UserDefaults.standard.string(forKey: "modelsFolder").map { URL(filePath: $0, directoryHint: .isDirectory) }
+        ?? folder.deletingLastPathComponent().appending(path: "Models", directoryHint: .isDirectory)
 
     /// The app opens it and not a window: the system can start the app without one.
     private init() { Task { await open() } }
@@ -122,7 +125,7 @@ final class Launcher {
                 let core = try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
                 return (core, KoroPlayer(library: core, models: models))
             }
-            let library = LibraryModel(core, player: player, sound: FileSound())
+            let library = LibraryModel(core, player: player, sound: SystemSound(player))
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []

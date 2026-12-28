@@ -200,7 +200,7 @@ class ReaderTest {
     @Test fun aTappedWordIsWhereItWaits() {
         open(Opening.Place.Chapter(chapter(1), null))
         compose.onNodeWithText("SECOND").performTouchInput { click(centerLeft + Offset(10f, 0f)) }
-        waitFor("This text has no audio yet")
+        waitFor("The voice is not on this device yet")
         compose.onNodeWithContentDescription("Pause").performClick()
         compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Play")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(ReadingPlace(chapter(1), 0u), place())

@@ -7,8 +7,8 @@ says who does what here.
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
 (`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
 Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech". Of its code
-the interface of the engines, the buffer, the machine and `KoroPlayer` with Phonon are done (steps 1 to 3 there). The apps do not
-speak yet: a `Speak` ends the sound before it and is answered by `Failed`. The test apps do, without a sound.
+the interface of the engines, the buffer, the machine, `KoroPlayer` with Phonon and the sound on Apple are done. Android does not
+speak yet: a `Speak` ends the sound before it and is answered by `Failed`.
 
 ## Who does what
 
@@ -196,6 +196,13 @@ that the app gives it, and names it in its events.
 - `SoundOutput.swift` carries the commands out with one `AVPlayer` for each file and knows no rule. `Loaded` is told once
   the file is at its start, and a seek before that is where it starts. Files are opened with exact times: without them a
   place in an MP3 of variable bit rate can be beside its word. `FileSoundTests` play real, silent files.
+- `LoadedSpeech.swift` is the same for speech, on `AVAudioEngine`. Twenty times a second it asks what is heard, tells it, and hands
+  over what is missing to two seconds. Without a sound to hand over it tells `RanDry` once, also when Play finds nothing after a
+  pause. When the output changes the system stops the engine, and it goes on from what was heard last. If the system lets nothing
+  sound for 2 s, that is `Failed`: a call takes the sound a moment before the app is told. `SpeechMaker` has the thread for
+  `make`, and asks to free the model.
+- "Preparing speech…" is shown above the bar, and only when it takes longer than 0.4 s: on the Mac a jump is made
+  sooner, and it would only flash.
 - `PlayerModel` has the queue of the events and keeps what is shown in parts, so that a view hears only of its own: the time
   comes 20 times a second. Each open text has a `ReaderPlayback`, which closes the reader in the core when it goes.
 - A place that was scrolled to is told once the text is still, or before a button and before the app leaves.
@@ -329,7 +336,8 @@ The sound does not go through the event queue, and no text or voice crosses the 
 20. **Until phase 4 the model is placed by hand,** in `Models/phonon` beside the folder of the library, never in it. On the Redmi
     that is the folder for files of the app that `adb` can write to. The app gives `KoroPlayer` the path of `Models`, and it looks there
     once for the engines it knows. A model that comes later is told by `EnginesChanged`.
-    Without a model the state is `Waiting(Model)`, which is new, and nothing is downloaded.
+    Without a model the state is `Waiting(Model)`, which is new, and nothing is downloaded. A chapter that is only a picture waits for
+    none: `Waiting(NoText)`.
 21. **The first loading takes about 10 s on an iPhone,** later ones 1 s. "Preparing speech…" is shown meanwhile. Loading before Play
     waits for the measurements: it costs memory in every open book.
 22. **The model is dropped a minute after the last use,** as in koro-swift. The app has the clock and asks a minute after each
@@ -359,12 +367,14 @@ measured.
   initials and `St.`, where it cuts a name in two.
 - **The words of a group** are found in its text as in koro-swift: without the marks around them, and those that Phonon told no time for
   share the gap by their length. Phonon gives the words as they are in the text, so unlike there no other spelling is looked for.
+- **Open:** where nothing is left to say, as in a chapter of `* * *` alone, Phonon gives an error, and the book stops there with "The
+  audio can't be played". Inside a text it passes over such marks. It belongs into the fork: one group without a sound.
 - With Phonon on the Mac, 6 calls one after the other gave all words of 7 minutes once and in their order, begun in the middle of a
   chapter and at its start.
 
 ### Order
 
-Steps 1 to 3 are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
+Steps 1 to 3 and Apple are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
 for those that need a sound.
 
 1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).

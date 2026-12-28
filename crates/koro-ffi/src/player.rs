@@ -345,6 +345,8 @@ pub enum State {
 #[uniffi::remote(Enum)]
 #[uniffi(name = "WaitingFor")]
 pub enum Waiting {
+    /// Nothing: there is no text to speak, such as in a chapter that is a picture.
+    NoText,
     /// The model that speaks its voice.
     Model,
     /// The user's own file, which was not chosen yet.

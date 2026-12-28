@@ -6,7 +6,7 @@ import Testing
 
 /// The player of the system does what the machine of the core takes for granted. Nothing is heard.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) final class FileSoundTests {
-    let sound = FileSound(isMuted: true)
+    let sound = SystemSound(FakePlayer(), isMuted: true)
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     private var reports: [(number: UInt64, report: SoundReport)] = []
 
@@ -63,9 +63,6 @@ import Testing
         load(1, try file(5))
         try await wait(1) { if case .time(let seconds) = $0 { seconds > 0.1 } else { false } }
         command(2, .speak(rate: 1, plays: true))
-        command(3, .make)
-        // Until the app can speak.
-        try await wait(2) { $0 == .failed }
         let count = times.count
         try await Task.sleep(for: .milliseconds(300))
         #expect(times.count == count)

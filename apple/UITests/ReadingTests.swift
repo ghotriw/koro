@@ -163,6 +163,59 @@ final class ReadingTests: XCTestCase {
         keep(app, "bold")
     }
 
+    /// KORO_MODELS is a folder with the model `phonon`. Nothing is heard.
+    @MainActor
+    func testATextIsSpoken() throws {
+        continueAfterFailure = false
+        guard let models = ProcessInfo.processInfo.environment["KORO_MODELS"], !models.isEmpty else {
+            throw XCTSkip("MODELS names no folder")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launch()
+        // What played last has a mini player, with a button and a title of the same names.
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        let name = "Spoken \(Int(Date.now.timeIntervalSince1970))"
+        choose("New Folder", in: app)
+        type(name, into: app.textFields["Name"])
+        app.buttons["Save"].tap()
+        app.staticTexts[name].tap()
+        choose("New Entry", in: app)
+        type("Spoken Text", into: app.textFields["Title"])
+        type(
+            "The first sentence is short. The second one has a few words more, and a pause in it. The third one ends the text.",
+            into: app.textViews.firstMatch)
+        app.buttons["Save"].tap()
+        XCTAssert(app.staticTexts["Spoken Text"].waitForExistence(timeout: 5))
+        app.staticTexts["Spoken Text"].tap()
+
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
+        app.buttons["Play"].tap()
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        sleep(1)
+        keep(app, "preparing")
+        let bar = app.sliders["Chapter progress"]
+        XCTAssert(bar.wait(for: \.isAtStart, toEqual: false, timeout: 120))
+        XCTAssert(app.buttons["Skip forward 10 seconds"].isEnabled)
+        sleep(1)
+        keep(app, "speaking")
+        app.buttons["Pause"].tap()
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
+        let rests = bar.value as? String
+        sleep(1)
+        XCTAssertEqual(bar.value as? String, rests)
+        app.buttons["Play"].tap()
+        // Else it could still be the button from before.
+        XCTAssert(app.buttons["Pause"].waitForExistence(timeout: 5))
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 30))
+        XCTAssertEqual(bar.value as? String, "100%")
+        keep(app, "spoken")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(close.waitForExistence(timeout: 5))
+        close.tap()
+    }
+
     /// The offset at the reading line, from what the app says of its text view.
     private func line(_ probe: String) throws -> Int {
         try XCTUnwrap(probe.split(separator: ";").first?.split(separator: " ").last.flatMap { Int($0) }, probe)
@@ -189,4 +242,8 @@ final class ReadingTests: XCTestCase {
         }
         return shot.pngRepresentation
     }
+}
+
+extension XCUIElement {
+    @objc fileprivate var isAtStart: Bool { value as? String == "0%" }
 }

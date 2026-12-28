@@ -7,11 +7,23 @@ protocol SoundOutput: AnyObject {
     func carryOut(_ command: PlayerCommand)
 }
 
-/// Plays files with the player of the system. It decides nothing: which file, from where and what comes next are commands.
-final class FileSound: SoundOutput {
+/// What is loaded: a file or speech. After `end` it says nothing any more.
+protocol LoadedSound: AnyObject {
+    var plays: Bool { get set }
+    var rate: Float { get set }
+    func seek(to seconds: Double, plays: Bool, number: UInt64)
+    func end()
+}
+
+/// Sounds files and speech with the system. It decides nothing: what sounds, from where and what comes next are commands.
+final class SystemSound: SoundOutput {
     var report: (UInt64, SoundReport) -> Void = { _, _ in }
 
-    private var loaded: LoadedFile?
+    private let core: any KoroPlayerProtocol
+    private let maker: SpeechMaker
+    /// Once something was spoken.
+    private var engine: SpeechEngine?
+    private var loaded: (any LoadedSound)?
     private var prepared: PreparedFile?
     /// The tests hear nothing: `-mutesSound YES`.
     private let isMuted: Bool
@@ -19,7 +31,10 @@ final class FileSound: SoundOutput {
         private let session = AudioSession()
     #endif
 
-    init(isMuted: Bool = UserDefaults.standard.bool(forKey: "mutesSound")) { self.isMuted = isMuted }
+    init(_ core: any KoroPlayerProtocol, isMuted: Bool = UserDefaults.standard.bool(forKey: "mutesSound")) {
+        (self.core, self.isMuted) = (core, isMuted)
+        maker = SpeechMaker(core)
+    }
 
     func carryOut(_ command: PlayerCommand) {
         let number = command.number
@@ -31,12 +46,20 @@ final class FileSound: SoundOutput {
             loaded = LoadedFile(
                 number, ready ?? Self.player(of: file), start: start, rate: Float(rate), plays: plays, isMuted: isMuted
             ) { [weak self] in self?.report($0, $1) }
-        // The app cannot speak yet, and says so. The sound before it ends all the same.
-        case .speak:
+        case .speak(let rate, let plays):
             loaded?.end()
             loaded = nil
-            report(number, .failed)
-        case .make: break
+            do {
+                let engine = try engine ?? SpeechEngine(isMuted: isMuted)
+                self.engine = engine
+                loaded = LoadedSpeech(number, engine, rate: Float(rate), plays: plays) { [core] in
+                    core.take(number: number, from: $0, count: $1)
+                } report: { [weak self] in self?.report($0, $1) }
+            } catch {
+                logger.error("speech cannot sound: \(error, privacy: .public)")
+                report(number, .failed)
+            }
+        case .make: maker.make(number) { [weak self] in self?.report($0, $1) }
         case .start: loaded?.plays = true
         case .stop: loaded?.plays = false
         case .seek(let seconds, let plays): loaded?.seek(to: seconds, plays: plays, number: number)
@@ -67,8 +90,7 @@ final class FileSound: SoundOutput {
     }
 }
 
-/// The file that sounds. After `end` it says nothing any more.
-private final class LoadedFile {
+private final class LoadedFile: LoadedSound {
     var plays: Bool { didSet { if plays != oldValue { apply() } } }
     var rate: Float { didSet { apply() } }
 
