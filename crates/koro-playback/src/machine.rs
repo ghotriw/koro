@@ -33,6 +33,8 @@ pub struct Machine {
     activation: Option<u64>,
     /// An interruption stopped the sound, and the user did nothing since.
     is_interrupted: bool,
+    /// The system shows what is held, since it was played here.
+    is_offered: bool,
     moving: Option<Moving>,
     prepared: Preparation,
     /// With the entry it is about.
@@ -222,6 +224,7 @@ impl Machine {
         let mut commands = turn.commands();
         commands.extend(turn.make());
         turn.go_along();
+        turn.offer();
         let is_due = turn.is_due;
         let shown = turn.shown(around);
         let shown = (shown != self.shown).then(|| {
@@ -893,6 +896,14 @@ impl Turn<'_> {
         Ok(found)
     }
 
+    /// Only a wish to play brings an entry before the system, and then it stays there, also paused.
+    fn offer(&mut self) {
+        let was_offered = self.machine.is_offered;
+        self.machine.is_offered = self.machine.held.as_ref().is_some_and(|held| {
+            !matches!(held.phase, Phase::Failed(_)) && (held.wants || was_offered && held.has_played)
+        });
+    }
+
     fn shown(&self, (can_go_previous, can_go_next): (bool, bool)) -> Shown {
         let machine = &*self.machine;
         let rate = machine.rate();
@@ -935,6 +946,7 @@ impl Turn<'_> {
             in_book: held.track.in_book,
             is_wanted: held.wants,
             is_preview: !held.has_played,
+            is_offered: machine.is_offered,
             seconds: held.seconds,
             duration: held.sound.as_ref().and_then(|sound| sound.duration),
             share: held.share(),

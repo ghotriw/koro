@@ -5,13 +5,11 @@
 says who does what here.
 
 **State** (28 December 2026): 3a and 3b are done, on both systems: files and speech play, and the text goes along. Both were
-tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **Next is 3c,** which has
-no agreed details yet: write them down here first, as for speech. Until then the model is placed by hand (20 under "Speech").
+tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **3c has begun:**
+its details are under "Away from the screen". Until then the model is placed by hand (20 under "Speech").
 
 Left over from 3a and 3b:
 
-- A text with nothing to say, such as `* * *` alone, stops the book. The fix belongs into the fork xn-ptts, and waits for the
-  user's word (see "How texts and words are cut").
 - The memory with the reader open is not measured, and headphones that change while speech sounds were not tried.
 - Android: when the last chapter is very short, its last line can be under the player bar until the user scrolls.
 - The way back after a link is kept by both apps. It could move into the core.
@@ -62,7 +60,7 @@ the report is made** and not when it is handled.
 - **`Time` counts only while the sound is started.** Stopped sound is where it was sought, whatever the player rounds it
   to.
 - **An activation** has a number too. `ActivationFailed` of an earlier one stops nothing.
-- **What was prepared** lives until `DropPrepared`, or until a `Load` or `Speak` names its number and takes it over. Its
+- **What was prepared** lives until `DropPrepared`, or until a `Load` names its number and takes it over. Its
   failure is only noted: the chapter is then loaded as usual.
 - **A read of the library that fails** during `handle` stops the sound and is shown as the reason. The entry stays the one
   that played last, and no note is lost, since it may still be there.
@@ -75,10 +73,10 @@ the report is made** and not when it is handled.
 |---|---|
 | The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (the entry its bar showed, and seconds or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
 | A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack(place)` |
-| The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `Ended`, `Prepared`, `PrepareFailed` |
+| The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `RanDry`, `Ended`, `Made`, `MakeFailed`, `Prepared`, `PrepareFailed` |
 | The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
 | The library | `LibraryChanged(changes)` |
-| The app | `Launched`, `Quitting` |
+| The app | `Launched`, `Quitting`, `VoiceChosen(voice)`, `EnginesChanged(engines)` |
 
 **Where a button is decides what it does.** Play in a free reader starts at the place it shows, and in the mini player
 goes on with the sound. Next in a book asks first on a screen, in the window it was pressed in, and never from the system.
@@ -97,11 +95,12 @@ Sound that breaks off after it began, as a file that is damaged further on, is `
 | `Load(n, file, start, rate, plays, prepared)` | |
 | `Speak(n, rate, plays)`, `Make(m)` | See "Speech" |
 | `Start(n)`, `Stop(n)`, `Seek(n, seconds, plays)`, `SetRate(n, rate)`, `Unload(n)` | |
-| `Prepare(n, file or speech)`, `DropPrepared(n)` | The next chapter, 30 s of listening before the end |
+| `Prepare(n, file)`, `DropPrepared(n)` | The next chapter, 30 s of listening before the end. Speech is prepared by a `Make` |
 | `Activate(n)`, `Deactivate(n)` | The audio session of iOS, the audio focus of Android. The Mac answers `Activated` at once |
 
 **What to show** is one value: the entry and its book, idle, preparing, playing, paused, waiting (and for what), finished
-or failed (and why); whether it is only previewed, which shows no mini player; seconds, length, share and rate; the range
+or failed (and why); whether it is only previewed, which shows no mini player; whether the lock
+screen has it; seconds, length, share and rate; the range
 of the spoken word with the identity of the text it is in; whether Next, Previous and seeking are possible; a question
 that is open; an entry that was passed over; and for each reader whether it follows, which chapter its player bar
 controls, with the seconds, length and share of that chapter, what its buttons can do, and where its text has to go. The mini
@@ -393,8 +392,8 @@ measured.
   initials and `St.`, where it cuts a name in two.
 - **The words of a group** are found in its text as in koro-swift: without the marks around them, and those that Phonon told no time for
   share the gap by their length. Phonon gives the words as they are in the text, so unlike there no other spelling is looked for.
-- **Open:** where nothing is left to say, as in a chapter of `* * *` alone, Phonon gives an error, and the book stops there with "The
-  audio can't be played". Inside a text it passes over such marks. It belongs into the fork: one group without a sound.
+- Inside a text Phonon passes over marks with nothing to say, such as `* * *`. A text of them alone is an error of the engine, which is
+  a matter of xn-ptts and not of this repository.
 - With Phonon on the Mac, 6 calls one after the other gave all words of 7 minutes once and in their order, begun in the middle of a
   chapter and at its start.
 
@@ -412,6 +411,92 @@ for those that need a sound.
 
 Not ported, since there are no jobs before phase 4: the tests about the queue, priorities and downloads.
 
+## Away from the screen
+
+**Agreed before code** (28 December 2026). The behaviour is that of `PlaybackAudioSession`, `NowPlayingPublisher`,
+`ReaderNowPlaying` and `AudioSessionController` in koro-swift. Android has no model there: it does the same by its own means.
+
+### What the system shows
+
+1. **It shows what plays from the first Play on,** until the player is closed or fails, also paused, waiting and finished. An entry
+   that was only opened, or brought back after a launch, is not there before its first Play. The core says so in a new field of
+   `Shown`, `is_offered`, so that both apps have one rule.
+2. **Title, folder, cover:** the title of the entry, the name of its folder ("Koro" without one) and the cover of the library, or the one
+   drawn from the title. `Shown` names the folder; its name and cover are in `LibraryModel.folders`, which is read again after each
+   change of a folder, also when no list is on the screen. So what the system shows is made anew when either of the two changes. While
+   speech is prepared or the entry waits, the reason comes before the name: "Preparing speech… · Emma". It then counts as
+   paused for the clock, or the system would let the time run on.
+3. **The time** is told when something happens and not 20 times a second: the system counts on by itself. It is told again when it is more
+   than 0.5 s beside, as after a stall. Speech has no length and no slider there, as in the bar. On iOS the app takes the lock screen
+   back when it comes to the front, if it plays and another app got it meanwhile: from the background the system ignores that.
+4. **Buttons:** Play, Pause, 10 s back and forward, Next, Previous, and the slider for a file. They are events from `System`, so Next in a
+   book does not ask. What cannot be done is disabled.
+5. **The two buttons beside Play should be the skips, on both systems:** a wrong touch on Next loses the place in a book. iOS showed those
+   when it was offered both. On Android the app asks for it, with Next and Previous outside them. Two and three presses on headphones
+   should be Next and Previous. The system and the headphones have the last word, so both are looked at on the phones.
+
+### Interruptions and outputs
+
+6. **A call, an alarm, Siri or another app** is `InterruptionBegan`. The core has the rest and its tests: it pauses, and
+   goes on only when the system says so, the sound was wanted before (also while it was still prepared), and the user did nothing
+   meanwhile.
+7. **Android says it by the audio focus.** Lost for a while is `InterruptionBegan`, back is `InterruptionEnded(true)`. Lost for good is
+   `InterruptionBegan` and at once `InterruptionEnded(false)`: another player took over. Where others would only be quieter, as for a
+   voice that gives directions, speech pauses. A focus that comes back when nobody wants it any more is let go, and so is that of an
+   entry that finished with nothing after it. On iOS the session stays then, as in koro-swift: letting it go could start the music of
+   another app. Every Play asks anew.
+8. **Pulled out headphones** are `OutputLost`: a pause that nothing ends but the user. On iOS the reason of the route change says it, on
+   Android `ACTION_AUDIO_BECOMING_NOISY`. Headphones that are put in change nothing.
+9. **After `OutputLost` nothing goes on by itself.** iOS interrupts the session of the app that is Now Playing when its output goes, and
+   `AVPlayer` pauses. `AVAudioEngine` stops at any change of the output, also when headphones are put in, and there our app starts it
+   again by itself, as it has to. That it does not do so after a lost output is tried on the iPhone, with a file and with speech.
+10. **A sound that is stopped while its session is activated** is started again once that is done, as in koro-swift: letting go of the
+    session a moment before can stop it. Our app does not do that yet. Only the last `Activate` counts, and only if the sound
+    should still play: a late answer never undoes a Pause.
+11. **Android asks for the focus before anything sounds,** and since Android 15 it gives the focus only to an app that is in front or has a
+    service in the foreground. So the order is: the service, unless the app is in front; then the focus; then the sound. That matters for
+    Play on the lock screen after a long pause. The core can say `Activate` after the `Load` of the same answer, when a reader starts
+    another chapter. So the app holds every new sound back until the focus is there, and after a refusal until the next `Activate`. On iOS
+    the sound still does not wait (4 under "Settled here").
+
+On iOS the app uses what koro-swift does: `MediaSession` of the framework NowPlaying, the messages `didBecomeInactive` with
+`systemInterruption` and `resumptionRecommendation` of the audio session, and for a lost output the reason `oldDeviceUnavailable` of the
+route change. An interruption with the reason `routeDisconnected` is `OutputLost` too, and no `InterruptionBegan`. The older
+`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter` and `interruptionNotification` are not used.
+
+### Staying alive
+
+12. **iOS** lets the app run while it sounds. While speech is prepared nothing does, for up to 10 s, so a background task holds the app
+    then. It has a limit, too. When the system ends it, the app pauses as by the button, so that `make` stops and the lock screen
+    is right, and lets the task go. Phonon uses no GPU, which would be refused in the background.
+13. **Android gets a `MediaSessionService`** of Media3 (`media3-session`, a new dependency) of the type `mediaPlayback`, with one
+    `MediaSession` for the process. Its player is none of our `ExoPlayer`s, since each file and `Speak` has its own: it is a
+    `SimpleBasePlayer` that shows what `PlayerModel` shows and makes events of the buttons. So files, speech and the way between them are one
+    session, and the core stays the only one that decides.
+14. **The service is started at the first Play** and is in the foreground while the state is `Playing` or `Preparing`, and 10 minutes
+    after that, which is the default of Media3 and its longest. `Waiting` counts as paused, also when the user has pressed Play: a file
+    or a model can never come. If the service is no more in the foreground when a long call ends, and Android does not let it come back,
+    the sound stays paused. The service opens no library: it uses that of the process, which the activity has opened (16).
+15. **The processor is kept awake** by a wake lock in the same two states, and not after them. While something sounds Android does it, but
+    not while speech is made and nothing sounds.
+16. **When the app is swiped away on Android** it plays on if it plays, else the service ends. iOS ends the app and the sound. Once the
+    process is gone, headphones do not start it again, as in koro-swift. Android could do that ("playback resumption"); it would be a
+    new feature, and the user does not want it.
+
+### Order
+
+The tests come before the code they test. What cannot be tested without a phone is in step 4.
+
+1. The core: `is_offered`, with the tests of `NowPlayingPublisherTests` on when something is shown.
+2. Apple: interruptions, outputs and 10, with a session that a test plays; then Now Playing, on iOS and the Mac, with the rest of
+   `NowPlayingPublisherTests`: nothing is told twice, the time only when it strays, and a pause stands still.
+3. Android: focus, outputs and the wake lock; then the service and its session. The same tests for the player of the session, and that
+   each button is the right event, that waiting is no playing, and that one session goes from a file to speech.
+4. By hand on both phones: a call, an alarm, another player, headphones pulled out during a file and during speech, two and three presses,
+   the lock screen, swiping the app away.
+5. Two hours on each phone, locked and not charging, across chapters without audio. Noted before and after: battery, memory, how often it ran
+   dry. The Redmi has rules of its own against apps in the background; if they stop it, the setting that helps is written down here.
+
 ## Settled here
 
 1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
@@ -420,7 +505,7 @@ Not ported, since there are no jobs before phase 4: the tests about the queue, p
    while the sound played, the pause notes its own, which is what the user heard last.
 2. **A place that could not be stored** is known to the library all the same and is tried again. The user is told once.
 3. **The core stores.** The app only gives it the time to: `store()`. No app has to know what belongs into one change.
-4. **Play does not wait for the audio session.** The sound starts, and if the activation fails it is shown paused.
+4. **Play does not wait for the audio session** of iOS; for Android see 11 under "Away from the screen". The sound starts, and if the activation fails it is shown paused.
    Interruptions go on only when the system says so and the user did nothing meanwhile. On Android the app reports the
    loss of focus as these events too: the handling built into Media3 stays off, or two rules would answer.
 5. **One word with its time:** `TimedWord` in `koro-book`, for the store, speech, alignment and both apps. `WordTiming`
@@ -435,8 +520,8 @@ Not ported, since there are no jobs before phase 4: the tests about the queue, p
    under "Speech".
 8. **What played last is a row of the library** (`playing_entry`), as `UserDefaults` had it. It stays on its device and is
    in no manifest. The format has just changed and is on no device yet, so this costs nothing now.
-9. **The library is opened by the process, not by a window.** On Android the service will call `LibraryModel.open()` (3c); until then
-   the activity does. On Apple `Launcher` opens it from the app and no more from the `.task` of a window. A failure is still shown by
+9. **The library is opened by the process, not by a window.** On Android the activity calls `LibraryModel.open()`, and the
+   service of 3c uses the library that is open. On Apple `Launcher` opens it from the app and no more from the `.task` of a window. A failure is still shown by
    the first window.
 
 ## Order of the work
@@ -445,7 +530,7 @@ Not ported, since there are no jobs before phase 4: the tests about the queue, p
   the library; then `KoroPlayer`; then Apple with `AVPlayer`; then Android with Media3. `koro-cli library FOLDER align`
   aligns a recording and puts it into a test library.
 - **3b, speech:** the trait and the buffer; the tests of `BookSpeechPlaybackTests` and `EntrySpeechTests`; sound on both
-  systems; a jump on the Redmi, which takes 1.4 s now.
+  systems; a jump on the Redmi (see "Measured").
 - **3c, away from the screen:** the service with one `MediaSession` for files and speech, Now Playing, headphones,
   interruptions.
 
@@ -473,7 +558,7 @@ cargo test any_history` tries other histories. In them the app also quits and is
 button that is shown as one that works has to do something. They found seven faults that no written case had. One they missed:
 after a jump the engine went on with the old text, up to its two minutes. The model of the engine looked its text up anew each
 time, while the real one keeps it until the call returns. The test app showed it in the emulator, and now the histories keep it too.
-Not ported: the tests of what the system shows and of restores, which are not here yet.
+Not ported: the tests of restores, which are not here yet. Those of what the system shows come with 3c.
 
 Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.
 

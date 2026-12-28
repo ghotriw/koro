@@ -16,8 +16,11 @@ pub struct Shown {
     pub in_book: bool,
     /// The user wants it to play: the button is Pause, also while it loads or waits.
     pub is_wanted: bool,
-    /// It was never played, only opened: no mini player and nothing on the lock screen.
+    /// It was never played, only opened: no mini player.
     pub is_preview: bool,
+    /// The lock screen and the headphones have it: from the first Play on, until the player lets it go or fails. One that a launch
+    /// brought back waits for its Play.
+    pub is_offered: bool,
     pub seconds: f64,
     pub duration: Option<f64>,
     /// Of the entry, 0 to 1.

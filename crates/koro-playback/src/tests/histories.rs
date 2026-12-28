@@ -195,6 +195,9 @@ impl History {
         assert!(!stops || !test.shown.is_wanted, "a stop holds: {:#?}", self.done);
         let sounds = test.player.sound.as_ref().is_some_and(|sound| sound.plays);
         assert!(!sounds || test.shown.is_wanted, "{:#?}", self.done);
+        let can_be_offered = test.has_mini_player() && !matches!(test.shown.state, State::Failed(_));
+        assert!(!test.shown.is_offered || can_be_offered, "{:#?}", self.done);
+        assert!(!test.shown.is_wanted || test.shown.is_offered, "{:#?}", self.done);
         let speaks = test.player.sound.as_ref().is_some_and(|sound| sound.file.is_none());
         assert!(!speaks || !self.engines.is_empty(), "the model is gone: {:#?}", self.done);
         for &make in &test.player.makes {

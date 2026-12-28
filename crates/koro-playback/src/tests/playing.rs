@@ -523,3 +523,58 @@ fn a_chapter_that_was_only_opened_is_not_what_played_last() {
     test.relaunch();
     assert_eq!((test.held(), test.shown.seconds), (Some(0), 60.0));
 }
+
+// The lock screen.
+
+#[test]
+fn the_lock_screen_has_nothing_before_the_first_play() {
+    let mut test = collection(&[Audio, Audio]);
+    assert!(!test.shown.is_offered);
+    test.open(1, 0);
+    assert!(test.shown.entry.is_some() && !test.shown.is_offered, "it was only opened");
+    test.press_in(1, Button::Play);
+    assert!(test.shown.is_offered);
+    test.press(Button::Pause);
+    assert!(test.shown.is_offered);
+    test.press(Button::Next);
+    assert_eq!((test.held(), test.shown.is_wanted, test.shown.is_offered), (Some(1), false, true));
+
+    test.relaunch();
+    assert!(test.has_mini_player() && !test.shown.is_offered, "a launch only brings it back");
+    test.press(Button::Play);
+    assert!(test.shown.is_offered);
+}
+
+#[test]
+fn the_lock_screen_keeps_what_finished_until_the_player_lets_it_go() {
+    let mut test = collection(&[Audio]);
+    test.play(0);
+    test.end();
+    assert_eq!((&test.shown.state, test.shown.is_offered), (&State::Finished, true));
+    test.press(Button::Close);
+    assert!(!test.shown.is_offered);
+    // The same one again.
+    test.play(0);
+    assert!(test.shown.is_offered);
+}
+
+#[test]
+fn the_lock_screen_loses_what_cannot_be_played() {
+    let mut test = collection(&[Audio]);
+    test.play(0);
+    test.report(Report::Failed);
+    assert!(matches!(test.shown.state, State::Failed(_)) && !test.shown.is_offered);
+    test.press(Button::Play);
+    assert!(test.shown.is_offered, "it is tried again");
+}
+
+#[test]
+fn the_lock_screen_keeps_a_chapter_that_waits_for_its_audio() {
+    let mut test = book(&[Audio, Silent]);
+    test.play(0);
+    test.press(Button::Next);
+    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Waiting(Waiting::Model)));
+    assert!(test.shown.is_offered);
+    test.press(Button::Pause);
+    assert!(test.shown.is_offered);
+}
