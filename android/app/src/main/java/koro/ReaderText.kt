@@ -1,6 +1,7 @@
 package koro
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -48,6 +49,9 @@ class ReaderText(private val source: ReadingText) {
 
     /** The blocks on the screen, by their index. Only those: a book has tens of thousands. */
     val shown = HashMap<Int, ShownBlock>()
+
+    /** Grows when a picture on the screen gets another height, which moves what is below it. */
+    var pictureChanges by mutableIntStateOf(0)
 
     init {
         blocks = ArrayList(source.blocks.size)

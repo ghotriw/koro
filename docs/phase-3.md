@@ -241,8 +241,13 @@ that the app gives it, and names it in its events.
 - A text under another screen is not kept, but its `ReaderPlayback` is: for the core it stays open until the user goes back
   from it, as on Apple. After the end of the activity or the process it opens anew where it was. One that followed the sound opens at
   the place of the sound, and not at its line, or the core would take it for a chosen place. If it was where a link led, the core first gets the place from before it and then the link, so it is still no reading.
-- The text goes along with the word at the top line, since that is where this reader reads and opens (Apple: at a third of
-  the height). It waits for 3 s after a touch, as on Apple.
+- **The reading line is a third down the screen,** as on Apple; in phase 2 it was the top line. The text goes along with the word
+  there, a place opens there, and it is what counts as read, so what was just heard stays in sight. It is a share of the window
+  and not of the list, which gets smaller when the player bar comes: that would have been a reading. At the start and the end
+  of a text, which do not come to the line, the place is the one that was shown last. In a window so short
+  that a third would be under the bars it is the middle of the list. Another size brings the same words back, also those that
+  were scrolled to just now. So does a picture that gets its height once it is read.
+  It waits for 3 s after a touch, as on Apple.
 - The app stores in `onStop`, in the scope of the process.
 - Without a service the system can stop the sound any time once the app is not on the screen, and another app that takes the
   audio focus is not heard of. Both come with 3c.

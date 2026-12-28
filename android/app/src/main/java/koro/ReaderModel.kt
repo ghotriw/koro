@@ -2,6 +2,7 @@ package koro
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
@@ -82,7 +83,7 @@ suspend fun LibraryModel.open(opening: Opening, left: Int?): Opened = try {
     Opened.Failed(error.message ?: error.toString())
 }
 
-/** The line at the top of the screen, where the user reads. */
+/** The line a third down the screen, where the user reads: what they have just heard or read stays in sight above it. */
 interface ReadingLine {
     /** The offset it starts at. */
     fun current(): Int
@@ -118,11 +119,20 @@ class ReaderModel(
     /** The text of a note reference the user tapped. */
     var note by mutableStateOf<TextTarget.Note?>(null)
 
-    /** The place at the line, or the one that was shown last: the end of a text does not come up to the line. */
+    /** The place at the line, or the one that was shown last: the start and the end of a text do not come to the line. */
     private var offset = 0
+    /** That place as the text shows it: while the text is held the sound goes on without it. */
+    private var displayed by mutableIntStateOf(0)
     /** The line that was there when a place was told, or shown; none while a place is being shown. */
-    private var known: Int? = null
+    private var known by mutableStateOf<Int?>(null)
+    /** Where the user is, also while they scroll. */
+    val place: Int get() {
+        val now = line.current()
+        return if (known == null || now == known) displayed else now
+    }
     private var moving: Job? = null
+    /** The text got another size during a move, which goes on: its place is shown once more. */
+    private var isResized = false
 
     /** Where the text goes with the sound; none when it does not. */
     var follow: TextRange? = null
@@ -162,6 +172,7 @@ class ReaderModel(
             if (place is Opening.Place.Chosen && left.value == null && text.has(place)) tell { ReaderEvent.PlaceChosen(it) }
         }
         val start = offset
+        displayed = start
         move { show(start) }
     }
 
@@ -196,12 +207,14 @@ class ReaderModel(
         known = now
         left.value = now
         offset = now
+        displayed = now
         tell { ReaderEvent.ReadTo(it) }
     }
 
     /** Shows a place. That alone is no reading. */
     private suspend fun show(offset: Int) {
         this.offset = offset
+        displayed = offset
         try {
             place { line.show(offset) }
         } finally {
@@ -212,14 +225,37 @@ class ReaderModel(
 
     private suspend fun place(work: suspend () -> Unit) {
         known = null
+        var isThere = false
         try {
             work()
+            isThere = true
         } finally {
-            // The user can take the text away before it is there.
             val now = line.current()
             known = now
-            left.value = now
+            // The user can take the text away before it is there.
+            if (!isThere) {
+                offset = now
+                displayed = now
+            }
+            left.value = displayed
         }
+    }
+
+    /** The text has another size, and the user was at this place before that. It comes back to the line. */
+    fun resized(before: Int) {
+        if (moving?.isActive == true) {
+            isResized = true
+            return
+        }
+        if (before != displayed) {
+            // They had scrolled there, and that is not told yet.
+            offset = before
+            displayed = before
+            tell { ReaderEvent.ReadTo(it) }
+        }
+        // What is at the line now is not where they are.
+        known = null
+        move { show(before) }
     }
 
     /** The place in its chapter; none in one that cannot be read. */
@@ -251,6 +287,10 @@ class ReaderModel(
         moving = scope.launch {
             before?.cancelAndJoin()
             work()
+            while (isResized) {
+                isResized = false
+                show(displayed)
+            }
         }
     }
 
@@ -423,6 +463,7 @@ class ReaderModel(
                 val target = follow?.takeIf { it != reached } ?: break
                 reached = target
                 offset = target.min
+                displayed = target.min
                 place { line.reveal(target.min) }
             }
         }

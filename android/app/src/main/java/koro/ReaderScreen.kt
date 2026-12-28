@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
@@ -155,9 +157,13 @@ private fun Reader(
     close: () -> Unit,
 ) {
     val text = shown.text
-    val list = rememberLazyListState(text.firstBlockAt(shown.offset))
+    // A third of what the bars leave free on a phone. Not of the list: that is smaller once the player bar is there, and the
+    // line need not move by that.
+    val window = LocalWindowInfo.current
+    val height = { window.containerSize.height * 2 / 9 }
+    val list = rememberLazyListState(text.firstBlockAt(shown.offset), -height())
     val selector = remember(text) { Selector(text, list) }
-    val line = remember(text) { ListReadingLine(text, list, selector) }
+    val line = remember(text) { ListReadingLine(text, list, selector, height) }
     val library = LocalLibrary.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -166,14 +172,14 @@ private fun Reader(
             if (!browse(context, address)) library.problem = "No app here opens $address"
         }
     }
-    KeepPlace(list, model, shown, opening.place)
+    KeepPlace(list, line, model, shown, opening.place)
     LaunchedEffect(text, library.noteRevision) {
         library.attempt {
             text.noted = text.places(library.ask { loadNotes(it, opening.id, opening.isBook) }.flatMap { it.notes })
         }
     }
 
-    val chapter by remember(text) { derivedStateOf { text.chapterAt(line.current()) } }
+    val chapter by remember(text) { derivedStateOf { text.chapterAt(model.place) } }
     val copy = rememberCopy()
     var showsChapters by remember { mutableStateOf(false) }
     var showsNotes by rememberSaveable { mutableStateOf(false) }
@@ -299,40 +305,50 @@ private fun LinksSheet(links: List<Pair<String, ReadingSpan>>, close: () -> Unit
     }
 }
 
-/** The line at the top of a list. All it needs is in the last measuring of the list, which is there at once after a scroll. */
-class ListReadingLine(private val text: ReaderText, private val list: LazyListState, private val selector: Selector) : ReadingLine {
+/** The line at a height of a list, in pixels from its top: at `share`, but in a short window not below the middle. All it needs is in the last measuring of the list, which is there at once after a scroll. */
+class ListReadingLine(
+    private val text: ReaderText, private val list: LazyListState, private val selector: Selector, private val share: () -> Int,
+) : ReadingLine {
+    var height = share()
+    val pictureChanges get() = text.pictureChanges
+
+    /** What the lines and the place of this one depend on: how wide the text is, and the height this should have. */
+    fun size(): IntSize {
+        val free = list.layoutInfo.viewportSize
+        // Before the first layout there is none.
+        return IntSize(free.width, if (free.height > 0) minOf(share(), free.height / 2) else share())
+    }
+
     /** The one found last: once the screen is gone, nothing says where its lines were. */
     private var last = 0
 
-    /** The first line that is not above the top. */
     override fun current(): Int {
         if (!selector.isGone) last = find()
         return last
     }
 
     private fun find(): Int {
-        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 } ?: return 0
+        // One that ends there by a pixel or two is read.
+        val at = height + 2
+        val items = list.layoutInfo.visibleItemsInfo
+        // The end of a short text can be above it.
+        val item = items.firstOrNull { it.offset + it.size > at } ?: items.lastOrNull() ?: return 0
         val start = text.blocks[item.index].start.toInt()
         val shown = text.shown[item.index] ?: return start
-        val above = -(item.offset + shown.top).toFloat()
-        if (above <= 0) return start
-        val layout = shown.layout
-        var line = layout.getLineForVerticalPosition(above)
-        // A line that is cut by a pixel or two is read.
-        if (layout.getLineTop(line) < above - 2 && line + 1 < layout.lineCount) line += 1
-        return start + layout.getLineStart(line)
+        val inside = (at - item.offset - shown.top).toFloat()
+        return if (inside <= 0) start else start + shown.layout.run { getLineStart(getLineForVerticalPosition(inside)) }
     }
 
     override suspend fun show(offset: Int) {
         val index = text.firstBlockAt(offset)
         // Both measure the list before they return.
-        list.scrollToItem(index)
+        list.scrollToItem(index, -height)
         val item = list.layoutInfo.visibleItemsInfo.find { it.index == index } ?: return
         val shown = text.shown[index] ?: return
         val inside = (offset - text.blocks[index].start.toInt()).coerceIn(0, shown.layout.layoutInput.text.length)
         val line = shown.layout.getLineForOffset(inside)
         // The start of a block shows it with the space above it.
-        if (line > 0) list.scrollBy(item.offset + shown.top + shown.layout.getLineTop(line))
+        if (line > 0) list.scrollBy(item.offset + shown.top + shown.layout.getLineTop(line) - height)
     }
 
     override suspend fun reveal(offset: Int) {
@@ -341,14 +357,35 @@ class ListReadingLine(private val text: ReaderText, private val list: LazyListSt
         val layout = text.shown[index]?.layout
         if (item == null || layout == null) return show(offset)
         val line = layout.getLineForOffset((offset - text.blocks[index].start.toInt()).coerceIn(0, layout.layoutInput.text.length))
-        val way = item.offset + if (line > 0) text.shown.getValue(index).top + layout.getLineTop(line) else 0f
-        if (abs(way) > 2) list.animateScrollBy(way)
+        val way = item.offset - height + if (line > 0) text.shown.getValue(index).top + layout.getLineTop(line) else 0f
+        // At the start and the end of a text there is nothing to scroll.
+        val canMove = if (way < 0) list.canScrollBackward else list.canScrollForward
+        if (abs(way) > 2 && canMove) list.animateScrollBy(way)
     }
 }
 
-/** Shows the place at the start, and tells it when the user stopped scrolling. Opening alone is no reading. */
+/** Shows the place at the start, and tells it when the user stopped scrolling. Opening alone is no reading, and another size is
+ * none either. */
 @Composable
-private fun KeepPlace(list: LazyListState, model: ReaderModel, shown: OpenedText, place: Opening.Place) {
+private fun KeepPlace(list: LazyListState, line: ListReadingLine, model: ReaderModel, shown: OpenedText, place: Opening.Place) {
+    LaunchedEffect(model) {
+        var size = line.size()
+        var pictures = 0
+        // Where the user was in the last text of this size: in the next one other words are at the line.
+        var seen = model.place
+        snapshotFlow { Triple(line.size(), line.pictureChanges, model.place) }.collect { (now, changes, place) ->
+            // While the user scrolls, a picture that comes in must not stop them.
+            val isMoved = now != size || changes != pictures && !list.isScrollInProgress
+            pictures = changes
+            if (!isMoved) {
+                seen = place
+            } else {
+                size = now
+                line.height = now.height
+                model.resized(seen)
+            }
+        }
+    }
     LaunchedEffect(model) {
         snapshotFlow { list.isScrollInProgress }.collectLatest { scrolls ->
             if (scrolls) {
@@ -406,7 +443,13 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
     val inset = Modifier.fillMaxWidth().padding(start = (20 + indent).dp, end = 24.dp)
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     when (val kind = block.kind) {
-        is ReadingBlockKind.Image -> Picture(images[kind.resource], kind.description, inset)
+        is ReadingBlockKind.Image -> {
+            var height by remember { mutableIntStateOf(0) }
+            Picture(images[kind.resource], kind.description, inset.onSizeChanged {
+                if (height != 0 && it.height != height) text.pictureChanges += 1
+                height = it.height
+            })
+        }
         is ReadingBlockKind.SceneBreak -> Text("* * *", inset.padding(vertical = 16.dp), quiet, textAlign = TextAlign.Center)
         is ReadingBlockKind.Unreadable -> Text("This chapter cannot be opened", inset.padding(vertical = 16.dp), quiet)
         else -> {

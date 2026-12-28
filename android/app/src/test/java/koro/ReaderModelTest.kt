@@ -42,10 +42,12 @@ class ReaderModelTest {
         var gate: CompletableDeferred<Unit>? = null
         /** Where the last screen of the text begins. */
         var end = Int.MAX_VALUE
+        /** What is at the line while the first screen of the text is shown. */
+        var start = 0
         override fun current() = offset
         override suspend fun show(offset: Int) {
             gate?.await()
-            this.offset = minOf(offset, end)
+            this.offset = offset.coerceIn(start, end)
             if (isTaken) throw CancellationException()
         }
         override suspend fun reveal(offset: Int) = show(offset)
@@ -111,6 +113,80 @@ class ReaderModelTest {
         model.tellPlace()
         advanceUntilIdle()
         assertEquals(readTo("1", 4), player.read.last())
+    }
+
+    /** The first screen cannot be scrolled, so the line is further down than the user is. */
+    @Test fun theStartIsThePlaceUntilTheUserReadsOn() = runTest {
+        line.start = second + 2
+        reader()
+        assertEquals(0, model.place)
+        model.tellPlace()
+        advanceUntilIdle()
+        assertEquals(emptyList<ReaderEvent>(), player.read)
+        // A new activity opens it there too, and not at the line.
+        assertEquals(0, left.value)
+        line.offset = second + 4
+        assertEquals(second + 4, model.place)
+        model.tellPlace()
+        advanceUntilIdle()
+        assertEquals(listOf(readTo("1", 4)), player.read)
+        assertEquals(second + 4, left.value)
+    }
+
+    @Test fun anotherSizeShowsTheSamePlace() = runTest {
+        reader(at = second + 4)
+        // The lines break elsewhere.
+        line.offset = second + 1
+        model.resized(second + 4)
+        assertEquals(second + 4, model.place)
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        model.tellPlace()
+        advanceUntilIdle()
+        assertEquals(emptyList<ReaderEvent>(), player.read)
+    }
+
+    /** The phone is turned before the text has rested long enough to tell it. */
+    @Test fun anotherSizeKeepsWhatWasJustScrolledTo() = runTest {
+        reader()
+        line.offset = 4
+        val before = model.place
+        line.offset = 2
+        model.resized(before)
+        advanceUntilIdle()
+        assertEquals(listOf(readTo("0", 4)), player.read)
+        assertEquals(4, line.offset)
+        assertEquals(4, left.value)
+    }
+
+    /** The user has just touched the text, so it does not go along with the sound. */
+    @Test fun anotherSizeDoesNotGoToTheSoundWhileTheTextIsHeld() = runTest {
+        reader()
+        model.held(true)
+        show(shown("1", shownReader("1", along = word("1", 4, 7)), word = word("1", 4, 7)))
+        assertEquals(0, model.place)
+        model.resized(model.place)
+        testScheduler.runCurrent()
+        assertEquals(0, line.offset)
+        assertEquals(emptyList<ReaderEvent>(), player.read)
+        // Let go, it does.
+        model.held(false)
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+    }
+
+    /** As when the player bar comes into a short window while a text opens. */
+    @Test fun anotherSizeDuringAMoveDoesNotEndIt() = runTest {
+        reader()
+        line.gate = CompletableDeferred()
+        model.goTo(text.chapters[1])
+        testScheduler.runCurrent()
+        model.resized(0)
+        line.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(ReaderEvent.ChapterOpened(placeIn("1", 0))), player.read)
+        assertEquals(second, line.offset)
+        assertEquals(second, model.place)
     }
 
     @Test fun aPlaceComesBeforeTheButton() = runTest {

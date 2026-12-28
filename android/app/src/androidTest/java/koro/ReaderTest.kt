@@ -1,7 +1,10 @@
 package koro
 
+import android.graphics.Bitmap
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -27,6 +31,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -87,6 +93,8 @@ class ReaderTest {
     private lateinit var book: String
     private var entry = ""
     private var opening by mutableStateOf<Opening?>(null)
+    /** The part of the screen it has, as when it shares it with another app; all of it at first. */
+    private var area by mutableStateOf<DpSize?>(null)
 
     @Before fun importTheBook() {
         folder.mkdirs()
@@ -100,6 +108,7 @@ class ReaderTest {
             "three" to "",
             "four" to "<p>FOUR</p><p>" + (0..<40).joinToString(" ") { "<a href=\"${if (it == 1) "two" else "one"}.xhtml\">here</a>" } + "</p>$filler",
             "aux" to "<p>AUX</p>",
+            "picture" to "<p>BEFORE</p><p><img src=\"tall.png\" alt=\"Tall\"/></p><p>AFTER</p>$filler",
         )
         compose.runOnUiThread { library.open() }
         // Without a library every question to it would wait for ever.
@@ -121,7 +130,9 @@ class ReaderTest {
                     opening?.let {
                         val playback = remember { library.player.reader() }
                         DisposableEffect(Unit) { onDispose { library.player.close(playback) } }
-                        ReaderScreen(it, playback, open = { opening = it }, close = { opening = null })
+                        Box(area?.let { size -> Modifier.size(size) } ?: Modifier) {
+                            ReaderScreen(it, playback, open = { opening = it }, close = { opening = null })
+                        }
                     }
                 }
             }
@@ -176,6 +187,110 @@ class ReaderTest {
         // The words before the target are above the screen, so its paragraph begins there.
         val top = compose.onNodeWithText("TARGET", substring = true).fetchSemanticsNode().positionInRoot.y
         assertTrue("$top", top < 0)
+        leave()
+        assertNull(place())
+    }
+
+    /** How far down the list a text is, as a share of its height once the player bar is there. */
+    private fun height(text: String): Float {
+        compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Play")).fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val node = compose.onNodeWithText(text, substring = true).fetchSemanticsNode()
+        return (node.positionInRoot.y - list.top) / list.height
+    }
+
+    /** What was read last stays in sight above it. */
+    @Test fun aPlaceOpensAThirdDownTheScreen() {
+        open(Opening.Place.Chapter(chapter(1), null))
+        assertEquals(1 / 3f, height("SECOND"), 0.06f)
+        val before = place()
+        rest()
+        assertEquals(before, place())
+        leave()
+        // Before the start there is nothing.
+        open(Opening.Place.Chapter(chapter(0), null))
+        assertEquals(0f, height("MIDDLE"), 0.01f)
+        compose.onNodeWithText("one").assertExists()
+        rest()
+        leave()
+        assertEquals(before, place())
+    }
+
+    /** Also a line inside a paragraph, at each opening. */
+    @Test fun aPlaceStaysWhereItIsHoweverOftenItIsOpened() {
+        open(Opening.Place.Chapter(chapter(1), null))
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 700f), 1000) }
+        leave()
+        val first = place()!!
+        val tops = (1..3).map {
+            open(Opening.Place.Saved)
+            val top = compose.onAllNodes(hasText("Lorem", substring = true)).fetchSemanticsNodes().first().positionInRoot.y
+            compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 300f), 1000) }
+            compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center + Offset(0f, 300f), 1000) }
+            compose.runOnIdle { opening = null }
+            top
+        }
+        assertEquals("$tops", 1, tops.toSet().size)
+        assertEquals(first, place())
+    }
+
+    private fun resize(size: DpSize?) {
+        compose.runOnIdle { area = size }
+        compose.waitForIdle()
+    }
+
+    /** The bars take most of a short window, and the place is in what is left. */
+    @Test fun aPlaceIsInSightInAShortWindow() {
+        area = DpSize(400.dp, 330.dp)
+        open(Opening.Place.Chapter(chapter(1), null))
+        height("SECOND")
+        fun isInSight() {
+            compose.waitForIdle()
+            val list = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+            val node = compose.onNodeWithText("SECOND").fetchSemanticsNode().boundsInRoot
+            assertTrue("$list $node", node.height > 20 && node.bottom <= list.bottom && node.top >= list.top)
+        }
+        isInSight()
+        resize(null)
+        resize(DpSize(400.dp, 330.dp))
+        isInSight()
+        rest()
+        leave()
+        assertNull(place())
+    }
+
+    /** The lines break elsewhere, and that alone is no reading. */
+    @Test fun anotherWidthKeepsThePlace() {
+        open(Opening.Place.Chapter(chapter(0), null))
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 900f), 1000) }
+        rest()
+        val before = place()!!
+        for (width in listOf(250, 330, 290)) resize(DpSize(width.dp, 700.dp))
+        rest()
+        leave()
+        assertEquals(before, place())
+    }
+
+    /** Also what was scrolled to just now, and is not told yet. */
+    @Test fun aTurnRightAfterScrollingLosesNothing() {
+        open(Opening.Place.Chapter(chapter(1), null))
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 900f), 1000) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnUiThread { area = DpSize(300.dp, 700.dp) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.mainClock.autoAdvance = true
+        rest()
+        leave()
+        assertTrue("${place()}", place()!!.offset > 300u)
+    }
+
+    /** It gets another height once it is read, and what is below it moves. */
+    @Test fun aPictureThatComesLaterIsNoReading() {
+        open(Opening.Place.Link(chapter(5), "BEFORE\n".length))
+        rest()
+        rest()
+        assertEquals(1 / 3f, height("AFTER"), 0.06f)
         leave()
         assertNull(place())
     }
@@ -377,8 +492,11 @@ private fun writeBook(file: File, vararg chapters: Pair<String, String>) {
         fun page(body: String) = "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>$body</body></html>"
         add("mimetype", "application/epub+zip")
         add("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
-        add("c.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">test</dc:identifier><dc:title>Test</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${names.joinToString("") { "<item id=\"$it\" href=\"$it.xhtml\" media-type=\"application/xhtml+xml\"/>" }}</manifest><spine>${names.joinToString("") { "<itemref idref=\"$it\"${if (it == "aux") " linear=\"no\"" else ""}/>" }}</spine></package>""")
+        add("c.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">test</dc:identifier><dc:title>Test</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="tall" href="tall.png" media-type="image/png"/>${names.joinToString("") { "<item id=\"$it\" href=\"$it.xhtml\" media-type=\"application/xhtml+xml\"/>" }}</manifest><spine>${names.joinToString("") { "<itemref idref=\"$it\"${if (it == "aux") " linear=\"no\"" else ""}/>" }}</spine></package>""")
         add("nav.xhtml", page("<nav epub:type=\"toc\"><ol>${names.joinToString("") { "<li><a href=\"$it.xhtml\">$it</a></li>" }}</ol></nav>"))
+        val picture = Bitmap.createBitmap(700, 1000, Bitmap.Config.ARGB_8888)
+        zip.putNextEntry(ZipEntry("tall.png"))
+        picture.compress(Bitmap.CompressFormat.PNG, 100, zip)
         for ((name, body) in chapters) add("$name.xhtml", page(body))
     }
 }
