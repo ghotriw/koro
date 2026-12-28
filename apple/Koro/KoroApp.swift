@@ -34,6 +34,15 @@ struct KoroApp: App {
                 default: break
                 }
             }
+            // The system has loaded files of a model, and started the app for them.
+            .backgroundTask(.urlSession(ModelsModel.session)) { await launcher.models().1.waitForDelivery() }
+        #endif
+        #if os(macOS)
+            Settings {
+                if let library = launcher.library, let models = library.models {
+                    SettingsScreen(models: models, player: library.player).frame(width: 480, height: 420)
+                }
+            }
         #endif
     }
 }
@@ -78,6 +87,8 @@ final class Launcher {
     private(set) var state = State.opening
     var library: LibraryModel? { if case .open(let library) = state { library } else { nil } }
     private var isWorking = false
+    /// One for the process: the system knows its session by name.
+    private var opening: Task<(KoroModels, ModelsModel), Never>?
     /// Files another app opened in Koro before the library was there.
     private var waiting: [URL] = []
 
@@ -92,6 +103,28 @@ final class Launcher {
     static let models =
         UserDefaults.standard.string(forKey: "modelsFolder").map { URL(filePath: $0, directoryHint: .isDirectory) }
         ?? folder.deletingLastPathComponent().appending(path: "Models", directoryHint: .isDirectory)
+
+    /// The models do not need a library, and the system can start the app only to give it their files.
+    func models() async -> (KoroModels, ModelsModel) {
+        if let opening { return await opening.value }
+        let folder = Self.models
+        let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let task = Task {
+            let (core, facts) = await blocking {
+                // Without the folder nothing can be loaded, and the user is told of it then. The library opens all the same.
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                // They can be loaded again.
+                var (url, values) = (folder, URLResourceValues())
+                values.isExcludedFromBackup = true
+                try? url.setResourceValues(values)
+                let core = KoroModels(folder: folder.path(percentEncoded: false))
+                return (core, ModelsModel.Facts(core))
+            }
+            return (core, ModelsModel(core, facts, folder: folder, inBackground: !isTest))
+        }
+        opening = task
+        return await task.value
+    }
 
     /// The app opens it and not a window: the system can start the app without one.
     private init() { Task { await open() } }
@@ -127,14 +160,14 @@ final class Launcher {
         isWorking = true
         defer { isWorking = false }
         let path = Self.folder.path(percentEncoded: false)
-        let models = Self.models.path(percentEncoded: false)
+        let (modelCore, models) = await self.models()
         do {
             let (core, player) = try await blocking {
                 let core = try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
-                return (core, KoroPlayer(library: core, models: KoroModels(folder: models)))
+                return (core, KoroPlayer(library: core, models: modelCore))
             }
             let library = LibraryModel(
-                core, player: player, sound: SystemSound(player), lockScreen: SystemLockScreen(), background: Self.background)
+                core, player: player, models: models, sound: SystemSound(player), lockScreen: SystemLockScreen(), background: Self.background)
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []
@@ -182,11 +215,29 @@ nonisolated func blocking<T: Sendable>(
     }
 }
 
+nonisolated func blocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+    }
+}
+
 extension Error {
     /// What went wrong, for the user. The core's errors have a text of their own, which Foundation does not know of: it would
     /// give the name of the case.
     nonisolated var text: String {
-        guard let text = (self as? LibraryError)?.description, let first = text.first else { return localizedDescription }
+        let ofTheCore = (self as? LibraryError)?.description ?? (self as? ModelsError)?.text
+        guard let text = ofTheCore, let first = text.first else { return localizedDescription }
         return first.uppercased() + text.dropFirst()
+    }
+}
+
+extension ModelsError {
+    nonisolated fileprivate var text: String {
+        switch self {
+        case .NoSpace(let needed): "\(Int64(clamping: needed).formatted(.byteCount(style: .file))) of free space are needed."
+        case .Damaged: "A file arrived damaged. Try again."
+        case .InUse: "Somebody listens to it. Stop the speech first."
+        case .Failed(let reason): reason
+        }
     }
 }

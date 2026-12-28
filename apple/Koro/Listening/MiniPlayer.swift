@@ -14,26 +14,29 @@ struct MiniPlayer: View {
         let held = player.held
         if let entry = held.entry, !held.isPreview, entry != shown {
             let folder = library.folder(held.folder)
-            HStack(spacing: 12) {
-                Button { Task { await show(entry) } } label: {
-                    HStack(spacing: 12) {
-                        Cover(title: held.title, path: folder?.cover, symbol: folder?.symbol ?? "doc.text", size: 44)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(held.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                            if let folder { Text(folder.name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            if held.state == .finished { Text("Finished").font(.caption).foregroundStyle(.secondary) }
-                            if held.preparesSpeech {
-                                Text("Preparing speech…").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    Button { Task { await show(entry) } } label: {
+                        HStack(spacing: 12) {
+                            Cover(title: held.title, path: folder?.cover, symbol: folder?.symbol ?? "doc.text", size: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(held.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                if let folder { Text(folder.name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                if held.state == .finished { Text("Finished").font(.caption).foregroundStyle(.secondary) }
+                                if held.preparesSpeech {
+                                    Text("Preparing speech…").font(.caption).foregroundStyle(.secondary)
+                                }
+                                PlayerMessages(held: held)
                             }
-                            PlayerMessages(held: held)
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
+                        .contentShape(.rect)
                     }
-                    .contentShape(.rect)
+                    .accessibilityLabel("Open \(held.title)")
+                    if hasPlay { play }
+                    button("Close", "xmark.circle.fill") { player.press(.close, from: .miniPlayer) }
                 }
-                .accessibilityLabel("Open \(held.title)")
-                if hasPlay { play }
-                button("Close", "xmark.circle.fill") { player.press(.close, from: .miniPlayer) }
+                MissingModel(held: held)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)

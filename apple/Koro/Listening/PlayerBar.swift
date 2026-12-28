@@ -17,7 +17,10 @@ struct PlayerBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if controlsSound { PlayerMessages(held: player.held) }
+            if controlsSound {
+                PlayerMessages(held: player.held)
+                MissingModel(held: player.held)
+            }
             // Another chapter must not get what the user drags in this one.
             let entry = playback.status?.entry
             HStack(spacing: 10) {
@@ -110,6 +113,18 @@ struct PlayerMessages: View {
     var body: some View {
         ForEach(held.messages, id: \.text) { message in
             Text(message.text).font(.caption).foregroundStyle(message.isFailure ? .red : .orange).lineLimit(2)
+        }
+    }
+}
+
+/// Offers the model that the voice waits for.
+struct MissingModel: View {
+    let held: PlayerModel.Held
+    @Environment(ModelsModel.self) private var models: ModelsModel?
+
+    var body: some View {
+        if held.state == .waiting(.model), let models, models.facts.names.contains("phonon") {
+            ModelRow(name: "phonon", models: models).font(.subheadline)
         }
     }
 }

@@ -163,6 +163,49 @@ final class ReadingTests: XCTestCase {
         keep(app, "bold")
     }
 
+    /// Loads the voices from the network into KORO_DOWNLOADS, a folder that is emptied first. The app ends in the middle.
+    @MainActor
+    func testTheVoicesAreDownloaded() throws {
+        continueAfterFailure = false
+        guard let folder = ProcessInfo.processInfo.environment["KORO_DOWNLOADS"], !folder.isEmpty else { throw XCTSkip("DOWNLOADS is not set") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-modelsFolder", folder]
+        app.launch()
+        app.buttons["Settings"].tap()
+        // The mini player offers the same.
+        let form = app.collectionViews.firstMatch
+        let download = form.buttons["Download"]
+        XCTAssert(download.waitForExistence(timeout: 10))
+        keep(app, "voices missing")
+        download.tap()
+        XCTAssert(form.buttons["Pause"].waitForExistence(timeout: 10))
+        // Once a file is here, or there would be nothing to go on from. A fast network has all of them in three seconds.
+        let files = { FileManager.default.enumerator(atPath: folder + "/.loading") }
+        for _ in 0..<600 where files()?.contains(where: { ($0 as? String)?.hasSuffix(".safetensors") == true }) != true {
+            usleep(50_000)
+        }
+        form.buttons["Pause"].tap()
+        XCTAssert(form.buttons["Resume"].waitForExistence(timeout: 10))
+        keep(app, "voices paused")
+        form.buttons["Resume"].tap()
+        XCTAssert(form.buttons["Pause"].waitForExistence(timeout: 10))
+        app.terminate()
+        sleep(3)
+        app.launch()
+        app.buttons["Settings"].tap()
+        let delete = form.buttons["Delete"]
+        let resume = form.buttons["Resume"]
+        // Written when the model is whole. A failure shows "Delete" too.
+        let isInstalled = { FileManager.default.fileExists(atPath: folder + "/phonon/.installed") }
+        for _ in 0..<60 where !(isInstalled() && delete.exists) {
+            XCTAssertFalse(form.buttons["Try Again"].exists)
+            if resume.exists { resume.tap() }
+            sleep(2)
+        }
+        keep(app, "voices installed")
+        XCTAssert(isInstalled() && delete.exists && !form.buttons["Try Again"].exists && !resume.exists)
+    }
+
     /// KORO_MODELS is a folder with the model `phonon`.
     @MainActor
     func testATextIsSpoken() throws {

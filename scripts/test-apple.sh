@@ -6,7 +6,8 @@
 #     scripts/test-apple.sh compile           only builds the app and its interface tests for the simulator
 #     scripts/test-apple.sh simulator BOOK    imports the EPUB, reads, closes and opens it again, and writes an
 #                                             entry. The pictures are in .tmp/shots. ONLY=name runs one test.
-#                                             MODELS=FOLDER, with the model `phonon` in it, also lets it speak
+#                                             MODELS=FOLDER, with the model `phonon` in it, also lets it speak.
+#                                             DOWNLOADS=FOLDER, which is emptied, also downloads the voices
 set -e
 action=test
 cd "$(dirname "$0")/.."
@@ -14,6 +15,11 @@ cd "$(dirname "$0")/.."
 if [ "$1" = simulator ]; then
     export TEST_RUNNER_KORO_BOOK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") TEST_RUNNER_KORO_SHOTS=$PWD/.tmp/shots
     export TEST_RUNNER_KORO_MODELS=${MODELS:+$(cd "$MODELS" && pwd)}
+    if [ -n "$DOWNLOADS" ]; then
+        rm -rf "$DOWNLOADS/phonon" "$DOWNLOADS/.loading"
+        mkdir -p "$DOWNLOADS"
+        export TEST_RUNNER_KORO_DOWNLOADS=$(cd "$DOWNLOADS" && pwd)
+    fi
     mkdir -p .tmp/shots
     device=${DEVICE:-$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)}
     set -- -scheme KoroUITests -destination "id=$device" ${ONLY:+-only-testing:KoroUITests/ReadingTests/$ONLY}

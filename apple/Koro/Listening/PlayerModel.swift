@@ -24,6 +24,7 @@ final class PlayerModel {
     }
 
     private(set) var held = Held()
+    private(set) var voice = firstVoice
     /// The one that is spoken, or where the sound rests.
     private(set) var word: SpokenWord?
 
@@ -47,10 +48,28 @@ final class PlayerModel {
         sound.settle = { [weak self] in self?.settle($0) }
         let rate = UserDefaults.standard.double(forKey: Self.rateKey)
         if rate > 0 { send(.button(from: .system, button: .setRate(rate))) }
+        let settings = UserDefaults.standard
+        voice = Speech(
+            voice: settings.string(forKey: Self.voiceKey) ?? Self.firstVoice.voice,
+            speed: settings.object(forKey: Self.speedKey) as? Double ?? Self.firstVoice.speed)
+        if voice != Self.firstVoice { send(.voiceChosen(voice)) }
         send(.launched)
     }
 
     private static let rateKey = "playbackRate"
+    private static let voiceKey = "voice"
+    private static let speedKey = "voiceSpeed"
+    /// The one the core begins with.
+    private static let firstVoice = Speech(voice: "phonon:Teddy", speed: 1)
+
+    /// The voice of the app, for what has none of its own.
+    func choose(_ voice: Speech) {
+        guard voice != self.voice else { return }
+        self.voice = voice
+        UserDefaults.standard.set(voice.voice, forKey: Self.voiceKey)
+        UserDefaults.standard.set(voice.speed, forKey: Self.speedKey)
+        send(.voiceChosen(voice))
+    }
 
     // MARK: - Events
 

@@ -95,6 +95,7 @@ struct LibraryWindow: View {
         }
         .environment(window)
         .environment(library.player)
+        .environment(library.models)
         .onAppear { library.use(window) }
         .onDisappear { library.close(window) }
         .onChange(of: isActive) { if isActive { library.use(window) } }

@@ -6,6 +6,7 @@ enum DisplayMode: String { case grid, list }
 
 /// A folder with the folders, books and entries in it, or the top of the library.
 struct FolderScreen: View {
+    @State private var showsSettings = false
     let id: String?
     let open: (Route) -> Void
 
@@ -195,7 +196,17 @@ struct FolderScreen: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if id == nil { Button("Notes", systemImage: "note.text") { open(.notes) } }
+            if id == nil {
+                Button("Notes", systemImage: "note.text") { open(.notes) }
+                if let models = library.models {
+                    #if os(macOS)
+                        SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    #else
+                        Button("Settings", systemImage: "gearshape") { showsSettings = true }
+                            .sheet(isPresented: $showsSettings) { SettingsSheet(models: models, player: library.player) }
+                    #endif
+                }
+            }
             Picker("View", selection: $mode) {
                 Label("Grid", systemImage: "square.grid.2x2").tag(DisplayMode.grid)
                 Label("List", systemImage: "list.bullet").tag(DisplayMode.list)

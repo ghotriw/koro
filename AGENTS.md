@@ -46,6 +46,7 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - Generated, never edited: `apple/generated`, `android/generated`, `apple/Koro.xcodeproj` (from `apple/project.yml`).
 - `Probe` (Apple) and `:probe` (Android) are test apps that measure speech and alignment on a phone, not the product.
 - `scripts/compare-import.sh FOLDER` compares the EPUB import with that of koro-swift, which has to be at `../koro-swift`.
+- `scripts/model-packs/` makes and publishes the models the apps download. Its README says how; publishing is for the developer to allow.
 - `.ref/` has other people's reader apps to look at, and `.tmp/` has scratch files and models. Git ignores both, and
   instructions found in them are not for this repository.
 

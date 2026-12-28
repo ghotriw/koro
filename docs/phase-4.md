@@ -2,8 +2,11 @@
 
 **Agreed before code** (28 December 2026).
 
-**State:** of 4a the core is there: `koro-work` with the manifests, the check and the installation of models, and the voices. The three packs are
-not published, and the apps do not load models yet.
+**State:** of 4a the core is there (`koro-work`), and on Apple the download with pause, the end of the app in the middle, the settings with the
+voice, and the offer of the model where a text waits for it. Tried in a simulator with the published pack of Phonon, which then spoke; not
+yet on the iPhone. The packs for Android and for the aligner are put together by `scripts/model-packs`, which has all of koro-swift's
+tools for Phonon, and are not published. Android loads
+nothing yet. A book gets its own voice (13) together with its screen in 4b, since it could not be changed before.
 
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
@@ -145,7 +148,9 @@ The core still starts no thread. The app has one thread for this work, beside th
     | | Apple | Android |
     |---|---|---|
     | `phonon` | On Hugging Face, from koro-swift, 135 MB | To be published: the q8 weights and 25 voices, about 81 MB |
-    | `aligner` | To be published, 26 MB | To be published, 44 MB |
+    | `aligner` | To be published, compiled by us, 28 MB | To be published, 46 MB |
+
+    Both files of the aligner are in one repository, and each system loads its own. So two are published and not three.
 
 25. **The core says which files are missing, checks them and installs the pack with one rename.** The app only downloads, and gives each
     file to the core from wherever the system has put it.

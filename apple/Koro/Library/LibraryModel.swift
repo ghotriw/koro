@@ -25,6 +25,8 @@ final class LibraryModel {
     private(set) var importing: Import?
     /// What plays.
     let player: PlayerModel
+    /// What speaks; none in tests.
+    let models: ModelsModel?
     /// What the lock screen shows of it.
     let nowPlaying: NowPlayingPublisher
 
@@ -47,15 +49,17 @@ final class LibraryModel {
     @ObservationIgnored private let storage: any KoroPlayerProtocol
 
     init(
-        _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, sound: any SoundOutput,
+        _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, models: ModelsModel? = nil, sound: any SoundOutput,
         lockScreen: (any LockScreen)? = nil, background: (any BackgroundTime)? = nil
     ) {
         self.core = core
         storage = player
+        self.models = models
         self.player = PlayerModel(player, sound: sound, background: background)
         nowPlaying = NowPlayingPublisher(lockScreen)
         self.player.store = { [weak self] in self?.store() }
         self.player.told = { [weak self] shown in self?.nowPlaying.show(shown, folder: self?.folder(shown.folder)) }
+        models?.enginesChanged = { [weak self] in self?.player.send(.enginesChanged($0)) }
         nowPlaying.press = { [weak self] in self?.player.press($0, from: .system) }
         core.setObserver(observer: Observer(library: self))
         Task { await refresh() }
