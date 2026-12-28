@@ -55,7 +55,9 @@ class MainActivity : ComponentActivity() {
         app.library.open()
         if (state == null) importFrom(intent)
         setContent {
-            CompositionLocalProvider(LocalLibrary provides app.library, LocalImporter provides app.importer) { Koro() }
+            CompositionLocalProvider(
+                LocalLibrary provides app.library, LocalImporter provides app.importer, LocalModels provides app.models,
+            ) { Koro() }
         }
     }
 
@@ -134,6 +136,7 @@ private fun Koro() {
                     screens.SaveableStateProvider(path.size) {
                         when (val route = path.lastOrNull()) {
                             null -> LibraryScreen(null, ::open, ::close)
+                            SettingsRoute -> SettingsScreen(::close)
                             is Opening -> ReaderScreen(route, playback!!, ::open, ::close)
                             is FolderRoute -> {
                                 val folders = library.folders

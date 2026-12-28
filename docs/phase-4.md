@@ -3,8 +3,9 @@
 **Agreed before code** (28 December 2026).
 
 **State:** of 4a the core is there (`koro-work`), and on Apple the download with pause, the end of the app in the middle, the settings with the
-voice, and the offer of the model where a text waits for it. Tried in a simulator with the published pack of Phonon, which then spoke; not yet on the iPhone. All packs are published;
-`scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. Android loads nothing yet. A book gets its own voice (13) together with
+voice, and the offer of the model where a text waits for it. Android has the same, with "Cancel" in the place of the pause. Both were tried
+with the published pack of Phonon, which then spoke, in a simulator and in an emulator; not yet on the phones. All packs are published;
+`scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
@@ -158,6 +159,9 @@ The core still starts no thread. The app has one thread for this work, beside th
     has finished what it speaks, or at the next launch: the engine reads files of its model also after it was loaded.
 26. **The download goes on without the app:** a background `URLSession` on Apple, as in koro-swift, and the system's `DownloadManager`
     on Android. The latter cannot be paused by the app: "Cancel" there keeps the whole files and begins the current one again.
+    So `ModelsModel` on Android keeps no download itself: once a second it looks at those the system has, and takes over the ones of an
+    earlier run in the same way. What the user cancels in the notification of the system is cancelled in the app too, also when
+    the app was not there: a new run begins nothing by itself.
 27. **A job without its model waits** and says which one is missing, with the download beside it. The others go on. The player's
     `Waiting(Model)` gets the same button.
 28. **One owner of the loaded models,** in `koro-work`: the player, the jobs and the settings ask it. One model is in memory at a time. "Delete" is

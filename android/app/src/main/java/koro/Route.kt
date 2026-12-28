@@ -8,6 +8,8 @@ import uniffi.koro.TextIdentity
 /** Where the user can go from the library. It outlives the process. */
 sealed interface Route : Serializable
 
+data object SettingsRoute : Route { private fun readResolve(): Any = SettingsRoute }
+
 data class FolderRoute(val id: String) : Route
 
 /** A text to read, a whole book or one entry, and where it opens. */

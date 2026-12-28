@@ -34,6 +34,7 @@ import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
 import uniffi.koro.ShownReader
 import uniffi.koro.SoundReport
+import uniffi.koro.Speech
 import uniffi.koro.SpeechSound
 import uniffi.koro.SpanKind
 import uniffi.koro.SpokenWord
@@ -103,7 +104,7 @@ class FakeSound : SoundOutput {
     override fun carryOut(command: PlayerCommand, core: KoroPlayerInterface) { commands += command }
 }
 
-class FakeSettings(override var rate: Double? = null, override var showsRemainingTime: Boolean = false) : PlayerSettings
+class FakeSettings(override var rate: Double? = null, override var showsRemainingTime: Boolean = false, override var voice: Speech? = null) : PlayerSettings
 
 class FakeSource(val core: FakeCore, val player: FakePlayer = FakePlayer()) : LibrarySource {
     override fun open() = Core(core, player)

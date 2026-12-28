@@ -66,7 +66,10 @@ fun PlayerBar(playback: ReaderPlayback, chapter: ReadingChapter?, press: (Player
     val hasAudio = status.hasAudio
     Surface(tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.Top, Alignment.CenterHorizontally) {
-            if (status.controlsSound) PlayerMessages(held)
+            if (status.controlsSound) {
+                PlayerMessages(held)
+                MissingModel(held, Modifier.widthIn(max = 480.dp))
+            }
             Row(Modifier.widthIn(max = 480.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 // Another chapter must not get what the user drags in this one.
                 val (entry, progress) = status.entry to playback.progress
@@ -129,7 +132,7 @@ private fun Rate(rate: Double, choose: (Double) -> Unit) {
     }
 }
 
-private fun named(rate: Double) = "${"$rate".removeSuffix(".0")}×"
+fun named(rate: Double) = "${"$rate".removeSuffix(".0")}×"
 
 @Composable
 private fun PlayerProgress(progress: ReaderPlayback.Progress, hasAudio: Boolean, modifier: Modifier, seek: (Double) -> Unit) {
@@ -241,31 +244,34 @@ fun MiniPlayer(open: (Opening) -> Unit) {
         scope.launch { library.attempt { open(Opening.of(library.ask { it.entry(entry) }, Opening.Place.Saved)) } }
     }
     Surface(tonalElevation = 3.dp) {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClickLabel = "Open the text", onClick = ::show).navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            Arrangement.spacedBy(12.dp),
-            Alignment.CenterVertically,
-        ) {
-            Cover(folder?.cover, 44.dp)
-            Column(Modifier.weight(1f)) {
-                Text(held.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-                if (folder != null) {
-                    Text(folder.name, color = quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.navigationBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Open the text", onClick = ::show)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Cover(folder?.cover, 44.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(held.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (folder != null) {
+                        Text(folder.name, color = quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (held.state == PlayerState.Finished) Text("Finished", color = quiet, style = MaterialTheme.typography.bodySmall)
+                    if (held.preparesSpeech) Text("Preparing speech…", color = quiet, style = MaterialTheme.typography.bodySmall)
+                    PlayerMessages(held)
                 }
-                if (held.state == PlayerState.Finished) Text("Finished", color = quiet, style = MaterialTheme.typography.bodySmall)
-                if (held.preparesSpeech) Text("Preparing speech…", color = quiet, style = MaterialTheme.typography.bodySmall)
-                PlayerMessages(held)
+                when (held.state) {
+                    is PlayerState.Failed, PlayerState.Finished, PlayerState.Idle -> {}
+                    PlayerState.Preparing -> Box(Modifier.size(56.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+                    PlayerState.Playing, PlayerState.Paused, is PlayerState.Waiting ->
+                        if (held.isWanted) Button("Pause", R.drawable.pause, 32.dp) { press(PlayerButton.Pause) }
+                        else Button("Play", R.drawable.play, 32.dp) { press(PlayerButton.Play) }
+                }
+                Button("Close", R.drawable.close, 24.dp) { press(PlayerButton.Close) }
             }
-            when (held.state) {
-                is PlayerState.Failed, PlayerState.Finished, PlayerState.Idle -> {}
-                PlayerState.Preparing -> Box(Modifier.size(56.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
-                PlayerState.Playing, PlayerState.Paused, is PlayerState.Waiting ->
-                    if (held.isWanted) Button("Pause", R.drawable.pause, 32.dp) { press(PlayerButton.Pause) }
-                    else Button("Play", R.drawable.play, 32.dp) { press(PlayerButton.Play) }
-            }
-            Button("Close", R.drawable.close, 24.dp) { press(PlayerButton.Close) }
+            MissingModel(held, Modifier.padding(horizontal = 16.dp))
         }
     }
 }

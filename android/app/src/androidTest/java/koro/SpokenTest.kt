@@ -25,7 +25,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.koro.FolderProperties
 import uniffi.koro.KoroLibrary
+import uniffi.koro.KoroModels
 import uniffi.koro.PlayerState
+import uniffi.koro.Speech
 
 /** Phonon speaks a text in the reader, with all of the app but the sound that is heard. `MODELS=FOLDER scripts/test-android.sh emulator`. */
 @RunWith(AndroidJUnit4::class)
@@ -41,13 +43,14 @@ class SpokenTest {
         setThreads()
         val library = LibraryModel(
             object : LibrarySource {
-                override fun open() = Core(KoroLibrary.open(folder.path), File(models!!))
+                override fun open() = Core(KoroLibrary.open(folder.path), KoroModels(models!!))
                 override fun startOver() = open()
             },
             SystemSound(context, isMuted = true),
             object : PlayerSettings {
                 override var rate: Double? = null
                 override var showsRemainingTime = false
+                override var voice: Speech? = null
             },
             CoroutineScope(Dispatchers.Main),
         )

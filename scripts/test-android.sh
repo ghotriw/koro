@@ -5,6 +5,7 @@
 #     scripts/test-android.sh emulator    the reader with the core, in the emulator that runs. Never on a phone
 #
 # MODELS=FOLDER, with Phonon in FOLDER/phonon, also tests that a text is spoken. ONLY=koro.ReaderTest runs one class.
+# DOWNLOADS=1 also downloads the voices from where they are published, 81 MB.
 set -e
 [ -z "$MODELS" ] || MODELS=$(cd "$MODELS" && pwd)
 cd "$(dirname "$0")/../android"
@@ -22,7 +23,8 @@ if [ "$1" = emulator ]; then
         adb shell chmod -R a+rX $models
     fi
     argument=-Pandroid.testInstrumentationRunnerArguments
-    ./gradlew --quiet :app:connectedDebugAndroidTest ${ONLY:+$argument.class=$ONLY} ${models:+$argument.models=$models}
+    ./gradlew --quiet :app:connectedDebugAndroidTest ${ONLY:+$argument.class=$ONLY} ${models:+$argument.models=$models} \
+        ${DOWNLOADS:+$argument.downloads=1}
 else
     ./gradlew --quiet :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 fi

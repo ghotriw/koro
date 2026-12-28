@@ -62,6 +62,7 @@ import uniffi.koro.NewNote
 import uniffi.koro.NotesScope
 import uniffi.koro.OpeningPlace
 import uniffi.koro.ReadingPlace
+import uniffi.koro.Speech
 import uniffi.koro.TextChange
 
 /** The reader with the core, on a device. */
@@ -82,12 +83,13 @@ class ReaderTest {
                 }
                 return Core(library, KoroPlayer(core, KoroModels(File(folder, "Models").path)))
             }
-            override fun startOver() = Core(KoroLibrary.startOver(folder.path), File(folder, "Models"))
+            override fun startOver() = Core(KoroLibrary.startOver(folder.path), KoroModels(File(folder, "Models").path))
         },
         SystemSound(InstrumentationRegistry.getInstrumentation().targetContext, isMuted = true),
         object : PlayerSettings {
             override var rate: Double? = null
             override var showsRemainingTime = false
+            override var voice: Speech? = null
         },
         CoroutineScope(Dispatchers.Main),
     )

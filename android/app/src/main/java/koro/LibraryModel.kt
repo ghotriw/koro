@@ -34,8 +34,7 @@ val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no l
 
 /** An open library, and what plays from it. */
 class Core(val library: KoroLibraryInterface, val player: KoroPlayerInterface) {
-    /** The models that speak are in `models`, each in a folder of its name. */
-    constructor(library: KoroLibrary, models: File) : this(library, KoroPlayer(library, KoroModels(models.path)))
+    constructor(library: KoroLibrary, models: KoroModels) : this(library, KoroPlayer(library, models))
 }
 
 /** Makes a library ready in a folder. */
@@ -45,12 +44,10 @@ interface LibrarySource {
     fun startOver(): Core
 }
 
-class LibraryFolder(context: Context) : LibrarySource {
+class LibraryFolder(context: Context, private val models: () -> KoroModels) : LibrarySource {
     private val path = File(context.filesDir, "library").path
-    /** Until the app loads them itself they come by `adb`, which can write there only. */
-    private val models = File(context.getExternalFilesDir(null) ?: context.filesDir, "Models")
-    override fun open() = Core(KoroLibrary.open(path), models)
-    override fun startOver() = Core(KoroLibrary.startOver(path), models)
+    override fun open() = Core(KoroLibrary.open(path), models())
+    override fun startOver() = Core(KoroLibrary.startOver(path), models())
 }
 
 /**

@@ -2,9 +2,12 @@ package koro
 
 import android.app.Application
 import android.system.Os
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import uniffi.koro.KoroModels
+import uniffi.koro.PlayerEvent
 
 /** The core takes its number of threads from here, once. Four is the best on a phone with four fast cores. */
 fun setThreads() = Os.setenv("RAYON_NUM_THREADS", "4", true)
@@ -17,7 +20,14 @@ class KoroApp : Application() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val library by lazy { LibraryModel(LibraryFolder(this), SystemSound(this), StoredSettings(this), scope, awake = WakeLock(this)) }
+    /** The models on this phone, for the player and for the settings. Whoever opens them is away from the main thread. They are beside
+     * the downloads, so that a file is moved and not copied. */
+    private val core by lazy { KoroModels(File(getExternalFilesDir(null) ?: filesDir, "Models").path) }
+    val library by lazy { LibraryModel(LibraryFolder(this) { core }, SystemSound(this), StoredSettings(this), scope, awake = WakeLock(this)) }
+    val models by lazy {
+        val tell = { engines: List<String> -> library.player.send(PlayerEvent.EnginesChanged(engines)) }
+        ModelsModel(SystemDownloads(this), { freeSpace(this) }, scope, enginesChanged = tell) { core }
+    }
     /** What the lock screen shows and controls. */
     val sessionPlayer by lazy { SessionPlayer(this, library.player) }
     val importer by lazy { BookImporter(this, library, scope) }

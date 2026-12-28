@@ -26,6 +26,7 @@ import uniffi.koro.PlayerState
 import uniffi.koro.ReaderEvent
 import uniffi.koro.ReaderMove
 import uniffi.koro.ShownReader
+import uniffi.koro.Speech
 import uniffi.koro.SpokenWord
 import uniffi.koro.WaitingFor
 
@@ -33,6 +34,8 @@ import uniffi.koro.WaitingFor
 interface PlayerSettings {
     var rate: Double?
     var showsRemainingTime: Boolean
+    /** The voice of the app; none until the user chose one. */
+    var voice: Speech?
 }
 
 class StoredSettings(context: Context) : PlayerSettings {
@@ -43,6 +46,12 @@ class StoredSettings(context: Context) : PlayerSettings {
     override var showsRemainingTime: Boolean
         get() = stored.getBoolean("showsRemainingTime", false)
         set(value) = stored.edit { putBoolean("showsRemainingTime", value) }
+    override var voice: Speech?
+        get() = stored.getString("voice", null)?.let { Speech(it, stored.getString("voiceSpeed", null)?.toDoubleOrNull() ?: 1.0) }
+        set(value) = stored.edit {
+            putString("voice", value?.voice)
+            putString("voiceSpeed", value?.speed?.toString())
+        }
 }
 
 /** Keeps the processor from sleeping. */
@@ -62,6 +71,9 @@ class WakeLock(context: Context) : Awake {
 
 /** It sounds, or is about to. What waits is not: a file or a voice may never come. */
 val PlayerShown.isActive get() = state == PlayerState.Playing || state == PlayerState.Preparing
+
+/** The one the core begins with. */
+private val firstVoice = Speech("phonon:Teddy", 1.0)
 
 /** What the player holds, without the time. */
 data class HeldEntry(
@@ -83,6 +95,8 @@ data class HeldEntry(
         shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.question, shown.skipped,
         shown.rate, shown.state == PlayerState.Preparing && !shown.canSeek,
     )
+
+    val waitsForModel get() = state == PlayerState.Waiting(WaitingFor.MODEL)
 
     class Message(val text: String, val isFailure: Boolean)
 
@@ -135,6 +149,9 @@ class PlayerModel(
     /** The one that is spoken, or where the sound rests. */
     var word by mutableStateOf<SpokenWord?>(null)
         private set
+    /** The voice of the app, for what has none of its own. */
+    var voice by mutableStateOf(settings.voice ?: firstVoice)
+        private set
     /** Told everything that is shown. */
     var told: (PlayerShown) -> Unit = {}
     private val readers = mutableListOf<ReaderPlayback>()
@@ -147,6 +164,7 @@ class PlayerModel(
         sound.settle = ::settle
         sound.happened = ::send
         settings.rate?.let { send(PlayerEvent.Button(ButtonSource.System, PlayerButton.SetRate(it))) }
+        if (voice != firstVoice) send(PlayerEvent.VoiceChosen(voice))
         send(PlayerEvent.Launched)
         scope.launch {
             val core = core()
@@ -165,6 +183,14 @@ class PlayerModel(
         if (button is PlayerButton.SetRate) settings.rate = button.v1
         tellPlaces()
         send(PlayerEvent.Button(from, button))
+    }
+
+    /** Chooses the voice of the app. */
+    fun choose(voice: Speech) {
+        if (voice == this.voice) return
+        this.voice = voice
+        settings.voice = voice
+        send(PlayerEvent.VoiceChosen(voice))
     }
 
     /** Every reader tells a place it still waits with, for the text to be still. */

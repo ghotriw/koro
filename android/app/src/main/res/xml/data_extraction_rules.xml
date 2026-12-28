@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Not to the cloud, where 25 MB is the limit: a library with books does not fit. Without a section for `device-transfer`
-     everything goes to a new phone. -->
+<!-- Not to the cloud, where 25 MB is the limit: a library with books does not fit. To a new phone goes everything but the models,
+     which are downloaded there again, with what is on its way and the notes about it. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -9,4 +9,9 @@
         <exclude domain="sharedpref" path="." />
         <exclude domain="external" path="." />
     </cloud-backup>
+    <device-transfer>
+        <exclude domain="external" path="Models" />
+        <exclude domain="external" path="Downloads" />
+        <exclude domain="sharedpref" path="downloads.xml" />
+    </device-transfer>
 </data-extraction-rules>

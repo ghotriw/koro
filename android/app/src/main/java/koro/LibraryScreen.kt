@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +67,15 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
         if (uri != null) importer.importBook(uri, folderId)
     }
     Scaffold(
-        topBar = { TopAppBar(title = { Text(folder?.name ?: "Koro") }, navigationIcon = { if (folderId != null) BackButton(close) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(folder?.name ?: "Koro") },
+                navigationIcon = { if (folderId != null) BackButton(close) },
+                actions = {
+                    if (folderId == null) IconButton({ open(SettingsRoute) }) { Icon(painterResource(R.drawable.settings), "Settings") }
+                },
+            )
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton({ pick.launch(arrayOf("application/epub+zip")) }) { Text("Import a book") }
         },

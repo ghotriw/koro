@@ -19,6 +19,7 @@ import uniffi.koro.PlayerEvent
 import uniffi.koro.PlayerFailure
 import uniffi.koro.PlayerState
 import uniffi.koro.SoundReport
+import uniffi.koro.Speech
 import uniffi.koro.WaitingFor
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,6 +54,17 @@ class PlayerModelTest {
     @Test fun theRateIsKept() = runTest {
         library().player.press(PlayerButton.SetRate(0.8), ButtonSource.MiniPlayer)
         assertEquals(0.8, settings.rate)
+    }
+
+    @Test fun theVoiceIsKeptAndTold() = runTest {
+        val chosen = Speech("phonon:Anna", 1.2)
+        library().player.choose(chosen)
+        assertEquals(chosen, settings.voice)
+        val library = library()
+        library.open()
+        library.player.settle()
+        assertEquals(listOf(PlayerEvent.VoiceChosen(chosen), PlayerEvent.Launched), player.events.take(2))
+        assertEquals(chosen, library.player.voice)
     }
 
     @Test fun aFailureToStoreIsSaidAndStoringGoesOn() = runTest {
