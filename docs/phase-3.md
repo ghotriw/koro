@@ -204,7 +204,8 @@ that the app gives it, and names it in its events.
 - "Preparing speech…" is shown above the bar, and only when it takes longer than 0.4 s: on the Mac a jump is made
   sooner, and it would only flash.
 - `PlayerModel` has the queue of the events and keeps what is shown in parts, so that a view hears only of its own: the time
-  comes 20 times a second. Each open text has a `ReaderPlayback`, which closes the reader in the core when it goes.
+  comes 20 times a second. Only the slider reads it, and the menu of the speed is made anew only for another speed: iOS closes
+  an open menu whose view is made again, and no speed could be chosen while it played. Each open text has a `ReaderPlayback`, which closes the reader in the core when it goes.
 - A place that was scrolled to is told once the text is still, or before a button and before the app leaves.
 - The text goes along with the word at the reading line, and waits for 3 s after the user has touched it or while some of it
   is selected, as in koro-swift. The word has only a background; koro-swift changed its colour too, by a setting.
@@ -500,5 +501,17 @@ counted first; an M4A does not need that.
 | Memory at its highest | 470 to 500 MB |
 
 A jump takes so long since its group has to be whole before anybody knows when the word is spoken. Tried in the app
-that is acceptable, and it stays: speech is heard from the chosen word and not from the start of its sentence. The iPhone is not measured
-yet, nor memory with the reader open.
+that is acceptable, and it stays: speech is heard from the chosen word and not from the start of its sentence. Memory
+with the reader open is not measured yet.
+
+**Speech on the iPhone 14 Pro** (the same day and test app), Phonon with Core ML:
+
+| What | Result |
+|---|---|
+| First sound with the loading of the model, the first time after the app was installed | 10.5 s |
+| The same at the next start | 1.3 s |
+| The start of a chapter with the model there | 0.05 s |
+| A jump to a word, two places | 0.15 and 0.54 s |
+| Speed of the engine | 25 times real time |
+| The engine stops after a pause | 0.03 s |
+| Memory at its highest | 164 MB; 82 MB without the model |

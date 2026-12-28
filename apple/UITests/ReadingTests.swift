@@ -163,32 +163,12 @@ final class ReadingTests: XCTestCase {
         keep(app, "bold")
     }
 
-    /// KORO_MODELS is a folder with the model `phonon`. Nothing is heard.
+    /// KORO_MODELS is a folder with the model `phonon`.
     @MainActor
     func testATextIsSpoken() throws {
-        continueAfterFailure = false
-        guard let models = ProcessInfo.processInfo.environment["KORO_MODELS"], !models.isEmpty else {
-            throw XCTSkip("MODELS names no folder")
-        }
-        let app = XCUIApplication()
-        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
-        app.launch()
-        // What played last has a mini player, with a button and a title of the same names.
+        let app = try openToSpeak(
+            "The first sentence is short. The second one has a few words more, and a pause in it. The third one ends the text.")
         let close = app.buttons["Close"]
-        if close.waitForExistence(timeout: 3) { close.tap() }
-        let name = "Spoken \(Int(Date.now.timeIntervalSince1970))"
-        choose("New Folder", in: app)
-        type(name, into: app.textFields["Name"])
-        app.buttons["Save"].tap()
-        app.staticTexts[name].tap()
-        choose("New Entry", in: app)
-        type("Spoken Text", into: app.textFields["Title"])
-        type(
-            "The first sentence is short. The second one has a few words more, and a pause in it. The third one ends the text.",
-            into: app.textViews.firstMatch)
-        app.buttons["Save"].tap()
-        XCTAssert(app.staticTexts["Spoken Text"].waitForExistence(timeout: 5))
-        app.staticTexts["Spoken Text"].tap()
 
         XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
         app.buttons["Play"].tap()
@@ -214,6 +194,56 @@ final class ReadingTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssert(close.waitForExistence(timeout: 5))
         close.tap()
+    }
+
+    /// The time goes on 20 times a second, and must not take the menu away from under the finger.
+    @MainActor
+    func testTheSpeedChangesWhileItSpeaks() throws {
+        let app = try openToSpeak(String(repeating: "This sentence is one of many, so that the voice goes on for long enough. ", count: 12))
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
+        app.buttons["Play"].tap()
+        XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: false, timeout: 120))
+        let speed = app.buttons["Playback Speed"]
+        for rate in [1.5, 0.8, 1].map({ "\($0.formatted())×" }) {
+            speed.tap()
+            let choice = app.buttons[rate]
+            XCTAssert(choice.waitForExistence(timeout: 3), rate)
+            sleep(2)
+            XCTAssert(choice.exists && choice.isHittable, "\(rate) is gone")
+            choice.tap()
+            XCTAssert(speed.wait(for: \.shownValue, toEqual: rate, timeout: 3), "\(rate) was not chosen")
+        }
+        XCTAssert(app.buttons["Pause"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssert(app.buttons["Close"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+    }
+
+    /// Writes a text and opens it, in an app that speaks. Nothing is heard.
+    @MainActor
+    private func openToSpeak(_ text: String) throws -> XCUIApplication {
+        continueAfterFailure = false
+        guard let models = ProcessInfo.processInfo.environment["KORO_MODELS"], !models.isEmpty else {
+            throw XCTSkip("MODELS names no folder")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launch()
+        // What played last has a mini player, with a button and a title of the same names.
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        let name = "Spoken \(Int(Date.now.timeIntervalSince1970))"
+        choose("New Folder", in: app)
+        type(name, into: app.textFields["Name"])
+        app.buttons["Save"].tap()
+        app.staticTexts[name].tap()
+        choose("New Entry", in: app)
+        type("Spoken Text", into: app.textFields["Title"])
+        type(text, into: app.textViews.firstMatch)
+        app.buttons["Save"].tap()
+        XCTAssert(app.staticTexts["Spoken Text"].waitForExistence(timeout: 5))
+        app.staticTexts["Spoken Text"].tap()
+        return app
     }
 
     /// The offset at the reading line, from what the app says of its text view.
@@ -246,4 +276,5 @@ final class ReadingTests: XCTestCase {
 
 extension XCUIElement {
     @objc fileprivate var isAtStart: Bool { value as? String == "0%" }
+    @objc fileprivate var shownValue: String { value as? String ?? "" }
 }

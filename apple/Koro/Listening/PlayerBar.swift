@@ -19,11 +19,11 @@ struct PlayerBar: View {
         VStack(spacing: 0) {
             if controlsSound { PlayerMessages(held: player.held) }
             // Another chapter must not get what the user drags in this one.
-            let (entry, progress) = (playback.status?.entry, playback.progress)
+            let entry = playback.status?.entry
             HStack(spacing: 10) {
-                PlayerProgress(progress: progress, hasAudio: hasAudio) { share in
+                PlayerProgress(playback: playback, hasAudio: hasAudio) { share in
                     guard let entry else { return }
-                    if let duration = progress.duration {
+                    if let duration = playback.progress.duration {
                         press(.seek(entry: entry, to: .seconds(share * duration)))
                     } else if let chapter, let text = chapter.text {
                         let offset = UInt32(share * Double(chapter.end - chapter.start))
@@ -31,7 +31,7 @@ struct PlayerBar: View {
                     }
                 }
                 .id(entry)
-                rate
+                RateMenu(rate: player.held.rate) { press(.setRate($0)) }.equatable()
             }
             .font(.system(size: 12, weight: .medium).monospacedDigit())
             .foregroundStyle(.secondary)
@@ -64,19 +64,6 @@ struct PlayerBar: View {
             PreparingSpeech(isShown: controlsSound && player.held.preparesSpeech)
                 .alignmentGuide(.top) { $0[.bottom] + 12 }
         }
-    }
-
-    private var rate: some View {
-        Menu("\(player.held.rate.formatted())×") {
-            Picker("Playback Speed", selection: Binding { player.held.rate } set: { press(.setRate($0)) }) {
-                ForEach([0.7, 0.8, 0.9, 1, 1.25, 1.5, 1.75], id: \.self) { Text("\($0.formatted())×").tag($0) }
-            }
-            .pickerStyle(.inline)
-        }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("Playback Speed")
-        .accessibilityValue("\(player.held.rate.formatted())×")
     }
 
     private func button(_ name: LocalizedStringKey, _ symbol: String, _ size: CGFloat, _ act: @escaping () -> Void) -> some View {
@@ -154,8 +141,30 @@ private struct PreparingSpeech: View {
     }
 }
 
+/// A view of its own that is made anew only for another rate: an open menu closes when what it hangs on is made again.
+private struct RateMenu: View, Equatable {
+    let rate: Double
+    let choose: (Double) -> Void
+
+    nonisolated static func == (one: Self, other: Self) -> Bool { one.rate == other.rate }
+
+    var body: some View {
+        Menu("\(rate.formatted())×") {
+            Picker("Playback Speed", selection: Binding { rate } set: { choose($0) }) {
+                ForEach([0.7, 0.8, 0.9, 1, 1.25, 1.5, 1.75], id: \.self) { Text("\($0.formatted())×").tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Playback Speed")
+        .accessibilityValue("\(rate.formatted())×")
+    }
+}
+
+/// The only part that reads the time, which goes on 20 times a second. The bar around it must not be made anew each time.
 private struct PlayerProgress: View {
-    let progress: ReaderPlayback.Progress
+    let playback: ReaderPlayback
     let hasAudio: Bool
     let seek: (Double) -> Void
     @AppStorage("showsRemainingTime") private var showsRemaining = false
@@ -163,6 +172,7 @@ private struct PlayerProgress: View {
     @State private var dragged: Double?
 
     var body: some View {
+        let progress = playback.progress
         let share = dragged ?? progress.share
         HStack(spacing: 10) {
             if let duration = progress.duration {
