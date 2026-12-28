@@ -6,7 +6,7 @@ says who does what here.
 
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
 (`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
-Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b, after its details are settled here.
+Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech"; no code of it is written.
 
 ## Who does what
 
@@ -86,7 +86,7 @@ Sound that breaks off after it began, as a file that is damaged further on, is `
 | Command | |
 |---|---|
 | `Load(n, file, start, rate, plays, prepared)` | |
-| `Speak(n, text, start, voice, speed, rate, plays, prepared)` | 3b |
+| `Speak(n, rate, plays, prepared)`, `Make(m, n)` | 3b, see "Speech" |
 | `Start(n)`, `Stop(n)`, `Seek(n, seconds, plays)`, `SetRate(n, rate)`, `Unload(n)` | |
 | `Prepare(n, file or speech)`, `DropPrepared(n)` | The next chapter, 30 s of listening before the end |
 | `Activate(n)`, `Deactivate(n)` | The audio session of iOS, the audio focus of Android. The Mac answers `Activated` at once |
@@ -225,6 +225,127 @@ that the app gives it, and names it in its events.
 - Without a service the system can stop the sound any time once the app is not on the screen, and another app that takes the
   audio focus is not heard of. Both come with 3c.
 
+## Speech
+
+**Agreed before code** (28 December 2026). The behaviour is that of `LiveSpeech`, `SpeechBuffer` and
+`books-live-speech.md` in koro-swift, also where speech begins and what a pause does.
+
+### What decides the rest
+
+Phonon speaks in groups of sentences, of up to 50 tokens, which is roughly 10 to 20 s of sound. The sound comes at once, but
+**the times of the words and the place to go on from come only when the group is whole.** An iPhone makes a group in less
+than a second (26 times real time), the Redmi in an estimated 5 to 9 s (2.2 times).
+
+### The parts
+
+| Part | Does |
+|---|---|
+| `koro-speech` | A trait: the voices, and `speak(text, voice, speed)`, which gives sound and groups. Phonon is the first, a fake in the tests the second. Speed 1 is the engine's own; the steps of `PhononSpeed` make its `duration_delta` |
+| `koro-playback`, the buffer | The sound and the words of one `Speak`, on one line of time from its start. No threads and no engine |
+| `koro-playback`, the machine | When to speak, from where, when to make more, what is noted. It reads the buffer as it reads the library, by a trait |
+| `KoroPlayer` | Holds the engine and the buffers. The buffers have a lock of their own, held only to copy, so the sound never waits for a read of the library |
+| The app | One thread for `make`, and a player that takes the sound |
+
+Two calls are new:
+
+- **`make(m)`**, for the command `Make` m, blocks its thread. It reads the text and speaks into the buffer of its `Speak` until
+  enough is there, the text is over or m has ended. The first one loads the model.
+- **`take(n, from, count)`** never blocks. It gives samples, or says "not yet" or "the end".
+
+The sound does not go through the event queue, and no text or voice crosses the boundary: the core knows what n speaks.
+
+### Making, stopping and going on
+
+1. **`make` runs on a thread of its own in the app,** one call after another: a serial `DispatchQueue` on Apple, not the pool of
+   Swift's tasks, and one thread on Android. The core still starts none.
+2. **The machine asks for sound by a command, `Make(m, n)`:** m is its own number, n that of the `Speak` or `Prepare` it is for. It
+   comes after these, and again when 1 minute or less is left at the rate that is heard. The app calls `make(m)` and reports
+   `Made(m)` or `MakeFailed(m)` when it returns. One `Make` lives at a time.
+3. **Nobody tells `make` to stop.** After each block it looks whether m still lives. If a pause, a new `Speak` or `Load`, or
+   `Unload` has ended it, it returns at once and the next `make` begins. Enough sound ends it at the end of a group.
+4. **A pause keeps the whole groups and drops the one that is not whole,** at once, as in koro-swift. What the stopped call still
+   gives counts no more, and Play asks for a new `Make` from the last end of a group. If that group was heard in part already,
+   the place stays, and the sound goes on from there once it is made again.
+5. **More than 2 minutes without the end of a group** is a failure, as in koro-swift, so that the memory has a limit.
+
+### Where it starts
+
+6. **Speech is made from the start of the sentence and played from the chosen word,** as in koro-swift, so that the sentence keeps its
+   melody. The time of the word is known once its group is whole; until then nothing sounds and "Preparing speech…" is
+   shown. On the Redmi that is some seconds. A word without a time is played from the start of the first group. (Beginning at the word
+   itself would sound sooner. Decided against on 28 December 2026: the melody matters more.) A refill goes on from the
+   end of the last group, also inside a sentence.
+7. **Until then the place is the chosen word,** which is also the one shown. From the start of a chapter the sound begins at
+   once, and its first words are shown when their group is whole.
+8. **A jump inside the buffer** is `Seek(n, seconds)`, as in a file. **Outside it** is a new `Speak`; paused, nothing is
+   made before Play. A skip beyond the buffer estimates the place in the text by the words so far, first by 15 UTF-16
+   units a second, as in koro-swift.
+
+### What was heard
+
+9. **The app reports `Time(seconds)`** from the clock of the system's player, as with a file: what it has played, not what it
+   has taken. Only this moves the place, trims what is more than 30 s back and says how much is left.
+10. **`Loaded` is told with the first sound, without a length.** If the sound runs out, the app tells `RanDry(n)`, which is
+    new. "Preparing" is shown until the next `Time`. `take` then gives nothing before 3 s are there or the text is over, or
+    a slow phone would stutter word by word.
+11. **`Ended` is told** when all was played and `take` said "the end". The place is then the end of the text.
+12. **A place in the text is noted, never seconds.** Speech has no `audio_hash`, and with none `save()` notes nothing today. It
+    notes `Read` at the same moments as for a file: every 15 s, on a pause, a jump, the background and the end.
+
+### What is spoken, and by which voice
+
+13. **Spoken is** a text without a file here whose source is speech: in a book also when the audio is lost, freed or on
+    another device; outside a book only when there never was any, else it is missing, as in koro-swift. A file that is here
+    always wins. A collection that plays on still passes over entries without audio.
+14. **`Track` and the items of the queue get the voice and speed of the book.** Without one it is that of the app, which the app tells
+    at launch and on a change (`VoiceChosen`). It starts as `phonon:Teddy` at speed 1, as in koro-swift. The screens to choose a voice
+    come with phase 4.
+15. **Another voice, speed or text** begins a new `Speak` at the word that is heard.
+16. **The bar is by the text,** without a length, as it is now for a text without audio.
+
+### The next chapter
+
+17. **It is prepared once this one is made to its end** and 30 s of listening are left. Before that nobody knows how long it
+    is, and the engine is busy. A file after speech and speech after a file go the same way: `Prepare(n)` for speech is
+    followed by its `Make`, and `Speak` with `prepared` takes the buffer over.
+
+### The model
+
+18. **Until phase 4 the model is placed by hand,** in `Models/phonon` beside the folder of the library, never in it. On the Redmi
+    that is the folder for files of the app that `adb` can write to. The app tells the core the path.
+    Without a model the state is `Waiting(Model)`, which is new, and nothing is downloaded.
+19. **The first loading takes about 10 s on an iPhone,** later ones 1 s. "Preparing speech…" is shown meanwhile. Loading before Play
+    waits for the measurements: it costs memory in every open book.
+20. **The model is dropped a minute after the last use,** as in koro-swift. The app has the clock and asks; the core refuses while
+    speech is wanted.
+
+### The sound on both systems
+
+21. **Apple:** `AVAudioEngine` with a player node and the time-domain unit for the rate, as `SpeechPlayer` in koro-swift, with 2 s
+    handed over ahead. A change of the output stops the engine, and it goes on from the last place heard.
+22. **Android: first try the `ExoPlayer` that files have,** with a source of its own that reads `take` as an endless WAV. Rate, focus,
+    run dry, the end and the time that was really heard would then be the code of 3a. Not known yet: whether it begins
+    soon enough. If its first sound on the Redmi comes more than 0.2 s after that of an `AudioTrack`, it is `AudioTrack`, as in the test
+    app.
+
+### The jump on the Redmi
+
+A jump to a chosen word waits for its group. That is the time until the engine returns (0.74 s, since it finishes the frames it
+has begun), the planning of the text (0.3 s more for a long chapter than for a short one), and the group itself, an estimated 5 to 9 s. It
+is measured once it works. What can make it shorter without a change of the melody: `make` gives the engine only the next
+paragraphs, since it plans all it gets before the first sound; and the fork stops sooner.
+
+### Order
+
+1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).
+2. The machine, with `BookSpeechPlaybackTests` and `EntrySpeechTests`, and speech in the random histories: `Made` late, sound that runs
+   dry, a file or another text that comes meanwhile.
+3. `KoroPlayer`; the type `Phonon` goes, and the two test apps move to the new calls.
+4. Apple, then Android.
+5. On the iPhone and the Redmi: the jump, the first sound, memory with the reader open, and 2 times speed, which the Redmi may not keep up.
+
+Not ported, since there are no jobs before phase 4: the tests about the queue, priorities and downloads.
+
 ## Settled here
 
 1. **When a place is stored.** While playing every 15 s; at once on a pause, a seek, another entry, the end, the
@@ -244,9 +365,8 @@ that the app gives it, and names it in its events.
    tells with an event at launch and when it is changed (3b). The FFI type `Phonon` goes, and the two test apps move to
    the new one.
 7. **The sound of speech is kept in the core** (3b): up to 2 minutes ahead at the rate that is heard, refilled at 1
-   minute, and 30 s back. Then jumps inside it, the end of a chapter and the refill are one code and not two. To be
-   settled on this page before 3b, not now: on which thread of the app the blocking call that makes speech runs, how it is
-   stopped and started again for a refill, and how the app says how much was heard and not only handed over.
+   minute, and 30 s back. Then jumps inside it, the end of a chapter and the refill are one code and not two. The rest is
+   under "Speech".
 8. **What played last is a row of the library** (`playing_entry`), as `UserDefaults` had it. It stays on its device and is
    in no manifest. The format has just changed and is on no device yet, so this costs nothing now.
 9. **The library is opened by the process, not by a window.** On Android the service will call `LibraryModel.open()` (3c); until then
