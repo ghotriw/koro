@@ -367,8 +367,8 @@ The sound does not go through the event queue, and no text or voice crosses the 
     handed over ahead. A change of the output stops the engine, and it goes on from the last place heard.
 24. **Android: the `ExoPlayer` that files have,** with a source of its own that reads `take`. Rate, focus, the end and the time
     that was really heard are the code of 3a. In the emulator the first sound comes 0.2 s after the `Speak` when it is made
-    already. Not known yet: whether that is soon enough on the Redmi. If it comes more than 0.2 s after that of an `AudioTrack`
-    there, it is `AudioTrack`, as in the test app.
+    already. On the Redmi it comes 0.11 s after that of a bare `AudioTrack` (169 and 58 ms, medians of 15). The limit agreed was
+    0.2 s, so it stays.
 
 ### The jump on the Redmi
 
@@ -471,8 +471,7 @@ Each rule that is new here gets a written case, since the merge has shown that r
 
 ## Measured
 
-A chapter of 56 minutes with 46,000 characters and 8,757 words, on the Mac with a release build (28 December 2026). No
-phone is measured yet.
+A chapter of 56 minutes with 46,000 characters and 8,757 words, on the Mac with a release build (28 December 2026).
 
 | Event | Time |
 |---|---|
@@ -488,3 +487,18 @@ After its end, `AVPlayer` takes a third of a second to sound again (on the Mac).
 
 In the emulator, with a debug build, an MP3 of 56 minutes (30 to 50 MB) is ready after half a second, since its frames are
 counted first; an M4A does not need that.
+
+**Speech on the Redmi 10C** (28 December 2026), measured with the test app: Phonon on the CPU with 4 threads, no reader open.
+
+| What | Result |
+|---|---|
+| First sound at the start of a chapter, with the loading of the model | 1.3 to 1.4 s |
+| The same with the model there | 0.3 s |
+| A jump to a word, 14 places of a long chapter | 5.4 s in the median, 3.5 to 10.6 s |
+| Speed of the engine | 2.4 to 2.5 times real time, so 2 times speed has little to spare |
+| The engine stops after a pause | 0.3 to 0.6 s |
+| Memory at its highest | 470 to 500 MB |
+
+A jump takes so long since its group has to be whole before anybody knows when the word is spoken. Tried in the app
+that is acceptable, and it stays: speech is heard from the chosen word and not from the start of its sentence. The iPhone is not measured
+yet, nor memory with the reader open.
