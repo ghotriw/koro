@@ -10,10 +10,12 @@ use koro_book::TextIdentity;
 use koro_library::{Changes, Speech, Uuid};
 use koro_playback::{
     Action, Answer, Button, Command, Direction, Event, Failure, Go, Machine, Place, Question, ReaderEvent, Report,
-    Shown, ShownReader, Source, SpokenWord, State, Target, Waiting,
+    Shown, ShownReader, Source, Speeches, SpokenWord, State, Target, Waiting,
 };
 
+use crate::CoreError;
 use crate::library::{KoroLibrary, LibraryError};
+use crate::speech::{SpeechEngine, SpeechSound, engines};
 
 /// What plays: one for a library, for as long as the app has it open. It starts no thread and calls nothing back.
 ///
@@ -22,6 +24,9 @@ use crate::library::{KoroLibrary, LibraryError};
 pub struct KoroPlayer {
     library: Arc<KoroLibrary>,
     machine: Mutex<Machine>,
+    /// Those of the machine, which can be busy with the library while sound is taken.
+    speeches: Arc<Speeches>,
+    engine: SpeechEngine,
     /// The machine counts the time from here.
     began: Instant,
     /// How many changes the library had stored when the app was told of a failure last. While it stores none, the next
@@ -31,9 +36,11 @@ pub struct KoroPlayer {
 
 #[uniffi::export]
 impl KoroPlayer {
+    /// The model of an engine is in a folder of its name in `models`. The folder does not have to be there.
     #[uniffi::constructor]
-    pub fn new(library: Arc<KoroLibrary>) -> Self {
-        Self { library, machine: Mutex::default(), began: Instant::now(), told_at: Mutex::default() }
+    pub fn new(library: Arc<KoroLibrary>, models: PathBuf) -> Self {
+        let engines = engines(&models);
+        Self::with(library, engines, SpeechEngine::of(models))
     }
 
     /// Takes one event after the other, in the order they happened: on a queue of its own, away from the main thread. It
@@ -55,6 +62,44 @@ impl KoroPlayer {
         let Err(error) = self.library.0.store() else { return Ok(()) };
         let told_at = self.told_at.lock().unwrap_or_else(PoisonError::into_inner).replace(stored);
         if told_at == Some(stored) { Ok(()) } else { Err(error.into()) }
+    }
+
+    /// Carries out the command `Make` with this number, and returns when it is done or has ended. Then the app reports `Made`,
+    /// or `MakeFailed` for an error. It takes seconds, the first time more, since it loads the model: on a thread for
+    /// these calls alone, one after the other.
+    pub fn make(&self, number: u64) -> Result<(), CoreError> {
+        let Some(spoken) = self.speeches.made_by(number) else { return Ok(()) };
+        Ok(self.engine.make(number, &spoken)?)
+    }
+
+    /// The sound of the `Speak` with this number: up to `count` samples from the sample `from` on, or from where the user is,
+    /// which is how it begins after a `Speak` and a `Seek`. Never waits.
+    pub fn take(&self, number: u64, from: Option<u64>, count: u32) -> SpeechSound {
+        let Some(spoken) = self.speeches.of(number) else { return SpeechSound::End };
+        let taken = spoken.buffer().take(from.map(|from| from as usize), count as usize);
+        taken.into()
+    }
+
+    /// Frees the memory of the model, a minute after the last `make` returned. False while speech is wanted: the app asks
+    /// again a minute later.
+    pub fn unload_model(&self) -> bool {
+        !self.machine.lock().unwrap_or_else(PoisonError::into_inner).wants_speech() && self.engine.unload()
+    }
+}
+
+impl KoroPlayer {
+    pub(crate) fn with(library: Arc<KoroLibrary>, engines: Vec<String>, engine: SpeechEngine) -> Self {
+        let mut machine = Machine::new();
+        // It holds nothing yet, so there is nothing to tell the app.
+        machine.handle(Event::EnginesChanged(engines), 0, &library.0);
+        Self {
+            library,
+            speeches: machine.speeches(),
+            machine: Mutex::new(machine),
+            engine,
+            began: Instant::now(),
+            told_at: Mutex::default(),
+        }
     }
 }
 
@@ -105,7 +150,8 @@ pub enum Event {
     LibraryChanged(Changes),
     /// The voice of the app, for texts outside books and books without one of their own.
     VoiceChosen(Speech),
-    /// The engines that have a model here, by the names their voices begin with: `phonon`.
+    /// The engines that have a model here now, by the names their voices begin with: `phonon`. The player itself looks for
+    /// them when it is made.
     EnginesChanged(Vec<String>),
     Launched,
     Quitting,
@@ -402,7 +448,8 @@ mod tests {
             let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
             let folder = library.add_folder(new, None, None).unwrap();
             let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta").unwrap();
-            Self { root, player: KoroPlayer::new(Arc::new(KoroLibrary(library))), entry }
+            let player = KoroPlayer::new(Arc::new(KoroLibrary(library)), root.path().join("Models"));
+            Self { root, player, entry }
         }
 
         fn library(&self) -> &Library {

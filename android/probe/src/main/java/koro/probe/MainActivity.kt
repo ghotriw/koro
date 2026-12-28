@@ -1,24 +1,29 @@
 package koro.probe
 
 import android.app.Activity
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
-import java.nio.ByteBuffer
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 import uniffi.koro.Aligner
 import uniffi.koro.AlignmentListener
+import uniffi.koro.ButtonSource
 import uniffi.koro.CoreException
-import uniffi.koro.Phonon
-import uniffi.koro.SpeechListener
-import uniffi.koro.TimedWord
+import uniffi.koro.FolderProperties
+import uniffi.koro.KoroLibrary
+import uniffi.koro.KoroPlayer
+import uniffi.koro.PlayerAction
+import uniffi.koro.PlayerButton
+import uniffi.koro.PlayerEvent
+import uniffi.koro.ReaderEvent
+import uniffi.koro.SoundReport
+import uniffi.koro.Speech
+import uniffi.koro.SpeechSound
+import uniffi.koro.TextPlace
 
 /** Runs the core once and writes what it measures on the screen and to the log. scripts/run-android.sh starts it. */
 class MainActivity : Activity() {
@@ -49,48 +54,24 @@ class MainActivity : Activity() {
         runOnUiThread { report.append(line + "\n") }
     }
 
+    /** The player of the core speaks a chapter. Its sound is measured, not played. */
     private fun speak(files: File) {
-        val text = File(files, "chapter.txt").readText()
-        var start = System.nanoTime()
-        fun seconds() = (System.nanoTime() - start) / 1e9
-        val phonon = Phonon(File(files, "phonon").path)
-        say("phonon loaded in %.2f s".format(seconds()))
-
-        val player = Player()
-        start = System.nanoTime()
-        var bytes = 0L
-        var blocks = 0
-        var words = 0
-        var wrong = 0
-        var stopped = 0L
-        val listener = object : SpeechListener {
-            override fun sound(samples: ByteArray): Boolean {
-                if (blocks == 0) say("first sound after %.2f s".format(seconds()))
-                blocks += 1
-                bytes += samples.size
-                player.add(samples)
-                // Stops from inside the call, which must come back at once.
-                if (seconds() < 25) return true
-                stopped = System.nanoTime()
-                return false
-            }
-
-            override fun group(end: UInt, words_: List<TimedWord>): Boolean {
-                words += words_.size
-                wrong += words_.count { word ->
-                    text.substring(word.startOffset.toInt(), word.endOffset.toInt()).any { it.isWhitespace() }
-                        && word.end <= word.start
-                }
-                return true
-            }
+        val folder = File(cacheDir, "library").apply { deleteRecursively() }
+        val speaking = Speaking(files, folder)
+        try {
+            say("first sound with the loading of the model after %.2f s".format(speaking.jump(0.0)))
+            say("a jump while it speaks: %.2f s".format(speaking.jump(0.5)))
+            say(speaking.waitForMake())
+            say("a jump while it rests: %.2f s".format(speaking.jump(0.75)))
+            speaking.waitForMake()
+            say("the start of the chapter: %.2f s".format(speaking.jump(0.0)))
+            say("a pause: back after %.2f s".format(speaking.pause()))
+            memory()
+            say("the model is gone: ${speaking.player.unloadModel()}")
+            memory()
+        } finally {
+            speaking.end()
         }
-        phonon.speak(text, "Zoey", 0f, listener)
-        say("stopped, back after %.3f s".format((System.nanoTime() - stopped) / 1e9))
-        val made = bytes / 4 / 24000.0
-        say("%.1f s of sound, %.2fx, %d blocks, %d words, %d wrong".format(made, made / seconds(), blocks, words, wrong))
-        say("waited for sound ${player.finish()} times")
-        phonon.destroy()
-        memory()
     }
 
     private fun align(files: File) {
@@ -133,39 +114,94 @@ class MainActivity : Activity() {
     }
 }
 
-/** Plays sound from a queue, so that the core never waits for the playback. */
-private class Player {
-    private val queue = LinkedBlockingQueue<ByteArray>()
-    @Volatile private var ended = false
-    private var waits = 0
-    private val track = AudioTrack.Builder()
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-        .setAudioFormat(
-            AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(24000)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setTransferMode(AudioTrack.MODE_STREAM)
-        .build()
-    private val worker = thread {
-        track.play()
-        var first = true
-        while (!ended) {
-            val block = queue.poll() ?: run {
-                if (!first) waits += 1
-                queue.take()
-            }
-            first = false
-            track.write(ByteBuffer.wrap(block), block.size, AudioTrack.WRITE_BLOCKING)
-        }
-        track.release()
+/** What the app does for speech, but for the sound: it carries out the commands of the player and takes what is made. */
+private class Speaking(files: File, private val folder: File) {
+    private val library = KoroLibrary.open(folder.path)
+    private val entry = library.entry(
+        library.addEntry(
+            library.addFolder(FolderProperties("Probe", "book", false), null, null), "Chapter",
+            File(files, "chapter.txt").readText()))
+    val player = KoroPlayer(library, files.path)
+    private val makes = Executors.newSingleThreadExecutor()
+    @Volatile private var speak = 0uL
+    @Volatile private var failure: Throwable? = null
+
+    init {
+        handle(PlayerEvent.VoiceChosen(Speech("phonon:Zoey", 1.0)))
+        handle(PlayerEvent.Reader(1uL, ReaderEvent.Opened(null, place(0.0), false)))
     }
 
-    fun add(block: ByteArray) { queue.add(block) }
+    private fun place(share: Double) = TextPlace(entry.id, (entry.textLength.toDouble() * share).toUInt(), entry.text)
 
-    /** Stops, and says how often the queue was empty. */
-    fun finish(): Int {
-        ended = true
-        queue.add(ByteArray(0))
-        worker.join()
-        return waits
+    private fun handle(event: PlayerEvent) {
+        for (command in player.handle(event).commands) {
+            when (command.action) {
+                is PlayerAction.Speak -> speak = command.number
+                is PlayerAction.Make -> makes.execute { make(command.number) }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun make(number: ULong) {
+        val report = try {
+            player.make(number)
+            SoundReport.Made
+        } catch (error: Throwable) {
+            failure = error
+            SoundReport.MakeFailed
+        }
+        handle(PlayerEvent.Sound(number, report))
+    }
+
+    private fun since(start: Long) = (System.nanoTime() - start) / 1e9
+
+    /** A word at this share of the text is tapped. Returns the seconds until its sound is there. */
+    fun jump(share: Double): Double {
+        val start = System.nanoTime()
+        handle(PlayerEvent.Reader(1uL, ReaderEvent.WordTapped(place(share))))
+        while (true) {
+            when (player.take(speak, null, 2_400u)) {
+                is SpeechSound.Samples -> return since(start)
+                is SpeechSound.NotYet -> Thread.sleep(2)
+                // Without a model there is nothing to end, and nothing begins either.
+                is SpeechSound.End -> throw failure ?: IllegalStateException("nothing is spoken: is the model there?")
+            }
+        }
+    }
+
+    /** Returns when the engine has made enough, and says how much that is. */
+    fun waitForMake(): String {
+        val start = System.nanoTime()
+        val before = made()
+        rest()
+        val seconds = made() - before
+        return "%.1f s more of sound in %.1f s: %.2fx".format(seconds, since(start), seconds / since(start))
+    }
+
+    /** Seconds of sound from where the user is. */
+    private fun made(): Double {
+        val sound = player.take(speak, null, 24_000u * 600u) as? SpeechSound.Samples ?: return 0.0
+        return sound.samples.size / 4 / 24_000.0
+    }
+
+    /** Returns when the engine has stopped, and the seconds until then. */
+    fun pause(): Double {
+        val start = System.nanoTime()
+        handle(PlayerEvent.Button(ButtonSource.Reader(1uL), PlayerButton.Pause))
+        rest()
+        return since(start)
+    }
+
+    private fun rest() {
+        makes.submit {}.get()
+        failure?.let { throw it }
+    }
+
+    fun end() {
+        makes.shutdown()
+        player.destroy()
+        library.destroy()
+        folder.deleteRecursively()
     }
 }

@@ -527,6 +527,20 @@ fn a_text_that_was_heard_begins_again_from_a_reader_too() {
 }
 
 #[test]
+fn a_model_that_goes_takes_the_prepared_file_with_it() {
+    let mut test = spoken(&[Silent, Audio]);
+    test.play(0);
+    test.listen(1);
+    assert!(test.player.prepared.is_some());
+    test.send(Event::EnginesChanged(vec![]));
+    assert!(test.player.sound.is_none() && test.player.prepared.is_none());
+    test.speaks();
+    test.settle();
+    test.listen(1);
+    assert!(test.player.prepared.is_some(), "it is prepared again");
+}
+
+#[test]
 fn a_model_that_goes_ends_its_speech_at_the_word() {
     for plays in [true, false] {
         let mut test = spoken(&[Silent, Silent]);

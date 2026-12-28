@@ -73,9 +73,9 @@ class ReaderTest {
                     override fun openBook(id: String, place: OpeningPlace) =
                         unreadable?.let { throw IOException(it) } ?: core.openBook(id, place)
                 }
-                return Core(library, KoroPlayer(core))
+                return Core(library, KoroPlayer(core, File(folder, "Models").path))
             }
-            override fun startOver() = Core(KoroLibrary.startOver(folder.path))
+            override fun startOver() = Core(KoroLibrary.startOver(folder.path), File(folder, "Models"))
         },
         FileSound(InstrumentationRegistry.getInstrumentation().targetContext, isMuted = true),
         object : PlayerSettings {

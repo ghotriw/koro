@@ -7,8 +7,8 @@ says who does what here.
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
 (`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
 Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech". Of its code
-the interface of the engines, the buffer and the machine are done (steps 1 and 2 there). The apps do not speak yet: they name no
-engine to the player, and nothing calls Phonon but the test apps.
+the interface of the engines, the buffer, the machine and `KoroPlayer` with Phonon are done (steps 1 to 3 there). The apps do not
+speak yet: a `Speak` ends the sound before it and is answered by `Failed`. The test apps do, without a sound.
 
 ## Who does what
 
@@ -248,11 +248,15 @@ than a second (26 times real time), the Redmi in an estimated 1 to 9 s (2.2 time
 | `KoroPlayer` | Holds the engine and the buffers. The buffers have a lock of their own, held only to copy, so the sound never waits for a read of the library |
 | The app | One thread for `make`, and a player that takes the sound |
 
-Two calls are new:
+Three calls are new:
 
 - **`make(m)`**, for the command `Make` m, blocks its thread. It reads the text and speaks into the buffer of its `Speak` until
-  enough is there, the text is over or m has ended. The first one loads the model.
-- **`take(n, from, count)`** never blocks. It gives samples, or says "not yet" or "the end".
+  enough is there, the text is over or m has ended. The first one loads the model. After an error the engine is dropped, so the
+  next call begins with a new one.
+- **`take(n, from, count)`** never blocks. It gives samples, or says "not yet" or "the end", which is also said of an n that has
+  ended. Without `from` it begins where the user is: that is the first call after `Speak(n)` and after a `Seek`. The next ones go
+  on where the last one ended.
+- **`unload_model()`** frees the memory (22).
 
 The sound does not go through the event queue, and no text or voice crosses the boundary: the core knows what n speaks.
 
@@ -323,12 +327,13 @@ The sound does not go through the event queue, and no text or voice crosses the 
 ### The model
 
 20. **Until phase 4 the model is placed by hand,** in `Models/phonon` beside the folder of the library, never in it. On the Redmi
-    that is the folder for files of the app that `adb` can write to. The app tells the core the path.
+    that is the folder for files of the app that `adb` can write to. The app gives `KoroPlayer` the path of `Models`, and it looks there
+    once for the engines it knows. A model that comes later is told by `EnginesChanged`.
     Without a model the state is `Waiting(Model)`, which is new, and nothing is downloaded.
 21. **The first loading takes about 10 s on an iPhone,** later ones 1 s. "Preparing speech…" is shown meanwhile. Loading before Play
     waits for the measurements: it costs memory in every open book.
-22. **The model is dropped a minute after the last use,** as in koro-swift. The app has the clock and asks; the core refuses while
-    speech is wanted.
+22. **The model is dropped a minute after the last use,** as in koro-swift. The app has the clock and asks a minute after each
+    `make`. The core refuses while speech plays or is wanted, or the engine still works, and the app asks again a minute later.
 
 ### The sound on both systems
 
@@ -358,6 +363,9 @@ measured.
   chapter and at its start.
 
 ### Order
+
+Steps 1 to 3 are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
+for those that need a sound.
 
 1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).
 2. The machine, with `BookSpeechPlaybackTests` and `EntrySpeechTests`, and speech in the random histories: `Made` late, sound that runs
@@ -425,8 +433,11 @@ events or fails, and changes of the library in between. After every event has to
 - Once storing works again and one more event came, every last place is stored, with the date it was noted at.
 
 The machine is tested with a real library and a model of a player (`koro-playback/src/tests`). `KORO_SEED=n KORO_COUNT=m
-cargo test any_history` tries other histories; they found five faults that no written case had. Not ported: the tests of
-speech (3b), of what the system shows and of restores, which are not here yet.
+cargo test any_history` tries other histories. In them the app also quits and is started again, models come and go, and a
+button that is shown as one that works has to do something. They found seven faults that no written case had. One they missed:
+after a jump the engine went on with the old text, up to its two minutes. The model of the engine looked its text up anew each
+time, while the real one keeps it until the call returns. The test app showed it in the emulator, and now the histories keep it too.
+Not ported: the tests of what the system shows and of restores, which are not here yet.
 
 Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.
 

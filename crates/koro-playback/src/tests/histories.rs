@@ -38,12 +38,18 @@ struct History {
     /// Loads that were replaced.
     old: Vec<u64>,
     in_book: bool,
+    /// The entry each reader was opened at.
+    readers: [Option<usize>; 3],
     /// Much is spoken, else little or nothing.
     speaks: bool,
     /// The call of the engine that is done, and nobody told.
     made: Option<u64>,
+    /// What the calls are for: the engine keeps it until it returns.
+    calls: Vec<(u64, Arc<Spoken>)>,
     /// Where the sound was when it was interrupted, or was put since by anything but the user.
     interrupted_at: Option<(Uuid, f64)>,
+    /// What the app told of its models last, and tells again when it is started.
+    engines: Vec<String>,
     /// Nothing goes wrong any more.
     ends: bool,
 }
@@ -63,10 +69,27 @@ impl History {
         if random.below(3) == 0 {
             test.break_audio(2);
         }
-        if speaks || random.below(2) == 0 {
-            test.speaks();
+        let engines = if speaks || random.below(2) == 0 { vec!["phonon".into()] } else { vec![] };
+        test.send(Event::EnginesChanged(engines.clone()));
+        Self {
+            test,
+            random,
+            done: vec![],
+            old: vec![],
+            in_book,
+            readers: [None; 3],
+            speaks,
+            made: None,
+            calls: vec![],
+            interrupted_at: None,
+            engines,
+            ends: false,
         }
-        Self { test, random, done: vec![], old: vec![], in_book, speaks, made: None, interrupted_at: None, ends: false }
+    }
+
+    /// It is a part of the text of the book.
+    fn is_in_book(&self, index: usize) -> bool {
+        self.in_book && self.test.library().entry(self.test.entries[index]).is_ok_and(|entry| entry.reads_in_book)
     }
 
     fn whereabouts(&self) -> Vec<Option<Whereabouts>> {
@@ -76,6 +99,9 @@ impl History {
     /// Sends the event and checks what it may do.
     fn send(&mut self, event: Event, notes: Notes) {
         self.done.push(format!("{event:?}"));
+        if let Event::EnginesChanged(engines) = &event {
+            self.engines = engines.clone();
+        }
         // Sometimes the library cannot be read, and what is owed is noted with whatever comes next.
         let fails = !self.ends && self.random.below(60) == 0;
         let what = self.random.below(3);
@@ -169,21 +195,30 @@ impl History {
         assert!(!stops || !test.shown.is_wanted, "a stop holds: {:#?}", self.done);
         let sounds = test.player.sound.as_ref().is_some_and(|sound| sound.plays);
         assert!(!sounds || test.shown.is_wanted, "{:#?}", self.done);
-        let lives = test.player.makes.iter().filter(|&&make| test.machine.speeches().made_by(make).is_some()).count();
+        let speaks = test.player.sound.as_ref().is_some_and(|sound| sound.file.is_none());
+        assert!(!speaks || !self.engines.is_empty(), "the model is gone: {:#?}", self.done);
+        for &make in &test.player.makes {
+            if self.calls.iter().all(|(number, _)| *number != make)
+                && let Some(spoken) = test.machine.speeches().made_by(make)
+            {
+                self.calls.push((make, spoken));
+            }
+        }
+        self.calls.retain(|(number, _)| test.player.makes.contains(number));
+        let lives = self.calls.iter().filter(|(number, spoken)| spoken.text_for(*number).is_some()).count();
         assert!(lives == 0 || lives == 1 && test.shown.is_wanted, "{lives} calls: {:#?}", self.done);
 
         let after = self.whereabouts();
         for (index, (before, after)) in before.iter().zip(&after).enumerate() {
             let is_held = held == Some(self.test.entries[index]);
             let of_entry = |at: &Option<Whereabouts>| at.as_ref().map(|at| (at.place, at.listened_at));
-            let is_allowed = notes == Notes::Anything || notes == Notes::Heard && is_held;
+            // Any event can find the audio that the held entry waited for: it plays, and the book comes to it.
+            let plays = self.test.player.sound.as_ref().is_some_and(|sound| sound.plays);
+            let has_come = was_waiting && is_behind && plays;
+            let is_allowed = notes == Notes::Anything || (notes == Notes::Heard || has_come) && is_held;
             assert!(is_allowed || of_entry(before) == of_entry(after), "{index}: {:#?}", self.done);
             let of_book = |at: &Option<Whereabouts>| at.as_ref().and_then(|at| at.book);
-            // Any event can find the audio that the held entry waited for: it plays, and the book comes to it.
-            let has_come = was_waiting
-                && is_behind
-                && self.test.player.sound.as_ref().is_some_and(|sound| sound.plays)
-                && of_book(after).is_some_and(|(place, _)| Some(place.entry) == held);
+            let has_come = has_come && of_book(after).is_some_and(|(place, _)| Some(place.entry) == held);
             let is_allowed = notes != Notes::Nothing || has_come;
             assert!(is_allowed || of_book(before) == of_book(after), "{:#?}", self.done);
         }
@@ -223,18 +258,27 @@ impl History {
     fn step(&mut self) {
         let test = &self.test;
         let index = self.random.below(test.entries.len());
-        let is_there = test.library().entry(test.entries[index]).is_ok();
         let reader = self.random.below(3) as u64;
+        // A reader tells only of what is in its text.
+        let within = match self.readers[reader as usize] {
+            Some(entry) if !self.in_book || !self.is_in_book(entry) => entry,
+            Some(_) if !self.is_in_book(index) => 0,
+            _ => index,
+        };
+        let test = &self.test;
+        let is_there = |index: usize| test.library().entry(test.entries[index]).is_ok();
+        let (is_there, is_within) = (is_there(index), is_there(within));
         let offset = self.random.one(&[0, 3, 6, 12, 17, 21]);
         let from = self.random.one(&[Source::MiniPlayer, Source::System, Source::Reader(reader)]);
         self.test.now += self.random.one(&[0, 10, 700, 5_000]);
-        match self.random.below(30) {
+        match self.random.below(31) {
             0..=2 if is_there => {
                 let place = self.test.place(index, offset);
                 let is_chosen = self.random.below(2) == 0;
                 // The other reader of a book is opened over it.
                 let book = self.test.book_id(index);
                 let event = ReaderEvent::Opened { book, place, is_chosen };
+                self.readers[reader as usize] = Some(index);
                 self.send(Event::Reader { reader, event }, Notes::Nothing);
             }
             3 => {
@@ -246,8 +290,8 @@ impl History {
                 };
                 self.send(Event::Reader { reader, event }, Notes::Nothing);
             }
-            4..=6 if is_there => {
-                let place = self.test.place(index, offset);
+            4..=6 if is_within => {
+                let place = self.test.place(within, offset);
                 // The text could be another one by the time it is told.
                 let event = match self.random.below(5) {
                     0 | 1 => ReaderEvent::ReadTo(place),
@@ -257,8 +301,8 @@ impl History {
                 };
                 self.send(Event::Reader { reader, event }, Notes::Anything);
             }
-            7 if is_there => {
-                let place = self.test.place(index, offset);
+            7 if is_within => {
+                let place = self.test.place(within, offset);
                 self.send(Event::Reader { reader, event: ReaderEvent::ChapterOpened(place) }, Notes::Nothing);
             }
             8..=10 => self.press(from, Button::Play),
@@ -320,10 +364,13 @@ impl History {
                 if is_told && !matches!(self.test.shown.state, State::Failed(_)) {
                     // A place inside a word becomes its start.
                     let is_there = (self.test.shown.share - share).abs() < 5.0 / f64::from(END);
+                    // That it started over is noted once a word was heard.
+                    let is_there = is_there || share == 0.0 && self.test.shown.share > 0.8;
                     assert!(is_there, "it is where it was: {before:?} {:?} {:#?}", self.test.shown, self.done);
                 }
                 self.send(Event::EnginesChanged(engines), Notes::Heard);
             }
+            30 => self.relaunch(),
             25..=26 => self.change(index, offset),
             27 => {
                 self.done.push("stored".into());
@@ -343,7 +390,97 @@ impl History {
             Button::Pause | Button::Close | Button::Seek { .. } | Button::Skip(_) => Notes::Heard,
             _ => Notes::Anything,
         };
+        let shown = self.test.shown.clone();
+        let offers = self.offers(from, &button);
+        let is_behind = !self.test.told.0.lock().unwrap().is_empty();
+        let number = self.test.machine.number();
         self.send(Event::Button { from, button }, notes);
+        let has_failed = self.done.last().is_some_and(|last| last.starts_with("which could not"));
+        if offers && !is_behind && !has_failed {
+            let test = &self.test;
+            assert!(
+                test.machine.number() != number || test.shown != shown,
+                "it does nothing: {shown:?} {:#?}",
+                self.done
+            );
+        }
+    }
+
+    /// Whether the button is shown as one that does something now.
+    fn offers(&self, from: Source, button: &Button) -> bool {
+        let shown = &self.test.shown;
+        let reader = match from {
+            Source::Reader(id) => match shown.readers.iter().find(|reader| reader.reader == id) {
+                Some(reader) => Some(reader),
+                None => return false,
+            },
+            _ => None,
+        };
+        let one = |of_reader: fn(&ShownReader) -> bool, of_player: bool| reader.map_or(of_player, of_reader);
+        let entry = reader.map(|reader| reader.entry).or(shown.entry);
+        if entry.is_none_or(|entry| self.test.library().entry(entry).is_err()) {
+            return false;
+        }
+        let share = reader.map_or(shown.share, |reader| reader.share);
+        match button {
+            // It is asked already.
+            Button::Next | Button::Previous if shown.question.is_some() => false,
+            Button::Next => one(|reader| reader.can_go_next, shown.can_go_next),
+            Button::Previous => one(|reader| reader.can_go_previous, shown.can_go_previous),
+            // At its start there is nowhere to go, nor from its last word.
+            Button::Skip(seconds) => {
+                let last = f64::from(WORDS[3]) / f64::from(END);
+                let has_room = if *seconds < 0.0 { share > 0.0 } else { share < last - 0.1 };
+                one(|reader| reader.can_skip, shown.can_skip) && has_room
+            }
+            Button::Play => {
+                let is_shown = shown.state != State::Idle && !shown.is_wanted;
+                reader.map_or(is_shown, |reader| !reader.is_wanted)
+            }
+            Button::Pause => reader.map_or(shown.is_wanted, |reader| reader.is_wanted),
+            _ => false,
+        }
+    }
+
+    /// The app quits and is started again. The user finds everything where it was, and nothing sounds.
+    fn relaunch(&mut self) {
+        self.tell();
+        self.send(Event::Quitting, Notes::Heard);
+        self.test.library().store().unwrap();
+        self.tell();
+        let before = self.whereabouts();
+        self.done.push("started again".into());
+        self.test.machine = Machine::new();
+        self.test.player = Player::default();
+        self.test.shown = Shown::default();
+        (self.made, self.interrupted_at, self.readers) = (None, None, [None; 3]);
+        self.calls.clear();
+        self.old.clear();
+        let mut events = vec![Event::EnginesChanged(self.engines.clone()), Event::Launched];
+        if self.random.below(2) == 0 {
+            events.reverse();
+        }
+        for event in events {
+            self.send(event, Notes::Nothing);
+        }
+        let now = &self.test.shown;
+        assert!(!now.is_wanted, "{:#?}", self.done);
+        assert_eq!(before, self.whereabouts(), "{:#?}", self.done);
+        if self.test.library().has_notes() || self.done.iter().rev().take(4).any(|done| done.starts_with("which")) {
+            return;
+        }
+        let Some(id) = now.entry else { return };
+        assert_eq!(Some(id), self.test.library().playing_entry().unwrap(), "{:#?}", self.done);
+        // A place that was only opened is noted by nobody, so it is the noted one.
+        let track = self.test.library().track(id).unwrap().unwrap();
+        if track.file().is_some() {
+            let start = track.start.unwrap_or(0.0);
+            assert!(now.seconds == start || start > LENGTH - 0.5, "{start} {now:?} {:#?}", self.done);
+        } else {
+            let place = track.at.place.map_or(0, |(offset, _)| offset);
+            let is_there = (now.share - f64::from(place) / f64::from(track.text_length.max(1))).abs() < 0.1;
+            assert!(is_there, "{place} {now:?} {:#?}", self.done);
+        }
     }
 
     /// The app reports, rightly or not.
@@ -509,7 +646,7 @@ impl History {
             }
             2 if matches!(entry.audio, AudioState::Here(_)) => self.test.library().free_audio(id).unwrap(),
             3 if !self.in_book => {
-                let body = self.random.one(&["New: alpha beta gamma delta", TEXT]);
+                let body = self.random.one(&["New: alpha beta gamma delta", "alpha beta gamma \u{1F600}", TEXT]);
                 self.test.edit(id, body);
             }
             4 if entry.text_length == END => {
@@ -534,7 +671,11 @@ impl History {
             // The words of the new audio can stop before it.
             let track = self.test.library().track(shown.entry.unwrap()).unwrap().unwrap();
             let has_word = track.words.iter().any(|timed| Some(timed.start_offset) == word(&shown));
-            if has_word && word(now).is_some() {
+            // The old audio did not say the chosen one, and the new audio does.
+            let place = track.at.place.map(|(offset, _)| offset);
+            let has_come =
+                now.word.as_ref().is_some_and(|word| place.is_some_and(|at| word.start <= at && at < word.end));
+            if has_word && word(now).is_some() && !has_come {
                 assert_eq!(word(&shown), word(now), "{:#?}", self.done);
             }
         }
@@ -554,8 +695,9 @@ impl History {
         }
         for _ in 0..20 {
             if self.test.shown.state == State::Preparing {
-                // It ran dry, and sounds again.
+                // It ran dry, and sounds again, or comes to the next one.
                 self.sound();
+                self.settle();
             }
         }
         let shown = &self.test.shown;
@@ -572,15 +714,20 @@ impl History {
             if let Some(speech) = test.machine.speeches().of(sound.number) {
                 let heard = speech.offset();
                 let place = track.at.place.map_or(0, |(offset, _)| offset);
-                // The last character is the end, so Play started over.
-                let is_over = place + 1 == track.text_length && heard == 0;
+                // The last character is the end, so Play started over. It can have two units.
+                let is_over = place + 2 >= track.text_length && heard == 0;
                 let is_there = is_over || place == heard || speech.word_start(place) == heard || place + 1 == heard;
                 assert!(is_there, "{place} is not {heard}, {:?} {:?}: {:#?}", test.shown, track.at, self.done);
                 return;
             }
             // One that was heard to its end starts over, which is not noted.
             let start = track.start.filter(|start| *start <= LENGTH - 0.5 || sound.seconds > 0.0).unwrap_or(0.0);
-            assert!((start - sound.seconds).abs() <= 0.1, "{track:?} {:#?}", self.done);
+            // A place without a word is at the one before it, and there the sound stays where it was.
+            let has_word = track.at.place.is_none_or(|(at, _)| track.words.iter().any(|word| at < word.end_offset));
+            let is_in_word =
+                |word: &TimedWord| [start, sound.seconds].iter().all(|at| (word.start..word.end).contains(at));
+            let is_there = (start - sound.seconds).abs() <= 0.1 || !has_word && track.words.iter().any(is_in_word);
+            assert!(is_there, "{track:?} {:#?}", self.done);
             if self.in_book && track.is_primary {
                 assert_eq!(track.at.book.unwrap().0.entry, id, "{:#?}", self.done);
             }

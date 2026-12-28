@@ -236,6 +236,11 @@ impl Machine {
         self.speeches.clone()
     }
 
+    /// The user wants to hear what is spoken now, or next.
+    pub fn wants_speech(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| held.wants) && !self.speeches.is_empty()
+    }
+
     #[cfg(test)]
     pub fn number(&self) -> u64 {
         self.number

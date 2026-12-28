@@ -10,6 +10,8 @@ files=/sdcard/Android/data/$app/files
 adb shell mkdir -p $files/phonon
 adb push --sync .tmp/models/phonon-40m-en/. $files/phonon/ >/dev/null
 adb push --sync .tmp/conformer.onnx .tmp/chapter.txt .tmp/chapter.mp3 .tmp/short.mp3 .tmp/short.txt $files/ >/dev/null
+# What adb makes belongs to it, and on Android 15 an app cannot look into it.
+adb shell chmod -R a+rX $files/phonon
 adb logcat -c
 adb shell am start -S -n $app/koro.probe.MainActivity >/dev/null
 # Ends with the test, or after eight minutes.

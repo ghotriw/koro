@@ -34,6 +34,7 @@ import uniffi.koro.ReadingSpan
 import uniffi.koro.ReadingText
 import uniffi.koro.ShownReader
 import uniffi.koro.SoundReport
+import uniffi.koro.SpeechSound
 import uniffi.koro.SpanKind
 import uniffi.koro.SpokenWord
 import uniffi.koro.TextIdentity
@@ -87,6 +88,9 @@ class FakePlayer : KoroPlayerInterface {
     var stored = 0
     override fun handle(event: PlayerEvent): PlayerAnswer { events += event; return answer(event) }
     override fun store() { stored += 1; failure?.let { throw it } }
+    override fun make(number: ULong) = Unit
+    override fun take(number: ULong, from: ULong?, count: UInt) = SpeechSound.NotYet
+    override fun unloadModel() = true
 }
 
 class FakeSound : SoundOutput {

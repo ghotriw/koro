@@ -116,6 +116,7 @@ impl Turn<'_> {
 
     /// Nothing is spoken any more, and the player stays in the text: at `offset`, or where the library says.
     pub(super) fn rest_speech(&mut self, offset: Option<u32>) {
+        self.drop_prepared();
         self.command(Action::Unload);
         self.deactivate();
         if let Some(held) = &mut self.machine.held {

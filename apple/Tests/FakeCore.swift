@@ -140,6 +140,9 @@ final class FakePlayer: KoroPlayerProtocol {
 
     func handle(event: PlayerEvent) -> PlayerAnswer { try! calls.call(event) }
     func store() throws { try storeCalls.call(()) }
+    func make(number: UInt64) throws {}
+    func take(number: UInt64, from: UInt64?, count: UInt32) -> SpeechSound { .notYet }
+    func unloadModel() -> Bool { true }
 
     /// What the readers told, but for which text they opened and that they closed.
     var read: [ReaderEvent] {

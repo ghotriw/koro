@@ -39,7 +39,7 @@ impl Phonon {
     }
 
     /// Chooses a voice for the next calls.
-    pub fn set_voice(&mut self, voice: &str) -> Result<(), Error> {
+    fn set_voice(&mut self, voice: &str) -> Result<(), Error> {
         if self.voice.as_deref() == Some(voice) {
             return Ok(());
         }
@@ -52,7 +52,7 @@ impl Phonon {
     }
 
     /// Chooses the speed for the next calls: 0 is the model's own, less is faster, from -0.4 to 0.4.
-    pub fn set_duration_delta(&mut self, value: f32) -> Result<(), Error> {
+    fn set_duration_delta(&mut self, value: f32) -> Result<(), Error> {
         if self.duration_delta == value {
             return Ok(());
         }
@@ -64,7 +64,7 @@ impl Phonon {
     }
 
     /// Speaks `text` with the voice and the speed that were set, until its end or until `give` breaks.
-    pub fn say(&mut self, text: &str, give: impl FnMut(Speech) -> Flow) -> Result<(), Error> {
+    fn say(&mut self, text: &str, give: impl FnMut(Speech) -> Flow) -> Result<(), Error> {
         let mut call =
             Call { give, places: WordPlaces::new(text), words: Vec::new(), samples: 0, start: 0.0, is_broken: false };
         let mut result = PttsResult { frames: 0, samples: 0, ttfa_ms: 0.0, total_ms: 0.0 };

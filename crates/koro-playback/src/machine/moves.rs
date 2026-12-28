@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use koro_library::{Progress, Result, Uuid};
 
-use super::{Moving, Phase, Turn};
+use super::{FailedFor, Moving, Phase, Turn};
 use crate::Source;
 use crate::next::{Direction, next};
 use crate::shown::Question;
@@ -79,6 +79,10 @@ impl Turn<'_> {
                 self.begin_chapter(next)?;
             }
             self.load(next, None, true)?;
+        } else if from != Some(origin) && self.library.track(origin)?.is_none() {
+            // Nothing there can be played, and where it was is gone.
+            self.fail(FailedFor::Unplayable);
+            return Ok(());
         } else if is_asked {
             // Nothing there can be played: back to where it was, playing or paused as before.
             self.load(origin, Some(seconds), true)?;

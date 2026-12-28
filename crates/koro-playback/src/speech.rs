@@ -473,8 +473,18 @@ impl Spoken {
 pub struct Speeches(Mutex<Vec<(u64, Arc<Spoken>)>>);
 
 impl Speeches {
+    /// What is spoken no more ends: the engine can still be at it, and has the buffer until its call returns.
     pub(crate) fn set(&self, spoken: Vec<(u64, Arc<Spoken>)>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = spoken;
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (_, old) in std::mem::replace(&mut *all, spoken) {
+            if !all.iter().any(|(_, new)| Arc::ptr_eq(&old, new)) {
+                old.buffer().stop();
+            }
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
 
     /// What the `Speak` with this number plays; none when it has ended.

@@ -1,5 +1,4 @@
 import KoroBindings
-import AVFoundation
 import SwiftUI
 import Synchronization
 import UIKit
@@ -52,27 +51,18 @@ enum Probe {
         }
     }
 
+    /// The player of the core speaks a chapter. Its sound is measured, not played.
     private static func speak(_ say: @escaping Say) throws {
-        let files = URL.documentsDirectory
-        let text = try String(contentsOf: files.appending(path: "chapter.txt"), encoding: .utf8)
-        let clock = ContinuousClock()
-        var start = clock.now
-        let phonon = try Phonon(model: files.appending(path: "phonon").path)
-        say("phonon loaded in \(clock.now - start)")
-
-        try AVAudioSession.sharedInstance().setCategory(.playback)
-        try AVAudioSession.sharedInstance().setActive(true)
-        let player = try Player()
-        start = clock.now
-        let listener = Listener(player: player, say: say)
-        try phonon.speak(text: text, voice: "Zoey", durationDelta: 0, listener: listener)
-        say("stopped, back after \(clock.now - listener.stopped)")
-        let work = (clock.now - start) / .seconds(1)
-        let (bytes, blocks, words) = listener.counts
-        let made = Double(bytes) / 4 / 24000
-        say(String(format: "%.1f s of sound, %.2fx, %d blocks, %d words", made, made / work, blocks, words))
-        player.stop()
+        let speaking = try Speaking(files: .documentsDirectory)
+        say("first sound with the loading of the model after \(try speaking.jump(to: 0))")
+        say("a jump while it speaks: \(try speaking.jump(to: 0.5))")
+        say(try speaking.waitForMake())
+        say("a jump while it rests: \(try speaking.jump(to: 0.75))")
+        _ = try speaking.waitForMake()
+        say("the start of the chapter: \(try speaking.jump(to: 0))")
+        say("a pause: back after \(try speaking.pause())")
         say(memory())
+        say("the model is gone: \(speaking.player.unloadModel()), \(memory())")
     }
 
     private static func align(_ say: Say) throws {
@@ -122,67 +112,99 @@ private final class Heard: AlignmentListener {
     func heard(seconds: Double) -> Bool { goesOn }
 }
 
-private final class Listener: SpeechListener {
+/// What the app does for speech, but for the sound: it carries out the commands of the player and takes what is made.
+private final class Speaking: Sendable {
     private struct State {
-        var bytes = 0
-        var blocks = 0
-        var words = 0
-        var stopped = ContinuousClock.now
+        var speak: UInt64 = 0
+        var failure: (any Error)?
     }
 
+    let player: KoroPlayer
+    private let entry: Entry
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    private let makes = DispatchQueue(label: "makes")
     private let state = Mutex(State())
-    private let player: Player
-    private let say: Probe.Say
-    private let start = ContinuousClock.now
+    private let clock = ContinuousClock()
 
-    init(player: Player, say: @escaping Probe.Say) {
-        (self.player, self.say) = (player, say)
+    init(files: URL) throws {
+        let text = try String(contentsOf: files.appending(path: "chapter.txt"), encoding: .utf8)
+        let library = try KoroLibrary.open(folder: folder.path)
+        let new = FolderProperties(name: "Probe", icon: "book", continuousPlayback: false)
+        let id = try library.addEntry(
+            folder: library.addFolder(new: new, cover: nil, parent: nil), title: "Chapter", markdown: text)
+        entry = try library.entry(id: id)
+        player = KoroPlayer(library: library, models: files.path)
+        handle(.voiceChosen(Speech(voice: "phonon:Zoey", speed: 1)))
+        handle(.reader(reader: 1, event: .opened(book: nil, place: place(0), isChosen: false)))
     }
 
-    var stopped: ContinuousClock.Instant { state.withLock { $0.stopped } }
-    var counts: (Int, Int, Int) { state.withLock { ($0.bytes, $0.blocks, $0.words) } }
+    deinit { try? FileManager.default.removeItem(at: folder) }
 
-    func sound(samples: Data) -> Bool {
-        let isFirst = state.withLock { state in
-            state.blocks += 1
-            state.bytes += samples.count
-            return state.blocks == 1
+    private func place(_ share: Double) -> TextPlace {
+        TextPlace(entry: entry.id, offset: UInt32(Double(entry.textLength) * share), text: entry.text)
+    }
+
+    private func handle(_ event: PlayerEvent) {
+        for command in player.handle(event: event).commands {
+            switch command.action {
+            case .speak: state.withLock { $0.speak = command.number }
+            case .make: makes.async { self.make(command.number) }
+            default: break
+            }
         }
-        if isFirst { say("first sound after \(ContinuousClock.now - start)") }
-        player.add(samples)
-        // Stops from inside the call, which must come back at once.
-        guard ContinuousClock.now - start > .seconds(25) else { return true }
-        state.withLock { $0.stopped = .now }
-        return false
     }
 
-    func group(end: UInt32, words: [TimedWord]) -> Bool {
-        state.withLock { $0.words += words.count }
-        return true
-    }
-}
-
-private final class Player: Sendable {
-    private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
-
-    init() throws {
-        engine.attach(node)
-        try engine.connectNode(node, to: engine.mainMixerNode, format: format)
-        // Measured, not listened to.
-        engine.mainMixerNode.outputVolume = 0
-        try engine.start()
-        try node.playAudio()
+    private func make(_ number: UInt64) {
+        do {
+            try player.make(number: number)
+            handle(.sound(number: number, report: .made))
+        } catch {
+            state.withLock { $0.failure = error }
+            handle(.sound(number: number, report: .makeFailed))
+        }
     }
 
-    func add(_ samples: Data) {
-        let count = samples.count / 4
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
-        buffer.frameLength = AVAudioFrameCount(count)
-        _ = samples.copyBytes(to: UnsafeMutableBufferPointer(start: buffer.floatChannelData![0], count: count))
-        node.scheduleBuffer(buffer, completionHandler: nil)
+    /// A word at this share of the text is tapped. Returns when its sound is there.
+    func jump(to share: Double) throws -> Duration {
+        let start = clock.now
+        handle(.reader(reader: 1, event: .wordTapped(place(share))))
+        while true {
+            switch player.take(number: state.withLock(\.speak), from: nil, count: 2_400) {
+            case .samples: return clock.now - start
+            case .notYet: Thread.sleep(forTimeInterval: 0.002)
+            // Without a model there is nothing to end, and nothing begins either.
+            case .end: throw state.withLock(\.failure) ?? CoreError.Failed(reason: "nothing is spoken: is the model there?")
+            }
+        }
     }
 
-    func stop() { engine.stop() }
+    /// Returns when the engine has made enough, and says how much that is.
+    func waitForMake() throws -> String {
+        let start = clock.now
+        let before = made()
+        try rest()
+        let (seconds, work) = (made() - before, (clock.now - start) / .seconds(1))
+        return String(format: "%.1f s more of sound in %.1f s: %.2fx", seconds, work, seconds / work)
+    }
+
+    /// Seconds of sound from where the user is.
+    private func made() -> Double {
+        let number = state.withLock(\.speak)
+        guard case .samples(_, let samples) = player.take(number: number, from: nil, count: 24_000 * 600) else { return 0 }
+        return Double(samples.count) / 4 / 24_000
+    }
+
+    /// Returns when the engine has stopped.
+    func pause() throws -> Duration {
+        let start = clock.now
+        handle(.button(from: .reader(1), button: .pause))
+        try rest()
+        return clock.now - start
+    }
+
+    /// The engine can also fail after its first sound.
+    private func rest() throws {
+        makes.sync {}
+        if let failure = state.withLock(\.failure) { throw failure }
+    }
 }

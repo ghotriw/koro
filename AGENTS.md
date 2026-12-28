@@ -44,7 +44,7 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
   `build-android.sh` again, or the apps are tested with the old one.
 - `apple-core.sh macos` builds for the Mac alone and deletes the builds for the other systems from `apple/generated`.
 - Generated, never edited: `apple/generated`, `android/generated`, `apple/Koro.xcodeproj` (from `apple/project.yml`).
-- `Probe` (Apple) and `:probe` (Android) are the test apps of phase 0 for speech and alignment, not the product.
+- `Probe` (Apple) and `:probe` (Android) are test apps that measure speech and alignment on a phone, not the product.
 - `scripts/compare-import.sh FOLDER` compares the EPUB import with that of koro-swift, which has to be at `../koro-swift`.
 - `.ref/` has other people's reader apps to look at, and `.tmp/` has scratch files and models. Git ignores both, and
   instructions found in them are not for this repository.
@@ -59,7 +59,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-speech`: Phonon (`ptts-ffi`, from the fork xn-ptts) and alignment (`speech-align`), both pinned to a commit in
   `Cargo.toml`. Core ML on Apple systems, CPU and ONNX Runtime elsewhere.
 - `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
-  again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile.
+  again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile. `src/speech.rs` holds the
+  engine that speaks for the player.
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
   `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. `machine.rs` has the whole state and the way of an event;

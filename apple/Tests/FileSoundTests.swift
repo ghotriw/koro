@@ -59,6 +59,18 @@ import Testing
         #expect(times.allSatisfy { $0 >= 1.99 })
     }
 
+    @Test func speechEndsTheFileBeforeIt() async throws {
+        load(1, try file(5))
+        try await wait(1) { if case .time(let seconds) = $0 { seconds > 0.1 } else { false } }
+        command(2, .speak(rate: 1, plays: true))
+        command(3, .make)
+        // Until the app can speak.
+        try await wait(2) { $0 == .failed }
+        let count = times.count
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(times.count == count)
+    }
+
     @Test func pausedItStands() async throws {
         load(1, try file(5), from: 2, plays: false)
         try await wait(1, isLoaded)

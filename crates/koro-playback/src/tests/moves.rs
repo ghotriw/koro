@@ -125,6 +125,25 @@ fn when_nothing_there_can_be_played_it_stays_where_it_was() {
     }
 }
 
+#[test]
+fn when_where_it_began_is_deleted_it_fails_at_what_cannot_be_played() {
+    for asks in [true, false] {
+        let mut test = collection(&[Audio, Audio]);
+        test.break_audio(1);
+        test.play(0);
+        if asks {
+            test.press(Button::Next);
+        } else {
+            test.end();
+        }
+        // Before the player is told of it.
+        test.library().delete_entry(test.entries[0]).unwrap();
+        test.settle();
+        assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Failed(Failure::Unplayable)));
+        assert!(test.player.sound.is_none() && test.player.session.is_none() && !test.shown.is_wanted);
+    }
+}
+
 /// The place where the first press was, not the entry in between that did not load.
 #[test]
 fn after_quick_presses_among_broken_entries_it_is_back_where_they_began() {

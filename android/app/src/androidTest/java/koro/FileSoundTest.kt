@@ -70,6 +70,18 @@ class FileSoundTest {
         assertTrue("$times", times.all { it >= 1.99 })
     }
 
+    @Test fun speechEndsTheFileBeforeIt() {
+        load(1u, file(5.0))
+        waitForTime(1u) { it > 0.1 }
+        command(2u, PlayerAction.Speak(1.0, true))
+        command(3u, PlayerAction.Make)
+        // Until the app can speak.
+        waitFor(2u) { it == SoundReport.Failed }
+        val count = times.size
+        Thread.sleep(300)
+        assertEquals(count, times.size)
+    }
+
     @Test fun pausedItStands() {
         load(1u, file(5.0), from = 2.0, plays = false)
         waitFor(1u) { it is SoundReport.Loaded }

@@ -44,8 +44,13 @@ class FileSound(private val context: Context, private val isMuted: Boolean = fal
                 val player = ready?.take() ?: playerOf(action.file)
                 loaded = LoadedFile(number, player, action.start, action.rate, action.plays) { about, what -> report(about, what) }
             }
-            // Not asked for before the app says that an engine is here.
-            is PlayerAction.Speak, PlayerAction.Make -> Unit
+            // The app cannot speak yet, and says so. The sound before it ends all the same.
+            is PlayerAction.Speak -> {
+                loaded?.end()
+                loaded = null
+                report(number, SoundReport.Failed)
+            }
+            PlayerAction.Make -> Unit
             PlayerAction.Start -> loaded?.plays = true
             PlayerAction.Stop -> loaded?.plays = false
             is PlayerAction.Seek -> loaded?.seek(action.seconds, action.plays, number)
