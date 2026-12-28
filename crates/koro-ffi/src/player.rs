@@ -12,10 +12,11 @@ use koro_playback::{
     Action, Answer, Button, Command, Direction, Event, Failure, Go, Machine, Place, Question, ReaderEvent, Report,
     Shown, ShownReader, Source, Speeches, SpokenWord, State, Target, Waiting,
 };
+use koro_work::SpeechEngine;
 
 use crate::CoreError;
 use crate::library::{KoroLibrary, LibraryError};
-use crate::speech::{SpeechEngine, SpeechSound, engines};
+use crate::speech::{KoroModels, SpeechSound};
 
 /// What plays: one for a library, for as long as the app has it open. It starts no thread and calls nothing back.
 ///
@@ -26,7 +27,7 @@ pub struct KoroPlayer {
     machine: Mutex<Machine>,
     /// Those of the machine, which can be busy with the library while sound is taken.
     speeches: Arc<Speeches>,
-    engine: SpeechEngine,
+    engine: Arc<SpeechEngine>,
     /// The machine counts the time from here.
     began: Instant,
     /// How many changes the library had stored when the app was told of a failure last. While it stores none, the next
@@ -36,11 +37,9 @@ pub struct KoroPlayer {
 
 #[uniffi::export]
 impl KoroPlayer {
-    /// The model of an engine is in a folder of its name in `models`. The folder does not have to be there.
     #[uniffi::constructor]
-    pub fn new(library: Arc<KoroLibrary>, models: PathBuf) -> Self {
-        let engines = engines(&models);
-        Self::with(library, engines, SpeechEngine::of(models))
+    pub fn new(library: Arc<KoroLibrary>, models: Arc<KoroModels>) -> Self {
+        Self::with(library, models.0.engines(), models.0.engine().clone())
     }
 
     /// Takes one event after the other, in the order they happened: on a queue of its own, away from the main thread. It
@@ -50,7 +49,9 @@ impl KoroPlayer {
         let mut machine = self.machine.lock().unwrap_or_else(PoisonError::into_inner);
         // Once it is its turn, or the time could go back.
         let now = self.began.elapsed().as_millis() as u64;
-        machine.handle(event, now, &self.library.0)
+        let answer = machine.handle(event, now, &self.library.0);
+        self.engine.set_wanted(machine.wants_speech());
+        answer
     }
 
     /// Stores where the user is, whenever an answer says so: on the queue where the app makes its changes, and before it
@@ -83,12 +84,17 @@ impl KoroPlayer {
     /// Frees the memory of the model, a minute after the last `make` returned. False while speech is wanted: the app asks
     /// again a minute later.
     pub fn unload_model(&self) -> bool {
-        !self.machine.lock().unwrap_or_else(PoisonError::into_inner).wants_speech() && self.engine.unload()
+        self.engine.unload()
     }
 }
 
 impl KoroPlayer {
-    pub(crate) fn with(library: Arc<KoroLibrary>, engines: Vec<String>, engine: SpeechEngine) -> Self {
+    #[cfg(test)]
+    pub(crate) fn engine(&self) -> Arc<SpeechEngine> {
+        self.engine.clone()
+    }
+
+    pub(crate) fn with(library: Arc<KoroLibrary>, engines: Vec<String>, engine: Arc<SpeechEngine>) -> Self {
         let mut machine = Machine::new();
         // It holds nothing yet, so there is nothing to tell the app.
         machine.handle(Event::EnginesChanged(engines), 0, &library.0);
@@ -453,7 +459,8 @@ mod tests {
             let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
             let folder = library.add_folder(new, None, None).unwrap();
             let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta").unwrap();
-            let player = KoroPlayer::new(Arc::new(KoroLibrary(library)), root.path().join("Models"));
+            let player =
+                KoroPlayer::new(Arc::new(KoroLibrary(library)), Arc::new(KoroModels::new(root.path().join("Models"))));
             Self { root, player, entry }
         }
 

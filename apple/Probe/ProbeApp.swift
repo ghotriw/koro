@@ -133,7 +133,7 @@ private final class Speaking: Sendable {
         let id = try library.addEntry(
             folder: library.addFolder(new: new, cover: nil, parent: nil), title: "Chapter", markdown: text)
         entry = try library.entry(id: id)
-        player = KoroPlayer(library: library, models: files.path)
+        player = KoroPlayer(library: library, models: KoroModels(folder: files.path))
         handle(.voiceChosen(Speech(voice: "phonon:Zoey", speed: 1)))
         handle(.reader(reader: 1, event: .opened(book: nil, place: place(0), isChosen: false)))
     }

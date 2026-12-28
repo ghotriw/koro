@@ -131,7 +131,7 @@ final class Launcher {
         do {
             let (core, player) = try await blocking {
                 let core = try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
-                return (core, KoroPlayer(library: core, models: models))
+                return (core, KoroPlayer(library: core, models: KoroModels(folder: models)))
             }
             let library = LibraryModel(
                 core, player: player, sound: SystemSound(player), lockScreen: SystemLockScreen(), background: Self.background)

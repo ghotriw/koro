@@ -104,6 +104,11 @@ impl Speaker for Phonon {
     }
 }
 
+/// The speeds the engine of `voice` can speak at, the slowest first.
+pub fn speeds(voice: &str) -> Vec<f64> {
+    if voice.starts_with(VOICES) { SPEEDS.iter().map(|(speed, _)| *speed).collect() } else { vec![1.0] }
+}
+
 /// Of the speed nearest to `speed`.
 fn duration_delta(speed: f64) -> f32 {
     let nearest = SPEEDS.iter().min_by(|a, b| (a.0 - speed).abs().total_cmp(&(b.0 - speed).abs()));

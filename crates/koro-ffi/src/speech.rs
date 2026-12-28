@@ -1,90 +1,116 @@
-//! The engine that speaks for the player, and the sound it gives to the apps.
+//! The sound that the player gives to the apps, and the models and voices for them.
 
-use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::Arc;
 
-use koro_playback::{Spoken, Stop, Taken};
-use koro_speech::{Error, Phonon, Speaker, Speech};
+use koro_playback::Taken;
+use koro_work::{Download, ModelError, ModelState, Models, Pack, SpeechEngine, Voice};
 
-// The buffer counts the samples of the engine.
-const _: () = assert!(koro_playback::SAMPLE_RATE == koro_speech::SAMPLE_RATE as usize);
+/// The models on this device: one for the process, before the player.
+///
+/// The app loads the files that `load` tells of, gives each to `arrived`, and tells the player `EnginesChanged` with
+/// `engines` when a model came or went.
+#[derive(uniffi::Object)]
+pub struct KoroModels(pub(crate) Models);
 
-/// The engines there are, by the names their voices begin with. The model of each is in a folder of that name.
-const ENGINES: [&str; 1] = ["phonon"];
+#[uniffi::export]
+impl KoroModels {
+    /// The folder does not have to be there. The system must not back it up.
+    #[uniffi::constructor]
+    pub fn new(folder: PathBuf) -> Self {
+        let engine = Arc::new(SpeechEngine::of(folder.clone()));
+        Self(Models::open(folder, Pack::all(), engine))
+    }
 
-type Load = Box<dyn Fn(&str) -> Result<Box<dyn Speaker>, Error> + Send + Sync>;
+    /// The names of the models this version of the app can load.
+    pub fn names(&self) -> Vec<String> {
+        self.0.packs().iter().map(|pack| pack.id.clone()).collect()
+    }
 
-/// One engine at a time, which is loaded when it is needed first.
-pub(crate) struct SpeechEngine {
-    load: Load,
-    /// With its name. A call takes it out, so one that breaks off or fails leaves none, and the next one loads it anew.
-    loaded: Mutex<Option<(String, Box<dyn Speaker>)>>,
+    pub fn state(&self, name: String) -> Result<ModelState, ModelsError> {
+        Ok(self.0.state(&name)?)
+    }
+
+    /// Begins to load a model or goes on: the files that are still missing. `free` is the space on the device in bytes.
+    pub fn load(&self, name: String, free: u64) -> Result<Vec<Download>, ModelsError> {
+        Ok(self.0.load(&name, free)?)
+    }
+
+    /// Takes a file that was loaded from `url`, wherever the system has put it. With the last one the model is there, which
+    /// can wait for a call of `make`. It
+    /// can be called before the callback of the system returns, and reads the file whole.
+    pub fn arrived(&self, name: String, url: String, file: PathBuf) -> Result<(), ModelsError> {
+        Ok(self.0.arrived(&name, &url, &file)?)
+    }
+
+    /// Deletes a model with all that was loaded of it.
+    pub fn delete_model(&self, name: String) -> Result<(), ModelsError> {
+        Ok(self.0.delete(&name)?)
+    }
+
+    /// The engines that can speak now.
+    pub fn engines(&self) -> Vec<String> {
+        self.0.engines()
+    }
+
+    /// Those that can be chosen, also before their model is here.
+    pub fn voices(&self) -> Vec<Voice> {
+        koro_work::voices(self.0.packs())
+    }
+
+    /// The speeds the engine of this voice can speak at.
+    pub fn speeds(&self, voice: String) -> Vec<f64> {
+        koro_speech::speeds(&voice)
+    }
 }
 
-impl SpeechEngine {
-    pub(crate) fn new(load: impl Fn(&str) -> Result<Box<dyn Speaker>, Error> + Send + Sync + 'static) -> Self {
-        Self { load: Box::new(load), loaded: Mutex::default() }
-    }
+/// Why a model could not be loaded or deleted.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ModelsError {
+    /// Bytes that have to be free.
+    #[error("not enough free space: {needed} bytes")]
+    NoSpace { needed: u64 },
+    /// The file came differently than it was published.
+    #[error("a damaged file: {path}")]
+    Damaged { path: String },
+    /// Somebody listens to it.
+    #[error("the model is in use")]
+    InUse,
+    #[error("{reason}")]
+    Failed { reason: String },
+}
 
-    /// With the models in the folder `models`.
-    pub(crate) fn of(models: PathBuf) -> Self {
-        Self::new(move |name| match name {
-            "phonon" => Ok(Box::new(Phonon::load(&models.join(name))?)),
-            _ => Err(Error::Voice(name.into())),
-        })
-    }
-
-    /// Speaks what the command `number` is for into its buffer, until enough is there, the text is over or the command has
-    /// ended. One call waits for the other.
-    pub(crate) fn make(&self, number: u64, spoken: &Spoken) -> Result<(), Error> {
-        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        if spoken.text_for(number).is_none() {
-            return Ok(());
+impl From<ModelError> for ModelsError {
+    fn from(error: ModelError) -> Self {
+        match error {
+            ModelError::NoSpace { needed } => Self::NoSpace { needed },
+            ModelError::Damaged(path) => Self::Damaged { path },
+            ModelError::InUse => Self::InUse,
+            ModelError::Unknown(_) | ModelError::File(_) => Self::Failed { reason: error.to_string() },
         }
-        let voice = &spoken.speech.voice;
-        let name = voice.split(':').next().unwrap_or_default();
-        let mut speaker = match loaded.take() {
-            Some((other, speaker)) if other == name => speaker,
-            other => {
-                // Never two in memory.
-                drop(other);
-                (self.load)(name)?
-            }
-        };
-        // Loading takes seconds, and the command can have ended meanwhile.
-        if let Some(text) = spoken.text_for(number) {
-            speaker.speak(text, voice, spoken.speech.speed, &mut |given| flow(give(number, spoken, given)))?;
-        }
-        *loaded = Some((name.into(), speaker));
-        Ok(())
-    }
-
-    /// Lets the model go. False while it speaks.
-    pub(crate) fn unload(&self) -> bool {
-        match self.loaded.try_lock() {
-            Ok(mut loaded) => *loaded = None,
-            Err(TryLockError::Poisoned(loaded)) => *loaded.into_inner() = None,
-            Err(TryLockError::WouldBlock) => return false,
-        }
-        true
     }
 }
 
-fn give(number: u64, spoken: &Spoken, given: Speech) -> Result<(), Stop> {
-    match given {
-        Speech::Sound(samples) => spoken.buffer().add(number, samples),
-        Speech::Group { end, words } => spoken.buffer().complete(number, end, words),
-    }
+#[uniffi::remote(Enum)]
+pub enum ModelState {
+    Missing { loaded: u64, size: u64 },
+    Installed { size: u64, is_old: bool },
 }
 
-fn flow(result: Result<(), Stop>) -> ControlFlow<()> {
-    if result.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+#[uniffi::remote(Record)]
+#[uniffi(name = "ModelFile")]
+pub struct Download {
+    pub path: String,
+    pub url: String,
+    pub size: u64,
 }
 
-/// The engines that have a model in the folder `models`.
-pub(crate) fn engines(models: &std::path::Path) -> Vec<String> {
-    ENGINES.iter().filter(|name| models.join(name).is_dir()).map(|name| name.to_string()).collect()
+#[uniffi::remote(Record)]
+pub struct Voice {
+    pub id: String,
+    pub name: String,
+    pub locale: String,
+    pub is_female: bool,
 }
 
 /// What `KoroPlayer.take` gives.
@@ -113,7 +139,7 @@ impl From<Taken> for SpeechSound {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread;
@@ -121,7 +147,8 @@ mod tests {
 
     use koro_library::{FolderProperties, Library};
     use koro_playback::{Action, Button, Command, Event, Place, ReaderEvent, Report, Source, State, Waiting};
-    use koro_speech::{Flow, TimedWord};
+    use koro_speech::{Error, Flow, Speaker, Speech, TimedWord};
+    use koro_work::PackFile;
     use tempfile::TempDir;
 
     use super::*;
@@ -196,7 +223,7 @@ mod tests {
             count.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(speakers.lock().unwrap().remove(0)))
         });
-        let player = KoroPlayer::with(Arc::new(KoroLibrary(library)), vec!["phonon".into()], engine);
+        let player = KoroPlayer::with(Arc::new(KoroLibrary(library)), vec!["phonon".into()], Arc::new(engine));
         let test = Test { player: Arc::new(player), place, loads, _root: root };
         let event = ReaderEvent::Opened { book: None, place: test.place.clone(), is_chosen: false };
         test.player.handle(Event::Reader { reader: 1, event });
@@ -365,6 +392,54 @@ mod tests {
     }
 
     #[test]
+    fn a_new_model_waits_for_the_engine_and_takes_its_place() {
+        let (there, is_there) = channel();
+        let (go_on, goes_on) = channel();
+        let slow = Fake { fails_at: None, gate: Some((there, goes_on)) };
+        let test = test("Alpha beta. Gamma delta.", vec![slow, speaks()]);
+        let folder = test._root.path().join("Models");
+        std::fs::create_dir_all(folder.join("phonon")).unwrap();
+        std::fs::write(folder.join("phonon/old"), "").unwrap();
+        let file = PackFile { path: "new".into(), size: 1, sha256: koro_book::sha256_hex(b"a") };
+        let pack = Pack {
+            id: "phonon".into(),
+            version: "two".into(),
+            repository: "koro/model".into(),
+            revision: "0".repeat(40),
+            unpacked: 0,
+            files: vec![file],
+        };
+        let models = KoroModels(Models::open(folder.clone(), vec![pack], test.player.engine()));
+        let url = models.load("phonon".into(), 1000).unwrap().remove(0).url;
+        let loaded = test._root.path().join("loaded");
+        std::fs::write(&loaded, "a").unwrap();
+
+        let (_, first) = test.play();
+        thread::scope(|scope| {
+            let making = scope.spawn(|| test.make(first).0);
+            is_there.recv_timeout(WAIT).unwrap();
+            let arriving = scope.spawn(|| models.arrived("phonon".into(), url, loaded).unwrap());
+            thread::sleep(Duration::from_millis(100));
+            assert!(folder.join("phonon/old").exists() && !arriving.is_finished(), "the engine reads the old files");
+            for word in 0..4 {
+                go_on.send(()).unwrap();
+                if word < 3 {
+                    is_there.recv_timeout(WAIT).unwrap();
+                }
+            }
+            assert!(making.join().unwrap());
+            arriving.join().unwrap();
+        });
+        assert!(folder.join("phonon/new").exists() && !folder.join("phonon/old").exists());
+
+        test.press(Button::Pause);
+        test.player.handle(Event::VoiceChosen(koro_library::Speech { voice: "phonon:Teddy".into(), speed: 1.2 }));
+        let (_, second) = test.play();
+        assert!(test.make(second).0);
+        assert_eq!(test.loads.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
     fn a_model_is_found_in_its_folder() {
         let root = tempfile::tempdir().unwrap();
         let library = Library::open(&root.path().join("library")).unwrap();
@@ -377,7 +452,7 @@ mod tests {
             if is_there {
                 std::fs::create_dir_all(models.join("phonon")).unwrap();
             }
-            let player = KoroPlayer::new(library.clone(), models.clone());
+            let player = KoroPlayer::new(library.clone(), Arc::new(KoroModels::new(models.clone())));
             let event = ReaderEvent::Opened { book: None, place: place.clone(), is_chosen: false };
             player.handle(Event::Reader { reader: 1, event });
             let answer = player.handle(Event::Button { from: Source::Reader(1), button: Button::Play });

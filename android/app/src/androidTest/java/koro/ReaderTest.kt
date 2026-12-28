@@ -56,6 +56,7 @@ import uniffi.koro.ImportRequest
 import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.KoroModels
 import uniffi.koro.KoroPlayer
 import uniffi.koro.NewNote
 import uniffi.koro.NotesScope
@@ -79,7 +80,7 @@ class ReaderTest {
                     override fun openBook(id: String, place: OpeningPlace) =
                         unreadable?.let { throw IOException(it) } ?: core.openBook(id, place)
                 }
-                return Core(library, KoroPlayer(core, File(folder, "Models").path))
+                return Core(library, KoroPlayer(core, KoroModels(File(folder, "Models").path)))
             }
             override fun startOver() = Core(KoroLibrary.startOver(folder.path), File(folder, "Models"))
         },

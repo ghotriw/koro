@@ -15,6 +15,7 @@ import uniffi.koro.ButtonSource
 import uniffi.koro.CoreException
 import uniffi.koro.FolderProperties
 import uniffi.koro.KoroLibrary
+import uniffi.koro.KoroModels
 import uniffi.koro.KoroPlayer
 import uniffi.koro.PlayerAction
 import uniffi.koro.PlayerButton
@@ -121,7 +122,7 @@ private class Speaking(files: File, private val folder: File) {
         library.addEntry(
             library.addFolder(FolderProperties("Probe", "book", false), null, null), "Chapter",
             File(files, "chapter.txt").readText()))
-    val player = KoroPlayer(library, files.path)
+    val player = KoroPlayer(library, KoroModels(files.path))
     private val makes = Executors.newSingleThreadExecutor()
     @Volatile private var speak = 0uL
     @Volatile private var failure: Throwable? = null

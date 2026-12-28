@@ -1,7 +1,11 @@
 # Phase 4: audio that stays
 
-**Agreed before code** (28 December 2026). The behaviour is that of
-koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
+**Agreed before code** (28 December 2026).
+
+**State:** of 4a the core is there: `koro-work` with the manifests, the check and the installation of models, and the voices. The three packs are
+not published, and the apps do not load models yet.
+
+The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
 differs.
 
@@ -143,9 +147,11 @@ The core still starts no thread. The app has one thread for this work, beside th
     | `phonon` | On Hugging Face, from koro-swift, 135 MB | To be published: the q8 weights and 25 voices, about 81 MB |
     | `aligner` | To be published, 26 MB | To be published, 44 MB |
 
-25. **The core says which files are missing and where they go, checks them and installs the pack with one rename.** The app only downloads.
-    A file that was checked is not loaded again, and one that is damaged is. The manifest is part of the app, so a new version comes only with a new app: at
-    a launch, when nothing is loaded. The old one goes once the new one is there.
+25. **The core says which files are missing, checks them and installs the pack with one rename.** The app only downloads, and gives each
+    file to the core from wherever the system has put it.
+    A file that was checked is not loaded again, and one that is damaged is. The manifest is part of the app, so a new version comes only with a new app.
+    The old one goes once the new one is there and the engine
+    has finished what it speaks, or at the next launch: the engine reads files of its model also after it was loaded.
 26. **The download goes on without the app:** a background `URLSession` on Apple, as in koro-swift, and the system's `DownloadManager`
     on Android. The latter cannot be paused by the app: "Cancel" there keeps the whole files and begins the current one again.
 27. **A job without its model waits** and says which one is missing, with the download beside it. The others go on. The player's
@@ -216,11 +222,11 @@ Kokoro, sharing a chapter as a file, fetching from another device, and generatin
 All seven as proposed.
 
 1. **Does Android go on with the screen off?** A book of ten hours takes the Redmi over four hours, so with the screen on only it is of little
-   use there. yes, with a notification that shows the progress and can cancel, as the last step (4d).
-2. **Opus for recordings (18).** keep it beside AAC, in an MP4 file, if the phones play it well.
-3. **Going on after an interruption (8)** instead of starting over. yes, within the limits there.
-4. **A recording that does not fit the text (22)** fails instead of being installed. yes.
-5. **The model of the aligner on Apple** could also be a part of the app, 26 MB larger for everyone. download it, as on Android.
-6. **No synced source of the audio (17).** yes.
-7. **Where the three new packs are published.** on Hugging Face beside that of koro-swift, with the licenses and credits their
+   use there. Yes, with a notification that shows the progress and can cancel, as the last step (4d).
+2. **Opus for recordings (18).** Kept beside AAC, in an MP4 file, if the phones play it well.
+3. **Going on after an interruption (8)** instead of starting over. Yes, within the limits there.
+4. **A recording that does not fit the text (22)** fails instead of being installed. Yes.
+5. **The model of the aligner on Apple** could also be a part of the app, 26 MB larger for everyone. It is downloaded, as on Android.
+6. **No synced source of the audio (17).** Yes.
+7. **Where the three new packs are published.** On Hugging Face beside that of koro-swift, with the licenses and credits their
    authors ask for (Gradium: CC BY-NC 4.0; NVIDIA: CC BY 4.0).

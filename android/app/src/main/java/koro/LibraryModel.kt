@@ -22,6 +22,7 @@ import uniffi.koro.Changes
 import uniffi.koro.Folder
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.KoroModels
 import uniffi.koro.KoroPlayer
 import uniffi.koro.KoroPlayerInterface
 import uniffi.koro.LibraryException
@@ -34,7 +35,7 @@ val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no l
 /** An open library, and what plays from it. */
 class Core(val library: KoroLibraryInterface, val player: KoroPlayerInterface) {
     /** The models that speak are in `models`, each in a folder of its name. */
-    constructor(library: KoroLibrary, models: File) : this(library, KoroPlayer(library, models.path))
+    constructor(library: KoroLibrary, models: File) : this(library, KoroPlayer(library, KoroModels(models.path)))
 }
 
 /** Makes a library ready in a folder. */

@@ -59,8 +59,10 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-speech`: Phonon (`ptts-ffi`, from the fork xn-ptts) and alignment (`speech-align`), both pinned to a commit in
   `Cargo.toml`. Core ML on Apple systems, CPU and ONNX Runtime elsewhere.
 - `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
-  again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile. `src/speech.rs` holds the
-  engine that speaks for the player.
+  again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile. `src/speech.rs` has the
+  models and voices.
+- `koro-work`: what takes long: the models on the device, with their manifests, and the engine that speaks
+  (`docs/phase-4.md`).
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
   `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. `machine.rs` has the whole state and the way of an event;

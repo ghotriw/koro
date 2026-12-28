@@ -1030,6 +1030,7 @@ dependencies = [
  "koro-library",
  "koro-playback",
  "koro-speech",
+ "koro-work",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.24",
@@ -1073,6 +1074,19 @@ dependencies = [
  "thiserror 2.0.24",
  "unicode-segmentation",
  "unicode_categories",
+]
+
+[[package]]
+name = "koro-work"
+version = "0.1.0"
+dependencies = [
+ "koro-book",
+ "koro-playback",
+ "koro-speech",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
