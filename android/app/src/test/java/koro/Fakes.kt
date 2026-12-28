@@ -108,7 +108,7 @@ fun library(
 ) = LibraryModel(FakeSource(core, player), sound, settings, scope, io)
 
 fun shown(entry: String?, vararg readers: ShownReader, word: SpokenWord? = null, isWanted: Boolean = true) = PlayerShown(
-    if (isWanted) PlayerState.Playing else PlayerState.Paused, entry, "", "book", true, isWanted, false, 0.0, 10.0, 0.0, 1.0, word, true, true,
+    if (isWanted) PlayerState.Playing else PlayerState.Paused, entry, "", "book", true, isWanted, false, 0.0, 10.0, 0.0, 1.0, word, true, true, true,
     false, null, null, readers.toList(),
 )
 

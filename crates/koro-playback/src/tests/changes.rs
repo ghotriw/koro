@@ -82,7 +82,7 @@ fn an_edit_that_takes_the_audio_stops_and_leaves_the_place() {
     test.play_at(0, 60.0, true);
     test.edit(test.entries[0], "New: alpha beta gamma delta");
     test.tell();
-    assert_eq!((test.held(), &test.shown.state), (Some(0), &State::Waiting(Waiting::Speech)));
+    assert_eq!((test.held(), &test.shown.state), (Some(0), &State::Waiting(Waiting::Model)));
     assert!(!test.shown.is_wanted && test.has_mini_player());
     assert_eq!(test.entry(0).place, Some(WORDS[2] + 5));
     assert_eq!(test.shown.share, f64::from(WORDS[2] + 5) / f64::from(END + 5));
@@ -194,7 +194,7 @@ fn a_word_tapped_before_the_player_knows_of_new_audio_plays_in_the_new_one() {
         test.install(test.entries[0], 4.0);
         test.in_reader(100, ReaderEvent::WordTapped(test.place(0, WORDS[1])));
         let file = test.library().track(test.entries[0]).unwrap().unwrap().file().cloned();
-        assert_eq!(Some(&test.player.sound.as_ref().unwrap().file), file.as_ref());
+        assert_eq!(test.player.sound.as_ref().unwrap().file, file);
         assert_eq!((test.shown.seconds, test.entry(0).place), (100.0, Some(WORDS[1])));
         test.tell();
         assert_eq!((test.shown.seconds, test.shown.is_wanted), (100.0, true));

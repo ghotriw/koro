@@ -30,6 +30,8 @@ pub struct Track {
     pub text_length: u32,
     pub audio: TrackAudio,
     pub audio_source: AudioSource,
+    /// The voice of the book, when it has one.
+    pub speech: Option<Speech>,
     /// Names the audio, for `Progress::Listened`.
     pub audio_hash: Option<String>,
     /// The words of the audio; none when they are of another text.
@@ -90,6 +92,13 @@ impl Track {
         !self.words_reach_end && self.words.iter().all(|word| word.end_offset <= offset)
     }
 
+    /// Whether it is spoken when it is played: a chapter whenever its file is not here, and another text only when it never
+    /// had audio.
+    pub fn is_spoken(&self) -> bool {
+        let is_missed = self.in_book || self.audio == TrackAudio::None;
+        self.file().is_none() && self.audio_source == AudioSource::Speech && self.text_length > 0 && is_missed
+    }
+
     /// When the word at `offset` is spoken, or the nearest one.
     pub fn time_of(&self, offset: u32) -> Option<f64> {
         position::time_of(offset, &self.words)
@@ -132,6 +141,7 @@ impl Library {
                 plays_on: folder.continuous_playback.value,
                 audio,
                 audio_source: record.audio_source.value,
+                speech: folder.speech.as_ref().filter(|_| in_book).map(|speech| speech.value.clone()),
                 audio_hash,
                 words,
                 words_reach_end,
@@ -141,6 +151,14 @@ impl Library {
                 text: record.text.0,
                 text_length: record.text_length,
             }))
+        })
+    }
+
+    /// The text of the entry, to be spoken; none when it was deleted.
+    pub fn text(&self, id: Uuid) -> Result<Option<(TextIdentity, String)>> {
+        self.read(|store| {
+            let Some(record) = store.find_entry(id)? else { return Ok(None) };
+            Ok(Some((record.text.0.clone(), record.projection(store)?.text().into())))
         })
     }
 

@@ -4,14 +4,18 @@ mod changes;
 mod moves;
 mod readers;
 mod sound;
+mod speaking;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use koro_library::{AudioSource, Error, Progress, Result, Track, TrackAudio, Uuid, Whereabouts};
+use koro_book::TextIdentity;
+use koro_library::{AudioSource, Error, Progress, Result, Speech, Track, TrackAudio, Uuid, Whereabouts};
 
 use crate::next::Direction;
 use crate::shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
+use crate::speech::{Speeches, Spoken};
 use crate::{Action, Answer, Button, Command, Event, Place, ReaderId, Report, Shelf, Source, Target};
 
 /// Moves of the sound that are no moves: a player rounds.
@@ -38,6 +42,10 @@ pub struct Machine {
     owed: Option<Owed>,
     /// None when it has to be read.
     around: Option<Around>,
+    /// The voice of the app.
+    voice: Option<Speech>,
+    engines: Vec<String>,
+    speeches: Arc<Speeches>,
     /// What was shown last.
     shown: Shown,
 }
@@ -54,6 +62,8 @@ struct Held {
     seconds: f64,
     /// The seconds the library knows.
     noted_seconds: f64,
+    /// The place in the text it knows, while it is spoken.
+    noted_offset: u32,
     /// A chapter was opened here, which is no reading yet: the place is noted with the next thing the user does.
     is_opened: bool,
     /// The next launch brings it back. A chapter that was only opened is not what played last.
@@ -79,7 +89,7 @@ enum Phase {
     Loading,
     Ready,
     Finished,
-    /// There is no audio here.
+    /// There is no sound. What can be spoken is only made once the user wants it.
     Waiting,
     Failed(FailedFor),
 }
@@ -100,6 +110,10 @@ struct Sound {
     seek: Option<(u64, u64)>,
     /// The end of a seek was never told, so nobody knows whether a time is from before it.
     is_unsure: bool,
+    /// The sound is no file, but spoken.
+    speech: Option<Arc<Spoken>>,
+    /// The player waits for more speech.
+    is_dry: bool,
 }
 
 struct Reader {
@@ -157,16 +171,25 @@ struct Around {
 }
 
 struct Owed {
-    listened: Progress,
+    /// None of speech.
+    listened: Option<Progress>,
     /// The same as a place in the text, for other audio.
     read: Progress,
 }
 
 struct Prepared {
+    /// Of its `Prepare`; speech has none.
     number: u64,
     entry: Uuid,
-    file: PathBuf,
+    sound: Upcoming,
+    speech: Option<Arc<Spoken>>,
     has_failed: bool,
+}
+
+#[derive(Clone, PartialEq)]
+enum Upcoming {
+    File(PathBuf),
+    Speech(Speech, TextIdentity),
 }
 
 /// One event on its way through the machine.
@@ -196,7 +219,8 @@ impl Machine {
             turn.library_failed(&error);
             (false, false)
         });
-        let commands = turn.commands();
+        let mut commands = turn.commands();
+        commands.extend(turn.make());
         turn.go_along();
         let is_due = turn.is_due;
         let shown = turn.shown(around);
@@ -205,6 +229,11 @@ impl Machine {
             shown
         });
         Answer { commands, shown, stores: is_due && library.has_notes() }
+    }
+
+    /// What the engine and the player work on.
+    pub fn speeches(&self) -> Arc<Speeches> {
+        self.speeches.clone()
     }
 
     #[cfg(test)]
@@ -251,6 +280,7 @@ impl Held {
     /// Where the sound is in the text.
     fn offset(&self) -> u32 {
         match &self.sound {
+            Some(Sound { speech: Some(speech), .. }) => speech.offset(),
             Some(sound) => self.track.offset_at(self.seconds, sound.duration).unwrap_or(0),
             None => self.waiting_offset(),
         }
@@ -258,6 +288,23 @@ impl Held {
 
     fn place(&self) -> Place {
         Place { entry: self.track.id, offset: self.offset(), text: self.track.text.clone() }
+    }
+
+    fn speech(&self) -> Option<&Arc<Spoken>> {
+        self.sound.as_ref()?.speech.as_ref()
+    }
+
+    /// The sound is a file.
+    fn has_file(&self) -> bool {
+        self.sound.as_ref().is_some_and(|sound| sound.speech.is_none())
+    }
+
+    /// The sound is somewhere else than the library knows.
+    fn has_moved(&self) -> bool {
+        match self.speech() {
+            Some(_) => self.offset() != self.noted_offset,
+            None => (self.seconds - self.noted_seconds).abs() > ROUNDING,
+        }
     }
 
     /// How far it is in the entry, 0 to 1.
@@ -274,6 +321,9 @@ impl Held {
         self.sound.as_ref()?;
         if self.is_at_start && !self.wants {
             return None;
+        }
+        if let Some(speech) = self.speech() {
+            return speech.range(!self.wants);
         }
         let words = &self.track.words;
         let spoken = words.iter().find(|word| word.start <= self.seconds && self.seconds < word.end);
@@ -301,18 +351,21 @@ impl Turn<'_> {
     /// loaded now plays from its `Load` on.
     fn commands(&mut self) -> Vec<Command> {
         let mut commands = std::mem::take(&mut self.commands);
-        let ends = |command: &Command| matches!(command.action, Action::Load { .. } | Action::Unload);
+        let ends =
+            |command: &Command| matches!(command.action, Action::Load { .. } | Action::Speak { .. } | Action::Unload);
         let Some(last) = commands.iter().rposition(ends) else { return commands };
         let mut index = 0;
         commands.retain(|command| {
             index += 1;
             let is_of_sound = matches!(command.action, Action::Start | Action::Stop | Action::Seek { .. });
-            // A seek after `Load` stays: its end is waited for.
+            // A seek after `Load` or `Speak` stays: its end is waited for.
             index > last && matches!(command.action, Action::Seek { .. }) || !is_of_sound
         });
         let wants = self.machine.held.as_ref().is_some_and(|held| held.wants);
         for command in &mut commands {
-            if let Action::Load { plays, .. } | Action::Seek { plays, .. } = &mut command.action {
+            if let Action::Load { plays, .. } | Action::Speak { plays, .. } | Action::Seek { plays, .. } =
+                &mut command.action
+            {
                 *plays = wants;
             }
         }
@@ -353,15 +406,17 @@ impl Turn<'_> {
         self.failure = Some(error.to_string());
         self.machine.around = None;
         if let Some(held) = &self.machine.held
-            && let Some((sound, audio)) = held.sound.as_ref().zip(held.track.audio_hash.clone())
+            && let Some(sound) = &held.sound
+            && (sound.speech.is_some() || held.track.audio_hash.is_some())
             && held.has_played
             && (held.wants || !held.is_opened)
-            && (held.seconds - held.noted_seconds).abs() > ROUNDING
+            && held.has_moved()
         {
+            let audio = held.track.audio_hash.clone().filter(|_| sound.speech.is_none());
             let (seconds, duration) = (held.seconds, sound.duration);
             let Place { entry, offset, text } = held.place();
             self.machine.owed = Some(Owed {
-                listened: Progress::Listened { entry, audio, seconds, duration, moves_book: true },
+                listened: audio.map(|audio| Progress::Listened { entry, audio, seconds, duration, moves_book: true }),
                 read: Progress::Read { entry, offset, text },
             });
         }
@@ -371,7 +426,8 @@ impl Turn<'_> {
     /// Notes what was heard before a read failed. While it still fails nothing is lost.
     fn pay(&mut self) {
         let Some(owed) = self.machine.owed.take() else { return };
-        let noted = match self.note(std::slice::from_ref(&owed.listened)) {
+        let listened = owed.listened.as_ref().map_or(Ok(false), |listened| self.note(std::slice::from_ref(listened)));
+        let noted = match listened {
             Ok(false) => self.note(std::slice::from_ref(&owed.read)),
             result => result,
         };
@@ -408,6 +464,14 @@ impl Turn<'_> {
             Event::WentToBackground | Event::Quitting => self.save(false, None),
             Event::CameToFront => Ok(()),
             Event::LibraryChanged(changes) => self.library_changed(&changes),
+            Event::VoiceChosen(voice) => {
+                self.machine.voice = Some(voice);
+                self.voice_changed()
+            }
+            Event::EnginesChanged(engines) => {
+                self.machine.engines = engines;
+                self.voice_changed()
+            }
             Event::Launched => self.launched(),
         }
     }
@@ -468,10 +532,7 @@ impl Turn<'_> {
                 self.choose(from, Place { entry, offset, text })
             }
             Button::Seek { to, .. } if controls => self.seek(from, to),
-            Button::Skip(seconds) if controls => {
-                let now = self.machine.held.as_ref().map_or(0.0, |held| held.seconds);
-                self.seek(from, Target::Seconds(now + seconds))
-            }
+            Button::Skip(seconds) if controls => self.skip(from, seconds),
             Button::Seek { to: Target::Seconds(seconds), .. } => self.move_reader(from, |_| Some(seconds)),
             Button::Skip(seconds) => self.move_reader(from, |reader| Some(reader.seconds + seconds)),
             Button::Next if controls => self.ask_to_move(from, Direction::Forward),
@@ -553,9 +614,9 @@ impl Turn<'_> {
                 let has_sound =
                     self.machine.held.as_ref().is_some_and(|held| held.track.id == track.id && held.sound.is_some());
                 if has_sound {
-                    self.move_sound(0.0)
+                    self.start_over()?;
                 } else {
-                    _ = self.move_sound_to(&track, 0, true, Some(0.0))?
+                    self.move_sound_to(&track, 0, true, Some(0.0))?;
                 }
                 true
             }
@@ -609,10 +670,23 @@ impl Turn<'_> {
         if held.sound.is_some() {
             let starts_over = held.phase == Phase::Finished;
             self.activate();
-            if starts_over { self.seek_sound(0.0) } else { _ = self.command(Action::Start) }
+            if starts_over {
+                self.start_over()?;
+            } else {
+                self.command(Action::Start);
+            }
         }
+        self.speak_from_rest()?;
         self.note_opened()?;
         self.note_listening(false)
+    }
+
+    fn start_over(&mut self) -> Result<()> {
+        if self.machine.held.as_ref().is_some_and(|held| held.speech().is_some()) {
+            return self.go_to_word(0);
+        }
+        self.move_sound(0.0);
+        Ok(())
     }
 
     /// The audio that the user waited for is there. Meanwhile they can have read elsewhere in the book; now the sound leads.
@@ -690,6 +764,15 @@ impl Turn<'_> {
             }
             return Ok(());
         }
+        if held.speech().is_some() {
+            return match target {
+                Target::Offset { offset, text } if text == held.track.text => {
+                    self.go_to_word(offset)?;
+                    self.moved_by(from)
+                }
+                _ => Ok(()),
+            };
+        }
         let seconds = match target {
             Target::Seconds(seconds) => Some(seconds),
             Target::Offset { offset, text } if text == held.track.text => held.track.resume_time(offset),
@@ -697,6 +780,21 @@ impl Turn<'_> {
         };
         let Some(seconds) = seconds.filter(|seconds| seconds.is_finite()) else { return Ok(()) };
         self.move_sound(seconds);
+        self.moved_by(from)
+    }
+
+    /// The user of `from` has moved the sound.
+    fn moved_by(&mut self, from: Source) -> Result<()> {
+        let held = self.machine.held.as_ref();
+        if let Some(held) = held.filter(|held| held.phase == Phase::Waiting) {
+            // It is spoken from there with the next Play.
+            let Place { entry, offset, text } = held.place();
+            self.note(&[Progress::Read { entry, offset, text }])?;
+            self.remember(true, true)?;
+            if let Some(held) = &mut self.machine.held {
+                held.opened_at = None;
+            }
+        }
         let has_played = self.machine.held.as_ref().is_some_and(|held| held.has_played);
         self.save(true, Some(has_played))?;
         self.note_used()?;
@@ -710,9 +808,19 @@ impl Turn<'_> {
     /// Notes where the sound is, when it moved since. `moves_book`: also the place of the book, by default while it plays.
     fn save(&mut self, is_forced: bool, moves_book: Option<bool>) -> Result<()> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
-        let Some(sound) = &held.sound else { return Ok(()) };
         // Playing, the user has left what was only opened.
-        let has_moved = (held.seconds - held.noted_seconds).abs() > ROUNDING && (held.wants || !held.is_opened);
+        let has_moved = held.has_moved() && (held.wants || !held.is_opened);
+        // Speech has only a place in the text.
+        if held.speech().is_some() {
+            if is_forced || has_moved {
+                let Place { entry, offset, text } = held.place();
+                self.note(&[Progress::Read { entry, offset, text }])?;
+                self.is_noted();
+                self.remember(true, true)?;
+            }
+            return Ok(());
+        }
+        let Some(sound) = &held.sound else { return Ok(()) };
         let Some(audio) = held.track.audio_hash.clone().filter(|_| is_forced || has_moved) else { return Ok(()) };
         let moves_book = moves_book.unwrap_or(held.wants);
         let listened = Progress::Listened {
@@ -788,13 +896,21 @@ impl Turn<'_> {
         let Some(held) = &machine.held else { return Shown { rate, readers, ..Shown::default() } };
         let state = match held.phase {
             Phase::Loading if held.wants => State::Preparing,
+            Phase::Ready if held.wants && held.sound.as_ref().is_some_and(|sound| sound.is_dry) => State::Preparing,
             Phase::Ready if held.wants => State::Playing,
             Phase::Loading | Phase::Ready => State::Paused,
             Phase::Finished => State::Finished,
+            Phase::Waiting if machine.can_speak(&held.track) => {
+                if held.wants {
+                    State::Preparing
+                } else {
+                    State::Paused
+                }
+            }
             Phase::Waiting => State::Waiting(match held.track.audio {
                 TrackAudio::Freed => Waiting::Freed,
                 TrackAudio::Missing | TrackAudio::Lost => Waiting::Missing,
-                _ if held.track.audio_source == AudioSource::Speech => Waiting::Speech,
+                _ if held.track.audio_source == AudioSource::Speech => Waiting::Model,
                 _ => Waiting::File,
             }),
             Phase::Failed(FailedFor::NoAudio) => State::Failed(Failure::NoAudio),
@@ -823,7 +939,8 @@ impl Turn<'_> {
                 end,
                 text: held.track.text.clone(),
             }),
-            can_seek: held.sound.is_some(),
+            can_seek: held.has_file(),
+            can_skip: machine.can_skip(held),
             can_go_next,
             can_go_previous,
             question: machine.question.map(|(question, _)| question),
@@ -841,7 +958,8 @@ impl Turn<'_> {
             entry: held.map_or(reader.place.entry, |held| held.track.id),
             controls_sound: held.is_some(),
             is_wanted: held.is_some_and(|held| held.wants),
-            has_audio: held.map_or(reader.length.is_some(), |held| held.sound.is_some()),
+            has_audio: held.map_or(reader.length.is_some(), Held::has_file),
+            can_skip: held.map_or(reader.length.is_some(), |held| self.machine.can_skip(held)),
             can_go_next: held.is_some() && can_go_next,
             can_go_previous: held.is_some() && can_go_previous,
             seconds: held.map_or(reader.seconds, |held| held.seconds),

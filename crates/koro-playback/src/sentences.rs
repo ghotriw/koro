@@ -49,10 +49,10 @@ fn goes_on(sentence: &str) -> bool {
     is_initial || SHORT.contains(&word)
 }
 
-/// The start of the word at `offset`, else of the next one, else of the last one. The start of the text stays the start.
-pub fn word_start(text: &str, offset: u32) -> u32 {
+/// The word at `offset`, else the next one, else the last one. The start of the text stays the start.
+pub fn word_at(text: &str, offset: u32) -> (u32, u32) {
     if offset == 0 {
-        return 0;
+        return (0, 0);
     }
     let at = byte(text, offset);
     // A word has no line break inside, so the text before this line says nothing.
@@ -60,7 +60,7 @@ pub fn word_start(text: &str, offset: u32) -> u32 {
     let mut next = words(&text[line..]).map(|(start, end)| (line + start, line + end));
     let next = next.find(|(_, end)| *end > at);
     let word = next.or_else(|| words(&text[..at]).next_back());
-    word.map_or(0, |(start, _)| units(&text[..start]))
+    word.map_or((0, 0), |(start, end)| (units(&text[..start]), units(&text[..end])))
 }
 
 /// Where the words start and end. For Unicode an underscore is a part of a word; here, as in the times of speech, `_this_` starts
@@ -84,6 +84,6 @@ fn byte(text: &str, offset: u32) -> usize {
     after.map_or(text.len(), |(at, _)| at)
 }
 
-fn units(text: &str) -> u32 {
+pub fn units(text: &str) -> u32 {
     text.encode_utf16().count() as u32
 }

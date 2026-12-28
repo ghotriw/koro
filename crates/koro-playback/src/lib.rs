@@ -12,17 +12,17 @@ mod tests;
 use std::path::PathBuf;
 
 use koro_book::TextIdentity;
-use koro_library::{Changes, Library, Progress, QueueItem, Result, Track, Uuid, Whereabouts};
+use koro_library::{Changes, Library, Progress, QueueItem, Result, Speech, Track, Uuid, Whereabouts};
 
 pub use machine::Machine;
 pub use next::Direction;
-pub use sentences::{sentence_start, text_from, word_start};
 pub use shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
-pub use speech::{SAMPLE_RATE, SpeechBuffer, Stop, Taken};
+pub use speech::{SAMPLE_RATE, SpeechBuffer, Speeches, Spoken, Stop, Taken};
 
 /// What the machine asks of the library, and what it tells it. Nothing here waits for a change that is being made.
 pub trait Shelf {
     fn track(&self, id: Uuid) -> Result<Option<Track>>;
+    fn text(&self, id: Uuid) -> Result<Option<(TextIdentity, String)>>;
     fn whereabouts(&self, id: Uuid) -> Result<Option<Whereabouts>>;
     fn queue(&self, folder: Uuid) -> Result<Vec<QueueItem>>;
     fn playing_entry(&self) -> Result<Option<Uuid>>;
@@ -33,6 +33,9 @@ pub trait Shelf {
 impl Shelf for Library {
     fn track(&self, id: Uuid) -> Result<Option<Track>> {
         self.track(id)
+    }
+    fn text(&self, id: Uuid) -> Result<Option<(TextIdentity, String)>> {
+        self.text(id)
     }
     fn whereabouts(&self, id: Uuid) -> Result<Option<Whereabouts>> {
         self.whereabouts(id)
@@ -96,6 +99,10 @@ pub enum Event {
     WentToBackground,
     CameToFront,
     LibraryChanged(Changes),
+    /// The voice of the app, for texts outside books and books without one of their own.
+    VoiceChosen(Speech),
+    /// The engines that have a model here, by the names their voices begin with: `phonon`.
+    EnginesChanged(Vec<String>),
     Launched,
     Quitting,
 }
@@ -157,7 +164,7 @@ pub enum ReaderEvent {
 }
 
 /// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it
-/// is about, taken when the report is made: `Load` for the sound, `Seek`, `Prepare` or `Activate`.
+/// is about, taken when the report is made: `Load` or `Speak` for the sound, `Seek`, `Prepare`, `Make` or `Activate`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Report {
     /// With its length in seconds, when that is known.
@@ -166,7 +173,12 @@ pub enum Report {
     Failed,
     Sought,
     Time(f64),
+    /// Speech is not made as fast as it is heard, and all there was is played. The next `Time` ends that.
+    RanDry,
     Ended,
+    /// The call that makes speech has returned.
+    Made,
+    MakeFailed,
     Prepared,
     PrepareFailed,
     Activated,
@@ -190,6 +202,13 @@ pub enum Action {
         plays: bool,
         prepared: Option<u64>,
     },
+    /// The same with speech, which the player takes from `Speeches`.
+    Speak {
+        rate: f64,
+        plays: bool,
+    },
+    /// The engine makes speech, in a call of its own.
+    Make,
     Start,
     Stop,
     /// `plays`: the sound goes on, also when it had come to its end.

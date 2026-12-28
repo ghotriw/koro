@@ -38,7 +38,7 @@ fn a_chapter_without_audio_is_waited_for() {
     let mut test = book(&[Audio, Silent, Audio]);
     test.play(0);
     test.end();
-    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Waiting(Waiting::Speech)));
+    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Waiting(Waiting::Model)));
     assert!(test.shown.is_wanted && test.has_mini_player());
     assert_eq!(test.book_place(), Some((1, 0)));
     assert_eq!(test.library().folder(test.folder).unwrap().last_entry, None);
@@ -153,7 +153,7 @@ fn what_is_waited_for_is_said() {
 fn closing_or_deleting_a_waiting_chapter_empties_the_player() {
     let mut test = collection(&[Silent]);
     test.start(0);
-    assert!(matches!(test.shown.state, State::Waiting(Waiting::Speech)));
+    assert!(matches!(test.shown.state, State::Waiting(Waiting::Model)));
     test.press(Button::Close);
     assert_eq!((&test.shown.state, test.has_mini_player()), (&State::Idle, false));
     test.press_in(100, Button::Play);

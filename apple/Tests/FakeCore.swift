@@ -163,8 +163,8 @@ extension PlayerShown {
     static func sample(_ entry: String?, readers: [ShownReader] = [], word: SpokenWord? = nil, isWanted: Bool = true) -> Self {
         PlayerShown(
             state: isWanted ? .playing : .paused, entry: entry, title: "", folder: "book", inBook: true, isWanted: isWanted,
-            isPreview: false, seconds: 0, duration: 10, share: 0, rate: 1, word: word, canSeek: true, canGoNext: true,
-            canGoPrevious: false, question: nil, skipped: nil, readers: readers)
+            isPreview: false, seconds: 0, duration: 10, share: 0, rate: 1, word: word, canSeek: true, canSkip: true,
+            canGoNext: true, canGoPrevious: false, question: nil, skipped: nil, readers: readers)
     }
 }
 

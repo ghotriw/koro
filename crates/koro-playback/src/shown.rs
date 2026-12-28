@@ -25,7 +25,9 @@ pub struct Shown {
     pub rate: f64,
     /// The word that is spoken, or where the sound rests.
     pub word: Option<SpokenWord>,
+    /// To seconds: speech has only a text to move in.
     pub can_seek: bool,
+    pub can_skip: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
     pub question: Option<Question>,
@@ -51,8 +53,8 @@ pub enum State {
 /// What an entry without audio here waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waiting {
-    /// To be spoken.
-    Speech,
+    /// The model that speaks its voice.
+    Model,
     /// The user's own file, which was not chosen yet.
     File,
     /// Another device has it.
@@ -101,6 +103,7 @@ pub struct ShownReader {
     pub is_wanted: bool,
     /// There is audio to skip in and to show seconds of. Else the bar moves in the text.
     pub has_audio: bool,
+    pub can_skip: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
     pub seconds: f64,

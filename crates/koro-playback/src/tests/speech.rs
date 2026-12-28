@@ -2,7 +2,7 @@
 
 use koro_book::TimedWord;
 
-use crate::sentences::{sentence_start, word_start};
+use crate::sentences::{sentence_start, word_at};
 use crate::speech::{SAMPLE_RATE, SpeechBuffer, Stop, Taken};
 
 const LENGTH: u32 = 1_000;
@@ -20,6 +20,10 @@ fn waiting_for(word: Option<u32>) -> SpeechBuffer {
 
 fn seconds(count: usize) -> Vec<f32> {
     vec![0.0; count * SAMPLE_RATE]
+}
+
+fn word_start(text: &str, offset: u32) -> u32 {
+    word_at(text, offset).0
 }
 
 fn at(frame: usize) -> f64 {
@@ -142,11 +146,11 @@ fn a_word_is_no_place_to_go_to_once_its_start_is_gone() {
     let mut buffer = spoken();
     (0..40).for_each(|_| buffer.add(1, &seconds(1)).unwrap());
     buffer.complete(1, 20, vec![word(0, 5, 1.8, 2.2), word(6, 9, 2.2, 3.0)]).unwrap();
-    assert_eq!(buffer.start_of(0), Some(1.8));
+    assert_eq!(buffer.start_of(1), Some(1.8));
     assert!(buffer.move_to(32.0));
     // It is still heard in part, and shown.
     assert!(buffer.word_at(2.1).is_some());
-    assert_eq!(buffer.start_of(0), None);
+    assert_eq!((buffer.start_of(0), buffer.start_of(1)), (None, None));
     assert_eq!(buffer.start_of(6), Some(2.2));
     assert_eq!(buffer.start_of(20), None);
 }
@@ -236,9 +240,9 @@ fn a_group_without_an_end_is_an_error() {
     let mut buffer = spoken();
     (0..120).for_each(|_| buffer.add(1, &seconds(1)).unwrap());
     assert_eq!(buffer.add(1, &[0.0]), Err(Stop::Broken));
-    assert_eq!(buffer.complete(1, 50, vec![]), Err(Stop::Ended));
+    assert_eq!(buffer.complete(1, 50, vec![]), Err(Stop::Broken));
     assert_eq!(kept(&mut buffer, 0), 0);
-    assert_eq!(buffer.speaks_from(1), None);
+    assert_eq!((buffer.finish(1), buffer.finish(1)), (Some(false), None));
     // The next one begins where that one did.
     buffer.begin(2);
     assert_eq!(buffer.speaks_from(2), Some(0));

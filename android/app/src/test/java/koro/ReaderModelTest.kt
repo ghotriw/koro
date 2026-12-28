@@ -92,7 +92,7 @@ class ReaderModelTest {
     }
 
     private fun shownReader(entry: String, follows: Boolean = true, isAway: Boolean = false, along: SpokenWord? = null, go: ReaderMove? = null) =
-        ShownReader(model.playback.id, follows, isAway, entry, true, true, true, true, false, 0.0, 10.0, 0.0, along, go)
+        ShownReader(model.playback.id, follows, isAway, entry, true, true, true, true, true, false, 0.0, 10.0, 0.0, along, go)
 
     private fun word(entry: String, start: Int, end: Int, text: String = entry) =
         SpokenWord(entry, start.toUInt(), end.toUInt(), TextIdentity(1u, text))
@@ -148,7 +148,7 @@ class ReaderModelTest {
         // The core says first that the reader follows, and only then that it is away.
         player.answer = { event ->
             val isAway = (event as? PlayerEvent.Reader)?.event == ReaderEvent.LinkFollowed
-            val one = ShownReader(1u, true, isAway, "0", true, true, true, true, false, 0.0, 10.0, 0.0, word("0", 9, 10).takeIf { !isAway }, null)
+            val one = ShownReader(1u, true, isAway, "0", true, true, true, true, true, false, 0.0, 10.0, 0.0, word("0", 9, 10).takeIf { !isAway }, null)
             PlayerAnswer(emptyList(), shown("0", one, word = word("0", 9, 10)), false)
         }
         reader(at = second + 4, saved = 9)
@@ -415,7 +415,7 @@ class ReaderModelTest {
     /** No word is spoken there, so it is no place to come back to. */
     @Test fun theTextStaysWhereAChapterWaitsForItsAudio() = runTest {
         reader()
-        val waiting = shown("1", shownReader("1", along = word("1", 4, 5))).copy(state = PlayerState.Waiting(WaitingFor.SPEECH))
+        val waiting = shown("1", shownReader("1", along = word("1", 4, 5))).copy(state = PlayerState.Waiting(WaitingFor.MODEL))
         show(waiting)
         assertEquals(second + 4, line.offset)
         // The user reads elsewhere, and is not brought back.

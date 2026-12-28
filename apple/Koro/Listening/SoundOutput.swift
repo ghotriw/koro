@@ -31,6 +31,8 @@ final class FileSound: SoundOutput {
             loaded = LoadedFile(
                 number, ready ?? Self.player(of: file), start: start, rate: Float(rate), plays: plays, isMuted: isMuted
             ) { [weak self] in self?.report($0, $1) }
+        // Not asked for before the app says that an engine is here.
+        case .speak, .make: break
         case .start: loaded?.plays = true
         case .stop: loaded?.plays = false
         case .seek(let seconds, let plays): loaded?.seek(to: seconds, plays: plays, number: number)

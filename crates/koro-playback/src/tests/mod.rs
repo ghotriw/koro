@@ -12,6 +12,7 @@ mod places;
 mod playing;
 mod protocol;
 mod readers;
+mod speaking;
 mod speech;
 
 use std::cell::Cell;
@@ -30,6 +31,8 @@ const TEXT: &str = "alpha beta gamma delta";
 const WORDS: [u32; 4] = [0, 6, 11, 17];
 const END: u32 = 22;
 const LENGTH: f64 = 100.0;
+/// A spoken word, in seconds.
+const WORD: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chapter {
@@ -47,6 +50,8 @@ use Chapter::{Audio, Auxiliary, Picture, Silent};
 struct Player {
     sound: Option<Loaded>,
     prepared: Option<(u64, PathBuf)>,
+    /// The calls that make speech, in their order.
+    makes: Vec<u64>,
     /// The number of the `Activate` that holds.
     session: Option<u64>,
     last: u64,
@@ -55,7 +60,8 @@ struct Player {
 
 struct Loaded {
     number: u64,
-    file: PathBuf,
+    /// None of speech.
+    file: Option<PathBuf>,
     is_ready: bool,
     plays: bool,
     seconds: f64,
@@ -77,7 +83,7 @@ impl Player {
                     self.loads += 1;
                     self.sound = Some(Loaded {
                         number: *number,
-                        file: file.clone(),
+                        file: Some(file.clone()),
                         is_ready: false,
                         plays: *plays,
                         seconds: *start,
@@ -85,6 +91,19 @@ impl Player {
                         took: *prepared,
                     });
                 }
+                Action::Speak { plays, .. } => {
+                    self.loads += 1;
+                    self.sound = Some(Loaded {
+                        number: *number,
+                        file: None,
+                        is_ready: false,
+                        plays: *plays,
+                        seconds: 0.0,
+                        seek: None,
+                        took: None,
+                    });
+                }
+                Action::Make => self.makes.push(*number),
                 Action::Start => self.sound.as_mut().unwrap().plays = true,
                 Action::Stop => self.sound.as_mut().unwrap().plays = false,
                 Action::Seek { seconds, plays } => {
@@ -121,6 +140,8 @@ struct Doubtful {
     fails: Cell<bool>,
     /// Only the entries of a folder.
     queue_fails: Cell<bool>,
+    /// Only the texts to be spoken.
+    text_fails: Cell<bool>,
 }
 
 impl Doubtful {
@@ -133,6 +154,13 @@ impl Shelf for Doubtful {
     fn track(&self, id: Uuid) -> Result<Option<Track>> {
         self.check()?;
         self.library.track(id)
+    }
+    fn text(&self, id: Uuid) -> Result<Option<(TextIdentity, String)>> {
+        self.check()?;
+        if self.text_fails.get() {
+            return Err(std::io::Error::other("unreadable").into());
+        }
+        self.library.text(id)
     }
     fn whereabouts(&self, id: Uuid) -> Result<Option<Whereabouts>> {
         self.check()?;
@@ -213,7 +241,12 @@ impl Test {
         let told = Arc::new(Told::default());
         library.set_observer(Some(told.clone()));
         Self {
-            shelf: Doubtful { library, fails: Cell::new(false), queue_fails: Cell::new(false) },
+            shelf: Doubtful {
+                library,
+                fails: Cell::new(false),
+                queue_fails: Cell::new(false),
+                text_fails: Cell::new(false),
+            },
             root,
             told,
             folder: Uuid::nil(),
@@ -342,13 +375,17 @@ impl Test {
     fn check(&self) {
         let shown = &self.shown;
         if let Some(sound) = &self.player.sound {
-            assert!(shown.can_seek);
+            assert_eq!(shown.can_seek, sound.file.is_some());
+            assert!(shown.can_skip);
             assert_eq!(sound.plays, shown.is_wanted);
             if let Ok(Some(track)) = self.library().track(shown.entry.unwrap())
-                && let Some(file) = track.file()
                 && self.told.0.lock().unwrap().is_empty()
             {
-                assert_eq!(*file, sound.file, "what sounds is what is shown");
+                assert_eq!(track.file(), sound.file.as_ref(), "what sounds is what is shown");
+                if sound.file.is_none() {
+                    let speech = self.machine.speeches().of(sound.number).expect("it is spoken");
+                    assert_eq!((speech.entry, &speech.identity), (track.id, &track.text));
+                }
             }
         } else {
             assert!(!shown.can_seek);
@@ -453,11 +490,19 @@ impl Test {
         loop {
             let Some(sound) = &mut self.player.sound else { return };
             let (number, report) = if !sound.is_ready {
-                let is_broken = self.broken.contains(&sound.file);
+                let Some(file) = &sound.file else {
+                    if self.speech_begins() || self.make() {
+                        continue;
+                    }
+                    return;
+                };
+                let is_broken = self.broken.contains(file);
                 sound.is_ready = !is_broken;
                 (sound.number, if is_broken { Report::Failed } else { Report::Loaded(Some(LENGTH)) })
             } else if let Some(seek) = sound.seek.take() {
                 (seek, Report::Sought)
+            } else if self.make() {
+                continue;
             } else {
                 return;
             };
@@ -482,10 +527,44 @@ impl Test {
         }
     }
 
+    // Speech: every word takes 2 seconds.
+
+    fn speaks(&mut self) {
+        self.send(Event::EnginesChanged(vec!["phonon".into()]));
+    }
+
+    fn speech(&self) -> Arc<Spoken> {
+        self.machine.speeches().of(self.player.sound.as_ref().unwrap().number).unwrap()
+    }
+
+    /// The next call that makes speech runs to its end. False when there is none.
+    fn make(&mut self) -> bool {
+        if self.player.makes.is_empty() {
+            return false;
+        }
+        let number = self.player.makes.remove(0);
+        if let Some(speech) = self.machine.speeches().made_by(number) {
+            speak(&speech, number, usize::MAX);
+        }
+        self.send(Event::Sound { number, report: Report::Made });
+        true
+    }
+
+    /// The player has the first sound of what is spoken.
+    fn speech_begins(&mut self) -> bool {
+        let Taken::Sound { start, .. } = self.speech().buffer().take(None, 1) else { return false };
+        let sound = self.player.sound.as_mut().unwrap();
+        (sound.is_ready, sound.seconds) = (true, start as f64 / SAMPLE_RATE as f64);
+        self.report(Report::Loaded(None));
+        true
+    }
+
     /// It plays to its end.
     fn end(&mut self) -> Vec<Command> {
         let sound = self.player.sound.as_mut().unwrap();
-        (sound.seconds, sound.plays) = (LENGTH, false);
+        let speech = self.machine.speeches().of(sound.number);
+        let length = speech.map_or(LENGTH, |speech| speech.buffer().end().unwrap());
+        (sound.seconds, sound.plays) = (length, false);
         self.report(Report::Ended)
     }
 
@@ -533,6 +612,32 @@ impl Test {
 
     fn is_finished(&self, index: usize) -> bool {
         self.entry(index).finished_at.is_some()
+    }
+}
+
+/// The engine: as many groups as `count` says, a sentence each, until enough is there.
+fn speak(speech: &Spoken, number: u64, count: usize) {
+    speak_groups(speech, number, count, ". ");
+}
+
+/// `end` ends a group.
+fn speak_groups(speech: &Spoken, number: u64, count: usize, end: &str) {
+    let Some(text) = speech.text_for(number).map(str::to_owned) else { return };
+    let (mut offset, mut time) = (0, 0.0);
+    for sentence in text.split_inclusive(end).take(count) {
+        let mut words = vec![];
+        for word in sentence.split_inclusive(' ') {
+            let units = |text: &str| text.encode_utf16().count() as u32;
+            let end_offset = offset + units(word.trim_end_matches([' ', '.']));
+            words.push(TimedWord { start_offset: offset, end_offset, start: time, end: time + WORD });
+            (offset, time) = (offset + units(word), time + WORD);
+            if speech.buffer().add(number, &[0.0; WORD as usize * SAMPLE_RATE]).is_err() {
+                return;
+            }
+        }
+        if speech.buffer().complete(number, offset, words).is_err() {
+            return;
+        }
     }
 }
 

@@ -178,7 +178,7 @@ extension PlayerModel.Held {
 
     private var notice: (text: String, isFailure: Bool)? {
         switch state {
-        case .waiting(.speech): ("This text has no audio yet", false)
+        case .waiting(.model): ("This text has no audio yet", false)
         case .waiting(.file): ("Its audio file was not chosen yet", false)
         case .waiting(.missing): ("Its audio is not on this device", false)
         case .waiting(.freed): ("Its audio was removed from this device", false)

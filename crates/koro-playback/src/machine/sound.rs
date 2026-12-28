@@ -2,11 +2,13 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use koro_library::{Progress, Result, Track, Uuid};
 
-use super::{FailedFor, Held, Moving, Phase, Preparation, Prepared, Sound, Turn, waits};
+use super::{FailedFor, Held, Moving, Phase, Preparation, Prepared, Sound, Turn, Upcoming, waits};
 use crate::next::{Direction, next};
+use crate::speech::Spoken;
 use crate::{Action, Report};
 
 /// While it plays, the place is noted this often, in milliseconds.
@@ -51,6 +53,7 @@ impl Turn<'_> {
             has_played,
             seconds,
             noted_seconds: saved,
+            noted_offset: 0,
             is_opened: false,
             is_last,
             opened_at: None,
@@ -66,6 +69,15 @@ impl Turn<'_> {
             let waits = waits(&held.track);
             held.phase = Phase::Waiting;
             self.machine.held = Some(held);
+            let speaks = self.speak_from_rest();
+            if speaks.is_err() && had_sound {
+                // The player still has the sound before it, which is not held any more.
+                self.command(Action::Unload);
+            }
+            if speaks? {
+                self.machine.moving = None;
+                return Ok(());
+            }
             self.drop_prepared();
             if !waits {
                 self.fail_with_sound(FailedFor::NoAudio, had_sound);
@@ -81,7 +93,7 @@ impl Turn<'_> {
         let prepared = self.take_prepared(id, &file, wants);
         let action = Action::Load { file, start: seconds, rate: self.machine.rate(), plays: wants, prepared };
         let number = self.command(action);
-        held.sound = Some(Sound { number, is_loaded: false, duration: None, seek: None, is_unsure: false });
+        held.sound = Some(Sound::new(number, None));
         self.machine.held = Some(held);
         if wants && self.machine.activation.is_none() {
             self.activate();
@@ -95,8 +107,11 @@ impl Turn<'_> {
         let until = self.now + SEEK_LASTS;
         let Some(held) = &mut self.machine.held else { return };
         let Some(sound) = &mut held.sound else { return };
-        sound.seek = Some((number, until));
+        (sound.seek, sound.is_dry) = (Some((number, until)), false);
         held.seconds = seconds;
+        if let Some(speech) = &sound.speech {
+            speech.buffer().move_to(seconds);
+        }
         // Moving in an entry that ended does not make it unfinished: the player is only somewhere else.
         held.phase = if sound.is_loaded { Phase::Ready } else { Phase::Loading };
         held.rests_finished = false;
@@ -122,6 +137,15 @@ impl Turn<'_> {
     ) -> Result<bool> {
         let held = self.machine.held.as_ref().filter(|held| held.track.id == track.id);
         let has_played = self.machine.held.as_ref().is_some_and(|held| held.has_played);
+        if let Some(held) = held
+            && let Some(speech) = held.speech()
+        {
+            if speech.word_start(offset) == held.offset() && held.phase != Phase::Finished {
+                return Ok(false);
+            }
+            self.go_to_word(offset)?;
+            return Ok(true);
+        }
         if let Some(held) = held.filter(|held| held.sound.is_some()) {
             if is_named && offset == 0 && track.in_book {
                 self.move_sound(0.0);
@@ -178,13 +202,16 @@ impl Turn<'_> {
                 }
                 return Ok(());
             }
-            Report::Loaded(_) | Report::Failed | Report::Time(_) | Report::Ended => {}
+            Report::Made => return self.made(number, false),
+            Report::MakeFailed => return self.made(number, true),
+            Report::Loaded(_) | Report::Failed | Report::Time(_) | Report::RanDry | Report::Ended => {}
         }
+        let rate = self.machine.rate();
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         let Some(sound) = held.sound.as_mut().filter(|sound| sound.number == number) else { return Ok(()) };
         // From before it or not, the end is where a seek to the end leads. It is told once, and maybe before `Sought`.
         // Also just short of it: to lose the last half second is better than to wait for an end that was told already.
-        let is_end = sound.duration.is_some_and(|duration| held.seconds >= duration - END);
+        let is_end = sound.end().is_some_and(|end| held.seconds >= end - END);
         if report == Report::Ended && held.wants && is_end {
             sound.seek = None;
         }
@@ -198,6 +225,10 @@ impl Turn<'_> {
                 sound.is_loaded = true;
                 sound.duration = duration.filter(|duration| duration.is_finite() && *duration > 0.0);
                 held.phase = if held.rests_finished { Phase::Finished } else { Phase::Ready };
+                if let Some(speech) = &sound.speech {
+                    // It is known now when the word is spoken that it starts at.
+                    held.seconds = speech.buffer().position();
+                }
                 self.machine.moving = None;
                 self.correct_start()
             }
@@ -207,15 +238,32 @@ impl Turn<'_> {
                 self.fail(FailedFor::Unplayable);
                 Ok(())
             }
-            Report::Time(_) | Report::Ended if is_seeking => Ok(()),
+            Report::Time(_) | Report::RanDry | Report::Ended if is_seeking => Ok(()),
+            Report::RanDry if held.wants && held.phase == Phase::Ready => {
+                if let Some(speech) = &sound.speech {
+                    speech.buffer().run_dry();
+                    sound.is_dry = true;
+                }
+                Ok(())
+            }
             // Only a seek goes back. Else it is a late one, or the player rounds.
             Report::Time(seconds) if !sound.is_unsure && seconds < held.seconds => Ok(()),
             Report::Time(seconds) if held.wants && held.phase == Phase::Ready && seconds.is_finite() => {
-                let left = sound.duration.map(|duration| duration - seconds);
-                (held.seconds, held.is_at_start) = (seconds.max(0.0), false);
+                let seconds = seconds.max(0.0);
+                let mut left = sound.duration.map(|duration| (duration - seconds) / rate);
+                if let Some(speech) = &sound.speech {
+                    let mut buffer = speech.buffer();
+                    if !buffer.move_to(seconds) {
+                        // There is no such sound.
+                        return Ok(());
+                    }
+                    left = buffer.left();
+                }
+                sound.is_dry = false;
+                (held.seconds, held.is_at_start) = (seconds, false);
                 let is_due = self.now >= held.noted_at + NOTE_EVERY;
                 if let Some(left) = left {
-                    self.prepare_next(left / self.machine.rate())?;
+                    self.prepare_next(left)?;
                 }
                 if is_due {
                     self.is_due = true;
@@ -226,7 +274,9 @@ impl Turn<'_> {
                 }
                 Ok(())
             }
-            Report::Ended if held.phase == Phase::Ready => self.ended(number),
+            Report::Ended if held.phase == Phase::Ready && (sound.speech.is_none() || sound.end().is_some()) => {
+                self.ended(number)
+            }
             _ => Ok(()),
         }
     }
@@ -257,8 +307,11 @@ impl Turn<'_> {
 
     fn ended(&mut self, number: u64) -> Result<()> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
-        let duration = held.sound.as_ref().and_then(|sound| sound.duration);
-        held.seconds = duration.unwrap_or(held.seconds);
+        held.seconds = held.sound.as_ref().and_then(Sound::end).unwrap_or(held.seconds);
+        if let Some(speech) = held.speech() {
+            // The last time that was told is before it.
+            speech.buffer().move_to(held.seconds);
+        }
         held.is_at_start = false;
         let (id, wanted, seconds) = (held.track.id, held.wants, held.seconds);
         let Some(track) = self.library.track(id)? else { return self.entry_is_gone() };
@@ -350,7 +403,7 @@ impl Turn<'_> {
         }
         for reader in self.machine.readers.iter_mut().filter(|reader| reader.follows && reader.shows(held)) {
             reader.place = held.place();
-            reader.rest(&held.track, held.sound.as_ref().map(|_| held.seconds));
+            reader.rest(&held.track, held.has_file().then_some(held.seconds));
         }
     }
 
@@ -371,27 +424,40 @@ impl Turn<'_> {
             return Ok(());
         }
         self.machine.prepared.is_checked = true;
-        if let Some((entry, file)) = self.wanted_next()? {
-            let number = self.command(Action::Prepare { file: file.clone() });
-            self.machine.prepared.next = Some(Prepared { number, entry, file, has_failed: false });
+        if let Some((entry, sound)) = self.wanted_next()? {
+            let (number, speech) = match &sound {
+                Upcoming::File(file) => (self.command(Action::Prepare { file: file.clone() }), None),
+                Upcoming::Speech(voice, _) => {
+                    let Some(text) = self.library.text(entry)? else { return Ok(()) };
+                    (0, Some(Arc::new(Spoken::new(entry, text, voice.clone(), 0, self.machine.rate()))))
+                }
+            };
+            self.machine.prepared.next = Some(Prepared { number, entry, sound, speech, has_failed: false });
         }
         Ok(())
     }
 
-    /// The chapter that would play after this one, and its file.
-    pub(super) fn wanted_next(&self) -> Result<Option<(Uuid, PathBuf)>> {
+    /// The chapter that would play after this one, and its sound.
+    pub(super) fn wanted_next(&self) -> Result<Option<(Uuid, Upcoming)>> {
         let Some(held) = self.machine.held.as_ref().filter(|held| held.track.in_book && held.track.plays_on) else {
             return Ok(None);
         };
         let queue = self.library.queue(held.track.folder)?;
-        let next = next(&queue, held.track.id, Direction::Forward, true, &HashSet::new());
-        Ok(next.and_then(|item| Some((item.id, item.file.clone()?))))
+        let Some(next) = next(&queue, held.track.id, Direction::Forward, true, &HashSet::new()) else {
+            return Ok(None);
+        };
+        if let Some(file) = &next.file {
+            return Ok(Some((next.id, Upcoming::File(file.clone()))));
+        }
+        let track = self.library.track(next.id)?.filter(|track| self.machine.can_speak(track));
+        Ok(track.map(|track| (next.id, Upcoming::Speech(self.machine.voice_of(&track), track.text))))
     }
 
     /// The number of the chapter that was prepared, if it is this one.
     fn take_prepared(&mut self, entry: Uuid, file: &PathBuf, wants: bool) -> Option<u64> {
         let next = self.machine.prepared.next.as_ref()?;
-        if wants && next.entry == entry && next.file == *file && !next.has_failed {
+        let is_it = matches!(&next.sound, Upcoming::File(prepared) if prepared == file);
+        if wants && next.entry == entry && is_it && !next.has_failed {
             let number = next.number;
             self.machine.prepared = Preparation::default();
             return Some(number);
@@ -401,8 +467,20 @@ impl Turn<'_> {
     }
 
     pub(super) fn drop_prepared(&mut self) {
-        if std::mem::take(&mut self.machine.prepared).next.is_some() {
+        let dropped = std::mem::take(&mut self.machine.prepared).next;
+        if dropped.is_some_and(|next| next.speech.is_none()) {
             self.command(Action::DropPrepared);
         }
+    }
+}
+
+impl Sound {
+    pub(super) fn new(number: u64, speech: Option<Arc<Spoken>>) -> Self {
+        Self { number, is_loaded: false, duration: None, seek: None, is_unsure: false, speech, is_dry: false }
+    }
+
+    /// Where it ends, once that is known.
+    fn end(&self) -> Option<f64> {
+        self.duration.or_else(|| self.speech.as_ref()?.buffer().end())
     }
 }

@@ -2,8 +2,12 @@
 //! takes it, and the machine says where the user is.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use koro_book::TimedWord;
+use koro_book::{TextIdentity, TimedWord};
+use koro_library::{Speech, Uuid};
+
+use crate::sentences::{sentence_start, text_from, units, word_at};
 
 /// Samples in a second.
 pub const SAMPLE_RATE: usize = 24_000;
@@ -65,6 +69,7 @@ struct Call {
     /// What it counts from: its first frame, and its place in the text.
     start: usize,
     offset: u32,
+    is_broken: bool,
 }
 
 /// Why the engine stops.
@@ -115,7 +120,7 @@ impl SpeechBuffer {
     /// The command with this number makes sound now. Another one before it has ended.
     pub fn begin(&mut self, number: u64) {
         self.stop();
-        self.call = Some(Call { number, start: self.whole, offset: self.next });
+        self.call = Some(Call { number, start: self.whole, offset: self.next, is_broken: false });
     }
 
     /// Where in the text the call speaks from; none when its command has ended.
@@ -125,10 +130,9 @@ impl SpeechBuffer {
 
     /// Adds sound right after the one before it.
     pub fn add(&mut self, number: u64, samples: &[f32]) -> Result<(), Stop> {
-        self.speaks_from(number).ok_or(Stop::Ended)?;
+        self.live(number)?;
         if self.end - self.whole + samples.len() > LONGEST_GROUP * SAMPLE_RATE {
-            self.stop();
-            return Err(Stop::Broken);
+            return Err(self.break_off());
         }
         if !samples.is_empty() {
             self.chunks.push_back(Chunk { start: self.end, samples: samples.into() });
@@ -140,12 +144,11 @@ impl SpeechBuffer {
     /// All sound of the text up to `end` is there. That offset, those of the words and their times count from the start of
     /// the call.
     pub fn complete(&mut self, number: u64, end: u32, words: Vec<TimedWord>) -> Result<(), Stop> {
-        let call = self.call.as_ref().filter(|call| call.number == number).ok_or(Stop::Ended)?;
+        let call = self.live(number)?;
         let (offset, time) = (call.offset, call.start as f64 / SAMPLE_RATE as f64);
         let next = offset + end;
         if next <= self.next || next > self.length {
-            self.stop();
-            return Err(Stop::Broken);
+            return Err(self.break_off());
         }
         self.groups.push(Group { offset: self.next, start: self.whole });
         (self.next, self.whole) = (next, self.end);
@@ -169,16 +172,39 @@ impl SpeechBuffer {
     /// No call makes sound any more, and what is no whole group goes. Where the user is stays.
     pub fn stop(&mut self) {
         self.call = None;
+        self.drop_rest();
+    }
+
+    fn live(&self, number: u64) -> Result<&Call, Stop> {
+        let call = self.call.as_ref().filter(|call| call.number == number).ok_or(Stop::Ended)?;
+        if call.is_broken { Err(Stop::Broken) } else { Ok(call) }
+    }
+
+    /// The call stays until it returns, or nobody would hear of its failure.
+    fn break_off(&mut self) -> Stop {
+        if let Some(call) = &mut self.call {
+            call.is_broken = true;
+        }
+        self.drop_rest();
+        Stop::Broken
+    }
+
+    fn drop_rest(&mut self) {
         let kept = self.chunks.partition_point(|chunk| chunk.start < self.whole);
         self.chunks.truncate(kept);
         self.end = self.whole;
     }
 
-    /// The call with this number has returned.
-    pub fn finish(&mut self, number: u64) {
-        if self.speaks_from(number).is_some() {
-            self.stop();
-        }
+    /// The call with this number has returned. Says whether it did what it had to; none when its command had ended.
+    pub fn finish(&mut self, number: u64) -> Option<bool> {
+        let call = self.call.take_if(|call| call.number == number)?;
+        self.drop_rest();
+        Some(self.next > call.offset && !call.is_broken)
+    }
+
+    /// Whether the word to start at is not there yet.
+    pub fn is_awaited(&self) -> bool {
+        self.awaited.is_some()
     }
 
     pub fn is_being_made(&self) -> bool {
@@ -193,6 +219,11 @@ impl SpeechBuffer {
     /// The text is spoken to its end.
     pub fn is_made(&self) -> bool {
         self.next >= self.length
+    }
+
+    /// Where the sound ends, in seconds; none until it is made.
+    pub fn end(&self) -> Option<f64> {
+        self.is_made().then(|| seconds(self.end))
     }
 
     /// Seconds of listening until the end of the text; none until it is made.
@@ -277,9 +308,20 @@ impl SpeechBuffer {
         self.words.iter().rfind(|word| word.start <= seconds && seconds < word.end).copied()
     }
 
+    /// Where in the text the sound is at `seconds`: at the last word that has begun, or the start of its group. A group that is
+    /// not whole has no words yet.
+    pub fn offset_at(&self, seconds: f64) -> u32 {
+        let at = frame(seconds);
+        let begun = self.groups.iter().rfind(|group| group.start <= at).map_or(self.next, |group| group.offset);
+        let group = if at >= self.whole { self.next } else { begun };
+        let word = self.words.iter().rfind(|word| word.start <= seconds).map_or(0, |word| word.start_offset);
+        group.max(word)
+    }
+
     /// When the word at the offset starts, as long as there is sound of it from there on.
     pub fn start_of(&self, offset: u32) -> Option<f64> {
-        self.start_in_group(offset).filter(|start| *start >= self.first()).map(seconds)
+        let start = self.start_in_group(offset).filter(|_| self.awaited.is_none());
+        start.filter(|start| *start >= self.first()).map(seconds)
     }
 
     /// The first frame of the word at the offset, once its group is whole. If the engine told no time for it, or one of no
@@ -287,6 +329,10 @@ impl SpeechBuffer {
     /// be left to hear.
     fn start_in_group(&self, offset: u32) -> Option<usize> {
         let group = self.groups.iter().rfind(|group| group.offset <= offset).filter(|_| offset < self.next)?;
+        if offset == 0 {
+            // With the pause before the first word.
+            return Some(group.start);
+        }
         let is_timed =
             |word: &&TimedWord| (group.offset..=offset).contains(&word.start_offset) && word.end > word.start;
         Some(self.words.iter().rfind(is_timed).map_or(group.start, |word| frame(word.start)))
@@ -315,8 +361,7 @@ impl SpeechBuffer {
                 }
             }
         };
-        // Beyond the numbers of `u32` the cast stops at its ends.
-        ((f64::from(offset) + seconds * pace) as u32).min(self.length)
+        go_on(offset, seconds * pace, self.length)
     }
 
     fn first(&self) -> usize {
@@ -350,4 +395,100 @@ fn seconds(frame: usize) -> f64 {
 /// The first frame that is not before `seconds`, so that a word is spoken where it starts.
 fn frame(seconds: f64) -> usize {
     (seconds * SAMPLE_RATE as f64 - 1e-3).ceil().max(0.0) as usize
+}
+
+/// The same before anything is spoken.
+pub fn estimate(offset: u32, seconds: f64, speed: f64, length: u32) -> u32 {
+    go_on(offset, seconds * UNITS_PER_SECOND * speed, length)
+}
+
+fn go_on(offset: u32, units: f64, length: u32) -> u32 {
+    // Beyond the numbers of `u32` the cast stops at its ends.
+    ((f64::from(offset) + units) as u32).min(length)
+}
+
+/// A text that is spoken, from one `Speak` on. The engine and the player each have a thread of their own, and the machine
+/// another one: nobody holds the buffer for longer than it takes to copy a block.
+pub struct Spoken {
+    pub entry: Uuid,
+    pub identity: TextIdentity,
+    text: String,
+    pub speech: Speech,
+    from: u32,
+    /// The word it starts at, which is where the user is until it is there.
+    word: (u32, u32),
+    buffer: Mutex<SpeechBuffer>,
+}
+
+impl Spoken {
+    /// From the word at `offset` on, or the next one.
+    pub fn new(entry: Uuid, (identity, text): (TextIdentity, String), speech: Speech, offset: u32, rate: f64) -> Self {
+        let length = units(&text);
+        let word = word_at(&text, offset);
+        let awaited = (word.0 > 0).then_some(word.0);
+        let from = sentence_start(&text, word.0);
+        let buffer = SpeechBuffer::new(length, from, awaited, rate);
+        Self { entry, identity, text, speech, from, word, buffer: Mutex::new(buffer) }
+    }
+
+    pub fn buffer(&self) -> MutexGuard<'_, SpeechBuffer> {
+        self.buffer.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Its first sound is that of the text.
+    pub fn is_from_start(&self) -> bool {
+        self.from == 0
+    }
+
+    /// The text that the call with this number has to speak; none when its command has ended.
+    pub fn text_for(&self, number: u64) -> Option<&str> {
+        self.buffer().speaks_from(number).map(|offset| text_from(&self.text, offset))
+    }
+
+    /// The start of the word at `offset`, or of the one that is nearest.
+    pub fn word_start(&self, offset: u32) -> u32 {
+        word_at(&self.text, offset).0
+    }
+
+    /// Where in the text the user is.
+    pub fn offset(&self) -> u32 {
+        let buffer = self.buffer();
+        if buffer.is_awaited() { self.word.0 } else { buffer.offset_at(buffer.position()) }
+    }
+
+    /// The word that is spoken there. When the sound `rests` in a silence it is the one before.
+    pub fn range(&self, rests: bool) -> Option<(u32, u32)> {
+        let buffer = self.buffer();
+        if buffer.is_awaited() {
+            return Some(self.word);
+        }
+        let now = buffer.position();
+        let last = || buffer.words().iter().rfind(|word| word.start <= now).copied().filter(|_| rests);
+        buffer.word_at(now).or_else(last).map(|word| (word.start_offset, word.end_offset))
+    }
+}
+
+/// What is spoken now, for the threads of the engine and of the player. The machine says what that is.
+#[derive(Default)]
+pub struct Speeches(Mutex<Vec<(u64, Arc<Spoken>)>>);
+
+impl Speeches {
+    pub(crate) fn set(&self, spoken: Vec<(u64, Arc<Spoken>)>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = spoken;
+    }
+
+    /// What the `Speak` with this number plays; none when it has ended.
+    pub fn of(&self, speak: u64) -> Option<Arc<Spoken>> {
+        self.find(|(number, _)| *number == speak)
+    }
+
+    /// What the `Make` with this number is for; none when it has ended.
+    pub fn made_by(&self, make: u64) -> Option<Arc<Spoken>> {
+        self.find(|(_, spoken)| spoken.buffer().speaks_from(make).is_some())
+    }
+
+    fn find(&self, fits: impl Fn(&(u64, Arc<Spoken>)) -> bool) -> Option<Arc<Spoken>> {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().find(|one| fits(one)).map(|(_, spoken)| spoken.clone())
+    }
 }

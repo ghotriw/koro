@@ -383,6 +383,9 @@ impl Turn<'_> {
                 self.load(track.id, Some(word.start), false)?;
             }
             self.wait_to_note();
+        } else if self.machine.held.as_ref().is_some_and(|held| held.track.id == track.id && held.speech().is_some()) {
+            self.go_to_word(place.offset)?;
+            self.wait_to_note();
         } else {
             if self.machine.held.as_ref().is_none_or(|held| held.track.id != track.id) {
                 self.load(track.id, None, false)?;

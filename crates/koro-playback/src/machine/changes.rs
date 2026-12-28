@@ -1,6 +1,6 @@
 //! What changed in the library, here or by another device.
 
-use koro_library::{Changes, Progress, Result, Track, TrackAudio, Uuid};
+use koro_library::{AudioSource, Changes, Progress, Result, Track, TrackAudio, Uuid};
 
 use super::{Held, Phase, ROUNDING, Turn};
 use crate::{Place, Source};
@@ -26,9 +26,13 @@ impl Turn<'_> {
             // The audio of an open text may have come.
             self.open_last_reader()?;
         }
+        self.check_prepared()
+    }
+
+    /// What was prepared goes when something else would play next.
+    pub(super) fn check_prepared(&mut self) -> Result<()> {
         let wanted = if self.machine.prepared.is_checked { self.wanted_next()? } else { None };
-        let prepared = self.machine.prepared.next.as_ref().map(|next| (next.entry, next.file.clone()));
-        if prepared != wanted {
+        if self.machine.prepared.next.as_ref().map(|next| (next.entry, next.sound.clone())) != wanted {
             self.drop_prepared();
         }
         Ok(())
@@ -48,7 +52,13 @@ impl Turn<'_> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         let Some(new) = self.library.track(held.track.id)? else { return self.entry_is_gone() };
         let known_book = held.known.book;
-        if (&held.track.audio, &held.track.audio_hash) != (&new.audio, &new.audio_hash) {
+        let has_file = new.file().is_some();
+        if held.speech().is_some() && !has_file && new.audio_source == AudioSource::Speech {
+            // Also when it is known that another device has audio: what is spoken goes on.
+            self.speech_changed(new)?;
+        } else if held.speech().is_some()
+            || (&held.track.audio, &held.track.audio_hash) != (&new.audio, &new.audio_hash)
+        {
             self.audio_changed(new)?;
             // Loading takes the place of the book for known. One that came with the audio is still to be taken.
             if let Some(held) = self.machine.held.as_mut().filter(|held| !held.wants) {
@@ -61,14 +71,14 @@ impl Turn<'_> {
             held.track = new;
         }
         self.take_arrived_place()?;
-        self.take_arrived_book_place()
+        self.take_arrived_book_place()?;
+        self.speak_if_wanted()
     }
 
     fn audio_changed(&mut self, new: Track) -> Result<()> {
         let Some(held) = &self.machine.held else { return Ok(()) };
         let id = new.id;
-        let has_moved = (held.seconds - held.noted_seconds).abs() > ROUNDING;
-        if held.wants && held.sound.is_some() && (has_moved || held.known != new.at) {
+        if held.wants && held.sound.is_some() && (held.has_moved() || held.known != new.at) {
             // What was heard of the old audio since the last note is a place in the text. It is also later than one that
             // came from another device with the new audio.
             let Place { entry, offset, text } = held.place();
@@ -117,6 +127,11 @@ impl Turn<'_> {
         if held.phase == Phase::Waiting && is_new_place && at.place.is_some() {
             (held.opened_at, held.was_tapped) = (None, false);
             self.follow_arrival();
+        } else if held.speech().is_some() {
+            if is_new_place && at.place.is_some_and(|(offset, _)| offset != held.offset()) {
+                self.rest_speech(None);
+                self.follow_arrival();
+            }
         } else if held.sound.is_some() {
             let start = held.track.start.unwrap_or(0.0);
             if (start - held.seconds).abs() > ROUNDING {
@@ -167,6 +182,9 @@ impl Turn<'_> {
     pub(super) fn is_noted(&mut self) {
         if let Some(held) = &mut self.machine.held {
             (held.noted_seconds, held.is_opened) = (held.seconds, false);
+            if held.speech().is_some() {
+                (held.noted_offset, held.opened_at) = (held.offset(), None);
+            }
         }
     }
 

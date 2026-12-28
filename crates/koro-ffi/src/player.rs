@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use koro_book::TextIdentity;
-use koro_library::{Changes, Uuid};
+use koro_library::{Changes, Speech, Uuid};
 use koro_playback::{
     Action, Answer, Button, Command, Direction, Event, Failure, Go, Machine, Place, Question, ReaderEvent, Report,
     Shown, ShownReader, Source, SpokenWord, State, Target, Waiting,
@@ -103,6 +103,10 @@ pub enum Event {
     WentToBackground,
     CameToFront,
     LibraryChanged(Changes),
+    /// The voice of the app, for texts outside books and books without one of their own.
+    VoiceChosen(Speech),
+    /// The engines that have a model here, by the names their voices begin with: `phonon`.
+    EnginesChanged(Vec<String>),
     Launched,
     Quitting,
 }
@@ -166,7 +170,7 @@ pub enum ReaderEvent {
 }
 
 /// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it
-/// is about, taken when the report is made: `Load` for the sound, `Seek`, `Prepare` or `Activate`.
+/// is about, taken when the report is made: `Load` or `Speak` for the sound, `Seek`, `Prepare`, `Make` or `Activate`.
 #[uniffi::remote(Enum)]
 #[uniffi(name = "SoundReport")]
 pub enum Report {
@@ -176,7 +180,12 @@ pub enum Report {
     Failed,
     Sought,
     Time(f64),
+    /// Speech is not made as fast as it is heard, and all there was is played. The next `Time` ends that.
+    RanDry,
     Ended,
+    /// The call that makes speech has returned.
+    Made,
+    MakeFailed,
     Prepared,
     PrepareFailed,
     Activated,
@@ -202,6 +211,13 @@ pub enum Action {
         plays: bool,
         prepared: Option<u64>,
     },
+    /// The same with speech.
+    Speak {
+        rate: f64,
+        plays: bool,
+    },
+    /// The engine makes speech, in a call of its own.
+    Make,
     Start,
     Stop,
     /// `plays`: the sound goes on, also when it had come to its end.
@@ -254,7 +270,9 @@ pub struct Shown {
     pub rate: f64,
     /// The word that is spoken, or where the sound rests.
     pub word: Option<SpokenWord>,
+    /// To seconds: speech has only a text to move in.
     pub can_seek: bool,
+    pub can_skip: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
     pub question: Option<Question>,
@@ -281,8 +299,8 @@ pub enum State {
 #[uniffi::remote(Enum)]
 #[uniffi(name = "WaitingFor")]
 pub enum Waiting {
-    /// To be spoken.
-    Speech,
+    /// The model that speaks its voice.
+    Model,
     /// The user's own file, which was not chosen yet.
     File,
     /// Another device has it.
@@ -340,6 +358,7 @@ pub struct ShownReader {
     pub is_wanted: bool,
     /// There is audio to skip in and to show seconds of. Else the bar moves in the text.
     pub has_audio: bool,
+    pub can_skip: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
     pub seconds: f64,

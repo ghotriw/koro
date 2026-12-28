@@ -67,7 +67,7 @@ data class HeldEntry(
         get() = when (state) {
             is PlayerState.Waiting -> Message(
                 when (state.v1) {
-                    WaitingFor.SPEECH -> "This text has no audio yet"
+                    WaitingFor.MODEL -> "This text has no audio yet"
                     WaitingFor.FILE -> "Its audio file was not chosen yet"
                     WaitingFor.MISSING -> "Its audio is not on this device"
                     WaitingFor.FREED -> "Its audio was removed from this device"

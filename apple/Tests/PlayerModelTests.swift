@@ -40,7 +40,8 @@ import Testing
     ) -> ShownReader {
         ShownReader(
             reader: model.playback.id, follows: follows, isAway: isAway, entry: entry, controlsSound: true, isWanted: true,
-            hasAudio: true, canGoNext: true, canGoPrevious: false, seconds: 0, duration: 10, share: 0, along: along, go: go)
+            hasAudio: true, canSkip: true, canGoNext: true, canGoPrevious: false, seconds: 0, duration: 10, share: 0, along: along,
+            go: go)
     }
 
     private func word(_ entry: String, _ start: UInt32, _ end: UInt32, text: String? = nil) -> SpokenWord {

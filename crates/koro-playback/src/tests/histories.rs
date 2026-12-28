@@ -38,6 +38,10 @@ struct History {
     /// Loads that were replaced.
     old: Vec<u64>,
     in_book: bool,
+    /// Much is spoken, else little or nothing.
+    speaks: bool,
+    /// The call of the engine that is done, and nobody told.
+    made: Option<u64>,
     /// Where the sound was when it was interrupted, or was put since by anything but the user.
     interrupted_at: Option<(Uuid, f64)>,
     /// Nothing goes wrong any more.
@@ -47,17 +51,22 @@ struct History {
 impl History {
     fn new(seed: u64) -> Self {
         let in_book = seed.is_multiple_of(2);
-        let mut test = if in_book {
-            book(&[Audio, Silent, Audio, Auxiliary, Picture, Audio])
-        } else {
-            collection(&[Audio, Silent, Audio, Audio, Audio])
+        let speaks = seed % 4 < 2;
+        let mut test = match (in_book, speaks) {
+            (true, false) => book(&[Audio, Silent, Audio, Auxiliary, Picture, Audio]),
+            (true, true) => book(&[Silent, Silent, Audio, Silent, Picture, Silent]),
+            (false, false) => collection(&[Audio, Silent, Audio, Audio, Audio]),
+            (false, true) => collection(&[Silent, Silent, Audio, Silent, Silent]),
         };
         test.stores = false;
         let mut random = Random(seed);
         if random.below(3) == 0 {
             test.break_audio(2);
         }
-        Self { test, random, done: vec![], old: vec![], in_book, interrupted_at: None, ends: false }
+        if speaks || random.below(2) == 0 {
+            test.speaks();
+        }
+        Self { test, random, done: vec![], old: vec![], in_book, speaks, made: None, interrupted_at: None, ends: false }
     }
 
     fn whereabouts(&self) -> Vec<Option<Whereabouts>> {
@@ -69,9 +78,10 @@ impl History {
         self.done.push(format!("{event:?}"));
         // Sometimes the library cannot be read, and what is owed is noted with whatever comes next.
         let fails = !self.ends && self.random.below(60) == 0;
-        let is_whole = self.random.below(2) == 0;
-        self.test.shelf.fails.set(fails && is_whole);
-        self.test.shelf.queue_fails.set(fails);
+        let what = self.random.below(3);
+        self.test.shelf.fails.set(fails && what == 0);
+        self.test.shelf.queue_fails.set(fails && what == 1);
+        self.test.shelf.text_fails.set(fails && what == 2);
         let tapped = match &event {
             Event::Reader { reader, event: ReaderEvent::WordTapped(place) }
                 if !fails && self.test.shown.readers.iter().any(|shown| shown.reader == *reader) =>
@@ -93,12 +103,10 @@ impl History {
             entries.map(|entry| entry.is_ok_and(|entry| entry.finished_at.is_some())).collect::<Vec<_>>()
         };
         let finished_before = finished(&self.test);
-        let sounds_now = self
-            .test
-            .shown
-            .entry
-            .and_then(|entry| self.test.library().track(entry).unwrap())
-            .is_some_and(|track| track.file() == self.test.player.sound.as_ref().map(|sound| &sound.file));
+        let sounds_now =
+            self.test.shown.entry.and_then(|entry| self.test.library().track(entry).unwrap()).is_some_and(|track| {
+                track.file() == self.test.player.sound.as_ref().and_then(|sound| sound.file.as_ref())
+            });
         let notes = if self.test.machine.owes() { Notes::Anything } else { notes };
         let before = self.whereabouts();
         let was_wanted = self.test.shown.is_wanted;
@@ -120,12 +128,13 @@ impl History {
         self.test.send(event);
         self.test.shelf.fails.set(false);
         self.test.shelf.queue_fails.set(false);
+        self.test.shelf.text_fails.set(false);
         if let Some(place) = tapped
             && let Some(track) = self.test.library().track(place.entry).unwrap()
             && let Some(sound) = &self.test.player.sound
             && let Some(word) = track.words.iter().find(|word| word.start_offset == place.offset)
             && self.test.shown.entry == Some(place.entry)
-            && track.file() != Some(&sound.file)
+            && track.file() != sound.file.as_ref()
         {
             panic!("{word:?} was tapped, and other audio plays: {:#?}", self.done);
         }
@@ -133,7 +142,8 @@ impl History {
             self.check_place(&kind, is_behind);
         }
         let sound_after = shown(&self.test);
-        if notes == Notes::Nothing {
+        if notes == Notes::Nothing && !is_behind {
+            // Else the book can have gone to another chapter on another device.
             let last = self.test.library().playing_entry().unwrap();
             assert_eq!(last, last_before, "nobody listened: {:#?}", self.done);
         }
@@ -152,10 +162,15 @@ impl History {
             _ => {}
         }
         let test = &self.test;
+        if test.shown.state == State::Finished && !test.shown.can_seek {
+            assert_eq!(test.shown.share, 1.0, "the end is the end of the text: {:#?}", self.done);
+        }
         assert!(was_wanted || starts || !test.shown.is_wanted, "nothing starts by itself: {:#?}", self.done);
         assert!(!stops || !test.shown.is_wanted, "a stop holds: {:#?}", self.done);
         let sounds = test.player.sound.as_ref().is_some_and(|sound| sound.plays);
         assert!(!sounds || test.shown.is_wanted, "{:#?}", self.done);
+        let lives = test.player.makes.iter().filter(|&&make| test.machine.speeches().made_by(make).is_some()).count();
+        assert!(lives == 0 || lives == 1 && test.shown.is_wanted, "{lives} calls: {:#?}", self.done);
 
         let after = self.whereabouts();
         for (index, (before, after)) in before.iter().zip(&after).enumerate() {
@@ -292,6 +307,23 @@ impl History {
             }
             16..=22 => self.sound(),
             23..=24 => self.settle(),
+            29 if self.speaks => {
+                let voice = self.random.one(&["phonon:Zoey", "phonon:Teddy"]);
+                let engines =
+                    self.random.one(&[vec!["phonon".into()], vec!["phonon".into()], vec!["phonon".into()], vec![]]);
+                let event = Event::VoiceChosen(Speech { voice: voice.into(), speed: 1.0 });
+                let share = self.test.shown.share;
+                // One that ended rests at its last character then.
+                let is_told = self.test.told.0.lock().unwrap().is_empty() && self.test.shown.state != State::Finished;
+                let before = self.test.shown.clone();
+                self.send(event, Notes::Heard);
+                if is_told && !matches!(self.test.shown.state, State::Failed(_)) {
+                    // A place inside a word becomes its start.
+                    let is_there = (self.test.shown.share - share).abs() < 5.0 / f64::from(END);
+                    assert!(is_there, "it is where it was: {before:?} {:?} {:#?}", self.test.shown, self.done);
+                }
+                self.send(Event::EnginesChanged(engines), Notes::Heard);
+            }
             25..=26 => self.change(index, offset),
             27 => {
                 self.done.push("stored".into());
@@ -325,13 +357,27 @@ impl History {
             assert_eq!(self.test.machine.number(), commands, "an old report does nothing: {:#?}", self.done);
             return;
         }
-        let step = self.random.one(&[1.0, 4.0, 30.0]);
+        let mut step = self.random.one(&[1.0, 4.0, 30.0]);
         let Some(sound) = &mut self.test.player.sound else { return };
         let number = sound.number;
         if !sound.is_ready {
             return;
         }
-        if sound.seek.is_some() && sound.plays && sound.seconds >= LENGTH {
+        let speech = self.test.machine.speeches().of(number);
+        let mut length = LENGTH;
+        if let Some(speech) = &speech {
+            step = 1.0;
+            let buffer = speech.buffer();
+            length = buffer.end().unwrap_or(f64::INFINITY);
+            let from = (sound.seconds * SAMPLE_RATE as f64) as usize;
+            drop(buffer);
+            let is_dry = speech.buffer().take(Some(from), 1) == Taken::NotYet;
+            if is_dry && sound.plays && sound.seek.is_none() {
+                self.send(Event::Sound { number, report: Report::RanDry }, Notes::Nothing);
+                return;
+            }
+        }
+        if sound.seek.is_some() && sound.plays && sound.seconds >= length {
             // The player is at the end before it tells that it was sought.
             sound.plays = false;
             self.send(Event::Sound { number, report: Report::Ended }, Notes::Anything);
@@ -358,8 +404,8 @@ impl History {
             return;
         }
         sound.seconds += step;
-        if sound.seconds >= LENGTH {
-            (sound.seconds, sound.plays) = (LENGTH, false);
+        if sound.seconds >= length {
+            (sound.seconds, sound.plays) = (length, false);
             self.send(Event::Sound { number, report: Report::Ended }, Notes::Anything);
             // Told twice.
             let commands = self.test.machine.number();
@@ -381,9 +427,22 @@ impl History {
 
     /// One thing the player had to do is done. Sometimes nobody tells that a seek is.
     fn settle(&mut self) {
+        if !self.test.player.makes.is_empty() && (self.ends || self.random.below(2) == 0) {
+            return self.make();
+        }
         let Some(sound) = &mut self.test.player.sound else { return };
+        if sound.file.is_none() && !sound.is_ready {
+            let number = sound.number;
+            let speech = self.test.machine.speeches().of(number).unwrap();
+            let taken = speech.buffer().take(None, 1);
+            if let Taken::Sound { start, .. } = taken {
+                (sound.is_ready, sound.seconds) = (true, start as f64 / SAMPLE_RATE as f64);
+                self.send(Event::Sound { number, report: Report::Loaded(None) }, Notes::Nothing);
+            }
+            return;
+        }
         if !sound.is_ready {
-            let is_broken = self.test.broken.contains(&sound.file);
+            let is_broken = sound.file.as_ref().is_some_and(|file| self.test.broken.contains(file));
             sound.is_ready = !is_broken;
             let number = sound.number;
             if is_broken {
@@ -401,6 +460,39 @@ impl History {
                 self.send(Event::Sound { number, report: Report::Sought }, Notes::Nothing);
             }
         }
+    }
+
+    /// Speech needs many steps of the engine and the player for one of the user.
+    fn speak_on(&mut self) {
+        for _ in 0..self.random.below(8) {
+            if self.speaks && self.test.player.sound.as_ref().is_some_and(|sound| sound.file.is_none()) {
+                if self.random.below(2) == 0 { self.settle() } else { self.sound() }
+            }
+        }
+    }
+
+    /// The engine works on its next call, and sometimes tells late that it is done.
+    fn make(&mut self) {
+        let number = self.test.player.makes[0];
+        let speech = self.test.machine.speeches().made_by(number);
+        if self.made != Some(number) {
+            self.done.push(format!("made {number}, which lives: {}", speech.is_some()));
+            if let Some(speech) = speech {
+                // A group of its own for every word, and sometimes a part of the next one.
+                speak_groups(&speech, number, 1 + self.random.below(4), " ");
+                if self.random.below(3) == 0 {
+                    _ = speech.buffer().add(number, &[0.0; SAMPLE_RATE]);
+                }
+            }
+            self.made = Some(number);
+        }
+        if !self.ends && self.random.below(3) == 0 {
+            return;
+        }
+        self.test.player.makes.remove(0);
+        let fails = !self.ends && self.random.below(20) == 0;
+        let report = if fails { Report::MakeFailed } else { Report::Made };
+        self.send(Event::Sound { number, report }, if fails { Notes::Heard } else { Notes::Nothing });
     }
 
     fn change(&mut self, index: usize, offset: u32) {
@@ -460,6 +552,12 @@ impl History {
             self.settle();
             self.tell();
         }
+        for _ in 0..20 {
+            if self.test.shown.state == State::Preparing {
+                // It ran dry, and sounds again.
+                self.sound();
+            }
+        }
         let shown = &self.test.shown;
         assert_ne!(shown.state, State::Preparing, "{:#?}", self.done);
         self.press(Source::MiniPlayer, Button::Pause);
@@ -471,6 +569,15 @@ impl History {
         if let Some(sound) = &test.player.sound {
             assert_eq!(test.shown.seconds, sound.seconds, "{:#?}", self.done);
             let track = test.library().track(id).unwrap().unwrap();
+            if let Some(speech) = test.machine.speeches().of(sound.number) {
+                let heard = speech.offset();
+                let place = track.at.place.map_or(0, |(offset, _)| offset);
+                // The last character is the end, so Play started over.
+                let is_over = place + 1 == track.text_length && heard == 0;
+                let is_there = is_over || place == heard || speech.word_start(place) == heard || place + 1 == heard;
+                assert!(is_there, "{place} is not {heard}, {:?} {:?}: {:#?}", test.shown, track.at, self.done);
+                return;
+            }
             // One that was heard to its end starts over, which is not noted.
             let start = track.start.filter(|start| *start <= LENGTH - 0.5 || sound.seconds > 0.0).unwrap_or(0.0);
             assert!((start - sound.seconds).abs() <= 0.1, "{track:?} {:#?}", self.done);
@@ -495,8 +602,12 @@ fn any_history_keeps_the_place_and_plays_what_is_shown() {
     for seed in start..start + count {
         let mut history = History::new(seed);
         for _ in 0..60 {
-            let run = std::panic::AssertUnwindSafe(|| history.step());
-            if let Err(panic) = std::panic::catch_unwind(run) {
+            let run = std::panic::AssertUnwindSafe(|| {
+                history.step();
+                history.speak_on();
+            });
+            let run = std::panic::catch_unwind(run);
+            if let Err(panic) = run {
                 eprintln!("seed {seed}: {:#?}", history.done);
                 std::panic::resume_unwind(panic);
             }
