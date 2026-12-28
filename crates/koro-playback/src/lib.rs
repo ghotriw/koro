@@ -3,7 +3,9 @@
 
 mod machine;
 mod next;
+mod sentences;
 mod shown;
+mod speech;
 #[cfg(test)]
 mod tests;
 
@@ -14,7 +16,9 @@ use koro_library::{Changes, Library, Progress, QueueItem, Result, Track, Uuid, W
 
 pub use machine::Machine;
 pub use next::Direction;
+pub use sentences::{sentence_start, text_from, word_start};
 pub use shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
+pub use speech::{SAMPLE_RATE, SpeechBuffer, Stop, Taken};
 
 /// What the machine asks of the library, and what it tells it. Nothing here waits for a change that is being made.
 pub trait Shelf {

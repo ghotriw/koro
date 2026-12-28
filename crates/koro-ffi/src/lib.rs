@@ -81,7 +81,7 @@ impl Phonon {
         let mut phonon = self.0.take()?;
         phonon.set_voice(&voice)?;
         phonon.set_duration_delta(duration_delta)?;
-        phonon.speak(&text, |speech| match speech {
+        phonon.say(&text, |speech| match speech {
             Speech::Sound(samples) => blocks.add(samples, &*listener),
             Speech::Group { end, words } => {
                 blocks.flush(&*listener)?;

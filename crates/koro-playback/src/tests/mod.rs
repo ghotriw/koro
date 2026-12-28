@@ -12,6 +12,7 @@ mod places;
 mod playing;
 mod protocol;
 mod readers;
+mod speech;
 
 use std::cell::Cell;
 use std::collections::HashSet;

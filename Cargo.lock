@@ -1059,6 +1059,7 @@ dependencies = [
  "koro-library",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
  "zip",
 ]
 
@@ -1070,6 +1071,8 @@ dependencies = [
  "ptts-ffi",
  "speech-align",
  "thiserror 2.0.24",
+ "unicode-segmentation",
+ "unicode_categories",
 ]
 
 [[package]]

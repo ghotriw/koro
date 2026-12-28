@@ -6,7 +6,8 @@ says who does what here.
 
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
 (`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
-Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech"; no code of it is written.
+Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech". Of its code
+the interface of the engines and the buffer are done (step 1 there); nothing uses them yet.
 
 ## Who does what
 
@@ -232,15 +233,15 @@ that the app gives it, and names it in its events.
 
 ### What decides the rest
 
-Phonon speaks in groups of sentences, of up to 50 tokens, which is roughly 10 to 20 s of sound. The sound comes at once, but
+Phonon speaks in groups of sentences, of up to 50 tokens. In a novel that is 1.4 to 20.5 s of sound, half of them under 6 s. The sound comes at once, but
 **the times of the words and the place to go on from come only when the group is whole.** An iPhone makes a group in less
-than a second (26 times real time), the Redmi in an estimated 5 to 9 s (2.2 times).
+than a second (26 times real time), the Redmi in an estimated 1 to 9 s (2.2 times).
 
 ### The parts
 
 | Part | Does |
 |---|---|
-| `koro-speech` | A trait: the voices, and `speak(text, voice, speed)`, which gives sound and groups. Phonon is the first, a fake in the tests the second. Speed 1 is the engine's own; the steps of `PhononSpeed` make its `duration_delta` |
+| `koro-speech` | A trait, `Speaker`: `speak(text, voice, speed)`, which gives sound and groups. The list of the voices comes with phase 4, where it is first shown. Phonon is the first, a fake in the tests the second. Speed 1 is the engine's own; the steps of `PhononSpeed` make its `duration_delta` |
 | `koro-playback`, the buffer | The sound and the words of one `Speak`, on one line of time from its start. No threads and no engine |
 | `koro-playback`, the machine | When to speak, from where, when to make more, what is noted. It reads the buffer as it reads the library, by a trait |
 | `KoroPlayer` | Holds the engine and the buffers. The buffers have a lock of their own, held only to copy, so the sound never waits for a read of the library |
@@ -272,7 +273,8 @@ The sound does not go through the event queue, and no text or voice crosses the 
 
 6. **Speech is made from the start of the sentence and played from the chosen word,** as in koro-swift, so that the sentence keeps its
    melody. The time of the word is known once its group is whole; until then nothing sounds and "Preparing speech…" is
-   shown. On the Redmi that is some seconds. A word without a time is played from the start of the first group. (Beginning at the word
+   shown. On the Redmi that is some seconds. A word without a time is played from the one before it that has
+   one, else from the start of its group. (Beginning at the word
    itself would sound sooner. Decided against on 28 December 2026: the melody matters more.) A refill goes on from the
    end of the last group, also inside a sentence.
 7. **Until then the place is the chosen word,** which is also the one shown. From the start of a chapter the sound begins at
@@ -331,9 +333,20 @@ The sound does not go through the event queue, and no text or voice crosses the 
 ### The jump on the Redmi
 
 A jump to a chosen word waits for its group. That is the time until the engine returns (0.74 s, since it finishes the frames it
-has begun), the planning of the text (0.3 s more for a long chapter than for a short one), and the group itself, an estimated 5 to 9 s. It
+has begun), the planning of the text (0.3 s more for a long chapter than for a short one), and the group itself, an estimated 1 to 9 s. It
 is measured once it works. What can make it shorter without a change of the melody: `make` gives the engine only the next
-paragraphs, since it plans all it gets before the first sound; and the fork stops sooner.
+paragraphs, since it plans all it gets before the first sound; and the fork stops sooner. Neither is done before the Redmi is
+measured.
+
+### How texts and words are cut
+
+- **A sentence** ends where Unicode says (UAX 29), and with its paragraph, but not after a title or an initial: `Mr. Smith`, `J. R. R.
+  Tolkien`. Against `NLTokenizer` on six books: 25,711 starts are the same, 1 is only here, and 37 only there, most of them after
+  initials and `St.`, where it cuts a name in two.
+- **The words of a group** are found in its text as in koro-swift: without the marks around them, and those that Phonon told no time for
+  share the gap by their length. Phonon gives the words as they are in the text, so unlike there no other spelling is looked for.
+- With Phonon on the Mac, 6 calls one after the other gave all words of 7 minutes once and in their order, begun in the middle of a
+  chapter and at its start.
 
 ### Order
 

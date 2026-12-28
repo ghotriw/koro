@@ -11,6 +11,8 @@ publish.workspace = true
 koro-book.workspace = true
 ptts-ffi.workspace = true
 thiserror.workspace = true
+unicode-segmentation = "1"
+unicode_categories = "0.1"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 speech-align = { workspace = true, features = ["core-ml"] }
