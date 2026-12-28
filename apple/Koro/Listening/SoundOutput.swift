@@ -4,6 +4,8 @@ import KoroBindings
 /// Does what the core says with the sound, and tells what came of it. A report has the number of the command it is about.
 protocol SoundOutput: AnyObject {
     var report: (UInt64, SoundReport) -> Void { get set }
+    /// Calls back once the core has dealt with all reports so far.
+    var settle: (@escaping @MainActor () -> Void) -> Void { get set }
     func carryOut(_ command: PlayerCommand)
 }
 
@@ -18,6 +20,7 @@ protocol LoadedSound: AnyObject {
 /// Sounds files and speech with the system. It decides nothing: what sounds, from where and what comes next are commands.
 final class SystemSound: SoundOutput {
     var report: (UInt64, SoundReport) -> Void = { _, _ in }
+    var settle: (@escaping @MainActor () -> Void) -> Void = { _ in }
 
     private let core: any KoroPlayerProtocol
     private let maker: SpeechMaker
@@ -54,7 +57,7 @@ final class SystemSound: SoundOutput {
                 self.engine = engine
                 loaded = LoadedSpeech(number, engine, rate: Float(rate), plays: plays) { [core] in
                     core.take(number: number, from: $0, count: $1)
-                } report: { [weak self] in self?.report($0, $1) }
+                } report: { [weak self] in self?.report($0, $1) } settle: { [weak self] in self?.settle($0) }
             } catch {
                 logger.error("speech cannot sound: \(error, privacy: .public)")
                 report(number, .failed)

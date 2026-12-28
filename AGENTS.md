@@ -35,7 +35,7 @@ xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platfor
 scripts/build-android.sh                           # core, Kotlin bindings and the app
 scripts/android-app.sh                             # the app alone
 scripts/test-android.sh                            # JVM unit tests, and compiles the device tests
-scripts/test-android.sh emulator                   # the reader with the real core, in a running emulator
+scripts/test-android.sh emulator                   # with the real core, in a running emulator; MODELS=folder also speaks
 cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android/sdk \
     ./gradlew :app:testDebugUnitTest --tests 'koro.ReaderModelTest'                        # one class
 ```

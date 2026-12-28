@@ -56,6 +56,8 @@ data class HeldEntry(
     val question: PlayerQuestion? = null,
     val skipped: String? = null,
     val rate: Double = 1.0,
+    /** Speech that is to be heard is still made. */
+    val preparesSpeech: Boolean = false,
 ) {
     class Message(val text: String, val isFailure: Boolean)
 
@@ -114,6 +116,7 @@ class PlayerModel(
 
     init {
         sound.report = { number, report -> send(PlayerEvent.Sound(number, report)) }
+        sound.settle = ::settle
         settings.rate?.let { send(PlayerEvent.Button(ButtonSource.System, PlayerButton.SetRate(it))) }
         send(PlayerEvent.Launched)
         scope.launch {
@@ -125,7 +128,7 @@ class PlayerModel(
     // Events.
 
     fun send(event: PlayerEvent) {
-        steps.trySend { core -> take(withContext(io) { core.handle(event) }) }
+        steps.trySend { core -> take(withContext(io) { core.handle(event) }, core) }
     }
 
     /** A button. What the user has just read comes first, since Play starts there. */
@@ -141,12 +144,14 @@ class PlayerModel(
     /** Waits until the core has all events so far, and their answers are taken. */
     suspend fun settle() {
         val done = CompletableDeferred<Unit>()
-        steps.trySend { done.complete(Unit) }
+        settle { done.complete(Unit) }
         done.await()
     }
 
-    private fun take(answer: PlayerAnswer) {
-        for (command in answer.commands) sound.carryOut(command)
+    private fun settle(done: () -> Unit) { steps.trySend { done() } }
+
+    private fun take(answer: PlayerAnswer, core: KoroPlayerInterface) {
+        for (command in answer.commands) sound.carryOut(command, core)
         answer.shown?.let(::show)
         if (answer.stores) store()
     }
@@ -154,7 +159,7 @@ class PlayerModel(
     private fun show(shown: PlayerShown) {
         held = HeldEntry(
             shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.question,
-            shown.skipped, shown.rate,
+            shown.skipped, shown.rate, shown.state == PlayerState.Preparing && !shown.canSeek,
         )
         word = shown.word
         for (one in shown.readers) readers.find { it.id == one.reader }?.show(one)
@@ -191,6 +196,7 @@ class ReaderPlayback(private val player: PlayerModel, val id: ULong) {
         val isWanted: Boolean,
         /** Else the bar moves in the text. */
         val hasAudio: Boolean,
+        val canSkip: Boolean,
         val canGoNext: Boolean,
         val canGoPrevious: Boolean,
     )
@@ -223,8 +229,8 @@ class ReaderPlayback(private val player: PlayerModel, val id: ULong) {
 
     fun show(shown: ShownReader) {
         val now = Status(
-            shown.follows, shown.isAway, shown.entry, shown.controlsSound, shown.isWanted, shown.hasAudio, shown.canGoNext,
-            shown.canGoPrevious,
+            shown.follows, shown.isAway, shown.entry, shown.controlsSound, shown.isWanted, shown.hasAudio, shown.canSkip,
+            shown.canGoNext, shown.canGoPrevious,
         )
         val isOther = now != status
         status = now

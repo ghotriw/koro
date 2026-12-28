@@ -189,10 +189,14 @@ private fun Reader(
             )
         },
         floatingActionButton = {
-            if (origin.value != null) {
-                ExtendedFloatingActionButton(model::goBack) {
-                    Icon(painterResource(R.drawable.undo), null)
-                    Text("Back to where you were", Modifier.padding(start = 12.dp))
+            Column(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                // Above the bar and not in it, or the text would move at every tapped word.
+                PreparingSpeech(playback.status?.controlsSound == true && LocalLibrary.current.player.held.preparesSpeech)
+                if (origin.value != null) {
+                    ExtendedFloatingActionButton(model::goBack) {
+                        Icon(painterResource(R.drawable.undo), null)
+                        Text("Back to where you were", Modifier.padding(start = 12.dp))
+                    }
                 }
             }
         },

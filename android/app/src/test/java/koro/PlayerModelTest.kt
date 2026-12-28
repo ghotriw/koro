@@ -97,6 +97,21 @@ class PlayerModelTest {
         assertEquals(listOf(true, false), failed.messages.map { it.isFailure })
     }
 
+    /** For a file nothing is made, and a pause needs nothing. */
+    @Test fun itSaysThatSpeechIsMade() = runTest {
+        val library = library()
+        library.open()
+        fun prepares(state: PlayerState, canSeek: Boolean): Boolean {
+            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state, canSeek = canSeek), false) }
+            library.player.send(PlayerEvent.CameToFront)
+            advanceUntilIdle()
+            return library.player.held.preparesSpeech
+        }
+        assertEquals(true, prepares(PlayerState.Preparing, canSeek = false))
+        assertEquals(false, prepares(PlayerState.Preparing, canSeek = true))
+        assertEquals(false, prepares(PlayerState.Playing, canSeek = false))
+    }
+
     @Test fun theMiniPlayerIsForWhatTheScreenDoesNotShow() {
         val held = HeldEntry(PlayerState.Paused, entry = "a")
         assertEquals(listOf(true, true, false), listOf(null, "b", "a").map(held::hasMiniPlayer))

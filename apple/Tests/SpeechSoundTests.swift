@@ -12,8 +12,12 @@ private final class Speaking: KoroPlayerProtocol {
         var start = 0.0
         var made = 0.0
         var isOver = false
+        /// Then it gives nothing before there is enough.
+        var ranDry = false
         var makes: [UInt64] = []
         var makeFails = false
+        /// How long the next ones take, in seconds.
+        var makeTakes: [Double] = []
         var wasOnMain = false
         var unloads = 0
         /// So often speech is still wanted.
@@ -26,6 +30,7 @@ private final class Speaking: KoroPlayerProtocol {
     func store() throws {}
 
     func make(number: UInt64) throws {
+        Thread.sleep(forTimeInterval: state.withLock { $0.makeTakes.isEmpty ? 0 : $0.makeTakes.removeFirst() })
         try state.withLock {
             $0.makes.append(number)
             $0.wasOnMain = $0.wasOnMain || Thread.isMainThread
@@ -38,6 +43,8 @@ private final class Speaking: KoroPlayerProtocol {
             let end = UInt64(state.made * 24_000)
             let from = from ?? UInt64(state.start * 24_000)
             guard from < end else { return state.isOver ? .end : .notYet }
+            if state.ranDry, !state.isOver, end - from < 72_000 { return .notYet }
+            state.ranDry = false
             return .samples(start: from, samples: Data(count: Int(min(end - from, UInt64(count))) * 4))
         }
     }
@@ -59,6 +66,13 @@ private final class Speaking: KoroPlayerProtocol {
     init() {
         sound = SystemSound(core, isMuted: true)
         sound.report = { [weak self] in self?.reports.append(($0, $1)) }
+        // It hears of a report later, on a thread of its own, and nothing else is waited for here.
+        sound.settle = { [core] done in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                core.state.withLock { $0.ranDry = true }
+                done()
+            }
+        }
     }
 
     private func command(_ number: UInt64, _ action: PlayerAction) { sound.carryOut(PlayerCommand(number: number, action: action)) }
@@ -137,6 +151,18 @@ private final class Speaking: KoroPlayerProtocol {
         try await waitForTime(after: dry) { $0 > 0.4 }
     }
 
+    /// What is made before the core knows is not enough either.
+    @Test func ranDryItWaitsForTheCore() async throws {
+        made(0.5)
+        command(1, .speak(rate: 1, plays: true))
+        let dry = try await wait(1) { $0 == .ranDry }
+        made(1)
+        try await Task.sleep(for: .milliseconds(1_000))
+        #expect(reports.count == dry + 1, "\(reports)")
+        made(20)
+        try await waitForTime(after: dry) { $0 > 1 }
+    }
+
     @Test func itEndsOnceAndASeekGoesOn() async throws {
         made(0.6, isOver: true)
         command(1, .speak(rate: 1, plays: true))
@@ -155,7 +181,7 @@ private final class Speaking: KoroPlayerProtocol {
         made(0.4, isOver: true)
         let engine = try SpeechEngine(isMuted: true)
         let speech = LoadedSpeech(1, engine, rate: 1, plays: true) { [core] in core.take(number: 1, from: $0, count: $1) }
-            report: { [weak self] in self?.reports.append(($0, $1)) }
+            report: { [weak self] in self?.reports.append(($0, $1)) } settle: { $0() }
         try await waitForTime { $0 > 0 }
         #expect(engine.isRunning)
         try await wait(1) { $0 == .ended }
@@ -263,5 +289,16 @@ private final class Speaking: KoroPlayerProtocol {
         #expect(core.state.withLock(\.unloads) == 0, "it is in use")
         try await Task.sleep(for: .milliseconds(800))
         #expect(core.state.withLock(\.unloads) == 3)
+    }
+
+    /// The second is asked for before the app hears that the first is done, and takes longer than the model is kept.
+    @Test func theModelIsKeptAfterTheLastUse() async throws {
+        core.state.withLock { $0.makeTakes = [0, 0.7] }
+        let maker = SpeechMaker(core, idle: .milliseconds(400))
+        for number in 1...2 as ClosedRange<UInt64> { maker.make(number) { _, _ in } }
+        try await Task.sleep(for: .milliseconds(950))
+        #expect(core.state.withLock(\.unloads) == 0, "it was just used")
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(core.state.withLock(\.unloads) == 1)
     }
 }

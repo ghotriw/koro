@@ -1,5 +1,6 @@
 package koro
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -22,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.koro.ButtonSource
 import uniffi.koro.PlayDirection
@@ -82,11 +86,11 @@ fun PlayerBar(playback: ReaderPlayback, chapter: ReadingChapter?, press: (Player
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button("Previous", R.drawable.previous, 24.dp, status.canGoPrevious) { press(PlayerButton.Previous) }
-                Button("Skip back 10 seconds", R.drawable.back_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(-SKIP)) }
+                Button("Skip back 10 seconds", R.drawable.back_ten, 32.dp, status.canSkip, "10") { press(PlayerButton.Skip(-SKIP)) }
                 Button(if (status.isWanted) "Pause" else "Play", if (status.isWanted) R.drawable.pause else R.drawable.play, 40.dp) {
                     press(if (status.isWanted) PlayerButton.Pause else PlayerButton.Play)
                 }
-                Button("Skip forward 10 seconds", R.drawable.forward_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(SKIP)) }
+                Button("Skip forward 10 seconds", R.drawable.forward_ten, 32.dp, status.canSkip, "10") { press(PlayerButton.Skip(SKIP)) }
                 Button("Next", R.drawable.next, 24.dp, status.canGoNext) { press(PlayerButton.Next) }
             }
         }
@@ -171,6 +175,28 @@ fun time(seconds: Double): String {
     return if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, rest) else String.format(Locale.ROOT, "%d:%02d", minutes, rest)
 }
 
+/** Only when it takes long enough to be asked about. A touch goes through it to the text. */
+@Composable
+fun PreparingSpeech(isShown: Boolean) {
+    var isLate by remember { mutableStateOf(false) }
+    LaunchedEffect(isShown) {
+        isLate = false
+        if (isShown) {
+            delay(400)
+            isLate = true
+        }
+    }
+    if (!isShown || !isLate) return
+    Row(
+        Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Text("Preparing speech…", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 /** What the user has to know of the sound, in the bar of a reader and in the mini player. */
 @Composable
 fun PlayerMessages(held: HeldEntry) {
@@ -229,6 +255,7 @@ fun MiniPlayer(open: (Opening) -> Unit) {
                     Text(folder.name, color = quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (held.state == PlayerState.Finished) Text("Finished", color = quiet, style = MaterialTheme.typography.bodySmall)
+                if (held.preparesSpeech) Text("Preparing speech…", color = quiet, style = MaterialTheme.typography.bodySmall)
                 PlayerMessages(held)
             }
             when (held.state) {

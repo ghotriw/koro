@@ -3,14 +3,26 @@
 #
 #     scripts/test-android.sh             the tests that need no device; those for the emulator are only compiled
 #     scripts/test-android.sh emulator    the reader with the core, in the emulator that runs. Never on a phone
+#
+# MODELS=FOLDER, with Phonon in FOLDER/phonon, also tests that a text is spoken. ONLY=koro.ReaderTest runs one class.
 set -e
+[ -z "$MODELS" ] || MODELS=$(cd "$MODELS" && pwd)
 cd "$(dirname "$0")/../android"
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk} ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 if [ "$1" = emulator ]; then
     ANDROID_SERIAL=$(adb devices | sed -n 's/^\(emulator-[0-9]*\).*/\1/p' | head -1)
     [ -n "$ANDROID_SERIAL" ] || { echo "No emulator runs" >&2; exit 1; }
     export ANDROID_SERIAL
-    ./gradlew --quiet :app:connectedDebugAndroidTest
+    if [ -n "$MODELS" ]; then
+        # Where an app can read what adb has put there.
+        models=/data/local/tmp/koro-models
+        # Nothing stays there from another run.
+        adb shell "rm -rf $models && mkdir -p $models"
+        adb push "$MODELS/." $models/ >/dev/null
+        adb shell chmod -R a+rX $models
+    fi
+    argument=-Pandroid.testInstrumentationRunnerArguments
+    ./gradlew --quiet :app:connectedDebugAndroidTest ${ONLY:+$argument.class=$ONLY} ${models:+$argument.models=$models}
 else
     ./gradlew --quiet :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 fi

@@ -1,7 +1,6 @@
 package koro
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -13,27 +12,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.koro.PlayerAction
-import uniffi.koro.PlayerCommand
 import uniffi.koro.SoundReport
 
-/** Media3 does what the machine of the core takes for granted. Nothing is heard. */
+/** Media3 does what the machine of the core takes for granted. */
 @RunWith(AndroidJUnit4::class)
-class FileSoundTest {
-    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+class FileSoundTest : SoundTest() {
     private val folder = File(instrumentation.targetContext.cacheDir, UUID.randomUUID().toString()).apply { mkdirs() }
-    private val sound = FileSound(instrumentation.targetContext, isMuted = true)
-    /** Filled on the main thread. */
-    private val told = mutableListOf<Pair<ULong, SoundReport>>()
-    private val reports get() = synchronized(told) { told.toList() }
-    private val times get() = reports.mapNotNull { (it.second as? SoundReport.Time)?.v1 }
 
-    init { sound.report = { number, report -> synchronized(told) { told += number to report } } }
-
-    @After fun end() {
-        command(1000u, PlayerAction.Unload)
-        command(1001u, PlayerAction.DropPrepared)
-        folder.deleteRecursively()
-    }
+    @After fun deleteTheFiles() { folder.deleteRecursively() }
 
     /** Silence that takes so long. */
     private fun file(seconds: Double): String {
@@ -44,23 +30,8 @@ class FileSoundTest {
         return File(folder, "${UUID.randomUUID()}.wav").apply { writeBytes(bytes.array()) }.path
     }
 
-    private fun command(number: ULong, action: PlayerAction) =
-        instrumentation.runOnMainSync { sound.carryOut(PlayerCommand(number, action)) }
-
     private fun load(number: ULong, file: String, from: Double = 0.0, plays: Boolean = true, prepared: ULong? = null, rate: Double = 1.0) =
         command(number, PlayerAction.Load(file, from, rate, plays, prepared))
-
-    /** Waits for a report, and gives its place among all. */
-    private fun waitFor(number: ULong, matches: (SoundReport) -> Boolean): Int {
-        repeat(1000) {
-            val index = reports.indexOfFirst { it.first == number && matches(it.second) }
-            if (index >= 0) return index
-            Thread.sleep(10)
-        }
-        throw AssertionError("$number was not told: $reports")
-    }
-
-    private fun waitForTime(number: ULong, matches: (Double) -> Boolean) = waitFor(number) { it is SoundReport.Time && matches(it.v1) }
 
     @Test fun itStartsWhereItShouldAndTellsNoTimeFromBefore() {
         load(1u, file(5.0), from = 2.0)
@@ -74,9 +45,6 @@ class FileSoundTest {
         load(1u, file(5.0))
         waitForTime(1u) { it > 0.1 }
         command(2u, PlayerAction.Speak(1.0, true))
-        command(3u, PlayerAction.Make)
-        // Until the app can speak.
-        waitFor(2u) { it == SoundReport.Failed }
         val count = times.size
         Thread.sleep(300)
         assertEquals(count, times.size)
@@ -234,9 +202,6 @@ class FileSoundTest {
     @Test fun theRateHolds() {
         load(1u, file(20.0), rate = 2.0)
         waitForTime(1u) { it > 0.5 }
-        val (start, clock) = times.last() to System.nanoTime()
-        Thread.sleep(1500)
-        val rate = (times.last() - start) / ((System.nanoTime() - clock) / 1e9)
-        assertEquals(2.0, rate, 0.3)
+        assertEquals(2.0, measuredRate(), 0.3)
     }
 }

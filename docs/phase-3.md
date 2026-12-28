@@ -6,9 +6,9 @@ says who does what here.
 
 **State** (28 December 2026): of 3a the noted places in the library (`koro-library/src/recent.rs`), the machine
 (`koro-playback`), `KoroPlayer` in `koro-ffi`, Apple with `AVPlayer` and Android with Media3 are done. Apple was tried on the
-Mac and in a simulator, Android in an emulator; neither on a phone. Next is 3b. Its details are agreed, under "Speech". Of its code
-the interface of the engines, the buffer, the machine, `KoroPlayer` with Phonon and the sound on Apple are done. Android does not
-speak yet: a `Speak` ends the sound before it and is answered by `Failed`.
+Mac and in a simulator, Android in an emulator; neither on a phone. Of 3b
+(see "Speech") all is written, and both apps speak: Apple was tried on the Mac and in a simulator, Android in an emulator. What
+is left is step 5 there, to measure it on the iPhone and the Redmi. Then comes 3c.
 
 ## Who does what
 
@@ -216,9 +216,22 @@ that the app gives it, and names it in its events.
 
 ## Android
 
-- `SoundOutput.kt` carries the commands out with one `ExoPlayer` for each file, on the main thread. A seek is done when the
+- `SoundOutput.kt` carries the commands out with one `ExoPlayer` for each file or `Speak`, on the main thread. A seek is done when the
   player is ready again, which it is not before all seeks that were asked for. Paused sound that is brought to its end tells
   `Ended` only when it should play, as `AVPlayer` does. `FileSoundTest` plays real, silent files on a device.
+- **Speech is a source of its own for that player** (`SpeechSource` in `Speech.kt`). Media3 asks it for the next tenth of a
+  second when the system takes it, and it asks `take`, so nothing is loaded and no thread waits. It begins where the core says the user is.
+  On a pause the player is stopped, not only paused: it keeps its place and drops the sound, as on Apple.
+  `SpeechSoundTest` has the tests of `SpeechSoundTests`.
+- **Speech begins with the first sound there is** (`EarlySound`). By itself Android waits until the buffer of its `AudioTrack` is
+  full, which is up to half a second of sound that has to be made first.
+- **When it has run dry the app finds out itself.** Android keeps the last moments until more comes (up to 90 ms in the emulator),
+  so Media3 takes itself for ready, and after ten seconds for stuck. The app looks whether the core has nothing more and the
+  clock is at the end or stands. It goes on from what was heard, so that nothing of a word is lost.
+- **After `RanDry` nothing is taken before the core knows of it,** on both systems (`settle` of `SoundOutput`). Reports go
+  through the queue of the events, and until this one is through, `take` would still give every moment that is made.
+- `MODELS=FOLDER scripts/test-android.sh emulator`, with Phonon in `FOLDER/phonon`, also lets it speak a text in the reader
+  (`SpokenTest`). An emulator with one core needs many seconds for a jump: start it with `-cores 4`.
 - **An MP3 is read by `ExactMp3.kt`,** which counts its frames before it plays. Media3 finds a place by the table of a hundred
   entries in the file, or takes the bit rate for constant: in an hour of speech with a variable bit rate that is 3 s beside
   the word in the median and up to 12. Its own exact way (`FLAG_ENABLE_INDEX_SEEKING`) is left out as soon as there is such a
@@ -347,10 +360,10 @@ The sound does not go through the event queue, and no text or voice crosses the 
 
 23. **Apple:** `AVAudioEngine` with a player node and the time-domain unit for the rate, as `SpeechPlayer` in koro-swift, with 2 s
     handed over ahead. A change of the output stops the engine, and it goes on from the last place heard.
-24. **Android: first try the `ExoPlayer` that files have,** with a source of its own that reads `take` as an endless WAV. Rate, focus,
-    run dry, the end and the time that was really heard would then be the code of 3a. Not known yet: whether it begins
-    soon enough. If its first sound on the Redmi comes more than 0.2 s after that of an `AudioTrack`, it is `AudioTrack`, as in the test
-    app.
+24. **Android: the `ExoPlayer` that files have,** with a source of its own that reads `take`. Rate, focus, the end and the time
+    that was really heard are the code of 3a. In the emulator the first sound comes 0.2 s after the `Speak` when it is made
+    already. Not known yet: whether that is soon enough on the Redmi. If it comes more than 0.2 s after that of an `AudioTrack`
+    there, it is `AudioTrack`, as in the test app.
 
 ### The jump on the Redmi
 
@@ -374,7 +387,7 @@ measured.
 
 ### Order
 
-Steps 1 to 3 and Apple are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
+Steps 1 to 4 are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers for step 5 but
 for those that need a sound.
 
 1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).

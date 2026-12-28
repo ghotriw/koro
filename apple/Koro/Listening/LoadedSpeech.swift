@@ -11,6 +11,7 @@ final class LoadedSpeech: LoadedSound {
     private let output: SpeechEngine
     private let take: (_ from: UInt64?, _ count: UInt32) -> SpeechSound
     private let report: (UInt64, SoundReport) -> Void
+    private let settle: (@escaping @MainActor () -> Void) -> Void
     /// The sample that is heard, counted from the first one of the `Speak`. None before the first sound: the core knows where
     /// that is.
     private var position: UInt64?
@@ -20,6 +21,9 @@ final class LoadedSpeech: LoadedSound {
     private var isSounding = false
     /// All there was is played, and that is told.
     private var isDry = false
+    /// The core does not know that yet. Then it gives nothing before there is enough, and until then every moment of it would sound
+    /// alone.
+    private var isTelling = false
     private var hasEnded = false
     /// The last seek that came before the first sound.
     private var seeking: (number: UInt64, sample: UInt64)?
@@ -31,9 +35,11 @@ final class LoadedSpeech: LoadedSound {
 
     init(
         _ number: UInt64, _ output: SpeechEngine, rate: Float, plays: Bool,
-        take: @escaping (_ from: UInt64?, _ count: UInt32) -> SpeechSound, report: @escaping (UInt64, SoundReport) -> Void
+        take: @escaping (_ from: UInt64?, _ count: UInt32) -> SpeechSound, report: @escaping (UInt64, SoundReport) -> Void,
+        settle: @escaping (@escaping @MainActor () -> Void) -> Void
     ) {
-        (self.number, self.output, self.rate, self.plays, self.take, self.report) = (number, output, rate, plays, take, report)
+        (self.number, self.output, self.rate, self.plays) = (number, output, rate, plays)
+        (self.take, self.report, self.settle) = (take, report, settle)
         output.rate = rate
         playsChanged()
     }
@@ -79,7 +85,7 @@ final class LoadedSpeech: LoadedSound {
     /// The system drops what it has. The position stays.
     private func silence() {
         ticker?.invalidate()
-        (ticker, isSounding, isDry, refusedSince) = (nil, false, false, nil)
+        (ticker, isSounding, isDry, isTelling, refusedSince) = (nil, false, false, false, nil)
         output.stop()
     }
 
@@ -90,7 +96,7 @@ final class LoadedSpeech: LoadedSound {
     }
 
     private func tick() {
-        guard plays, !hasEnded else { return }
+        guard plays, !hasEnded, !isTelling else { return }
         hear()
         // The engine stops by itself when the output changes, such as to headphones, and loses what it had.
         if isSounding, position == scheduled || !output.isRunning {
@@ -155,8 +161,9 @@ final class LoadedSpeech: LoadedSound {
             output.rest()
             report(number, .ended)
         } else if position != nil, !isDry {
-            isDry = true
+            (isDry, isTelling) = (true, true)
             report(number, .ranDry)
+            settle { [weak self] in self?.isTelling = false }
         }
     }
 
@@ -242,12 +249,15 @@ final class SpeechMaker {
     /// The model is freed so long after it was used.
     private let idle: Duration
     private var freeing: Task<Void, Never>?
+    /// How often it was asked for speech.
+    private var asked = 0
 
     init(_ core: any KoroPlayerProtocol, idle: Duration = .seconds(60)) { (self.core, self.idle) = (core, idle) }
 
     func make(_ number: UInt64, report: @escaping @MainActor (UInt64, SoundReport) -> Void) {
         freeing?.cancel()
-        calls.async { [core] in
+        asked += 1
+        calls.async { [core, asked] in
             let result = Result { try core.make(number: number) }
             DispatchQueue.main.async {
                 if case .failure(let error) = result {
@@ -256,7 +266,8 @@ final class SpeechMaker {
                 } else {
                     report(number, .made)
                 }
-                self.freeLater()
+                // Else it is used again already.
+                if asked == self.asked { self.freeLater() }
             }
         }
     }

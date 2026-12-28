@@ -41,6 +41,7 @@ final class PlayerModel {
         self.core = core
         self.sound = sound
         sound.report = { [weak self] in self?.send(.sound(number: $0, report: $1)) }
+        sound.settle = { [weak self] in self?.settle($0) }
         let rate = UserDefaults.standard.double(forKey: Self.rateKey)
         if rate > 0 { send(.button(from: .system, button: .setRate(rate))) }
         send(.launched)
@@ -70,9 +71,11 @@ final class PlayerModel {
 
     /// Waits until the core has all events so far, and their answers are taken.
     func settle() async {
-        await withCheckedContinuation { continuation in
-            events.async { DispatchQueue.main.async { continuation.resume() } }
-        }
+        await withCheckedContinuation { continuation in settle { continuation.resume() } }
+    }
+
+    private func settle(_ done: @escaping @MainActor () -> Void) {
+        events.async { DispatchQueue.main.async { done() } }
     }
 
     private func take(_ answer: PlayerAnswer) {

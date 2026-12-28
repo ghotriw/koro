@@ -95,8 +95,9 @@ class FakePlayer : KoroPlayerInterface {
 
 class FakeSound : SoundOutput {
     override var report: (ULong, SoundReport) -> Unit = { _, _ -> }
+    override var settle: (() -> Unit) -> Unit = {}
     val commands = mutableListOf<PlayerCommand>()
-    override fun carryOut(command: PlayerCommand) { commands += command }
+    override fun carryOut(command: PlayerCommand, core: KoroPlayerInterface) { commands += command }
 }
 
 class FakeSettings(override var rate: Double? = null, override var showsRemainingTime: Boolean = false) : PlayerSettings

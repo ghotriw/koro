@@ -77,7 +77,7 @@ class ReaderTest {
             }
             override fun startOver() = Core(KoroLibrary.startOver(folder.path), File(folder, "Models"))
         },
-        FileSound(InstrumentationRegistry.getInstrumentation().targetContext, isMuted = true),
+        SystemSound(InstrumentationRegistry.getInstrumentation().targetContext, isMuted = true),
         object : PlayerSettings {
             override var rate: Double? = null
             override var showsRemainingTime = false
