@@ -6,6 +6,8 @@ protocol SoundOutput: AnyObject {
     var report: (UInt64, SoundReport) -> Void { get set }
     /// Calls back once the core has dealt with all reports so far.
     var settle: (@escaping @MainActor () -> Void) -> Void { get set }
+    /// Tells what the system does with the sound of all apps: an interruption, or an output that is gone.
+    var happened: (PlayerEvent) -> Void { get set }
     func carryOut(_ command: PlayerCommand)
 }
 
@@ -14,6 +16,8 @@ protocol LoadedSound: AnyObject {
     var plays: Bool { get set }
     var rate: Float { get set }
     func seek(to seconds: Double, plays: Bool, number: UInt64)
+    /// The audio session is there. Letting go of it a moment before can have stopped the sound, which starts again if it should play.
+    func goOn()
     func end()
 }
 
@@ -21,22 +25,31 @@ protocol LoadedSound: AnyObject {
 final class SystemSound: SoundOutput {
     var report: (UInt64, SoundReport) -> Void = { _, _ in }
     var settle: (@escaping @MainActor () -> Void) -> Void = { _ in }
+    var happened: (PlayerEvent) -> Void = { _ in }
 
     private let core: any KoroPlayerProtocol
     private let maker: SpeechMaker
     /// Once something was spoken.
     private var engine: SpeechEngine?
-    private var loaded: (any LoadedSound)?
+    private(set) var loaded: (any LoadedSound)?
     private var prepared: PreparedFile?
     /// The tests hear nothing: `-mutesSound YES`.
     private let isMuted: Bool
-    #if os(iOS)
-        private let session = AudioSession()
-    #endif
+    private let session: any SoundSession
+    /// The number of the last `Activate`, until the session is let go.
+    private var activation: UInt64?
 
-    init(_ core: any KoroPlayerProtocol, isMuted: Bool = UserDefaults.standard.bool(forKey: "mutesSound")) {
-        (self.core, self.isMuted) = (core, isMuted)
+    init(
+        _ core: any KoroPlayerProtocol, session: any SoundSession = AudioSession(),
+        isMuted: Bool = UserDefaults.standard.bool(forKey: "mutesSound")
+    ) {
+        (self.core, self.session, self.isMuted) = (core, session, isMuted)
         maker = SpeechMaker(core)
+        session.happened = { [weak self] event in
+            // The core says so too, but only once it has heard of it. Until then speech would start its engine again, on the speaker.
+            if event == .outputLost || event == .interruptionBegan { self?.loaded?.plays = false }
+            self?.happened(event)
+        }
     }
 
     func carryOut(_ command: PlayerCommand) {
@@ -74,15 +87,15 @@ final class SystemSound: SoundOutput {
             prepared = PreparedFile(number, Self.player(of: file)) { [weak self] in self?.report(number, $0) }
         case .dropPrepared: prepared = nil
         case .activate:
-            #if os(iOS)
-                session.activate { [weak self] in self?.report(number, $0 ? .activated : .activationFailed) }
-            #else
-                report(number, .activated)
-            #endif
+            activation = number
+            session.activate { [weak self] isActive in
+                guard let self else { return }
+                if isActive, activation == number { loaded?.goOn() }
+                report(number, isActive ? .activated : .activationFailed)
+            }
         case .deactivate:
-            #if os(iOS)
-                session.deactivate()
-            #endif
+            activation = nil
+            session.deactivate()
         }
     }
 
@@ -93,12 +106,12 @@ final class SystemSound: SoundOutput {
     }
 }
 
-private final class LoadedFile: LoadedSound {
+final class LoadedFile: LoadedSound {
     var plays: Bool { didSet { if plays != oldValue { apply() } } }
     var rate: Float { didSet { apply() } }
 
     private let number: UInt64
-    private let player: AVPlayer
+    let player: AVPlayer
     private let report: (UInt64, SoundReport) -> Void
     private var isLoaded = false
     /// The number of the last seek, until it is done.
@@ -106,6 +119,8 @@ private final class LoadedFile: LoadedSound {
     /// Where it starts, and the number of the seek that said so, if one did before it was loaded.
     private var start: (seconds: Double, number: UInt64?)
     private var hasMoved = false
+    /// It has played to its end, and nobody sought another place since.
+    private var isOver = false
     private var status: NSKeyValueObservation?
     private var times: Any?
     private var notifications: [any NSObjectProtocol] = []
@@ -124,7 +139,10 @@ private final class LoadedFile: LoadedSound {
         status = item.observe(\.status, options: .initial) { [weak self] _, _ in
             DispatchQueue.main.async { self?.statusChanged() }
         }
-        observe(AVPlayerItem.didPlayToEndTimeNotification, of: item) { $0.report($0.number, .ended) }
+        observe(AVPlayerItem.didPlayToEndTimeNotification, of: item) {
+            $0.isOver = true
+            $0.report($0.number, .ended)
+        }
         observe(AVPlayerItem.failedToPlayToEndTimeNotification, of: item) { $0.fail() }
     }
 
@@ -208,7 +226,10 @@ private final class LoadedFile: LoadedSound {
         }
     }
 
+    func goOn() { if plays, !isOver, player.rate == 0 { apply() } }
+
     func seek(to seconds: Double, plays: Bool, number: UInt64) {
+        isOver = false
         guard isLoaded else {
             start = (seconds, number)
             self.plays = plays
@@ -258,53 +279,3 @@ private final class PreparedFile {
         return player
     }
 }
-
-#if os(iOS)
-    /// The audio session of the app. Its calls block, so they are made away from the main thread, one after the other.
-    private final class AudioSession {
-        private var last: Task<Void, Never>?
-        private var release: Task<Void, Never>?
-        private var isWanted = false
-
-        /// Each time it plays: after an interruption the system may have taken it away.
-        func activate(_ done: @escaping (Bool) -> Void) {
-            isWanted = true
-            release?.cancel()
-            inOrder { done(await Self.activated()) }
-        }
-
-        @concurrent private nonisolated static func activated() async -> Bool {
-            let session = AVAudioSession.sharedInstance()
-            do {
-                // It blocks.
-                try session.setCategory(.playback, mode: .spokenAudio)
-                return try await session.activate()
-            } catch {
-                logger.error("the audio session was not activated: \(error, privacy: .public)")
-                return false
-            }
-        }
-
-        /// A moment later, so that it is not let go between two chapters.
-        func deactivate() {
-            isWanted = false
-            release?.cancel()
-            release = Task {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-                inOrder { [self] in
-                    guard !isWanted else { return }
-                    _ = try? await AVAudioSession.sharedInstance().deactivate(options: .notifyOthersOnDeactivation)
-                }
-            }
-        }
-
-        private func inOrder(_ work: @escaping () async -> Void) {
-            let before = last
-            last = Task {
-                await before?.value
-                await work()
-            }
-        }
-    }
-#endif

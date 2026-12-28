@@ -218,7 +218,8 @@ extension PlayerModel.Held {
         [notice, skipped.map { ("Skipped “\($0)”: the audio can't be played", false) }].compactMap(\.self)
     }
 
-    private var notice: (text: String, isFailure: Bool)? {
+    /// Why it does not play.
+    var notice: (text: String, isFailure: Bool)? {
         switch state {
         case .waiting(.model): ("The voice is not on this device yet", false)
         case .waiting(.noText): ("There is no text to speak here", false)

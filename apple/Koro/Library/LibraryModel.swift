@@ -25,6 +25,8 @@ final class LibraryModel {
     private(set) var importing: Import?
     /// What plays.
     let player: PlayerModel
+    /// What the lock screen shows of it.
+    let nowPlaying: NowPlayingPublisher
 
     /// The open windows. The one the user turned to last is at the end.
     @ObservationIgnored private var windows: [WindowModel] = []
@@ -44,11 +46,17 @@ final class LibraryModel {
     @ObservationIgnored private let isStoring = Flag()
     @ObservationIgnored private let storage: any KoroPlayerProtocol
 
-    init(_ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, sound: any SoundOutput) {
+    init(
+        _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, sound: any SoundOutput,
+        lockScreen: (any LockScreen)? = nil, background: (any BackgroundTime)? = nil
+    ) {
         self.core = core
         storage = player
-        self.player = PlayerModel(player, sound: sound)
+        self.player = PlayerModel(player, sound: sound, background: background)
+        nowPlaying = NowPlayingPublisher(lockScreen)
         self.player.store = { [weak self] in self?.store() }
+        self.player.told = { [weak self] shown in self?.nowPlaying.show(shown, folder: self?.folder(shown.folder)) }
+        nowPlaying.press = { [weak self] in self?.player.press($0, from: .system) }
         core.setObserver(observer: Observer(library: self))
         Task { await refresh() }
     }
@@ -80,6 +88,7 @@ final class LibraryModel {
             do {
                 folders = try await ask { try $0.folders() }
                 isLoaded = true
+                nowPlaying.foldersChanged { folder($0) }
                 failure = nil
             } catch {
                 // What was read before stays; without anything the screen says why.

@@ -80,20 +80,7 @@ struct Cover: View {
             if let image {
                 Image(decorative: image, scale: scale).resizable().scaledToFill()
             } else {
-                let color = Self.color(for: title)
-                LinearGradient(colors: [color, color.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                if size >= 100 {
-                    Text(Self.initial(of: title))
-                        .font(.system(size: size * 0.4, weight: .bold, design: .serif))
-                        .foregroundStyle(.white.opacity(0.8))
-                    Image(systemName: symbol)
-                        .font(.system(size: size * 0.15))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .padding(8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                } else {
-                    Image(systemName: symbol).font(.system(size: size * 0.45)).foregroundStyle(.white)
-                }
+                DrawnCover(title: title, symbol: symbol, size: size)
             }
         }
         .frame(width: size, height: size)
@@ -117,6 +104,33 @@ struct Cover: View {
         guard !Task.isCancelled else { return }
         image = loaded ?? nil
         if let image { Self.decoded.setObject(image, forKey: key) }
+    }
+}
+
+/// The art of what has no cover, without the round corners.
+struct DrawnCover: View {
+    let title: String
+    let symbol: String
+    let size: CGFloat
+
+    var body: some View {
+        let color = Self.color(for: title)
+        ZStack {
+            LinearGradient(colors: [color, color.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if size >= 100 {
+                Text(Self.initial(of: title))
+                    .font(.system(size: size * 0.4, weight: .bold, design: .serif))
+                    .foregroundStyle(.white.opacity(0.8))
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.15))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            } else {
+                Image(systemName: symbol).font(.system(size: size * 0.45)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
     }
 
     /// Always the same for a title.

@@ -29,6 +29,9 @@ final class PlayerModel {
 
     /// Asked to store what was noted, when there is something.
     @ObservationIgnored var store: () -> Void = {}
+    /// Told all that is shown, also the time: for the lock screen.
+    @ObservationIgnored var told: (PlayerShown) -> Void = { _ in }
+    @ObservationIgnored private let background: (any BackgroundTime)?
     @ObservationIgnored private let core: any KoroPlayerProtocol
     @ObservationIgnored private let sound: any SoundOutput
     /// One event at a time. The core reads the library for it, so not on the main thread.
@@ -37,10 +40,10 @@ final class PlayerModel {
 
     private struct Weak { weak var reader: ReaderPlayback? }
 
-    init(_ core: any KoroPlayerProtocol, sound: any SoundOutput) {
-        self.core = core
-        self.sound = sound
+    init(_ core: any KoroPlayerProtocol, sound: any SoundOutput, background: (any BackgroundTime)? = nil) {
+        (self.core, self.sound, self.background) = (core, sound, background)
         sound.report = { [weak self] in self?.send(.sound(number: $0, report: $1)) }
+        sound.happened = { [weak self] in self?.send($0) }
         sound.settle = { [weak self] in self?.settle($0) }
         let rate = UserDefaults.standard.double(forKey: Self.rateKey)
         if rate > 0 { send(.button(from: .system, button: .setRate(rate))) }
@@ -85,14 +88,24 @@ final class PlayerModel {
     }
 
     private func show(_ shown: PlayerShown) {
-        let now = Held(
-            state: shown.state, entry: shown.entry, title: shown.title, folder: shown.folder, isWanted: shown.isWanted,
-            isPreview: shown.isPreview, question: shown.question, skipped: shown.skipped, rate: shown.rate,
-            preparesSpeech: shown.state == .preparing && !shown.canSeek)
+        stayAwake(shown.state == .preparing)
+        let now = Held(shown)
         if now != held { held = now }
         if shown.word != word { word = shown.word }
         readers.removeAll { $0.reader == nil }
         for one in shown.readers { readers.first { $0.reader?.id == one.reader }?.reader?.show(one) }
+        told(shown)
+    }
+
+    /// The system lets the app run while it sounds, but not while speech is made and nothing sounds yet.
+    private func stayAwake(_ prepares: Bool) {
+        guard prepares else { background?.letGo(); return }
+        background?.hold { [weak self] in
+            // Else the lock screen would say that it plays, and the engine would go on whenever the system lets it.
+            self?.press(.pause, from: .system)
+            // At once: the system ends an app that still holds it. If it sleeps before the core has paused, that comes when it wakes.
+            self?.background?.letGo()
+        }
     }
 
     // MARK: - Readers
@@ -102,6 +115,15 @@ final class PlayerModel {
         let reader = ReaderPlayback(self)
         readers.append(Weak(reader: reader))
         return reader
+    }
+}
+
+extension PlayerModel.Held {
+    init(_ shown: PlayerShown) {
+        self.init(
+            state: shown.state, entry: shown.entry, title: shown.title, folder: shown.folder, isWanted: shown.isWanted,
+            isPreview: shown.isPreview, question: shown.question, skipped: shown.skipped, rate: shown.rate,
+            preparesSpeech: shown.state == .preparing && !shown.canSeek)
     }
 }
 

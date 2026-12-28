@@ -159,6 +159,7 @@ final class FakePlayer: KoroPlayerProtocol {
 @MainActor final class FakeSound: SoundOutput {
     var report: (UInt64, SoundReport) -> Void = { _, _ in }
     var settle: (@escaping @MainActor () -> Void) -> Void = { _ in }
+    var happened: (PlayerEvent) -> Void = { _ in }
     var commands: [PlayerCommand] = []
     func carryOut(_ command: PlayerCommand) { commands.append(command) }
 }

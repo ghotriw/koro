@@ -66,6 +66,9 @@ final class LoadedSpeech: LoadedSound {
         playsChanged()
     }
 
+    /// Whenever the engine was stopped, the next tick starts it.
+    func goOn() {}
+
     private func playsChanged() {
         guard !hasEnded else { return }
         if plays {

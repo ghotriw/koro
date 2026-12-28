@@ -28,7 +28,9 @@ struct KoroApp: App {
             .onChange(of: phase) {
                 switch phase {
                 case .background: launcher.wentToBackground()
-                case .active: launcher.library?.player.send(.cameToFront)
+                case .active:
+                    launcher.library?.player.send(.cameToFront)
+                    launcher.library?.nowPlaying.cameToFront()
                 default: break
                 }
             }
@@ -95,6 +97,12 @@ final class Launcher {
     private init() { Task { await open() } }
 
     #if os(iOS)
+        private static let background: (any BackgroundTime)? = BackgroundTask()
+    #else
+        private static let background: (any BackgroundTime)? = nil
+    #endif
+
+    #if os(iOS)
         /// The system lets the app store where the user is before it stops it.
         func wentToBackground() {
             guard let library else { return }
@@ -125,7 +133,8 @@ final class Launcher {
                 let core = try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
                 return (core, KoroPlayer(library: core, models: models))
             }
-            let library = LibraryModel(core, player: player, sound: SystemSound(player))
+            let library = LibraryModel(
+                core, player: player, sound: SystemSound(player), lockScreen: SystemLockScreen(), background: Self.background)
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []

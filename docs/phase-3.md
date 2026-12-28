@@ -6,7 +6,8 @@ says who does what here.
 
 **State** (28 December 2026): 3a and 3b are done, on both systems: files and speech play, and the text goes along. Both were
 tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **3c has begun:**
-its details are under "Away from the screen". Until then the model is placed by hand (20 under "Speech").
+its details are under "Away from the screen", and steps 1 and 2 of its order are done, and tried with speech on
+the iPhone 14 Pro. Until then the model is placed by hand (20 under "Speech").
 
 Left over from 3a and 3b:
 
@@ -424,8 +425,9 @@ Not ported, since there are no jobs before phase 4: the tests about the queue, p
 2. **Title, folder, cover:** the title of the entry, the name of its folder ("Koro" without one) and the cover of the library, or the one
    drawn from the title. `Shown` names the folder; its name and cover are in `LibraryModel.folders`, which is read again after each
    change of a folder, also when no list is on the screen. So what the system shows is made anew when either of the two changes. While
-   speech is prepared or the entry waits, the reason comes before the name: "Preparing speech… · Emma". It then counts as
-   paused for the clock, or the system would let the time run on.
+   speech is prepared or the entry waits, the reason comes before the name: "Preparing speech… · Emma". The clock then stands, or the
+   system would let the time run on. On Apple what is prepared is `buffering`, not `paused`, so that the button can be Pause and not a
+   Play that does nothing.
 3. **The time** is told when something happens and not 20 times a second: the system counts on by itself. It is told again when it is more
    than 0.5 s beside, as after a stall. Speech has no length and no slider there, as in the bar. On iOS the app takes the lock screen
    back when it comes to the front, if it plays and another app got it meanwhile: from the background the system ignores that.
@@ -449,7 +451,8 @@ Not ported, since there are no jobs before phase 4: the tests about the queue, p
    Android `ACTION_AUDIO_BECOMING_NOISY`. Headphones that are put in change nothing.
 9. **After `OutputLost` nothing goes on by itself.** iOS interrupts the session of the app that is Now Playing when its output goes, and
    `AVPlayer` pauses. `AVAudioEngine` stops at any change of the output, also when headphones are put in, and there our app starts it
-   again by itself, as it has to. That it does not do so after a lost output is tried on the iPhone, with a file and with speech.
+   again by itself, as it has to. So the app stops the sound the moment it is told of a lost output or an interruption, and
+   does not wait for the core to say so. That it does not do so after a lost output is tried on the iPhone, with a file and with speech.
 10. **A sound that is stopped while its session is activated** is started again once that is done, as in koro-swift: letting go of the
     session a moment before can stop it. Our app does not do that yet. Only the last `Activate` counts, and only if the sound
     should still play: a late answer never undoes a Pause.
@@ -468,7 +471,7 @@ route change. An interruption with the reason `routeDisconnected` is `OutputLost
 
 12. **iOS** lets the app run while it sounds. While speech is prepared nothing does, for up to 10 s, so a background task holds the app
     then. It has a limit, too. When the system ends it, the app pauses as by the button, so that `make` stops and the lock screen
-    is right, and lets the task go. Phonon uses no GPU, which would be refused in the background.
+    is right, and lets the task go at once, before the core has answered: else the system would end the app. Phonon uses no GPU, which would be refused in the background.
 13. **Android gets a `MediaSessionService`** of Media3 (`media3-session`, a new dependency) of the type `mediaPlayback`, with one
     `MediaSession` for the process. Its player is none of our `ExoPlayer`s, since each file and `Speak` has its own: it is a
     `SimpleBasePlayer` that shows what `PlayerModel` shows and makes events of the buttons. So files, speech and the way between them are one
@@ -487,9 +490,14 @@ route change. An interruption with the reason `routeDisconnected` is `OutputLost
 
 The tests come before the code they test. What cannot be tested without a phone is in step 4.
 
-1. The core: `is_offered`, with the tests of `NowPlayingPublisherTests` on when something is shown.
-2. Apple: interruptions, outputs and 10, with a session that a test plays; then Now Playing, on iOS and the Mac, with the rest of
+1. Done. The core: `is_offered`, with the tests of `NowPlayingPublisherTests` on when something is shown.
+2. Done. Apple: interruptions, outputs and 10, with a session that a test plays; then Now Playing, on iOS and the Mac, with the rest of
    `NowPlayingPublisherTests`: nothing is told twice, the time only when it strays, and a pause stands still.
+   The simulator hands title, folder, art and state to the system, but shows no lock screen for them, and refuses
+   `requestToBecomeSystemPrimary` with `internalFailure`.
+   Tried by hand on the iPhone 14 Pro with speech, and right: the lock screen, headphones that go, one, two and three presses,
+   interruptions, another player. With a file that waits for phase 4, since until then the app itself has no way to get one: the slider
+   and the time on the lock screen, and headphones that go.
 3. Android: focus, outputs and the wake lock; then the service and its session. The same tests for the player of the session, and that
    each button is the right event, that waiting is no playing, and that one session goes from a file to speech.
 4. By hand on both phones: a call, an alarm, another player, headphones pulled out during a file and during speech, two and three presses,
