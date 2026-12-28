@@ -290,7 +290,7 @@ fn an_interruption_starts_nothing_that_the_user_stopped() {
     for button in [Button::Pause, Button::Seek { entry: test.entries[0], to: Target::Seconds(5.0) }, Button::Close] {
         test.press_in(100, Button::Play);
         test.send(Event::InterruptionBegan);
-        test.press(button);
+        test.press(button.clone());
         test.send(ends.clone());
         assert!(!test.shown.is_wanted, "{button:?}");
     }
@@ -393,7 +393,7 @@ fn what_was_heard_before_the_library_could_not_be_read_is_noted_later() {
         assert!(matches!(test.shown.state, State::Failed(Failure::Library(_))));
         test.shelf.fails.set(false);
         assert_eq!(test.saved(0), 45.0);
-        test.press(button);
+        test.press(button.clone());
         assert_eq!((test.saved(0), test.book_place()), (58.0, Some((0, WORDS[2]))));
         if button == Button::Play {
             assert_eq!((test.shown.seconds, test.shown.is_wanted), (58.0, true));
@@ -468,7 +468,7 @@ fn an_answer_during_an_interruption_is_the_word_of_the_user() {
         test.play_at(0, 50.0, true);
         test.press(Button::Next);
         test.send(Event::InterruptionBegan);
-        test.press(button);
+        test.press(button.clone());
         test.send(Event::InterruptionEnded { resumes: true });
         assert_eq!(test.shown.is_wanted, resumes, "{button:?}");
     }
@@ -502,7 +502,7 @@ fn a_chapter_that_was_only_opened_is_not_what_played_last() {
         |test| _ = test.press_in(100, Button::Play),
         |test| _ = test.press_in(100, Button::Skip(5.0)),
         |test| test.read(100, 1, 1),
-        |test| _ = test.seek(Target::Offset(WORDS[1])),
+        |test| _ = test.seek_text(WORDS[1]),
     ];
     for chapter in [Audio, Silent] {
         for act in acts {

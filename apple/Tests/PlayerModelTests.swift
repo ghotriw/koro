@@ -35,12 +35,12 @@ import Testing
         return model
     }
 
-    private func reader(_ model: ReaderModel, _ entry: String = "a", follows: Bool = true, isAway: Bool = false, go: ReaderMove? = nil)
-        -> ShownReader
-    {
+    private func reader(_ model: ReaderModel, _ entry: String = "a", follows: Bool = true, isAway: Bool = false, along: SpokenWord? = nil,
+        go: ReaderMove? = nil
+    ) -> ShownReader {
         ShownReader(
-            reader: model.playback.id, follows: follows, isAway: isAway, entry: entry, controlsSound: true, seconds: 0, duration: 10,
-            share: 0, go: go)
+            reader: model.playback.id, follows: follows, isAway: isAway, entry: entry, controlsSound: true, isWanted: true,
+            hasAudio: true, canGoNext: true, canGoPrevious: false, seconds: 0, duration: 10, share: 0, along: along, go: go)
     }
 
     private func word(_ entry: String, _ start: UInt32, _ end: UInt32, text: String? = nil) -> SpokenWord {
@@ -150,52 +150,21 @@ import Testing
         #expect(player.read == [.wordTapped(.sample("b", 2))])
     }
 
-    @Test func theTextGoesWithTheWordOnlyWhenItFollows() async {
+    /// The core says where, also when no word is spoken.
+    @Test func theTextGoesWhereTheCoreSays() async {
         let model = await opened()
-        await show(.sample("b", readers: [reader(model, "b")], word: word("b", 2, 4)))
+        await show(.sample("b", readers: [reader(model, "b", along: word("b", 2, 4))], word: word("b", 2, 4)))
         #expect(model.word == NSRange(location: 13, length: 2))
         #expect(model.follow == model.word)
         #expect(model.chapter?.entry == "b")
-        // In the silence after the word it stays.
-        await show(.sample("b", readers: [reader(model, "b")]))
+        await show(.sample("a", readers: [reader(model, "a", along: word("a", 0, 1))]))
         #expect(model.word == nil)
-        #expect(model.follow == NSRange(location: 13, length: 2))
-        // Also when the user has scrolled into another chapter.
-        model.read(to: 3)
-        await show(.sample("b", readers: [reader(model, "b")], word: word("b", 5, 7)))
-        model.read(to: 3)
-        await show(.sample("b", readers: [reader(model, "b")]))
-        #expect(model.follow == NSRange(location: 16, length: 2))
-        // Another chapter begins.
-        model.read(to: 13)
-        await show(.sample("a", readers: [reader(model, "a")]))
         #expect(model.follow == NSRange(location: 0, length: 1))
+        #expect(model.chapter?.entry == "a")
         await show(.sample("a", readers: [reader(model, "a", follows: false)], word: word("a", 5, 7)))
         #expect(model.word == NSRange(location: 5, length: 2))
         #expect(model.follow == nil)
-    }
-
-    /// Its share is one of the text, and the place the user asked for.
-    @Test func theTextStaysWhereAChapterWaitsForItsAudio() async {
-        let model = await opened()
-        model.read(to: 17)
-        await library.player.settle()
-        var shown = PlayerShown.sample("b", readers: [reader(model, "b")])
-        (shown.state, shown.canSeek, shown.duration, shown.readers[0].duration) = (.waiting(.speech), false, nil, nil)
-        shown.readers[0].share = 0.6
-        await show(shown)
-        #expect(model.follow == NSRange(location: 17, length: 1))
-        // The user moves it.
-        shown.readers[0].share = 0.2
-        await show(shown)
-        #expect(model.follow == NSRange(location: 13, length: 1))
-    }
-
-    /// Nothing is spoken yet where it goes on, in the chapter that is on the screen.
-    @Test func theTextWaitsForTheFirstWord() async {
-        let model = await opened()
-        model.read(to: 17)
-        await show(.sample("b", readers: [reader(model, "b")]))
+        await show(.sample("a", readers: [reader(model, "a", along: word("a", 5, 7, text: "edited"))]))
         #expect(model.follow == nil)
     }
 
@@ -225,7 +194,7 @@ import Testing
         await show(.sample("a", readers: [reader(model)]))
         await model.tap(3, openURL: .init { _ in .handled })
         await show(.sample("a", readers: [reader(model, isAway: true)]))
-        model.press(.next)
+        model.playback.press(.next)
         await model.tap(12, openURL: .init { _ in .handled })
         await show(.sample("a", readers: [reader(model, isAway: true)], word: word("a", 5, 7)))
         #expect(model.origin == 0)
@@ -243,29 +212,17 @@ import Testing
         #expect(model.origin == 0)
     }
 
-    @Test func theSliderOfATextWithoutAudioMovesTheText() async {
+    /// The slider of a text without audio is a place the user chose, also after a link.
+    @Test func thePlayerSendsAReaderThatIsAwayAndItsWayBackStays() async {
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "b", offset: 4)) }
         let model = await opened()
-        var free = reader(model, "b", follows: false)
-        (free.controlsSound, free.duration) = (false, nil)
-        await show(.sample(nil, readers: [free], isWanted: false))
-        model.press(.seek(entry: "b", to: .offset(6)))
-        await library.player.settle()
-        #expect(model.jump.offset == 17)
-        #expect(player.read == [.placeChosen(.sample("b", 6))])
-        await show(.sample("b", readers: [reader(model, "b")], isWanted: false))
-        model.press(.seek(entry: "b", to: .offset(2)))
-        await library.player.settle()
-        #expect(player.calls.asked.last == .button(from: .reader(model.playback.id), button: .seek(entry: "b", to: .offset(2))))
-    }
-
-    @Test func theSliderOfWhatFailedMovesTheText() async {
-        let model = await opened()
-        var shown = PlayerShown.sample("b", readers: [reader(model, "b", follows: false)], isWanted: false)
-        (shown.state, shown.canSeek, shown.duration, shown.readers[0].duration) = (.failed(.unplayable), false, nil, nil)
-        await show(shown)
-        model.press(.seek(entry: "b", to: .offset(6)))
-        await library.player.settle()
-        #expect(player.read == [.placeChosen(.sample("b", 6))])
+        await model.tap(3, openURL: .init { _ in .handled })
+        for (number, isAway) in [(7, true), (8, false)] {
+            let go = ReaderMove(number: UInt64(number), place: .sample("b", 6))
+            await show(.sample("a", readers: [reader(model, "b", follows: false, isAway: isAway, go: go)]))
+            #expect(model.jump.offset == 17)
+            #expect((model.origin != nil) == isAway)
+        }
     }
 
     @Test func aWordOfAnotherTextIsNotShown() async {

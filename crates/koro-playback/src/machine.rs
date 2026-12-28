@@ -123,6 +123,10 @@ struct Reader {
     /// How far that is in the entry, 0 to 1.
     share: f64,
     go: Option<Go>,
+    /// Where it goes with the sound.
+    along: Option<SpokenWord>,
+    /// The entry its text is at; none when only the app knows, after a link.
+    at: Option<Uuid>,
 }
 
 /// The seconds of a reader mean something only in the audio they were chosen in.
@@ -198,6 +202,7 @@ impl Machine {
             (false, false)
         });
         let commands = turn.commands();
+        turn.go_along();
         let is_due = turn.is_due;
         let shown = turn.shown(around);
         let shown = (shown != self.shown).then(|| {
@@ -518,16 +523,16 @@ impl Turn<'_> {
         match button {
             Button::Play => self.play(from),
             Button::Pause if controls => self.pause(),
+            Button::Seek { entry, to: Target::Offset { offset, text } } if !controls || self.has_failed() => {
+                self.choose(from, Place { entry, offset, text })
+            }
             Button::Seek { to, .. } if controls => self.seek(from, to),
             Button::Skip(seconds) if controls => {
                 let now = self.machine.held.as_ref().map_or(0.0, |held| held.seconds);
                 self.seek(from, Target::Seconds(now + seconds))
             }
-            Button::Seek { to, .. } => self.move_reader(from, |reader, track| match to {
-                Target::Seconds(seconds) => Some(seconds),
-                Target::Offset(offset) => track.resume_time(offset).or(Some(reader.seconds)),
-            }),
-            Button::Skip(seconds) => self.move_reader(from, |reader, _| Some(reader.seconds + seconds)),
+            Button::Seek { to: Target::Seconds(seconds), .. } => self.move_reader(from, |_| Some(seconds)),
+            Button::Skip(seconds) => self.move_reader(from, |reader| Some(reader.seconds + seconds)),
             Button::Next if controls => self.ask_to_move(from, Direction::Forward),
             Button::Previous if controls => self.ask_to_move(from, Direction::Backward),
             Button::Confirm => {
@@ -552,8 +557,24 @@ impl Turn<'_> {
                 }
                 Ok(())
             }
-            Button::Pause | Button::Next | Button::Previous | Button::Close => Ok(()),
+            Button::Pause | Button::Seek { .. } | Button::Next | Button::Previous | Button::Close => Ok(()),
         }
+    }
+
+    fn has_failed(&self) -> bool {
+        self.machine.held.as_ref().is_some_and(|held| matches!(held.phase, Phase::Failed(_)))
+    }
+
+    /// There is only the text to move in, and nothing waits there for its audio: the user has chosen the place.
+    fn choose(&mut self, from: Source, place: Place) -> Result<()> {
+        let Source::Reader(id) = from else { return Ok(()) };
+        self.read_in(id, place.clone(), true, true)?;
+        self.machine.number += 1;
+        let number = self.machine.number;
+        if let Some(reader) = self.machine.reader(id) {
+            reader.go = Some(Go { number, place });
+        }
+        Ok(())
     }
 
     fn play(&mut self, from: Source) -> Result<()> {
@@ -715,8 +736,8 @@ impl Turn<'_> {
         let Some(held) = &self.machine.held else { return Ok(()) };
         if held.sound.is_none() {
             // A chapter that waits has only a text.
-            if let (Phase::Waiting, Target::Offset(offset)) = (held.phase, target) {
-                let Place { entry, text, .. } = held.place();
+            if let (Phase::Waiting, Target::Offset { offset, text }) = (held.phase, target) {
+                let entry = held.track.id;
                 self.note(&[Progress::Read { entry, offset, text }])?;
                 self.remember(true, true)?;
                 if let Some(held) = &mut self.machine.held {
@@ -730,7 +751,8 @@ impl Turn<'_> {
         }
         let seconds = match target {
             Target::Seconds(seconds) => Some(seconds),
-            Target::Offset(offset) => held.track.resume_time(offset),
+            Target::Offset { offset, text } if text == held.track.text => held.track.resume_time(offset),
+            Target::Offset { .. } => None,
         };
         let Some(seconds) = seconds.filter(|seconds| seconds.is_finite()) else { return Ok(()) };
         self.move_sound(seconds);
@@ -743,12 +765,12 @@ impl Turn<'_> {
     }
 
     /// Moves where a reader begins that does not have the sound.
-    fn move_reader(&mut self, from: Source, to: impl FnOnce(&Reader, &Track) -> Option<f64>) -> Result<()> {
+    fn move_reader(&mut self, from: Source, to: impl FnOnce(&Reader) -> Option<f64>) -> Result<()> {
         let Source::Reader(id) = from else { return Ok(()) };
         let Some(reader) = self.machine.reader(id) else { return Ok(()) };
         let Some(track) = self.library.track(reader.place.entry)? else { return Ok(()) };
         reader.refresh(&track);
-        if let Some(seconds) = to(reader, &track).filter(|seconds| seconds.is_finite())
+        if let Some(seconds) = to(reader).filter(|seconds| seconds.is_finite())
             && track.file().is_some()
         {
             reader.move_to(&track, seconds);
@@ -782,6 +804,35 @@ impl Turn<'_> {
             let is_meant = from == Source::Reader(reader.id) || reader.shows(held);
             if is_meant && reader.follows && !reader.is_away {
                 reader.go = Some(Go { number, place: place.clone() });
+                reader.at = Some(place.entry);
+            }
+        }
+    }
+
+    /// Works out where the text of each reader is taken, after all else.
+    fn go_along(&mut self) {
+        for reader in &mut self.machine.readers {
+            let held = self.machine.held.as_ref().filter(|held| held.track.text_length > 0);
+            let Some(held) = held.filter(|held| reader.follows && !reader.is_away && reader.controls(held)) else {
+                reader.along = None;
+                continue;
+            };
+            let (entry, text) = (held.track.id, &held.track.text);
+            let range = match held.word() {
+                Some(word) => Some(word),
+                None if held.sound.is_none() => {
+                    let offset = held.offset().min(held.track.text_length - 1);
+                    Some((offset, offset + 1))
+                }
+                // Between two words it stays at the last one.
+                None => match &reader.along {
+                    Some(along) if along.entry == entry && along.text == *text => Some((along.start, along.end)),
+                    _ => (reader.at != Some(entry)).then_some((0, 1)),
+                },
+            };
+            reader.along = range.map(|(start, end)| SpokenWord { entry, start, end, text: text.clone() });
+            if reader.along.is_some() {
+                reader.at = Some(entry);
             }
         }
     }
@@ -1355,10 +1406,12 @@ impl Turn<'_> {
             ReaderEvent::WordTapped(place) => self.tap(id, &place),
             ReaderEvent::LinkFollowed => {
                 self.machine.readers[index].is_away = true;
+                self.machine.readers[index].at = None;
                 Ok(())
             }
-            ReaderEvent::WentBack(_) if self.machine.readers[index].is_away => {
+            ReaderEvent::WentBack(place) if self.machine.readers[index].is_away => {
                 self.machine.readers[index].is_away = false;
+                self.machine.readers[index].at = Some(place.entry);
                 Ok(())
             }
             ReaderEvent::WentBack(place) => self.read_in(id, place, true, true),
@@ -1379,6 +1432,8 @@ impl Turn<'_> {
             length: None,
             share: 0.0,
             go: None,
+            along: None,
+            at: Some(entry),
         };
         let played = self.machine.held.as_ref().filter(|held| held.has_played && reader.shows(held));
         // What waits for its audio leads only the readers of its own chapter.
@@ -1454,6 +1509,7 @@ impl Turn<'_> {
         let Some(track) = self.library.track(place.entry)? else { return Ok(()) };
         let (plays, is_awaited) = (self.plays(&track), self.is_awaited(&track));
         let Some(reader) = self.machine.reader(id) else { return Ok(()) };
+        reader.at = Some(place.entry);
         if plays && reader.is_away {
             // Its place is still the one before the link.
             return Ok(());
@@ -1590,6 +1646,7 @@ impl Turn<'_> {
         }
         if let Some(reader) = self.machine.reader(id) {
             reader.place = place.clone();
+            reader.at = Some(place.entry);
         }
         let was_playing = self.machine.held.as_ref().is_some_and(|held| held.wants);
         self.start()?;
@@ -1803,7 +1860,8 @@ impl Turn<'_> {
     fn shown(&self, (can_go_previous, can_go_next): (bool, bool)) -> Shown {
         let machine = &*self.machine;
         let rate = machine.rate();
-        let readers = machine.readers.iter().map(|reader| self.shown_reader(reader)).collect();
+        let around = (can_go_previous, can_go_next);
+        let readers = machine.readers.iter().map(|reader| self.shown_reader(reader, around)).collect();
         let Some(held) = &machine.held else { return Shown { rate, readers, ..Shown::default() } };
         let state = match held.phase {
             Phase::Loading if held.wants => State::Preparing,
@@ -1851,7 +1909,7 @@ impl Turn<'_> {
         }
     }
 
-    fn shown_reader(&self, reader: &Reader) -> ShownReader {
+    fn shown_reader(&self, reader: &Reader, (can_go_previous, can_go_next): (bool, bool)) -> ShownReader {
         let held = self.machine.held.as_ref().filter(|held| reader.controls(held));
         ShownReader {
             reader: reader.id,
@@ -1859,9 +1917,14 @@ impl Turn<'_> {
             is_away: reader.is_away,
             entry: held.map_or(reader.place.entry, |held| held.track.id),
             controls_sound: held.is_some(),
+            is_wanted: held.is_some_and(|held| held.wants),
+            has_audio: held.map_or(reader.length.is_some(), |held| held.sound.is_some()),
+            can_go_next: held.is_some() && can_go_next,
+            can_go_previous: held.is_some() && can_go_previous,
             seconds: held.map_or(reader.seconds, |held| held.seconds),
             duration: held.map_or(reader.length, |held| held.sound.as_ref()?.duration),
             share: held.map_or(reader.share, Held::share),
+            along: reader.along.clone(),
             go: reader.go.clone(),
         }
     }

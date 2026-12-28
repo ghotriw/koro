@@ -97,15 +97,24 @@ pub struct ShownReader {
     pub entry: Uuid,
     /// The bar controls the sound, so its buttons are those of the sound.
     pub controls_sound: bool,
+    /// The bar controls the sound, and the user wants that to play: the button is Pause.
+    pub is_wanted: bool,
+    /// There is audio to skip in and to show seconds of. Else the bar moves in the text.
+    pub has_audio: bool,
+    pub can_go_next: bool,
+    pub can_go_previous: bool,
     pub seconds: f64,
     /// By the words of the audio, while that is not loaded.
     pub duration: Option<f64>,
     pub share: f64,
+    /// Where the text goes with the sound: the spoken word, the last one in a silence, and one character where nothing was
+    /// spoken yet. None when it stays.
+    pub along: Option<SpokenWord>,
     /// Where the text has to go, when its number is another one than before.
     pub go: Option<Go>,
 }
 
-/// The paused sound was moved, by a button or from another device.
+/// The paused sound was moved, by a button or from another device, or the slider of a text without audio.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Go {
     pub number: u64,

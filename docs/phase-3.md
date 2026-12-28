@@ -95,8 +95,14 @@ Sound that breaks off after it began, as a file that is damaged further on, is `
 or failed (and why); whether it is only previewed, which shows no mini player; seconds, length, share and rate; the range
 of the spoken word with the identity of the text it is in; whether Next, Previous and seeking are possible; a question
 that is open; an entry that was passed over; and for each reader whether it follows, which chapter its player bar
-controls, with the seconds, length and share of that chapter, and where its text has to go. The mini player, the readers
-and the lock screen all show this value and work out nothing.
+controls, with the seconds, length and share of that chapter, what its buttons can do, and where its text has to go. The mini
+player, the readers and the lock screen all show this value and work out nothing.
+
+**Where a text goes** is said in two ways. `along` is where it goes with the sound: the spoken word, the last one in a silence,
+the place where a chapter waits for its audio, or the start of a chapter that has just begun. The app scrolls there, softly and
+not while the user has a hand on the text. `go` has a number and is a jump, once: the paused sound was moved, or the user moved
+the slider of a text without audio. That slider names a place and the text it is in, as it is on the screen, and the core takes it for one
+the user chose. After an edit the library carries it over, as any other place.
 
 ## Places: noted at once, stored later
 

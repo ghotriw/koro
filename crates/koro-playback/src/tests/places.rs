@@ -51,7 +51,7 @@ fn a_seek_notes_its_place_at_once() {
     test.play(0);
     test.seek(Target::Seconds(60.0));
     assert_eq!((test.saved(0), test.book_place()), (60.0, Some((0, WORDS[2]))));
-    test.seek(Target::Offset(WORDS[3]));
+    test.seek_text(WORDS[3]);
     assert_eq!((test.saved(0), test.book_place()), (75.0, Some((0, WORDS[3]))));
 }
 
@@ -428,7 +428,7 @@ fn a_seek_in_the_text_of_a_chapter_that_waits_is_where_its_audio_starts() {
         if !playing {
             test.press(Button::Pause);
         }
-        test.seek(Target::Offset(WORDS[2]));
+        test.seek_text(WORDS[2]);
         assert_eq!((test.shown.share, test.shown.is_wanted), (0.5, playing));
         assert_eq!((test.entry(1).place, test.book_place()), (Some(WORDS[2]), Some((1, WORDS[2]))));
         test.install(test.entries[1], 1.0);

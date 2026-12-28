@@ -20,13 +20,11 @@ import uniffi.koro.LibraryException
 import uniffi.koro.PlayerAnswer
 import uniffi.koro.PlayerButton
 import uniffi.koro.PlayerEvent
-import uniffi.koro.PlayerFailure
 import uniffi.koro.PlayerShown
 import uniffi.koro.PlayerState
 import uniffi.koro.ReaderEvent
 import uniffi.koro.ReaderMove
 import uniffi.koro.ReadingPlace
-import uniffi.koro.SeekTarget
 import uniffi.koro.ShownReader
 import uniffi.koro.SpokenWord
 import uniffi.koro.TextIdentity
@@ -93,8 +91,8 @@ class ReaderModelTest {
         player.answer = { PlayerAnswer(emptyList(), null, false) }
     }
 
-    private fun shownReader(entry: String, follows: Boolean = true, isAway: Boolean = false, go: ReaderMove? = null) =
-        ShownReader(model.playback.id, follows, isAway, entry, true, 0.0, 10.0, 0.0, go)
+    private fun shownReader(entry: String, follows: Boolean = true, isAway: Boolean = false, along: SpokenWord? = null, go: ReaderMove? = null) =
+        ShownReader(model.playback.id, follows, isAway, entry, true, true, true, true, false, 0.0, 10.0, 0.0, along, go)
 
     private fun word(entry: String, start: Int, end: Int, text: String = entry) =
         SpokenWord(entry, start.toUInt(), end.toUInt(), TextIdentity(1u, text))
@@ -150,7 +148,7 @@ class ReaderModelTest {
         // The core says first that the reader follows, and only then that it is away.
         player.answer = { event ->
             val isAway = (event as? PlayerEvent.Reader)?.event == ReaderEvent.LinkFollowed
-            val one = ShownReader(1u, true, isAway, "0", true, 0.0, 10.0, 0.0, null)
+            val one = ShownReader(1u, true, isAway, "0", true, true, true, true, false, 0.0, 10.0, 0.0, word("0", 9, 10).takeIf { !isAway }, null)
             PlayerAnswer(emptyList(), shown("0", one, word = word("0", 9, 10)), false)
         }
         reader(at = second + 4, saved = 9)
@@ -170,7 +168,7 @@ class ReaderModelTest {
     /** The word is in the middle of the line that is kept. */
     @Test fun aReaderThatFollowsGoesOnInANewActivity() = runTest {
         reader()
-        show(shown("1", shownReader("1"), word = word("1", 4, 7)))
+        show(shown("1", shownReader("1", along = word("1", 4, 7)), word = word("1", 4, 7)))
         model.end()
         player.events.clear()
         reader(at = second, saved = second + 4)
@@ -369,15 +367,12 @@ class ReaderModelTest {
 
     @Test fun theTextGoesWithTheWordOnlyWhenItFollows() = runTest {
         reader()
-        show(shown("1", shownReader("1"), word = word("1", 4, 7)))
+        show(shown("1", shownReader("1", along = word("1", 4, 7)), word = word("1", 4, 7)))
         assertEquals(TextRange(second + 4, second + 7), text.spoken)
         assertEquals(second + 4, line.offset)
-        // In the silence after the word it stays.
-        show(shown("1", shownReader("1")))
+        // Nothing is spoken yet in the next chapter.
+        show(shown("2", shownReader("2", along = word("2", 0, 1))))
         assertNull(text.spoken)
-        assertEquals(TextRange(second + 4, second + 7), model.follow)
-        // Another chapter begins.
-        show(shown("2", shownReader("2")))
         assertEquals(text.chapters[2].start.toInt(), line.offset)
         // To go along is not to read.
         model.tellPlace()
@@ -387,21 +382,22 @@ class ReaderModelTest {
         assertEquals(TextRange(second + 4, second + 7), text.spoken)
         assertNull(model.follow)
         assertEquals(text.chapters[2].start.toInt(), line.offset)
-        show(shown("1", shownReader("1"), word = word("1", 4, 7, text = "edited")))
+        show(shown("1", shownReader("1", along = word("1", 4, 7, text = "edited")), word = word("1", 4, 7, text = "edited")))
         assertNull(text.spoken)
+        assertNull(model.follow)
     }
 
     @Test fun theTextWaitsForTheUser() = runTest {
         reader()
-        show(shown("0", shownReader("0"), word = word("0", 4, 8)))
+        show(shown("0", shownReader("0", along = word("0", 4, 8)), word = word("0", 4, 8)))
         model.held(true)
         line.offset = second
         testScheduler.advanceTimeBy(10_000)
-        show(shown("0", shownReader("0"), word = word("0", 9, 10)))
+        show(shown("0", shownReader("0", along = word("0", 9, 10)), word = word("0", 9, 10)))
         assertEquals(second, line.offset)
         model.held(false)
         testScheduler.advanceTimeBy(2900)
-        show(shown("0", shownReader("0"), word = word("0", 11, 14)))
+        show(shown("0", shownReader("0", along = word("0", 11, 14)), word = word("0", 11, 14)))
         assertEquals(second, line.offset)
         // Also when no other word comes.
         testScheduler.advanceTimeBy(200)
@@ -416,11 +412,10 @@ class ReaderModelTest {
         assertEquals(11, line.offset)
     }
 
-    /** Its share is one of the text, and the place the user asked for. */
+    /** No word is spoken there, so it is no place to come back to. */
     @Test fun theTextStaysWhereAChapterWaitsForItsAudio() = runTest {
         reader()
-        val waiting = shown("1", shownReader("1").copy(duration = null, share = 0.4))
-            .copy(state = PlayerState.Waiting(WaitingFor.SPEECH), canSeek = false, duration = null)
+        val waiting = shown("1", shownReader("1", along = word("1", 4, 5))).copy(state = PlayerState.Waiting(WaitingFor.SPEECH))
         show(waiting)
         assertEquals(second + 4, line.offset)
         // The user reads elsewhere, and is not brought back.
@@ -446,30 +441,24 @@ class ReaderModelTest {
         assertEquals(0, line.offset)
     }
 
-    @Test fun theSliderOfATextWithoutAudioMovesTheText() = runTest {
+    /** The slider of a text without audio is a place the user chose, also after a link. */
+    @Test fun thePlayerSendsAReaderThatIsAwayAndItsWayBackStays() = runTest {
         reader()
-        val free = shownReader("1", follows = false)
-        val seek = PlayerButton.Seek("1", SeekTarget.Offset(4u))
-        show(shown(null, free.copy(controlsSound = false), isWanted = false))
-        model.press(seek)
-        advanceUntilIdle()
-        assertEquals(second + 4, line.offset)
-        // So does that of what failed.
-        show(shown("1", free, isWanted = false).copy(state = PlayerState.Failed(PlayerFailure.Unplayable)))
-        model.press(seek)
-        advanceUntilIdle()
-        assertEquals(List(2) { ReaderEvent.PlaceChosen(placeIn("1", 4)) }, player.read)
-        show(shown("1", free, isWanted = false))
-        model.press(seek)
-        advanceUntilIdle()
-        assertEquals(PlayerEvent.Button(ButtonSource.Reader(1u), seek), player.events.last())
+        origin.value = 3
+        for ((number, isAway) in listOf(7uL to true, 8uL to false)) {
+            val go = ReaderMove(number, placeIn("1", 4))
+            show(shown("0", shownReader("1", follows = false, isAway = isAway, go = go)))
+            advanceUntilIdle()
+            assertEquals(second + 4, line.offset)
+            assertEquals(isAway, origin.value != null)
+        }
     }
 
     /** A chapter outside the flow was read over it, and the sound went on. */
     @Test fun aTextThatWasUnderAnotherComesBackToTheSound() = runTest {
         reader()
         model.end()
-        show(shown("1", shownReader("1"), word = word("1", 4, 7)))
+        show(shown("1", shownReader("1", along = word("1", 4, 7)), word = word("1", 4, 7)))
         assertEquals(0, line.offset)
         val text = OpenedText("", "book", text, emptyMap(), 2, isChosen = true)
         model.begin(text, Opening.Place.Saved)

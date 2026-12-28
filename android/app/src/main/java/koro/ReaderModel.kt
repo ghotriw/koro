@@ -7,7 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import java.io.IOException
 import java.io.Serializable
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -18,13 +17,11 @@ import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryException
 import uniffi.koro.NewNote
 import uniffi.koro.OpeningPlace
-import uniffi.koro.PlayerButton
-import uniffi.koro.PlayerState
 import uniffi.koro.ReaderEvent
 import uniffi.koro.ReadingChapter
 import uniffi.koro.ReadingPlace
 import uniffi.koro.ReadingSpan
-import uniffi.koro.SeekTarget
+import uniffi.koro.SpokenWord
 import uniffi.koro.TextPlace
 import uniffi.koro.TextTarget
 
@@ -345,20 +342,6 @@ class ReaderModel(
         playback.send(ReaderEvent.WordTapped(word))
     }
 
-    /** A button of the player bar. */
-    fun press(button: PlayerButton) {
-        val status = playback.status
-        val seek = button as? PlayerButton.Seek
-        val target = seek?.to as? SeekTarget.Offset
-        if (target != null && status != null && (!status.controlsSound || library.player.held.state is PlayerState.Failed)) {
-            // There is only the text, and the player does not wait there for its audio.
-            val here = text.offset(seek.entry, target.v1.toInt()) ?: return
-            move { choose(here) { ReaderEvent.PlaceChosen(it) } }
-        } else {
-            playback.press(button)
-        }
-    }
-
     /** What would be noted of a selection; none when it goes over the end of a chapter, which a note belongs to. */
     fun newNote(selection: TextRange): NewNote? {
         val (chapter, start) = text.place(selection.min) ?: return null
@@ -371,9 +354,8 @@ class ReaderModel(
 
     // The player.
 
-    /** How long the text of the chapter is that the player bar controls. */
-    val playedLength: Int
-        get() = text.chapters.find { it.entry == playback.status?.entry }?.let { (it.end - it.start).toInt() } ?: 0
+    /** The chapter that the player bar controls, as it is shown. */
+    val playedChapter: ReadingChapter? get() = text.chapters.find { it.entry == playback.status?.entry }
 
     /** It has something else to show. */
     private fun soundMoved() {
@@ -386,7 +368,7 @@ class ReaderModel(
             val chapter = text.chapters.find { it.entry == go.place.entry && it.text == go.place.text }
             if (chapter != null) {
                 val target = (chapter.start + minOf(go.place.offset, chapter.end - chapter.start)).toInt()
-                origin.value = null
+                if (!status.isAway) origin.value = null
                 // At once: what is shown below goes from there.
                 offset = target
                 move { show(target) }
@@ -397,12 +379,8 @@ class ReaderModel(
         val goesAlong = status.follows && !status.isAway
         if (goesAlong && !wentAlong) origin.value = null
         wentAlong = goesAlong
-        val spoken = library.player.word?.let { word ->
-            text.chapters.find { it.entry == word.entry && it.text == word.text }
-                ?.let { TextRange((it.start + word.start).toInt(), (it.start + word.end).toInt()) }
-        }
-        text.spoken = spoken
-        val target = if (goesAlong) spoken ?: restOf(status) else null
+        text.spoken = library.player.word?.let(::rangeOf)
+        val target = playback.along?.let(::rangeOf)
         if (target == follow) return
         follow = target
         if (target == null) return
@@ -410,19 +388,9 @@ class ReaderModel(
         if (hold?.isActive != true) goAlong()
     }
 
-    /** Where the text belongs while no word is spoken. */
-    private fun restOf(status: ReaderPlayback.Status): TextRange? {
-        val sounding = text.chapters.find { it.entry == status.entry && it.end > it.start } ?: return null
-        val (start, length) = sounding.start.toInt() to (sounding.end - sounding.start).toInt()
-        if (status.controlsSound && !library.player.held.canSeek) {
-            // It waits for its audio at a place in the text, and its share is one of the text.
-            val place = start + (playback.progress.share * length).roundToInt().coerceAtMost(length - 1)
-            return TextRange(place, place + 1)
-        }
-        // Between two words.
-        follow?.let { if (text.chapterAt(it.min)?.entry == sounding.entry) return it }
-        return if (text.chapterAt(offset)?.entry != sounding.entry) TextRange(start, start + 1) else null
-    }
+    /** None in a chapter that is not here, or has another text. */
+    private fun rangeOf(word: SpokenWord): TextRange? = text.chapters.find { it.entry == word.entry && it.text == word.text }
+        ?.let { TextRange((it.start + word.start).toInt(), (it.start + word.end).toInt()) }
 
     /** There is a finger on the text, or no more. */
     fun held(isHeld: Boolean) {

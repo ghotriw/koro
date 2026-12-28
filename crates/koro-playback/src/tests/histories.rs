@@ -17,8 +17,8 @@ impl Random {
         (self.next() % end as u64) as usize
     }
 
-    fn one<T: Copy>(&mut self, of: &[T]) -> T {
-        of[self.below(of.len())]
+    fn one<T: Clone>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())].clone()
     }
 }
 
@@ -182,6 +182,12 @@ impl History {
     /// Where the user went is where their reader is, and the paused sound if that is what the reader controls.
     fn check_place(&self, event: &Event, is_behind: bool) {
         let test = &self.test;
+        for reader in &test.shown.readers {
+            let Some(along) = &reader.along else { continue };
+            assert!(reader.follows && !reader.is_away && reader.controls_sound, "{:#?}", self.done);
+            assert_eq!(Some(along.entry), test.shown.entry, "{:#?}", self.done);
+            assert!(test.shown.word.as_ref().is_none_or(|word| word == along), "{:#?}", self.done);
+        }
         let Event::Reader { reader, event: ReaderEvent::ReadTo(place) | ReaderEvent::PlaceChosen(place) } = event
         else {
             return;
@@ -257,9 +263,11 @@ impl History {
                     _ => self.test.shown.entry,
                 };
                 let entry = self.random.one(&[shown, shown, shown, None]).unwrap_or(self.test.entries[index]);
+                let there = self.test.library().entry(entry).map(|entry| entry.text);
+                let text = there.unwrap_or_else(|_| TextIdentity { version: 1, hash: "gone".into() });
                 let button = self.random.one(&[
                     Button::Seek { entry, to: Target::Seconds(seconds) },
-                    Button::Seek { entry, to: Target::Offset(offset) },
+                    Button::Seek { entry, to: Target::Offset { offset, text } },
                     Button::Skip(15.0),
                     Button::Skip(-30.0),
                     Button::SetRate(2.0),
@@ -298,6 +306,8 @@ impl History {
     fn press(&mut self, from: Source, button: Button) {
         let notes = match button {
             Button::SetRate(_) | Button::Decline => Notes::Nothing,
+            // Where there is only text it is a place the user chose.
+            Button::Seek { to: Target::Offset { .. }, .. } => Notes::Anything,
             Button::Pause | Button::Close | Button::Seek { .. } | Button::Skip(_) => Notes::Heard,
             _ => Notes::Anything,
         };

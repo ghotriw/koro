@@ -374,6 +374,17 @@ impl Test {
         self.press(Button::Seek { entry, to })
     }
 
+    /// The same in its text.
+    fn seek_text(&mut self, offset: u32) -> Vec<Command> {
+        let text = self.library().entry(self.shown.entry.unwrap()).unwrap().text;
+        self.seek(Target::Offset { offset, text })
+    }
+
+    fn seek_text_in(&mut self, reader: ReaderId, offset: u32) -> Vec<Command> {
+        let text = self.library().entry(self.reader(reader).entry).unwrap().text;
+        self.seek_in(reader, Target::Offset { offset, text })
+    }
+
     /// In what the bar of the reader shows.
     fn seek_in(&mut self, reader: ReaderId, to: Target) -> Vec<Command> {
         let entry = self.reader(reader).entry;

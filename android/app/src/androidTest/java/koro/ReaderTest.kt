@@ -209,6 +209,17 @@ class ReaderTest {
         assertEquals(chapter(1), place()!!.entry)
     }
 
+    /** Nothing plays, and the core sends the text there. */
+    @Test fun theSliderOfATextWithoutAudioMovesTheText() {
+        open(Opening.Place.Chapter(chapter(1), null))
+        compose.onNodeWithText("SECOND").assertExists()
+        compose.onNodeWithContentDescription("Chapter progress").performTouchInput { click(center) }
+        compose.waitUntil(5000) { (place()?.offset ?: 0u) > 1000u }
+        assertEquals(chapter(1), place()!!.entry)
+        compose.waitUntil(5000) { compose.onAllNodes(hasText("SECOND")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Play").assertExists()
+    }
+
     @Test fun anEmptyChapterOpensTheNextOne() {
         open(Opening.Place.Chapter(chapter(2), null))
         compose.onNodeWithText("FOUR").assertExists()

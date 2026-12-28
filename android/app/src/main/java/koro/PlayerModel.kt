@@ -53,10 +53,6 @@ data class HeldEntry(
     val isWanted: Boolean = false,
     /** It was only opened: no mini player. */
     val isPreview: Boolean = false,
-    /** Its audio is here, and maybe not loaded yet. */
-    val canSeek: Boolean = false,
-    val canGoNext: Boolean = false,
-    val canGoPrevious: Boolean = false,
     val question: PlayerQuestion? = null,
     val skipped: String? = null,
     val rate: Double = 1.0,
@@ -156,8 +152,8 @@ class PlayerModel(
 
     private fun show(shown: PlayerShown) {
         held = HeldEntry(
-            shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.canSeek, shown.canGoNext,
-            shown.canGoPrevious, shown.question, shown.skipped, shown.rate,
+            shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.question,
+            shown.skipped, shown.rate,
         )
         word = shown.word
         for (one in shown.readers) readers.find { it.id == one.reader }?.show(one)
@@ -190,6 +186,12 @@ class ReaderPlayback(private val player: PlayerModel, val id: ULong) {
         /** What the bar controls. */
         val entry: String,
         val controlsSound: Boolean,
+        /** The button is Pause. */
+        val isWanted: Boolean,
+        /** Else the bar moves in the text. */
+        val hasAudio: Boolean,
+        val canGoNext: Boolean,
+        val canGoPrevious: Boolean,
     )
 
     data class Progress(val seconds: Double = 0.0, val duration: Double? = null, val share: Double = 0.0)
@@ -198,6 +200,9 @@ class ReaderPlayback(private val player: PlayerModel, val id: ULong) {
     var status by mutableStateOf<Status?>(null)
         private set
     var progress by mutableStateOf(Progress())
+        private set
+    /** Where the text goes with the sound; none when it stays. */
+    var along: SpokenWord? = null
         private set
     /** Where the text has to go. Another number than `moved` goes there. */
     var go: ReaderMove? = null
@@ -216,13 +221,17 @@ class ReaderPlayback(private val player: PlayerModel, val id: ULong) {
     fun press(button: PlayerButton) = player.press(button, ButtonSource.Reader(id))
 
     fun show(shown: ShownReader) {
-        val now = Status(shown.follows, shown.isAway, shown.entry, shown.controlsSound)
+        val now = Status(
+            shown.follows, shown.isAway, shown.entry, shown.controlsSound, shown.isWanted, shown.hasAudio, shown.canGoNext,
+            shown.canGoPrevious,
+        )
         val isOther = now != status
         status = now
         val new = Progress(shown.seconds, shown.duration, shown.share)
         // While the sound goes on the bar would move by less than anybody sees.
         val isSmall = abs(new.seconds - progress.seconds) < 0.25 && new.duration == progress.duration && !isOther
-        if (!(isSmall && now.controlsSound && player.held.isWanted && player.held.canSeek)) progress = new
+        if (!(isSmall && now.isWanted && now.hasAudio)) progress = new
+        along = shown.along
         go = shown.go
         changed()
     }

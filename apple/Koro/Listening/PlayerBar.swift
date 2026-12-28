@@ -4,16 +4,16 @@ import SwiftUI
 /// The player of a reader: the time, a slider and the buttons, for the chapter that the core says.
 struct PlayerBar: View {
     let playback: ReaderPlayback
-    /// Of the text of the chapter, to move in one without audio.
-    let length: UInt32
+    /// The one it controls, as it is shown, to move in one without audio.
+    let chapter: ReadingChapter?
     let press: (PlayerButton) -> Void
     @Environment(PlayerModel.self) private var player
 
     static let skip = 10.0
 
     private var controlsSound: Bool { playback.status?.controlsSound == true }
-    private var isWanted: Bool { controlsSound && player.held.isWanted }
-    private var hasAudio: Bool { playback.progress.duration != nil || controlsSound && player.held.canSeek }
+    private var isWanted: Bool { playback.status?.isWanted == true }
+    private var hasAudio: Bool { playback.status?.hasAudio == true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,8 +23,12 @@ struct PlayerBar: View {
             HStack(spacing: 10) {
                 PlayerProgress(progress: progress, hasAudio: hasAudio) { share in
                     guard let entry else { return }
-                    let target = progress.duration.map { SeekTarget.seconds(share * $0) }
-                    press(.seek(entry: entry, to: target ?? .offset(UInt32(share * Double(length)))))
+                    if let duration = progress.duration {
+                        press(.seek(entry: entry, to: .seconds(share * duration)))
+                    } else if let chapter, let text = chapter.text {
+                        let offset = UInt32(share * Double(chapter.end - chapter.start))
+                        press(.seek(entry: entry, to: .offset(offset: offset, text: text)))
+                    }
                 }
                 .id(entry)
                 rate
@@ -34,7 +38,7 @@ struct PlayerBar: View {
             .frame(height: 32)
             HStack(spacing: 0) {
                 button("Previous", "backward.end.fill", 14) { press(.previous) }
-                    .disabled(!(controlsSound && player.held.canGoPrevious))
+                    .disabled(playback.status?.canGoPrevious != true)
                 button("Skip back 10 seconds", "gobackward.10", 21) { press(.skip(-Self.skip)) }
                     .disabled(!hasAudio)
                     .playerKey(.leftArrow)
@@ -46,7 +50,7 @@ struct PlayerBar: View {
                     .disabled(!hasAudio)
                     .playerKey(.rightArrow)
                 button("Next", "forward.end.fill", 14) { press(.next) }
-                    .disabled(!(controlsSound && player.held.canGoNext))
+                    .disabled(playback.status?.canGoNext != true)
             }
         }
         .buttonStyle(.plain)

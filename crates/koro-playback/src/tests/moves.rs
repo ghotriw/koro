@@ -115,7 +115,7 @@ fn when_nothing_there_can_be_played_it_stays_where_it_was() {
                 test.break_audio(index);
             }
             test.play_at(from, 40.0, playing);
-            test.press(button);
+            test.press(button.clone());
             test.settle();
             let expected = if playing { State::Playing } else { State::Paused };
             assert_eq!((test.held(), &test.shown.state, test.shown.seconds), (Some(from), &expected, 40.0));

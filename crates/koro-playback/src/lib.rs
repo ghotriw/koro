@@ -96,7 +96,7 @@ pub enum Event {
     Quitting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Button {
     Play,
     Pause,
@@ -117,10 +117,14 @@ pub enum Button {
     SetRate(f64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Seconds(f64),
-    Offset(u32),
+    /// In the text that the reader shows. The entry can have another one since.
+    Offset {
+        offset: u32,
+        text: TextIdentity,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

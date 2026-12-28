@@ -47,44 +47,47 @@ import uniffi.koro.ButtonSource
 import uniffi.koro.PlayDirection
 import uniffi.koro.PlayerButton
 import uniffi.koro.PlayerState
+import uniffi.koro.ReadingChapter
 import uniffi.koro.SeekTarget
 
 private const val SKIP = 10.0
 private val rates = listOf(0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 1.75)
 
-/** The player of a reader: the time, a slider and the buttons, for the chapter that the core says. `length` is that of its
- * text, to move in one without audio. */
+/** The player of a reader: the time, a slider and the buttons, for the chapter that the core says. `chapter` is that
+ * one as it is shown, to move in one without audio. */
 @Composable
-fun PlayerBar(playback: ReaderPlayback, length: Int, press: (PlayerButton) -> Unit) {
+fun PlayerBar(playback: ReaderPlayback, chapter: ReadingChapter?, press: (PlayerButton) -> Unit) {
     val held = LocalLibrary.current.player.held
-    val controlsSound = playback.status?.controlsSound == true
-    val isWanted = controlsSound && held.isWanted
-    val hasAudio = playback.progress.duration != null || controlsSound && held.canSeek
+    val status = playback.status ?: return
+    val hasAudio = status.hasAudio
     Surface(tonalElevation = 3.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp), Arrangement.Top, Alignment.CenterHorizontally) {
-            if (controlsSound) PlayerMessages(held)
+            if (status.controlsSound) PlayerMessages(held)
             Row(Modifier.widthIn(max = 480.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 // Another chapter must not get what the user drags in this one.
-                val (entry, progress) = playback.status?.entry to playback.progress
+                val (entry, progress) = status.entry to playback.progress
                 key(entry) {
                     PlayerProgress(progress, hasAudio, Modifier.weight(1f)) { share ->
                         val duration = progress.duration
-                        val target =
-                            if (duration != null) SeekTarget.Seconds(share * duration)
-                            else SeekTarget.Offset((share * length).toInt().toUInt())
-                        if (entry != null) press(PlayerButton.Seek(entry, target))
+                        val text = chapter?.text
+                        val target = when {
+                            duration != null -> SeekTarget.Seconds(share * duration)
+                            text != null -> SeekTarget.Offset((share * (chapter.end - chapter.start).toInt()).toUInt(), text)
+                            else -> return@PlayerProgress
+                        }
+                        press(PlayerButton.Seek(entry, target))
                     }
                 }
                 Rate(held.rate) { press(PlayerButton.SetRate(it)) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button("Previous", R.drawable.previous, 24.dp, controlsSound && held.canGoPrevious) { press(PlayerButton.Previous) }
+                Button("Previous", R.drawable.previous, 24.dp, status.canGoPrevious) { press(PlayerButton.Previous) }
                 Button("Skip back 10 seconds", R.drawable.back_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(-SKIP)) }
-                Button(if (isWanted) "Pause" else "Play", if (isWanted) R.drawable.pause else R.drawable.play, 40.dp) {
-                    press(if (isWanted) PlayerButton.Pause else PlayerButton.Play)
+                Button(if (status.isWanted) "Pause" else "Play", if (status.isWanted) R.drawable.pause else R.drawable.play, 40.dp) {
+                    press(if (status.isWanted) PlayerButton.Pause else PlayerButton.Play)
                 }
                 Button("Skip forward 10 seconds", R.drawable.forward_ten, 32.dp, hasAudio, "10") { press(PlayerButton.Skip(SKIP)) }
-                Button("Next", R.drawable.next, 24.dp, controlsSound && held.canGoNext) { press(PlayerButton.Next) }
+                Button("Next", R.drawable.next, 24.dp, status.canGoNext) { press(PlayerButton.Next) }
             }
         }
     }

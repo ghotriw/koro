@@ -16,15 +16,9 @@ final class PlayerModel {
         var isWanted = false
         /// It was only opened: no mini player.
         var isPreview = false
-        /// Its audio is here, and maybe not loaded yet.
-        var canSeek = false
-        var canGoNext = false
-        var canGoPrevious = false
         var question: PlayerQuestion?
         var skipped: String?
         var rate = 1.0
-
-        var hasFailed: Bool { if case .failed = state { true } else { false } }
     }
 
     private(set) var held = Held()
@@ -88,8 +82,7 @@ final class PlayerModel {
     private func show(_ shown: PlayerShown) {
         let now = Held(
             state: shown.state, entry: shown.entry, title: shown.title, folder: shown.folder, isWanted: shown.isWanted,
-            isPreview: shown.isPreview, canSeek: shown.canSeek, canGoNext: shown.canGoNext, canGoPrevious: shown.canGoPrevious,
-            question: shown.question, skipped: shown.skipped, rate: shown.rate)
+            isPreview: shown.isPreview, question: shown.question, skipped: shown.skipped, rate: shown.rate)
         if now != held { held = now }
         if shown.word != word { word = shown.word }
         readers.removeAll { $0.reader == nil }
@@ -116,6 +109,12 @@ final class ReaderPlayback {
         /// What the bar controls.
         var entry: String
         var controlsSound: Bool
+        /// The button is Pause.
+        var isWanted: Bool
+        /// Else the bar moves in the text.
+        var hasAudio: Bool
+        var canGoNext: Bool
+        var canGoPrevious: Bool
     }
 
     struct Progress: Equatable {
@@ -128,6 +127,8 @@ final class ReaderPlayback {
     /// None until the core knows the reader.
     private(set) var status: Status?
     private(set) var progress = Progress()
+    /// Where the text goes with the sound; none when it stays.
+    @ObservationIgnored private(set) var along: SpokenWord?
     /// Where the text has to go. Another number goes there.
     @ObservationIgnored private(set) var go: ReaderMove?
     /// Told after each answer that shows something else.
@@ -151,13 +152,15 @@ final class ReaderPlayback {
 
     fileprivate func show(_ shown: ShownReader) {
         let now = Status(
-            follows: shown.follows, isAway: shown.isAway, entry: shown.entry, controlsSound: shown.controlsSound)
+            follows: shown.follows, isAway: shown.isAway, entry: shown.entry, controlsSound: shown.controlsSound,
+            isWanted: shown.isWanted, hasAudio: shown.hasAudio, canGoNext: shown.canGoNext, canGoPrevious: shown.canGoPrevious)
         let isOther = now != status
         if isOther { status = now }
         let new = Progress(seconds: shown.seconds, duration: shown.duration, share: shown.share)
         // While the sound goes on the bar would move by less than anybody sees.
         let isSmall = abs(new.seconds - progress.seconds) < 0.25 && new.duration == progress.duration && !isOther
-        if new != progress, !(isSmall && now.controlsSound && player.held.isWanted && player.held.canSeek) { progress = new }
+        if new != progress, !(isSmall && now.isWanted && now.hasAudio) { progress = new }
+        along = shown.along
         go = shown.go
         changed()
     }

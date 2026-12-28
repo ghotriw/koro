@@ -281,18 +281,6 @@ final class ReaderModel {
         return choose(entry: entry, isHere ? place : 0, isChapter: !isHere)
     }
 
-    /// A button of the player bar.
-    func press(_ button: PlayerButton) {
-        if case .seek(let entry, .offset(let place)) = button, let status = playback.status,
-            !status.controlsSound || library.player.held.hasFailed
-        {
-            // There is only the text, and the player does not wait there for its audio.
-            choose(entry: entry, place, isChapter: false)
-        } else {
-            playback.press(button)
-        }
-    }
-
     // MARK: - The player
 
     /// The place in its chapter; none in one that cannot be read.
@@ -327,14 +315,19 @@ final class ReaderModel {
     private func soundMoved() {
         guard let shown, let status = playback.status else { return }
         /// The chapter, if it is here and in the text that the player means.
-        func chapter(_ entry: String, _ text: TextIdentity?) -> ReadingChapter? {
-            shown.source.chapters.first { $0.entry == entry && (text == nil || $0.text == text) }
+        func chapter(_ entry: String, _ text: TextIdentity) -> ReadingChapter? {
+            shown.source.chapters.first { $0.entry == entry && $0.text == text }
+        }
+        func range(_ word: SpokenWord) -> NSRange? {
+            chapter(word.entry, word.text).map {
+                NSRange(location: Int($0.start + word.start), length: Int(word.end - word.start))
+            }
         }
         if let go = playback.go, go.number != move {
             move = go.number
             if let chapter = chapter(go.place.entry, go.place.text) {
                 self.go(to: Int(chapter.start) + min(Int(go.place.offset), Int(chapter.end - chapter.start)))
-                origin = nil
+                if !status.isAway { origin = nil }
             }
         }
         // The player took the text along from where a link led, by a word or another chapter: there is nothing to go back to.
@@ -342,29 +335,9 @@ final class ReaderModel {
         let goesAlong = status.follows && !status.isAway
         if goesAlong, !wentAlong { origin = nil }
         wentAlong = goesAlong
-        let spoken = library.player.word.flatMap { word in
-            chapter(word.entry, word.text).map {
-                NSRange(location: Int($0.start + word.start), length: Int(word.end - word.start))
-            }
-        }
+        let spoken = library.player.word.flatMap(range)
         if spoken != word { word = spoken }
-        var target: NSRange?
-        if goesAlong {
-            target = spoken
-            if target == nil, let sounding = chapter(status.entry, nil), sounding.end > sounding.start {
-                let length = Int(sounding.end - sounding.start)
-                if status.controlsSound, !library.player.held.canSeek {
-                    // It waits for its audio at a place in the text, and its share is one of the text.
-                    let place = Int((playback.progress.share * Double(length)).rounded())
-                    target = NSRange(location: Int(sounding.start) + min(place, length - 1), length: 1)
-                } else if let follow, shown.chapter(at: follow.location)?.entry == sounding.entry {
-                    // Between two words.
-                    target = follow
-                } else if shown.chapter(at: offset)?.entry != sounding.entry {
-                    target = NSRange(location: Int(sounding.start), length: 1)
-                }
-            }
-        }
+        let target = playback.along.flatMap(range)
         guard target != follow else { return }
         follow = target
         guard let target else { return }
@@ -373,10 +346,10 @@ final class ReaderModel {
         if current?.entry != self.chapter?.entry { self.chapter = current }
     }
 
-    /// How long the text of the chapter is that the player bar controls.
-    var playedLength: UInt32 {
+    /// The chapter that the player bar controls, as it is shown.
+    var playedChapter: ReadingChapter? {
         let entry = playback.status?.entry
-        return shown?.source.chapters.first { $0.entry == entry }.map { $0.end - $0.start } ?? 0
+        return shown?.source.chapters.first { $0.entry == entry }
     }
 
     func addNote(_ range: NSRange) {
@@ -461,7 +434,7 @@ private struct Reader: View {
                             .ignoresSafeArea(edges: [.top, .horizontal])
                             .overlay { if scroll.isNeeded { ReaderScrollBar(scroll: scroll) } }
                         if model.playback.status != nil {
-                            PlayerBar(playback: model.playback, length: model.playedLength, press: model.press)
+                            PlayerBar(playback: model.playback, chapter: model.playedChapter, press: model.playback.press)
                         }
                     }
                     .asksToLeaveChapter(model.playback, player: library.player)

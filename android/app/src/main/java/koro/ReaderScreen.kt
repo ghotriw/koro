@@ -213,7 +213,7 @@ private fun Reader(
                 }
                 TextButton({ text.selection = null }) { Text("Cancel") }
             } else if (playback.status != null) {
-                PlayerBar(playback, model.playedLength, model::press)
+                PlayerBar(playback, model.playedChapter, playback::press)
             }
         },
     ) { padding ->
