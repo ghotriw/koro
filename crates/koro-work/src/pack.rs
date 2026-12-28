@@ -33,10 +33,9 @@ impl Pack {
     /// Those of this system.
     pub fn all() -> Vec<Self> {
         let manifests: &[&str] = if cfg!(target_vendor = "apple") {
-            &[include_str!("../manifests/phonon-apple.json")]
+            &[include_str!("../manifests/phonon-apple.json"), include_str!("../manifests/aligner-apple.json")]
         } else {
-            // Not published yet.
-            &[]
+            &[include_str!("../manifests/phonon-cpu.json"), include_str!("../manifests/aligner-cpu.json")]
         };
         manifests.iter().map(|manifest| Self::parse(manifest).expect("a test reads them")).collect()
     }

@@ -173,7 +173,7 @@ final class ReadingTests: XCTestCase {
         app.launch()
         app.buttons["Settings"].tap()
         // The mini player offers the same.
-        let form = app.collectionViews.firstMatch
+        let form = app.collectionViews.firstMatch.cells.containing(NSPredicate(format: "label BEGINSWITH 'Phonon'")).firstMatch
         let download = form.buttons["Download"]
         XCTAssert(download.waitForExistence(timeout: 10))
         keep(app, "voices missing")

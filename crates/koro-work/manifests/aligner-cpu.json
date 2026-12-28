@@ -1,0 +1,14 @@
+{
+  "id": "aligner",
+  "version": "conformer-ctc-small-en",
+  "repository": "ghotriw/koro-aligner-en",
+  "revision": "028abbb67d77b0aba0fd5d4948d0609e2d9ec7fc",
+  "unpacked": 0,
+  "files": [
+    {
+      "path": "conformer.onnx",
+      "size": 46419854,
+      "sha256": "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2"
+    }
+  ]
+}

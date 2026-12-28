@@ -13,12 +13,21 @@ fn parse(id: &str, revision: &str, files: &[(&str, u64)]) -> Result<Pack, String
 }
 
 #[test]
-fn the_manifests_of_this_system_can_be_read() {
-    let packs = Pack::all();
-    if cfg!(target_vendor = "apple") {
-        assert_eq!(packs[0].size(), 134_921_012);
-        assert_eq!(voices(&packs).len(), 25);
+fn the_manifests_of_all_systems_are_right() {
+    assert_eq!(Pack::all().iter().map(|pack| pack.id.as_str()).collect::<Vec<_>>(), ["phonon", "aligner"]);
+    let read = |name: &str| {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("manifests");
+        Pack::parse(&std::fs::read_to_string(folder.join(name)).unwrap()).unwrap()
+    };
+    for model in ["phonon", "aligner"] {
+        let (apple, cpu) = (read(&format!("{model}-apple.json")), read(&format!("{model}-cpu.json")));
+        assert_eq!((apple.id.as_str(), cpu.id.as_str()), (model, model));
+        // Or audio made on one system would be outdated on the other.
+        assert_eq!(apple.version, cpu.version);
     }
+    let offered = voices(&[read("phonon-apple.json")]);
+    assert_eq!(offered.len(), 25);
+    assert_eq!(offered, voices(&[read("phonon-cpu.json")]));
 }
 
 #[test]

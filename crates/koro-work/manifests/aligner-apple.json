@@ -1,0 +1,34 @@
+{
+  "id": "aligner",
+  "version": "conformer-ctc-small-en",
+  "repository": "ghotriw/koro-aligner-en",
+  "revision": "028abbb67d77b0aba0fd5d4948d0609e2d9ec7fc",
+  "unpacked": 0,
+  "files": [
+    {
+      "path": "conformer.mlmodelc/analytics/coremldata.bin",
+      "size": 243,
+      "sha256": "2bddb074912c70db57c9ee6b8e3c4361bca9e6e2e41d8efc9ab9369e837d1095"
+    },
+    {
+      "path": "conformer.mlmodelc/coremldata.bin",
+      "size": 438,
+      "sha256": "49ad3c90eccf0dd0df882525ab557ced83bc15903ac27e4b34efff83fe733da0"
+    },
+    {
+      "path": "conformer.mlmodelc/metadata.json",
+      "size": 2170,
+      "sha256": "bbd28f960d6e199319eed28e161c2b3eaf6ef993cd550c3a2f539355f8f09d25"
+    },
+    {
+      "path": "conformer.mlmodelc/model.mil",
+      "size": 441963,
+      "sha256": "0b22e7a24d8bbca73bb995fbab0ece32d42b64726c549b3e555f1827dca37123"
+    },
+    {
+      "path": "conformer.mlmodelc/weights/weight.bin",
+      "size": 27318978,
+      "sha256": "ea14785c4d19ee33cb0c247b4ada0c432de994bee21eb350eeb3c2059c41e424"
+    }
+  ]
+}
