@@ -206,8 +206,8 @@ the reader open.
 
 **3c. Away from the screen.** Background, Now Playing and MediaSession, headphones, interruptions.
 
-**Check:** after 3a and 3b, the tests of koro-swift for that part pass against the core. After 3c, two hours on a locked
-phone, across chapters, on iPhone and on Android.
+**Check:** after 3a and 3b, the tests of koro-swift for that part pass against the core. After 3c, half an hour on the
+locked Redmi, across chapters; an hour or more of ordinary listening on both phones without a cable before the release.
 
 **Behaviour is ported as it is.** No new playback features here. In a book, Next and Previous open the other chapter at
 its beginning, which drops the place it had: a book has one current place. On screen the app asks first, from the lock

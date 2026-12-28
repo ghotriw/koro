@@ -6,8 +6,9 @@ says who does what here.
 
 **State** (28 December 2026): 3a and 3b are done, on both systems: files and speech play, and the text goes along. Both were
 tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **3c has begun:**
-its details are under "Away from the screen", and steps 1 to 3 of its order are done. Apple is tried with speech on
-the iPhone 14 Pro, Android so far only in the emulator. Until then the model is placed by hand (20 under "Speech").
+its details are under "Away from the screen", and steps 1 to 3 of its order are done and tried by hand with speech on the
+iPhone 14 Pro and the Redmi 10C. Half an hour on the locked Redmi went well (step 5); longer listening without a cable stays open
+until the release. Until then the model is placed by hand (20 under "Speech").
 
 Left over from 3a and 3b:
 
@@ -525,8 +526,15 @@ The tests come before the code they test. What cannot be tested without a phone 
    output, they stay connected.
 4. By hand on both phones: a call, an alarm, another player, headphones pulled out during a file and during speech, two and three presses,
    the lock screen, swiping the app away.
-5. Two hours on each phone, locked and not charging, across chapters without audio. Noted before and after: battery, memory, how often it ran
-   dry. The Redmi has rules of its own against apps in the background; if they stop it, the setting that helps is written down here.
+5. Long listening on a locked phone. **Half an hour on the Redmi 10C is done** (28 December 2026): 28.5 minutes of speech on the speaker, 27 of
+   them with the screen off, on a cable while Android was told that there was none (`dumpsys battery unplug`), one look a minute.
+   - The app was not stopped, while the system ended others for want of memory. No setting of MIUI was changed for it.
+   - The player never stopped inside a chapter. Two chapters followed by themselves, with 0.8 and 0.6 s between the two sounds.
+   - Memory between 343 and 519 MB, without growth. The battery had 29 °C at the end, and Android reported no heat.
+   - The log has two short underruns of the phone's sound output, 2 s after the power button was pressed, and none after that.
+
+   **Open until the release:** ordinary listening on each phone, locked and not on a cable, for an hour or more. It is to show what half an
+   hour on a cable cannot: the use of the battery, deep sleep, and memory that grows slowly. It holds up no other work.
 
 ## Settled here
 
