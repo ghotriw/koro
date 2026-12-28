@@ -437,6 +437,131 @@ fn a_seek_in_the_text_of_a_chapter_that_waits_is_where_its_audio_starts() {
     }
 }
 
+/// Nothing sounds that would lead, and the audio can take long. It starts where the user has read to.
+#[test]
+fn reading_on_in_a_chapter_that_waits_is_reading() {
+    for is_told in [true, false] {
+        let mut test = book(&[Silent, Silent]);
+        test.open(1, 0);
+        test.press_in(1, Button::Play);
+        test.read(1, 0, WORDS[1]);
+        assert_eq!((test.entry(0).place, test.book_place()), (Some(WORDS[1]), Some((0, WORDS[1]))));
+        assert!(test.shown.is_wanted && matches!(test.shown.state, State::Waiting(_)));
+        assert!(test.reader(1).follows, "the text goes with the sound once it is there");
+        test.install(test.entries[0], 1.0);
+        if is_told {
+            test.tell();
+        }
+        // It has come before the player is told, too.
+        test.read(1, 0, WORDS[2]);
+        test.tell();
+        test.settle();
+        assert_eq!((&test.shown.state, test.shown.seconds), (&State::Playing, if is_told { 25.0 } else { 50.0 }));
+        // Now the sound leads.
+        test.read(1, 0, WORDS[3]);
+        assert_eq!(test.shown.seconds, if is_told { 25.0 } else { 50.0 });
+    }
+}
+
+/// The player waits on, and the reader is free: Play in it starts where the user reads.
+#[test]
+fn reading_on_past_a_chapter_that_waits_is_reading() {
+    let mut test = book(&[Silent, Audio]);
+    test.open(1, 0);
+    test.press_in(1, Button::Play);
+    test.read(1, 1, WORDS[2]);
+    assert_eq!((test.entry(1).place, test.book_place()), (Some(WORDS[2]), Some((1, WORDS[2]))));
+    assert_eq!((test.held(), test.shown.is_wanted, test.reader(1).follows), (Some(0), true, false));
+    test.press_in(1, Button::Play);
+    test.settle();
+    assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
+}
+
+/// Once the awaited audio is there it leads, and the book is where it sounds. Play can find it before the player is told.
+#[test]
+fn the_book_comes_to_the_audio_that_was_waited_for() {
+    for is_told in [true, false] {
+        let mut test = book(&[Silent, Audio]);
+        test.open(1, 0);
+        test.press_in(1, Button::Play);
+        test.read(1, 1, WORDS[2]);
+        test.install(test.entries[0], 1.0);
+        if is_told {
+            test.tell()
+        } else {
+            _ = test.press(Button::Play)
+        }
+        assert_eq!((test.held(), test.book_place()), (Some(0), Some((0, 0))));
+        test.press(Button::Pause);
+        test.tell();
+        assert_eq!((test.held(), test.entry(1).place), (Some(0), Some(WORDS[2])));
+    }
+}
+
+/// Its words can stop before the place that was read, and it goes on at the last one.
+#[test]
+fn awaited_audio_does_not_take_the_book_back_to_its_last_word() {
+    for (is_told, reads_on) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut test = book(&[Silent, Audio]);
+        test.open(1, 0);
+        test.press_in(1, Button::Play);
+        test.read(1, 0, WORDS[3]);
+        if reads_on {
+            test.read(1, 1, WORDS[1]);
+        }
+        test.install_words(test.entries[0], even_words(1.0)[..2].to_vec());
+        if is_told {
+            test.tell()
+        } else {
+            _ = test.press(Button::Play)
+        }
+        assert_eq!((test.held(), test.shown.seconds), (Some(0), 25.0));
+        assert_eq!((test.entry(0).place, test.book_place()), (Some(WORDS[3]), Some((0, WORDS[3]))));
+    }
+}
+
+/// The book opens where the user has read to, and Play starts there.
+#[test]
+fn a_reader_opened_again_is_free_while_another_chapter_waits() {
+    let mut test = book(&[Silent, Audio]);
+    test.open(1, 0);
+    test.press_in(1, Button::Play);
+    test.read(1, 1, WORDS[2]);
+    test.in_reader(1, ReaderEvent::Closed);
+    test.open(2, 1);
+    assert_eq!((test.reader(2).follows, test.reader(2).entry), (false, test.entries[1]));
+    // In the chapter that waits it goes along.
+    test.open(3, 0);
+    assert!(test.reader(3).follows);
+    test.press_in(2, Button::Play);
+    test.settle();
+    assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
+}
+
+/// A chapter opened from the contents is no reading there either, and a link leads away only until the user reads on.
+#[test]
+fn chapters_and_links_while_a_chapter_waits() {
+    let mut test = book(&[Silent, Silent]);
+    test.open(1, 0);
+    test.read(1, 0, WORDS[1]);
+    test.press_in(1, Button::Play);
+    test.in_reader(1, ReaderEvent::ChapterOpened(test.place(1, 0)));
+    assert_eq!((test.held(), test.book_place()), (Some(0), Some((0, WORDS[1]))));
+    // Of the chapter itself: it waits there, and the text goes along.
+    test.press_in(1, Button::Pause);
+    test.open(1, 0);
+    test.press_in(1, Button::Play);
+    test.in_reader(1, ReaderEvent::ChapterOpened(test.place(0, 0)));
+    assert_eq!((test.shown.share, test.shown.is_wanted, test.reader(1).follows), (0.0, true, true));
+    assert_eq!(test.book_place(), Some((0, WORDS[1])));
+
+    test.in_reader(1, ReaderEvent::LinkFollowed);
+    assert!(test.reader(1).is_away);
+    test.read(1, 1, WORDS[2]);
+    assert!(!test.reader(1).is_away);
+    assert_eq!(test.book_place(), Some((1, WORDS[2])));
+}
+
 #[test]
 fn reading_on_after_a_failure_is_where_play_begins() {
     let mut test = book(&[Audio]);

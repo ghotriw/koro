@@ -170,6 +170,9 @@ that the app gives it, and names it in its events.
   When the library has the new audio and the player was not told yet, what is noted is the place in the text.
 - Reading on in a part of the text without word times is noted where the user reads. koro-swift went back to the last word
   that has one.
+- While a chapter waits for its audio, reading is reading, also after Play: nothing sounds that would lead. The audio
+  starts where the user has read to in the chapter; in another one the player waits on, the reader is free, and the
+  book comes back once the audio plays. In koro-swift such reading was not saved.
 - What was heard before a read of the library failed is noted as soon as it can be read again.
 - A chapter that was only opened is not what the next launch brings back. In koro-swift it was.
 - The end of audio that was replaced meanwhile finishes nothing: the new audio goes on at the last word that was heard.

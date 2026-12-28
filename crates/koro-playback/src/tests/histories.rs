@@ -102,6 +102,7 @@ impl History {
         let notes = if self.test.machine.owes() { Notes::Anything } else { notes };
         let before = self.whereabouts();
         let was_wanted = self.test.shown.is_wanted;
+        let was_waiting = was_wanted && matches!(self.test.shown.state, State::Waiting(_));
         let held = self.test.shown.entry;
         let number = self.test.player.sound.as_ref().map(|sound| sound.number);
         let starts = matches!(
@@ -163,7 +164,13 @@ impl History {
             let is_allowed = notes == Notes::Anything || notes == Notes::Heard && is_held;
             assert!(is_allowed || of_entry(before) == of_entry(after), "{index}: {:#?}", self.done);
             let of_book = |at: &Option<Whereabouts>| at.as_ref().and_then(|at| at.book);
-            assert!(notes != Notes::Nothing || of_book(before) == of_book(after), "{:#?}", self.done);
+            // Any event can find the audio that the held entry waited for: it plays, and the book comes to it.
+            let has_come = was_waiting
+                && is_behind
+                && self.test.player.sound.as_ref().is_some_and(|sound| sound.plays)
+                && of_book(after).is_some_and(|(place, _)| Some(place.entry) == held);
+            let is_allowed = notes != Notes::Nothing || has_come;
+            assert!(is_allowed || of_book(before) == of_book(after), "{:#?}", self.done);
         }
         if let Some(number) = number
             && self.test.player.sound.as_ref().is_none_or(|sound| sound.number != number)

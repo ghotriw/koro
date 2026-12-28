@@ -618,6 +618,7 @@ impl Turn<'_> {
     fn start(&mut self) -> Result<()> {
         let Some(held) = &self.machine.held else { return Ok(()) };
         let id = held.track.id;
+        let was_waiting = held.phase == Phase::Waiting;
         if held.sound.is_none() {
             // Also while it waits: the audio may have come, or the library can be read again.
             let Some(track) = self.library.track(id)? else { return self.entry_is_gone() };
@@ -631,7 +632,7 @@ impl Turn<'_> {
         held.has_played = true;
         held.rests_finished = false;
         if held.sound.is_none() && held.phase != Phase::Waiting || held.wants {
-            return Ok(());
+            return if was_waiting { self.awaited_came() } else { Ok(()) };
         }
         held.wants = true;
         held.noted_at = self.now;
@@ -642,6 +643,28 @@ impl Turn<'_> {
         }
         self.note_opened()?;
         self.note_listening(false)
+    }
+
+    /// The audio that the user waited for is there. Meanwhile they can have read elsewhere in the book; now the sound leads.
+    fn awaited_came(&mut self) -> Result<()> {
+        let Some(held) = self.machine.held.as_ref().filter(|held| held.wants && held.sound.is_some()) else {
+            return Ok(());
+        };
+        if held.is_opened {
+            return self.save(true, Some(true));
+        }
+        let Place { entry, mut offset, text } = held.place();
+        if let Some((read, _)) = held.track.at.place.filter(|_| held.is_from_saved)
+            && held.track.is_untimed(read)
+        {
+            // The audio cannot say where in the rest of the text the user is.
+            offset = read;
+        }
+        if held.track.at.book.as_ref().is_some_and(|(book, _)| (book.entry, book.offset) == (entry, offset)) {
+            return Ok(());
+        }
+        self.note(&[Progress::CameTo { entry, offset, text }])?;
+        self.remember(false, true)
     }
 
     /// Where audio starts that came while the entry waited for it; none for the saved place.
@@ -685,7 +708,6 @@ impl Turn<'_> {
         if held.sound.is_none() {
             // A chapter that waits has only a text.
             if let (Phase::Waiting, Target::Offset(offset)) = (held.phase, target) {
-                // Also while it is wanted: this is no reading, which the sound would lead.
                 let Place { entry, text, .. } = held.place();
                 self.note(&[Progress::Read { entry, offset, text }])?;
                 self.remember(true, true)?;
@@ -1351,7 +1373,12 @@ impl Turn<'_> {
             go: None,
         };
         let played = self.machine.held.as_ref().filter(|held| held.has_played && reader.shows(held));
-        reader.follows = !is_chosen && played.is_some_and(|held| held.wants || held.place() == reader.place);
+        // What waits for its audio leads only the readers of its own chapter.
+        reader.follows = !is_chosen
+            && played.is_some_and(|held| match held.phase {
+                Phase::Waiting if held.wants => held.track.id == reader.place.entry,
+                _ => held.wants || held.place() == reader.place,
+            });
         let place = reader.place.clone();
         self.machine.readers.push(reader);
         self.rest_reader(id, !is_chosen)?;
@@ -1402,15 +1429,22 @@ impl Turn<'_> {
         self.open_last_reader()
     }
 
-    /// Whether what the user reads is a text whose audio they want to play: then the audio leads, and reading in it changes
-    /// nothing.
+    /// Whether what the user reads is a text whose audio plays or loads: then the audio leads, and reading in it changes
+    /// nothing. A chapter that waits for its audio leads nowhere, and that can take long.
     fn plays(&self, track: &Track) -> bool {
-        self.machine.held.as_ref().is_some_and(|held| held.wants && held.is_in_text_of(track))
+        let held = self.machine.held.as_ref();
+        held.is_some_and(|held| held.wants && held.phase != Phase::Waiting && held.is_in_text_of(track))
+    }
+
+    /// Whether the user wants this entry to play, and it waits for its audio.
+    fn is_awaited(&self, track: &Track) -> bool {
+        let held = self.machine.held.as_ref();
+        held.is_some_and(|held| held.wants && held.phase == Phase::Waiting && held.track.id == track.id)
     }
 
     fn read_in(&mut self, id: ReaderId, place: Place, is_named: bool, is_reading: bool) -> Result<()> {
         let Some(track) = self.library.track(place.entry)? else { return Ok(()) };
-        let plays = self.plays(&track);
+        let (plays, is_awaited) = (self.plays(&track), self.is_awaited(&track));
         let Some(reader) = self.machine.reader(id) else { return Ok(()) };
         if plays && reader.is_away {
             // Its place is still the one before the link.
@@ -1420,7 +1454,9 @@ impl Turn<'_> {
         if plays {
             return self.rest_reader(id, false);
         }
-        (reader.follows, reader.is_away) = (false, false);
+        // The text goes along once the awaited audio is there.
+        reader.follows &= is_awaited && !reader.is_away;
+        reader.is_away = false;
         self.read_to(&place, is_named, is_reading)?;
         self.rest_reader(id, false)
     }
@@ -1432,8 +1468,21 @@ impl Turn<'_> {
         if self.plays(&track) {
             return Ok(());
         }
-        self.catch_up(&track)?;
         let read = Progress::Read { entry: place.entry, offset: place.offset, text: place.text.clone() };
+        if is_reading && self.is_awaited(&track) && track.text == place.text {
+            // The audio starts here, also when it has come and the player was not told yet.
+            self.note(&[read])?;
+            self.remember(true, true)?;
+            if let Some(held) = &mut self.machine.held {
+                (held.opened_at, held.was_tapped) = (None, false);
+            }
+            self.note_used()?;
+            return self.catch_up(&track);
+        }
+        self.catch_up(&track)?;
+        if self.plays(&track) {
+            return Ok(());
+        }
         if track.text != place.text {
             // The text is another one since. The library knows where the place went, and the player gets it from there.
             return if is_reading { self.note(&[read]).map(drop) } else { Ok(()) };
@@ -1483,14 +1532,20 @@ impl Turn<'_> {
             // It failed, and Play begins here.
             held.seconds = track.resume_time(place.offset).unwrap_or(0.0);
             self.remember(true, true)?;
+        } else if self.machine.held.as_ref().is_some_and(|held| held.is_in_text_of(&track)) {
+            // Another chapter waits for its audio. The place of the book is from here.
+            self.remember(false, true)?;
         }
         Ok(())
     }
 
-    /// Whether reading in this text moves the audio: in the paused one, and in one that was only opened, where nothing but
+    /// Whether reading in this text moves the audio: in the paused one, in the chapter that is waited for, and in one that was only opened, where nothing but
     /// files is loaded. Reading another text leaves the player alone.
     fn leads(&self, track: &Track) -> bool {
         let Some(held) = &self.machine.held else { return track.file().is_some() };
+        if self.is_awaited(track) {
+            return true;
+        }
         if held.wants || held.track.id == track.id && matches!(held.phase, Phase::Failed(_)) {
             // What failed stays a failure until Play.
             return false;
@@ -1619,13 +1674,14 @@ impl Turn<'_> {
         }
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         if new.file().is_some() {
+            let was_waiting = held.phase == Phase::Waiting;
             let at = self.audio_start(&new);
             let was_opened = at.is_some() && !self.machine.held.as_ref().is_some_and(|held| held.was_tapped);
             self.load(id, at, false)?;
             if was_opened {
                 self.wait_to_note();
             }
-            return Ok(());
+            return if was_waiting { self.awaited_came() } else { Ok(()) };
         }
         if held.phase == Phase::Waiting {
             // It has no audio to lose.
