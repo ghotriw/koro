@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         enableEdgeToEdge()
         val app = application as KoroApp
+        app.library.nowPlaying.surface = app.sessionPlayer
         app.library.open()
         if (state == null) importFrom(intent)
         setContent {

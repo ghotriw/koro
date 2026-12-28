@@ -62,6 +62,7 @@ class LibraryModel(
     settings: PlayerSettings,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    awake: Awake? = null,
 ) {
     private val core = CompletableDeferred<Core>()
     /** One change at a time, in the order they were asked for: of two places the later one stays. */
@@ -77,7 +78,14 @@ class LibraryModel(
     private val isStoring = AtomicBoolean()
 
     /** What plays. */
-    val player = PlayerModel(sound, settings, scope, io, ::store) { core.await().player }
+    val player = PlayerModel(sound, settings, scope, io, ::store, awake) { core.await().player }
+
+    /** What the lock screen shows of it. */
+    val nowPlaying = NowPlaying()
+
+    init { player.told = { nowPlaying.show(it, folder(it.folder)) } }
+
+    private fun folder(id: String?) = folders?.find { it.id == id }
 
     /** Why the library could not be opened. */
     var failure by mutableStateOf<LibraryException?>(null)
@@ -147,7 +155,10 @@ class LibraryModel(
             while (isStale) {
                 isStale = false
                 hasOldPlaces = false
-                attempt { folders = ask { it.folders() } }
+                attempt {
+                    folders = ask { it.folders() }
+                    nowPlaying.foldersChanged(::folder)
+                }
             }
         } finally {
             isRefreshing = false

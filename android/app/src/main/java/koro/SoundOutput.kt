@@ -1,8 +1,6 @@
 package koro
 
 import android.content.Context
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -20,6 +18,7 @@ import java.io.File
 import uniffi.koro.KoroPlayerInterface
 import uniffi.koro.PlayerAction
 import uniffi.koro.PlayerCommand
+import uniffi.koro.PlayerEvent
 import uniffi.koro.SoundReport
 
 /** Does what the core says with the sound, and tells what came of it. A report has the number of the command it is about. */
@@ -27,20 +26,120 @@ interface SoundOutput {
     var report: (ULong, SoundReport) -> Unit
     /** Calls back once the core has dealt with all reports so far. */
     var settle: (() -> Unit) -> Unit
+    /** Tells what the system does with the sound of all apps: an interruption, or an output that is gone. */
+    var happened: (PlayerEvent) -> Unit
+    /** The user wants something to sound, also while there is nothing yet: it waits, or the next chapter is on its way. */
+    var isWanted: Boolean
     /** `core` is the player that says it, which has the sound of speech. */
     fun carryOut(command: PlayerCommand, core: KoroPlayerInterface)
 }
 
 /** Sounds files and speech with Media3, on the main thread. It decides nothing: what sounds, from where and what comes next are
  * commands. */
-class SystemSound(private val context: Context, private val isMuted: Boolean = false) : SoundOutput {
+class SystemSound(
+    private val context: Context, private val isMuted: Boolean = false, private val focus: SoundFocus = AudioFocus(context),
+) : SoundOutput {
     override var report: (ULong, SoundReport) -> Unit = { _, _ -> }
     override var settle: (() -> Unit) -> Unit = {}
+    override var happened: (PlayerEvent) -> Unit = {}
+    override var isWanted = false
+        set(value) {
+            field = value
+            listen()
+        }
 
     private var loaded: LoadedSound? = null
     private var prepared: PreparedFile? = null
     private val maker = SpeechMaker()
-    private val focus = AudioFocus(context)
+    /** The number of the last `Activate`, until the focus is let go. */
+    private var activation: ULong? = null
+    /** The system has given the focus, and not taken it. */
+    private var hasFocus = false
+        set(value) {
+            field = value
+            loaded?.maySound = maySound
+        }
+    /** The last `Activate` is answered, and no output was lost since. */
+    private var isActivated = false
+        set(value) {
+            field = value
+            loaded?.maySound = maySound
+        }
+    /** Else nothing sounds: the core can still say that something plays before it hears what happened. */
+    private val maySound get() = hasFocus && isActivated
+    /** The system stopped a sound that was wanted, and that has not ended. */
+    private var isInterrupted = false
+    /** An output was lost, and the core has not heard of it yet: until then an `Activate` is of an older answer. */
+    private var isOutputLost = false
+    /** How often something happened to the focus or the output. */
+    private var happenings = 0
+
+    init { focus.happened = ::focusHappened }
+
+    private fun focusHappened(event: PlayerEvent) {
+        // The core says so too, but only once it has heard of it.
+        when (event) {
+            PlayerEvent.OutputLost -> {
+                isOutputLost = true
+                // Now only the user goes on.
+                isInterrupted = false
+                loaded?.plays = false
+                isActivated = false
+            }
+            PlayerEvent.InterruptionBegan -> {
+                isInterrupted = isInterrupted || isWanted
+                loaded?.plays = false
+                hasFocus = false
+            }
+            is PlayerEvent.InterruptionEnded -> hasFocus = event.resumes
+            else -> {}
+        }
+        happened(event)
+        listen()
+        happenings += 1
+        val last = happenings
+        settle { if (happenings == last) coreHasHeard(event) }
+    }
+
+    /** It has also said whether the sound goes on. */
+    private fun coreHasHeard(event: PlayerEvent) {
+        isOutputLost = false
+        if (event !is PlayerEvent.InterruptionEnded) return
+        isInterrupted = false
+        listen()
+        letGoIfUnwanted()
+    }
+
+    /** Headphones that are pulled out while a call interrupts it must not leave the speaker to go on. */
+    private fun listen() { focus.hearsOutput = isInterrupted || isWanted }
+
+    /** The core keeps the focus in a pause, but not one that came back when nobody wants it, or that of what is finished. */
+    private fun letGoIfUnwanted() {
+        if (!hasFocus || loaded?.isWanted == true) return
+        letGo()
+    }
+
+    private fun letGo() {
+        hasFocus = false
+        focus.abandon()
+    }
+
+    private fun activate(number: ULong) {
+        activation = number
+        var isAnswered = false
+        focus.request { isThere ->
+            isAnswered = true
+            // Only the last one counts.
+            if (activation == number) {
+                isActivated = isThere && !isOutputLost
+                // The system can have given it back after a call, and still not let the app use it.
+                if (isThere) hasFocus = true else letGo()
+            }
+            report(number, if (isThere) SoundReport.Activated else SoundReport.ActivationFailed)
+        }
+        // It may be refused, whatever was there before.
+        if (!isAnswered) isActivated = false
+    }
 
     override fun carryOut(command: PlayerCommand, core: KoroPlayerInterface) {
         val number = command.number
@@ -51,17 +150,20 @@ class SystemSound(private val context: Context, private val isMuted: Boolean = f
                 if (ready != null) prepared = null
                 val player = ready?.take() ?: playerOf(action.file)
                 if (action.start > 0) player.seekTo(milliseconds(action.start))
-                loaded = LoadedSound(number, player, action.rate, action.plays, null, this)
+                loaded = LoadedSound(number, player, action.rate, action.plays, maySound, null, this, ::soundIsOver)
             }
             is PlayerAction.Speak -> {
                 loaded?.end()
                 val speech = SpeechSource { from, count -> core.take(number, from, count) }
                 val player = newPlayer(EarlySound(context)).apply { setMediaSource(speech) }
-                loaded = LoadedSound(number, player, action.rate, action.plays, speech, this)
+                loaded = LoadedSound(number, player, action.rate, action.plays, maySound, speech, this, ::soundIsOver)
             }
             PlayerAction.Make -> maker.make(core, number) { report(number, it) }
             PlayerAction.Start -> loaded?.plays = true
-            PlayerAction.Stop -> loaded?.plays = false
+            PlayerAction.Stop -> {
+                loaded?.plays = false
+                focus.stopWaiting()
+            }
             is PlayerAction.Seek -> loaded?.seek(action.seconds, action.plays, number)
             is PlayerAction.SetRate -> loaded?.setRate(action.v1)
             PlayerAction.Unload -> {
@@ -76,10 +178,16 @@ class SystemSound(private val context: Context, private val isMuted: Boolean = f
                 prepared?.end()
                 prepared = null
             }
-            PlayerAction.Activate -> report(number, if (focus.request()) SoundReport.Activated else SoundReport.ActivationFailed)
-            PlayerAction.Deactivate -> focus.abandon()
+            PlayerAction.Activate -> activate(number)
+            PlayerAction.Deactivate -> {
+                activation = null
+                letGo()
+            }
         }
     }
+
+    /** A sound ended or failed. What comes next may be loaded in the answer to that. */
+    private fun soundIsOver() = settle(::letGoIfUnwanted)
 
     /** It has begun to read the file. */
     private fun playerOf(file: String) = newPlayer().apply {
@@ -107,8 +215,10 @@ private class LoadedSound(
     private val player: ExoPlayer,
     rate: Double,
     plays: Boolean,
+    maySound: Boolean,
     private val speech: SpeechSource?,
     private val output: SoundOutput,
+    private val told: () -> Unit,
 ) : Player.Listener {
     var plays = plays
         set(value) {
@@ -117,6 +227,18 @@ private class LoadedSound(
             letPlay()
             tell()
         }
+    /** Else the sound waits. */
+    var maySound = maySound
+        set(value) {
+            if (field == value) return
+            field = value
+            if (isOver) return
+            letPlay()
+            tell()
+        }
+    private val sounds get() = plays && maySound
+    /** It plays, or would if it could. */
+    val isWanted get() = plays && !hasEnded && !isOver
 
     private var isLoaded = false
     /** The number of the last seek, until it is done. */
@@ -155,12 +277,12 @@ private class LoadedSound(
     fun setRate(rate: Double) { if (!isOver) player.setPlaybackSpeed(rate.toFloat()) }
 
     private fun letPlay() {
-        player.playWhenReady = plays
+        player.playWhenReady = sounds
         began = null
         if (speech == null) return
         // A pause drops the group of sentences that is not whole, and it is made again. So the player must not keep some of it.
         // Stopped it knows its place, and also looks for sound no more.
-        if (plays) player.prepare() else player.stop()
+        if (sounds) player.prepare() else player.stop()
     }
 
     fun seek(seconds: Double, plays: Boolean, number: ULong) {
@@ -188,6 +310,7 @@ private class LoadedSound(
         android.util.Log.w("Koro", "The audio cannot be played", error)
         end()
         report(number, SoundReport.Failed)
+        told()
     }
 
     /** What is new since the last time. */
@@ -206,12 +329,13 @@ private class LoadedSound(
             seeking = null
         }
         // At the end it stays there: it is told when the sound comes to it, not when paused sound was brought there.
-        if (state == Player.STATE_ENDED && plays && !hasEnded) {
+        if (state == Player.STATE_ENDED && sounds && !hasEnded) {
             hasEnded = true
             report(number, SoundReport.Ended)
+            told()
         }
         val canRunDry = speech != null && isLoaded && state == Player.STATE_BUFFERING
-        if (plays && (state == Player.STATE_READY || canRunDry)) clock.postDelayed(ticker, 50)
+        if (sounds && (state == Player.STATE_READY || canRunDry)) clock.postDelayed(ticker, 50)
     }
 
     private fun tick() {
@@ -233,7 +357,7 @@ private class LoadedSound(
             // Else the player would take itself for ready, and later for stuck. It goes on from what was heard, and only once the
             // core knows: from then on it gives nothing before there is enough, and until then every moment of it would sound alone.
             player.stop()
-            output.settle { if (plays && !isOver) player.prepare() }
+            output.settle { if (sounds && !isOver) player.prepare() }
         } else if (isReady) {
             isDry = false
         }
@@ -267,25 +391,5 @@ private class PreparedFile(val number: ULong, private val player: ExoPlayer, pri
     fun end() {
         player.removeListener(this)
         player.release()
-    }
-}
-
-/** The right to sound: the system stops others for it. That another app takes it is not heard yet. */
-private class AudioFocus(context: Context) {
-    private val manager = context.getSystemService(AudioManager::class.java)
-    private val attributes = android.media.AudioAttributes.Builder()
-        .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes).build()
-    private val main = Handler(Looper.getMainLooper())
-
-    fun request(): Boolean {
-        main.removeCallbacksAndMessages(null)
-        return manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-
-    /** A moment later, so that it is not let go between two chapters. */
-    fun abandon() {
-        main.removeCallbacksAndMessages(null)
-        main.postDelayed({ manager.abandonAudioFocusRequest(request) }, 1000)
     }
 }

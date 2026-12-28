@@ -6,8 +6,8 @@ says who does what here.
 
 **State** (28 December 2026): 3a and 3b are done, on both systems: files and speech play, and the text goes along. Both were
 tried by hand on the iPhone 14 Pro and the Redmi 10C, and speech is measured there (see "Measured"). **3c has begun:**
-its details are under "Away from the screen", and steps 1 and 2 of its order are done, and tried with speech on
-the iPhone 14 Pro. Until then the model is placed by hand (20 under "Speech").
+its details are under "Away from the screen", and steps 1 to 3 of its order are done. Apple is tried with speech on
+the iPhone 14 Pro, Android so far only in the emulator. Until then the model is placed by hand (20 under "Speech").
 
 Left over from 3a and 3b:
 
@@ -498,8 +498,31 @@ The tests come before the code they test. What cannot be tested without a phone 
    Tried by hand on the iPhone 14 Pro with speech, and right: the lock screen, headphones that go, one, two and three presses,
    interruptions, another player. With a file that waits for phase 4, since until then the app itself has no way to get one: the slider
    and the time on the lock screen, and headphones that go.
-3. Android: focus, outputs and the wake lock; then the service and its session. The same tests for the player of the session, and that
-   each button is the right event, that waiting is no playing, and that one session goes from a file to speech.
+3. Done. Android: focus, outputs and the wake lock; then the service and its session. The same tests for what the session is told, and
+   that each button is the right event, that waiting is no playing, and that one session goes from a file to speech.
+   `NowPlaying` decides what the system hears of and when, `SessionPlayer` shows it to Media3, and `PlaybackService` only keeps the app
+   alive. What came out differently, or was not known before:
+   - **Speech that is prepared is shown as playing, and not as buffering:** for that Android shows a wheel in place of Pause, for as long
+     as speech is made. Speech has no time that could run on meanwhile. A file is buffering, for a moment.
+   - **Next and Previous need the overflow** among their places, or the lock screen leaves them out.
+   - **The time is not sent every 3 seconds,** as Media3 does by itself.
+   - **Headphones are listened to only while the user wants sound,** also during a call and while an entry waits for its audio. What the system could not deliver to an app that
+     slept comes later, and would stop the next Play.
+   - **The service has no intent filter,** so that a button of headphones does not start it once the app is gone. The session is made
+     and ends with the service. If the system ends that in a long pause, the lock screen is empty until the next Play in the app.
+   - **A lost output closes the sound until the next `Activate`,** which every Play asks for: an older answer of the core, such as another
+     chapter, must not sound on the speaker before the core has heard of it. For the same reason an `Activate` that comes before
+     the core has heard of it opens nothing, and one that waits for the service closes what was open before.
+   - **The focus is looked at again after a failure too,** as after the end: when nothing more in a collection can be played, the core goes
+     back to the last one that could and says nothing of the focus.
+   - **The app waits up to 2 s for the service** to come to the foreground before it asks for the focus. In the emulator that took 40 ms.
+   Tried in the emulator with Android 15 and speech: a call that begins and ends, Pause and Play on a locked phone whose service had left the
+   foreground (with 5 s in place of the 10 minutes), one and two presses, and swiping the app away while it plays and while it is paused.
+   Not possible there: headphones that are pulled out.
+   Tried by hand on the Redmi 10C with speech, and right: the lock screen, one, two and three presses, another player, Play on the lock
+   screen after 2 minutes, swiping the app away, a pause during a call, and Bluetooth that is turned off: it pauses, and headphones that
+   connect while it plays take the sound over. AirPods taken out of the ears stop nothing on Android, as in Spotify: that is no lost
+   output, they stay connected.
 4. By hand on both phones: a call, an alarm, another player, headphones pulled out during a file and during speech, two and three presses,
    the lock screen, swiping the app away.
 5. Two hours on each phone, locked and not charging, across chapters without audio. Noted before and after: battery, memory, how often it ran

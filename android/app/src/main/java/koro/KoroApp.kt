@@ -17,6 +17,8 @@ class KoroApp : Application() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    val library by lazy { LibraryModel(LibraryFolder(this), SystemSound(this), StoredSettings(this), scope) }
+    val library by lazy { LibraryModel(LibraryFolder(this), SystemSound(this), StoredSettings(this), scope, awake = WakeLock(this)) }
+    /** What the lock screen shows and controls. */
+    val sessionPlayer by lazy { SessionPlayer(this, library.player) }
     val importer by lazy { BookImporter(this, library, scope) }
 }

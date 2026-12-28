@@ -19,6 +19,7 @@ import uniffi.koro.PlayerEvent
 import uniffi.koro.PlayerFailure
 import uniffi.koro.PlayerState
 import uniffi.koro.SoundReport
+import uniffi.koro.WaitingFor
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerModelTest {
@@ -110,6 +111,44 @@ class PlayerModelTest {
         assertEquals(true, prepares(PlayerState.Preparing, canSeek = false))
         assertEquals(false, prepares(PlayerState.Preparing, canSeek = true))
         assertEquals(false, prepares(PlayerState.Playing, canSeek = false))
+    }
+
+    /** While speech is made nothing sounds, and nothing else keeps the phone awake. */
+    @Test fun thePhoneStaysAwakeOnlyWhileItPlaysOrIsAboutTo() = runTest {
+        val awake = FakeAwake()
+        val scheduler = StandardTestDispatcher(testScheduler)
+        val library = library(core, CoroutineScope(scheduler), scheduler, player, awake = awake)
+        library.open()
+        val states = listOf(
+            PlayerState.Preparing, PlayerState.Playing, PlayerState.Paused, PlayerState.Playing, PlayerState.Waiting(WaitingFor.MODEL),
+            PlayerState.Playing, PlayerState.Finished, PlayerState.Idle)
+        val held = states.map { state ->
+            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state), false) }
+            library.player.send(PlayerEvent.CameToFront)
+            advanceUntilIdle()
+            awake.isHeld
+        }
+        assertEquals(listOf(true, true, false, true, false, true, false, false), held)
+    }
+
+    /** What it waits for may come when the headphones are gone. */
+    @Test fun theSoundKnowsThatItIsWantedAlsoWhileItWaits() = runTest {
+        val library = library()
+        library.open()
+        for (isWanted in listOf(true, false)) {
+            player.answer = { PlayerAnswer(emptyList(), shown("a", isWanted = isWanted).copy(state = PlayerState.Waiting(WaitingFor.MODEL)), false) }
+            library.player.send(PlayerEvent.CameToFront)
+            advanceUntilIdle()
+            assertEquals(isWanted, sound.isWanted)
+        }
+    }
+
+    @Test fun whatTheSystemDoesIsAnEvent() = runTest {
+        val library = library()
+        library.open()
+        sound.happened(PlayerEvent.OutputLost)
+        advanceUntilIdle()
+        assertEquals(PlayerEvent.OutputLost, player.events.last())
     }
 
     @Test fun theMiniPlayerIsForWhatTheScreenDoesNotShow() {

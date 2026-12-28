@@ -58,11 +58,31 @@ class Speaking : KoroPlayerInterface {
     }
 }
 
+/** The focus is there at once, until a test says otherwise. */
+class FakeFocus : SoundFocus {
+    override var happened: (PlayerEvent) -> Unit = {}
+    override var hearsOutput = false
+    var isGranted = true
+    /** Then the answers wait here. */
+    var waits = false
+    var waiting: ((Boolean) -> Unit)? = null
+    var isHeld = false
+
+    override fun request(answer: (Boolean) -> Unit) {
+        if (waits) waiting = answer else answer(isGranted.also { isHeld = it })
+    }
+    override fun stopWaiting() { waiting = null }
+    override fun abandon() { isHeld = false }
+}
+
 /** The sound of the app, told what to do as the core tells it. Nothing is heard. */
 abstract class SoundTest {
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()!!
     protected val core = Speaking()
-    private val sound = SystemSound(instrumentation.targetContext, isMuted = true)
+    protected val focus = FakeFocus()
+    private val sound = SystemSound(instrumentation.targetContext, isMuted = true, focus)
+    /** What the core was told of the system. */
+    protected val events = mutableListOf<PlayerEvent>()
     /** How long the main thread has other work once something is loaded, in milliseconds. */
     @Volatile protected var busy = 0L
     /** Filled on the main thread. */
@@ -71,6 +91,7 @@ abstract class SoundTest {
     protected val times get() = reports.mapNotNull { (it.second as? SoundReport.Time)?.v1 }
 
     init {
+        sound.happened = { events += it }
         sound.report = { number, report ->
             synchronized(told) { told += number to report }
             if (report is SoundReport.Loaded) Thread.sleep(busy)
@@ -82,12 +103,17 @@ abstract class SoundTest {
                 done()
             }, 300)
         }
+        command(0u, PlayerAction.Activate)
+        told.clear()
     }
 
     @After fun end() {
         command(1000u, PlayerAction.Unload)
         command(1001u, PlayerAction.DropPrepared)
     }
+
+    /** As the core shows it. */
+    protected fun wants(isWanted: Boolean) = instrumentation.runOnMainSync { sound.isWanted = isWanted }
 
     protected fun command(number: ULong, action: PlayerAction) =
         instrumentation.runOnMainSync { sound.carryOut(PlayerCommand(number, action), core) }

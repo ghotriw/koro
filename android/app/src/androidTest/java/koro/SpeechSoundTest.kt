@@ -140,6 +140,8 @@ class SpeechSoundTest : SoundTest() {
         assertEquals(0.6, times.last(), 0.1)
         Thread.sleep(300)
         assertEquals(end + 1, reports.size)
+        // As the core says it: the focus of what has ended is let go.
+        command(3u, PlayerAction.Activate)
         command(2u, PlayerAction.Seek(0.0, true))
         waitForTime(1u, end) { it in 0.1..0.6 }
         waitFor(1u, end + 1) { it == SoundReport.Ended }

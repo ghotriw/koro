@@ -102,6 +102,8 @@ class FileSoundTest : SoundTest() {
     @Test fun itPlaysAgainAfterItsEnd() {
         load(1u, file(1.0), from = 0.7)
         val end = waitFor(1u) { it == SoundReport.Ended }
+        // As the core says it: the focus of what has ended is let go.
+        command(3u, PlayerAction.Activate)
         command(2u, PlayerAction.Seek(0.2, true))
         val sought = waitFor(2u) { it == SoundReport.Sought }
         assertTrue(sought > end)

@@ -1,6 +1,8 @@
 package koro
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -43,6 +45,24 @@ class StoredSettings(context: Context) : PlayerSettings {
         set(value) = stored.edit { putBoolean("showsRemainingTime", value) }
 }
 
+/** Keeps the processor from sleeping. */
+interface Awake {
+    fun hold()
+    fun letGo()
+}
+
+class WakeLock(context: Context) : Awake {
+    private val lock = context.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Koro:playback").apply { setReferenceCounted(false) }
+    // It is let go when nothing plays any more, however long that takes: a book can be of twenty hours.
+    @SuppressLint("WakelockTimeout")
+    override fun hold() { if (!lock.isHeld) lock.acquire() }
+    override fun letGo() { if (lock.isHeld) lock.release() }
+}
+
+/** It sounds, or is about to. What waits is not: a file or a voice may never come. */
+val PlayerShown.isActive get() = state == PlayerState.Playing || state == PlayerState.Preparing
+
 /** What the player holds, without the time. */
 data class HeldEntry(
     val state: PlayerState = PlayerState.Idle,
@@ -59,13 +79,18 @@ data class HeldEntry(
     /** Speech that is to be heard is still made. */
     val preparesSpeech: Boolean = false,
 ) {
+    constructor(shown: PlayerShown) : this(
+        shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.question, shown.skipped,
+        shown.rate, shown.state == PlayerState.Preparing && !shown.canSeek,
+    )
+
     class Message(val text: String, val isFailure: Boolean)
 
     /** Why it does not play, and what was passed over since it could not be played. */
     val messages: List<Message>
         get() = listOfNotNull(notice, skipped?.let { Message("Skipped “$it”: the audio can't be played", false) })
 
-    private val notice: Message?
+    val notice: Message?
         get() = when (state) {
             is PlayerState.Waiting -> Message(
                 when (state.v1) {
@@ -102,6 +127,7 @@ class PlayerModel(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val store: () -> Unit,
+    private val awake: Awake?,
     private val core: suspend () -> KoroPlayerInterface,
 ) {
     var held by mutableStateOf(HeldEntry())
@@ -109,6 +135,8 @@ class PlayerModel(
     /** The one that is spoken, or where the sound rests. */
     var word by mutableStateOf<SpokenWord?>(null)
         private set
+    /** Told everything that is shown. */
+    var told: (PlayerShown) -> Unit = {}
     private val readers = mutableListOf<ReaderPlayback>()
     private var lastReader = 0uL
     /** What is done one after the other. An event is done once its answer is taken, so the answers keep their order too. */
@@ -117,6 +145,7 @@ class PlayerModel(
     init {
         sound.report = { number, report -> send(PlayerEvent.Sound(number, report)) }
         sound.settle = ::settle
+        sound.happened = ::send
         settings.rate?.let { send(PlayerEvent.Button(ButtonSource.System, PlayerButton.SetRate(it))) }
         send(PlayerEvent.Launched)
         scope.launch {
@@ -148,7 +177,8 @@ class PlayerModel(
         done.await()
     }
 
-    private fun settle(done: () -> Unit) { steps.trySend { done() } }
+    /** As `settle`, and calls back. */
+    fun settle(done: () -> Unit) { steps.trySend { done() } }
 
     private fun take(answer: PlayerAnswer, core: KoroPlayerInterface) {
         for (command in answer.commands) sound.carryOut(command, core)
@@ -157,12 +187,13 @@ class PlayerModel(
     }
 
     private fun show(shown: PlayerShown) {
-        held = HeldEntry(
-            shown.state, shown.entry, shown.title, shown.folder, shown.isWanted, shown.isPreview, shown.question,
-            shown.skipped, shown.rate, shown.state == PlayerState.Preparing && !shown.canSeek,
-        )
+        // The system does not let the phone sleep while it sounds, but it does while speech is made and nothing sounds yet.
+        if (shown.isActive) awake?.hold() else awake?.letGo()
+        sound.isWanted = shown.isWanted
+        held = HeldEntry(shown)
         word = shown.word
         for (one in shown.readers) readers.find { it.id == one.reader }?.show(one)
+        told(shown)
     }
 
     // Readers.

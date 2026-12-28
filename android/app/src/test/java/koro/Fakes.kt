@@ -59,6 +59,7 @@ class FakeCore : KoroLibraryInterface by nothing {
     val notes = mutableListOf<NewNote>()
     var target: TextTarget? = null
     var folderReads = 0
+    var folders = listOf<Folder>()
     var entries = listOf<Entry>()
     var text = book(listOf("Text"))
     var saved: ReadingPlace? = null
@@ -66,7 +67,7 @@ class FakeCore : KoroLibraryInterface by nothing {
     var unreadable: Exception? = null
 
     override fun setObserver(observer: LibraryObserver?) { this.observer = observer }
-    override fun folders(): List<Folder> { folderReads += 1; return emptyList() }
+    override fun folders(): List<Folder> { folderReads += 1; return folders }
     override fun targetAt(id: String, offset: UInt) = target
     override fun entries(folder: String) = entries
     override fun entry(id: String) = entries.first { it.id == id }
@@ -96,6 +97,8 @@ class FakePlayer : KoroPlayerInterface {
 class FakeSound : SoundOutput {
     override var report: (ULong, SoundReport) -> Unit = { _, _ -> }
     override var settle: (() -> Unit) -> Unit = {}
+    override var happened: (PlayerEvent) -> Unit = {}
+    override var isWanted = false
     val commands = mutableListOf<PlayerCommand>()
     override fun carryOut(command: PlayerCommand, core: KoroPlayerInterface) { commands += command }
 }
@@ -109,8 +112,14 @@ class FakeSource(val core: FakeCore, val player: FakePlayer = FakePlayer()) : Li
 
 fun library(
     core: FakeCore, scope: CoroutineScope, io: CoroutineDispatcher, player: FakePlayer = FakePlayer(), sound: SoundOutput = FakeSound(),
-    settings: PlayerSettings = FakeSettings(),
-) = LibraryModel(FakeSource(core, player), sound, settings, scope, io)
+    settings: PlayerSettings = FakeSettings(), awake: Awake? = null,
+) = LibraryModel(FakeSource(core, player), sound, settings, scope, io, awake)
+
+class FakeAwake : Awake {
+    var isHeld = false
+    override fun hold() { isHeld = true }
+    override fun letGo() { isHeld = false }
+}
 
 fun shown(entry: String?, vararg readers: ShownReader, word: SpokenWord? = null, isWanted: Boolean = true) = PlayerShown(
     if (isWanted) PlayerState.Playing else PlayerState.Paused, entry, "", "book", true, isWanted, false, true, 0.0, 10.0, 0.0, 1.0, word, true, true, true,
