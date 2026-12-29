@@ -28,8 +28,8 @@ const UNITS_PER_SECOND: f64 = 15.0;
 /// The engine makes sound faster than it is heard, in calls that end and begin again. All that they give is on one line of
 /// time, from the start of the first call.
 ///
-/// Sound counts for good once its group is whole: only then its words are known, and where in the text to go on. Of a call
-/// that is stopped the rest is dropped and made again.
+/// Sound counts for good once its group is whole: only then the last times of its words are known, and where in the text to go on.
+/// Until then the engine tells early ones, to show what is heard. Of a call that is stopped the rest is dropped and made again.
 pub struct SpeechBuffer {
     /// Of the text, in UTF-16 units.
     length: u32,
@@ -38,6 +38,8 @@ pub struct SpeechBuffer {
     chunks: VecDeque<Chunk>,
     /// Their times are those of whole frames, as all times here, so that a word is found at the frame it starts at.
     words: Vec<TimedWord>,
+    /// Those of the group that is not whole, as far as the engine has told of them. They show where the user is, and lead nowhere.
+    early: Vec<TimedWord>,
     groups: Vec<Group>,
     /// The frame after the last one.
     end: usize,
@@ -104,6 +106,7 @@ impl SpeechBuffer {
             next: from,
             chunks: VecDeque::new(),
             words: Vec::new(),
+            early: Vec::new(),
             groups: Vec::new(),
             end: 0,
             whole: 0,
@@ -151,24 +154,36 @@ impl SpeechBuffer {
         Ok(())
     }
 
+    /// The first estimate for a word whose sound is there, counted from the start of the call.
+    pub fn early(&mut self, number: u64, word: TimedWord) -> Result<(), Stop> {
+        let call = self.live(number)?;
+        let word = timed(call, word);
+        if word.start_offset >= self.next && word.end_offset <= self.length {
+            // Those that were heard before a pause can be there still, and are spoken at other times now. One stays while it is on the
+            // same side of this word in the text and in the sound.
+            self.early.retain(|old| {
+                old.end_offset <= word.start_offset && old.start <= word.start
+                    || old.start_offset >= word.end_offset && old.start >= word.end
+            });
+            let at = self.early.partition_point(|old| old.start_offset < word.start_offset);
+            self.early.insert(at, word);
+        }
+        Ok(())
+    }
+
     /// All sound of the text up to `end` is there. That offset, those of the words and their times count from the start of
     /// the call.
     pub fn complete(&mut self, number: u64, end: u32, words: Vec<TimedWord>) -> Result<(), Stop> {
         let call = self.live(number)?;
-        let (offset, time) = (call.offset, call.start as f64 / SAMPLE_RATE as f64);
-        let next = offset + end;
+        let next = call.offset + end;
+        let words: Vec<_> = words.into_iter().map(|word| timed(call, word)).collect();
         if next <= self.next || next > self.length {
             return Err(self.break_off());
         }
+        self.words.extend(words);
+        self.early.clear();
         self.groups.push(Group { offset: self.next, start: self.whole });
         (self.next, self.whole) = (next, self.end);
-        let words = words.into_iter().map(|word| TimedWord {
-            start_offset: offset + word.start_offset,
-            end_offset: offset + word.end_offset,
-            start: seconds(frame(time + word.start)),
-            end: seconds(frame(time + word.end)),
-        });
-        self.words.extend(words);
         if let Some(awaited) = self.awaited {
             // What is before it is never heard, so it is not kept and is no sound ahead.
             let start = self.start_in_group(awaited);
@@ -203,6 +218,9 @@ impl SpeechBuffer {
         let kept = self.chunks.partition_point(|chunk| chunk.start < self.whole);
         self.chunks.truncate(kept);
         self.end = self.whole;
+        // What was heard stays known, or a pause would lead back to the start of the group.
+        let position = self.position();
+        self.early.retain(|word| word.start <= position);
     }
 
     /// The call with this number has returned. Says whether it did what it had to; none when its command had ended.
@@ -308,23 +326,27 @@ impl SpeechBuffer {
         true
     }
 
-    /// The words that are known, in their order.
-    pub fn words(&self) -> &[TimedWord] {
-        &self.words
+    /// The words that are known, the last one first.
+    fn known(&self) -> impl Iterator<Item = &TimedWord> {
+        self.early.iter().rev().chain(self.words.iter().rev())
+    }
+
+    /// The last word that has begun at `seconds`.
+    pub fn last_word_at(&self, seconds: f64) -> Option<TimedWord> {
+        self.known().find(|word| word.start <= seconds).copied()
     }
 
     /// The word that is spoken at `seconds`.
     pub fn word_at(&self, seconds: f64) -> Option<TimedWord> {
-        self.words.iter().rfind(|word| word.start <= seconds && seconds < word.end).copied()
+        self.known().find(|word| word.start <= seconds && seconds < word.end).copied()
     }
 
-    /// Where in the text the sound is at `seconds`: at the last word that has begun, or the start of its group. A group that is
-    /// not whole has no words yet.
+    /// Where in the text the sound is at `seconds`: at the last word that has begun, or the start of its group.
     pub fn offset_at(&self, seconds: f64) -> u32 {
         let at = frame(seconds);
         let begun = self.groups.iter().rfind(|group| group.start <= at).map_or(self.next, |group| group.offset);
         let group = if at >= self.whole { self.next } else { begun };
-        let word = self.words.iter().rfind(|word| word.start <= seconds).map_or(0, |word| word.start_offset);
+        let word = self.last_word_at(seconds).map_or(0, |word| word.start_offset);
         group.max(word)
     }
 
@@ -395,6 +417,17 @@ impl SpeechBuffer {
 impl Chunk {
     fn end(&self) -> usize {
         self.start + self.samples.len()
+    }
+}
+
+/// A word of this call, on the line of time and in the text of the buffer.
+fn timed(call: &Call, word: TimedWord) -> TimedWord {
+    let time = seconds(call.start);
+    TimedWord {
+        start_offset: call.offset + word.start_offset,
+        end_offset: call.offset + word.end_offset,
+        start: seconds(frame(time + word.start)),
+        end: seconds(frame(time + word.end)),
     }
 }
 
@@ -473,7 +506,7 @@ impl Spoken {
             return Some(self.word);
         }
         let now = buffer.position();
-        let last = || buffer.words().iter().rfind(|word| word.start <= now).copied().filter(|_| rests);
+        let last = || buffer.last_word_at(now).filter(|_| rests);
         buffer.word_at(now).or_else(last).map(|word| (word.start_offset, word.end_offset))
     }
 }

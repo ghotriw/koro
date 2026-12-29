@@ -802,6 +802,27 @@ fn a_group_without_an_end_fails() {
     assert_eq!(test.shown.state, State::Failed(Failure::Unplayable));
 }
 
+/// A long sentence is heard before all of it is made.
+#[test]
+fn a_pause_inside_a_group_is_at_the_word_that_was_heard() {
+    let mut test = long(LONG);
+    test.start(0);
+    let number = test.player.makes[0];
+    let speech = test.speech();
+    speech.buffer().add(number, &[0.0; 4 * SAMPLE_RATE]).unwrap();
+    for (start_offset, end_offset, start) in [(0, 3, 0.0), (4, 7, 1.0), (8, 11, 2.0)] {
+        let early = TimedWord { start_offset, end_offset, start, end: start + 1.0 };
+        speech.buffer().early(number, early).unwrap();
+    }
+    test.speech_begins();
+    test.listen(1);
+    let word = |test: &Test| test.shown.word.as_ref().map(|word| (word.start, word.end));
+    assert_eq!((test.offset(), word(&test)), (Some(4), Some((4, 7))));
+    test.press(Button::Pause);
+    assert_eq!((test.offset(), word(&test)), (Some(4), Some((4, 7))));
+    assert_eq!(test.library().track(test.entries[0]).unwrap().unwrap().at.place.map(|(offset, _)| offset), Some(4));
+}
+
 #[test]
 fn speech_that_runs_dry_is_prepared_again() {
     let mut test = long(LONG);

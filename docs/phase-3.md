@@ -415,6 +415,12 @@ measured.
   initials and `St.`, where it cuts a name in two.
 - **The words of a group** are found in its text as in koro-swift: without the marks around them, and those that Phonon told no time for
   share the gap by their length. Phonon gives the words as they are in the text, so unlike there no other spelling is looked for.
+- **Early words** (29 December 2026, with xn-ptts `v0.10.2-koro.1`). The engine tells of a word 0.5 s after it was made in the median, at most
+  1.4 s, and not only when its group is whole. Without them a sentence of 21 s had no highlight on the Redmi for its first ten
+  seconds. The buffer keeps them apart: they show the word that is heard and give the saved place, also in a pause inside the group. A
+  chosen word is still reached by the last times alone, which take the place of the early ones when the group is whole. In 8 minutes with Core ML
+  1,543 of 1,609 words came early, all at the same place in the text, and 99 of 100 within 5 ms of their last time. The Redmi is as fast as
+  before (2.68 and 2.63 times real time). The jobs that make files pass over them.
 - Inside a text Phonon passes over marks with nothing to say, such as `* * *`. A text of them alone is an error of the engine, which is
   a matter of xn-ptts and not of this repository.
 - With Phonon on the Mac, 6 calls one after the other gave all words of 7 minutes once and in their order, begun in the middle of a

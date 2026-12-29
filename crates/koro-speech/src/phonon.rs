@@ -79,15 +79,23 @@ impl Phonon {
 
     /// Speaks `text` with the voice and the speed that were set, until its end or until `give` breaks.
     fn say(&mut self, text: &str, give: impl FnMut(Speech) -> Flow) -> Result<(), Error> {
-        let mut call =
-            Call { give, places: WordPlaces::new(text), words: Vec::new(), samples: 0, start: 0.0, is_broken: false };
+        let mut call = Call::new(text, give);
         let mut result = PttsResult { frames: 0, samples: 0, ttfa_ms: 0.0, total_ms: 0.0 };
-        let (sound, word, group) = callbacks(&call);
+        let (sound, word, group, early) = callbacks(&call);
         let user = (&raw mut call).cast();
         // A zero byte would end the text early. A space is as long, so the offsets stay.
         let text = string(text);
         let done = unsafe {
-            ptts_speak_with_groups(self.handle, text.as_ptr(), sound, word, Some(group), user, &raw mut result)
+            ptts_speak_progressive(
+                self.handle,
+                text.as_ptr(),
+                sound,
+                word,
+                Some(group),
+                Some(early),
+                user,
+                &raw mut result,
+            )
         };
         match done {
             true if call.is_broken => Err(Error::Phonon("the end of a group is not in the text".into())),
@@ -148,24 +156,59 @@ struct Call<'a, G> {
     /// When the group began.
     start: f64,
     is_broken: bool,
+    /// `give` broke, and is not called any more.
+    has_enough: bool,
 }
 
-type Callbacks = (PttsFrameFn, PttsWordTimestampFn, extern "C" fn(usize, usize, *mut c_void) -> bool);
+impl<'a, G: FnMut(Speech) -> Flow> Call<'a, G> {
+    fn new(text: &'a str, give: G) -> Self {
+        Self {
+            give,
+            places: WordPlaces::new(text),
+            words: Vec::new(),
+            samples: 0,
+            start: 0.0,
+            is_broken: false,
+            has_enough: false,
+        }
+    }
+
+    /// Says whether to go on.
+    fn give(&mut self, speech: Speech) -> bool {
+        self.has_enough = self.has_enough || (self.give)(speech).is_break();
+        !self.has_enough
+    }
+}
+
+type Callbacks = (
+    PttsFrameFn,
+    PttsWordTimestampFn,
+    extern "C" fn(usize, usize, *mut c_void) -> bool,
+    extern "C" fn(usize, usize, f64, f64, *mut c_void),
+);
 
 /// The callbacks for a call of this type; `_call` only names it.
 fn callbacks<G: FnMut(Speech) -> Flow>(_call: &Call<G>) -> Callbacks {
-    (sound::<G>, word::<G>, group::<G>)
+    (sound::<G>, word::<G>, group::<G>, early::<G>)
 }
 
 extern "C" fn sound<G: FnMut(Speech) -> Flow>(samples: *const f32, count: usize, call: *mut c_void) -> bool {
     let call = unsafe { &mut *call.cast::<Call<G>>() };
     call.samples += count;
-    (call.give)(Speech::Sound(unsafe { std::slice::from_raw_parts(samples, count) })).is_continue()
+    call.give(Speech::Sound(unsafe { std::slice::from_raw_parts(samples, count) }))
 }
 
 extern "C" fn word<G>(text: *const c_char, start: f64, end: f64, call: *mut c_void) {
     let call = unsafe { &mut *call.cast::<Call<G>>() };
     call.words.push((unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned(), start, end));
+}
+
+extern "C" fn early<G: FnMut(Speech) -> Flow>(first: usize, last: usize, start: f64, end: f64, call: *mut c_void) {
+    let call = unsafe { &mut *call.cast::<Call<G>>() };
+    if let Some(word) = call.places.early(first..last, start, end) {
+        // The engine does not ask here. It hears of an end at the next sound.
+        call.give(Speech::Early(word));
+    }
 }
 
 extern "C" fn group<G: FnMut(Speech) -> Flow>(_start: usize, end: usize, call: *mut c_void) -> bool {
@@ -177,7 +220,7 @@ extern "C" fn group<G: FnMut(Speech) -> Flow>(_start: usize, end: usize, call: *
         call.is_broken = true;
         return false;
     };
-    (call.give)(Speech::Group { end, words }).is_continue()
+    call.give(Speech::Group { end, words })
 }
 
 fn string(text: &str) -> CString {
@@ -191,5 +234,22 @@ mod tests {
     #[test]
     fn a_speed_is_the_nearest_one_the_model_has() {
         assert_eq!([1.0, 0.5, 0.93, 1.1, 3.0].map(duration_delta), [0.0, 0.4, 0.1, -0.1, -0.4]);
+    }
+
+    /// The engine cannot be told to stop at an early word.
+    #[test]
+    fn who_has_enough_at_an_early_word_hears_nothing_more() {
+        let mut given = 0;
+        let mut call = Call::new("One two", |_| {
+            given += 1;
+            Flow::Break(())
+        });
+        let (sound, _, group, early) = callbacks(&call);
+        let user: *mut c_void = (&raw mut call).cast();
+        early(0, 3, 0.0, 0.0, user);
+        early(4, 7, 0.0, 0.0, user);
+        assert!(!sound([0.0].as_ptr(), 1, user));
+        assert!(!group(0, 7, user));
+        assert_eq!(given, 1);
     }
 }

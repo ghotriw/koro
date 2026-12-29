@@ -852,8 +852,8 @@ dependencies = [
 
 [[package]]
 name = "graphon"
-version = "0.10.0"
-source = "git+https://github.com/ghotriw/xn-ptts?rev=cdc43e1ab10d1e7a58013fe831dfc10aab670998#cdc43e1ab10d1e7a58013fe831dfc10aab670998"
+version = "0.10.2"
+source = "git+https://github.com/ghotriw/xn-ptts?rev=90a02e52c8cc7effd0adefa81569207dbdfdf7e7#90a02e52c8cc7effd0adefa81569207dbdfdf7e7"
 dependencies = [
  "ptts",
  "serde",
@@ -1628,8 +1628,8 @@ dependencies = [
 
 [[package]]
 name = "ptts"
-version = "0.10.0"
-source = "git+https://github.com/ghotriw/xn-ptts?rev=cdc43e1ab10d1e7a58013fe831dfc10aab670998#cdc43e1ab10d1e7a58013fe831dfc10aab670998"
+version = "0.10.2"
+source = "git+https://github.com/ghotriw/xn-ptts?rev=90a02e52c8cc7effd0adefa81569207dbdfdf7e7#90a02e52c8cc7effd0adefa81569207dbdfdf7e7"
 dependencies = [
  "ebur128",
  "rand",
@@ -1646,8 +1646,8 @@ dependencies = [
 
 [[package]]
 name = "ptts-coreml"
-version = "0.10.0"
-source = "git+https://github.com/ghotriw/xn-ptts?rev=cdc43e1ab10d1e7a58013fe831dfc10aab670998#cdc43e1ab10d1e7a58013fe831dfc10aab670998"
+version = "0.10.2"
+source = "git+https://github.com/ghotriw/xn-ptts?rev=90a02e52c8cc7effd0adefa81569207dbdfdf7e7#90a02e52c8cc7effd0adefa81569207dbdfdf7e7"
 dependencies = [
  "block2",
  "half",
@@ -1667,8 +1667,8 @@ dependencies = [
 
 [[package]]
 name = "ptts-ffi"
-version = "0.10.0"
-source = "git+https://github.com/ghotriw/xn-ptts?rev=cdc43e1ab10d1e7a58013fe831dfc10aab670998#cdc43e1ab10d1e7a58013fe831dfc10aab670998"
+version = "0.10.2"
+source = "git+https://github.com/ghotriw/xn-ptts?rev=90a02e52c8cc7effd0adefa81569207dbdfdf7e7#90a02e52c8cc7effd0adefa81569207dbdfdf7e7"
 dependencies = [
  "graphon",
  "ptts",

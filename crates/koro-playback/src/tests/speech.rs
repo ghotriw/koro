@@ -70,6 +70,79 @@ fn a_pause_drops_only_what_is_no_whole_group_and_late_sound() {
 }
 
 #[test]
+fn a_word_is_known_before_its_group_is_whole() {
+    let mut buffer = spoken();
+    buffer.add(1, &seconds(1)).unwrap();
+    buffer.complete(1, 10, vec![word(0, 9, 0.0, 1.0)]).unwrap();
+    buffer.begin(2);
+    buffer.add(2, &seconds(3)).unwrap();
+    buffer.early(2, word(0, 4, 0.0, 1.0)).unwrap();
+    buffer.early(2, word(5, 9, 1.1, 2.0)).unwrap();
+    assert_eq!(buffer.word_at(2.5), Some(word(15, 19, 2.1, 3.0)));
+    assert_eq!((buffer.offset_at(1.5), buffer.offset_at(2.5)), (10, 15));
+    // It is where the user is, and no place to go to: its time is not the last one.
+    assert_eq!(buffer.start_of(15), None);
+    // The last times take the place of all early ones.
+    buffer.complete(2, 20, vec![word(0, 4, 0.0, 1.2)]).unwrap();
+    assert_eq!((buffer.word_at(2.1), buffer.word_at(2.5)), (Some(word(10, 14, 1.0, 2.2)), None));
+    assert_eq!(buffer.early(1, word(0, 4, 0.0, 1.0)), Err(Stop::Ended));
+}
+
+#[test]
+fn early_words_that_were_heard_outlive_a_pause() {
+    let mut buffer = spoken();
+    buffer.add(1, &seconds(4)).unwrap();
+    for (n, start) in [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)] {
+        buffer.early(1, word(n * 10, n * 10 + 9, start, start + 1.0)).unwrap();
+    }
+    assert!(buffer.move_to(2.5));
+    buffer.stop();
+    assert_eq!((buffer.offset_at(2.5), buffer.word_at(3.5)), (20, None));
+    // Made again, each takes the place of the one it was, and the others stay until then.
+    buffer.begin(2);
+    buffer.add(2, &seconds(2)).unwrap();
+    buffer.early(2, word(0, 9, 0.0, 1.1)).unwrap();
+    buffer.early(2, word(10, 19, 1.1, 1.9)).unwrap();
+    assert_eq!(buffer.word_at(1.05).map(|word| word.start_offset), Some(0));
+    assert_eq!(buffer.offset_at(2.5), 20);
+    buffer.early(2, word(20, 29, 2.6, 3.0)).unwrap();
+    assert_eq!(buffer.offset_at(2.5), 10);
+}
+
+/// Made again it can be slower, or faster.
+#[test]
+fn an_early_word_ends_those_before_a_pause_that_its_time_contradicts() {
+    let paused = || {
+        let mut buffer = spoken();
+        buffer.add(1, &seconds(4)).unwrap();
+        for n in 0..4 {
+            buffer.early(1, word(n * 10, n * 10 + 9, f64::from(n), f64::from(n + 1))).unwrap();
+        }
+        assert!(buffer.move_to(3.5));
+        buffer.begin(2);
+        buffer.add(2, &seconds(3)).unwrap();
+        buffer
+    };
+    let mut buffer = paused();
+    buffer.early(2, word(10, 19, 1.0, 2.8)).unwrap();
+    assert_eq!((buffer.offset_at(2.5), buffer.word_at(2.5).map(|word| word.start_offset)), (10, Some(10)));
+    // Nothing is said against the next one yet.
+    assert_eq!(buffer.offset_at(3.5), 30);
+
+    let mut buffer = paused();
+    buffer.early(2, word(20, 29, 0.8, 1.5)).unwrap();
+    assert_eq!([0.5, 1.2, 1.7].map(|at| buffer.offset_at(at)), [0, 20, 20]);
+}
+
+#[test]
+fn an_early_word_outside_the_text_that_is_made_counts_for_nothing() {
+    let mut buffer = spoken();
+    buffer.add(1, &seconds(1)).unwrap();
+    buffer.early(1, word(LENGTH - 1, LENGTH + 1, 0.0, 1.0)).unwrap();
+    assert_eq!(buffer.word_at(0.5), None);
+}
+
+#[test]
 fn it_begins_at_the_word_once_its_group_is_whole() {
     let mut buffer = waiting_for(Some(4));
     buffer.add(1, &[1.0, 2.0, 3.0, 4.0]).unwrap();

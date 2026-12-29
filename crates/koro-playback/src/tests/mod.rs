@@ -617,12 +617,12 @@ impl Test {
 
 /// The engine: as many groups as `count` says, a sentence each, until enough is there.
 fn speak(speech: &Spoken, number: u64, count: usize) {
-    speak_groups(speech, number, count, ". ");
+    _ = speak_groups(speech, number, count, ". ");
 }
 
-/// `end` ends a group.
-fn speak_groups(speech: &Spoken, number: u64, count: usize, end: &str) {
-    let Some(text) = speech.text_for(number).map(str::to_owned) else { return };
+/// `end` ends a group. Where it stopped, in the text and the sound of the call.
+fn speak_groups(speech: &Spoken, number: u64, count: usize, end: &str) -> Option<(u32, f64)> {
+    let text = speech.text_for(number)?.to_owned();
     let (mut offset, mut time) = (0, 0.0);
     for sentence in text.split_inclusive(end).take(count) {
         let mut words = vec![];
@@ -632,13 +632,17 @@ fn speak_groups(speech: &Spoken, number: u64, count: usize, end: &str) {
             words.push(TimedWord { start_offset: offset, end_offset, start: time, end: time + WORD });
             (offset, time) = (offset + units(word), time + WORD);
             if speech.buffer().add(number, &[0.0; WORD as usize * SAMPLE_RATE]).is_err() {
-                return;
+                return None;
             }
+            // The first times are a little off.
+            let early = TimedWord { start: time - WORD + 0.04, end: time - 0.04, ..*words.last().unwrap() };
+            _ = speech.buffer().early(number, early);
         }
         if speech.buffer().complete(number, offset, words).is_err() {
-            return;
+            return None;
         }
     }
+    Some((offset, time))
 }
 
 struct Nothing;

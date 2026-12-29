@@ -175,6 +175,7 @@ impl Listener for Heard<'_> {
         let mut buffer = self.spoken.buffer();
         let result = match given {
             Speech::Sound(samples) => buffer.add(self.number, samples),
+            Speech::Early(word) => buffer.early(self.number, word),
             Speech::Group { end, words } => buffer.complete(self.number, end, words),
         };
         if result.is_ok() { Flow::Continue(()) } else { Flow::Break(()) }

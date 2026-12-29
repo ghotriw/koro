@@ -12,7 +12,7 @@ comes from [koro-swift](../../koro-swift), which stays the reference until the n
 | Source | Commit this plan was written against |
 |---|---|
 | koro-swift | `30613f1`, branch `nested-folders`: 7 commits ahead of `main` and only on this Mac |
-| xn-ptts | `cdc43e1`, in the branch `koro-integration` |
+| xn-ptts | `cdc43e1`, in the branch `koro-integration`. Now `90a02e5`, tag `v0.10.2-koro.1` (29 December) |
 | speech-align | `23d9c7c` |
 
 Systems: iOS 27 and macOS 27, as koro-swift, since its screens are reused. Android 13, the system of the test phone.

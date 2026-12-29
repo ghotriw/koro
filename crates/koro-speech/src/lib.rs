@@ -40,6 +40,9 @@ pub trait Speaker: Send {
 pub enum Speech<'a> {
     /// Sound right after the one before it.
     Sound(&'a [f32]),
+    /// The first estimate for a word whose sound was given, long before its group is whole. Its time can be off by some hundredths of
+    /// a second, and not every word has one. The words of the group take the place of all of these.
+    Early(TimedWord),
     /// All sound of the text up to `end`, a UTF-16 offset, is given. Speech can stop here and go on from `end` in another
     /// call. The times count from the start of the call.
     Group { end: u32, words: Vec<TimedWord> },

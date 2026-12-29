@@ -13,11 +13,21 @@ pub(crate) struct WordPlaces<'a> {
     /// Where the next group begins, in bytes.
     next: usize,
     utf16: Utf16<'a>,
+    /// For the early words, which are always ahead of the others.
+    early: Utf16<'a>,
 }
 
 impl<'a> WordPlaces<'a> {
     pub fn new(text: &'a str) -> Self {
-        Self { text, next: 0, utf16: Utf16::new(text) }
+        Self { text, next: 0, utf16: Utf16::new(text), early: Utf16::new(text) }
+    }
+
+    /// The word at these bytes, which the engine tells of before its group ends.
+    pub fn early(&mut self, bytes: Range<usize>, start: f64, end: f64) -> Option<TimedWord> {
+        self.text.get(bytes.clone()).filter(|word| !word.is_empty())?;
+        let range = without_punctuation(self.text, bytes);
+        let (start_offset, end_offset) = (self.early.offset(range.start), self.early.offset(range.end));
+        Some(TimedWord { start_offset, end_offset, start, end })
     }
 
     /// The words of the group that ends at the byte `end` and sounds from `start` to `stop`, and its end in UTF-16 units. The
@@ -164,6 +174,19 @@ mod tests {
             group("Привіт, світе! 👋 Hello", &[("Привіт,", 0.0, 0.4), ("світе!", 0.5, 0.9), ("Hello", 1.0, 1.3)], 1.4);
         let expected = [("Привіт", 0.0, 0.4), ("світе", 0.5, 0.9), ("Hello", 1.0, 1.3)];
         assert_eq!(words, expected.map(|(word, start, end)| (word.to_string(), start, end)));
+    }
+
+    #[test]
+    fn an_early_word_is_the_same_place_as_later_in_its_group() {
+        let text = "Привіт, “світе!” 👋";
+        let mut places = WordPlaces::new(text);
+        let early = [(0, 13), (14, 31)].map(|(start, end)| places.early(start..end, 0.0, 1.0).unwrap());
+        assert_eq!(early.each_ref().map(|word| part(text, word)), ["Привіт", "світе"]);
+        let said = own(&[("Привіт,", 0.0, 1.0), ("“світе!”", 0.0, 1.0)]);
+        let (words, _) = places.group(text.len(), &said, 0.0, 1.0).unwrap();
+        assert_eq!(words.iter().map(|word| word.start_offset).collect::<Vec<_>>(), early.map(|word| word.start_offset));
+        assert_eq!((places.early(1..13, 0.0, 1.0), places.early(3..3, 0.0, 1.0)), (None, None));
+        assert_eq!(places.early(0..99, 0.0, 1.0), None);
     }
 
     #[test]

@@ -619,9 +619,15 @@ impl History {
             self.done.push(format!("made {number}, which lives: {}", speech.is_some()));
             if let Some(speech) = speech {
                 // A group of its own for every word, and sometimes a part of the next one.
-                speak_groups(&speech, number, 1 + self.random.below(4), " ");
+                let stopped = speak_groups(&speech, number, 1 + self.random.below(4), " ");
                 if self.random.below(3) == 0 {
                     _ = speech.buffer().add(number, &[0.0; SAMPLE_RATE]);
+                    if let Some((offset, time)) = stopped {
+                        let text = crate::sentences::text_from(speech.text_for(number).unwrap(), offset);
+                        let end_offset = offset + text.split(' ').next().unwrap().encode_utf16().count() as u32;
+                        let early = TimedWord { start_offset: offset, end_offset, start: time, end: time + 1.0 };
+                        _ = speech.buffer().early(number, early);
+                    }
                 }
             }
             self.made = Some(number);
