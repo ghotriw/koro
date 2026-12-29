@@ -146,10 +146,24 @@ The core still starts no thread. The app has one thread for this work, beside th
     says already. Without audio it is spoken everywhere but on the device where a file is chosen. A recording is given up by
     "Generate Again", with a question (15), and no more by a switch.
 18. **First the final file, then the alignment on it.** The system leaves out the start (`{skip}`), changes the tempo and encodes. A
-    file that fits is only copied. **AAC or Opus,** with bit rate, and stereo if wanted, as in koro-swift; AAC with 64 kbit/s, mono, is
-    the default. Koro-swift puts Opus into a CAF file, which Android does not know. Here it is an MP4 file: the Mac makes and plays one
-    (tried on 28 December), and the Redmi has an encoder and a decoder for Opus. Both phones are tried first in 4c. `speech-align` cannot
-    decode Opus, so for it the app gives the samples, or `speech-align` learns it.
+    file that fits is only copied. **Always AAC-LC,** with bit rate, and stereo if wanted; 64 kbit/s, mono, is
+    the default. Koro-swift also offers Opus, in a CAF file, which Android does not know. A chosen file in Opus is converted, if the system can decode it.
+    So is one in HE-AAC, also when nothing else would change: `speech-align` decodes AAC-LC alone (Symphonia refuses SBR).
+    **Why no Opus (decided on 29 December).** In an MP4 file it was tried on both phones with clicks at known places, in the samples that the player decoded (iOS 27.2.1; Android 13 with Media3
+    1.11.2). Both encode and play every rate, but as the systems write the files the sound is not where it should be, and no error says so:
+
+    | Made on | Played on | Opus | AAC, 64 kbit/s |
+    |---|---|---|---|
+    | iPhone, Mac | iPhone | right | right |
+    | iPhone, Mac | Redmi | 299 ms early, the beginning lost | right |
+    | Redmi | iPhone | 6.5 ms late, the end lost | right |
+    | Redmi | Redmi | right, the end lost | right |
+
+    Media3 copies the header of Opus (`dOps`) between MP4 and its decoder without turning the bytes around: MP4 has the highest first, the
+    decoder's header the lowest. So Apple's 312 samples to leave out are read as 14,337, and what Media3 writes is wrong in the same way.
+    With the delay in the edit list alone, the number in `dOps` set to 0 and silence fed after the end, short files were right on both
+    phones, but the specification of Opus in MP4 does not allow that 0. An hour, mono at 64 kbit/s, takes the iPhone 18 s as Opus and 16 s as AAC, the
+    Redmi 134 s and at most 266 s (other trials ran beside it), and the sizes are about the same.
 19. **`{ignore}` is silenced in the samples given to the model,** with its times divided by the tempo. No second file is made.
 20. **What is not spoken is not looked for:** the parts from `Transcript::unspoken` are blanked in the text for the aligner, so every
     place stays the same.
@@ -214,7 +228,7 @@ Both systems get all of them, on Android in a plain form:
   question comes before audio is replaced.
 - **An entry outside a book:** "Generate Audio…" and "Align with Audio File…" with a tempo, in the reader. A new entry can be begun with a
   recording.
-- **Settings:** the app's voice and speed, the encoding of recordings, and the models with their size and "Delete".
+- **Settings:** the app's voice and speed, the bit rate of recordings and "Stereo", and the models with their size and "Delete".
 
 ## Order
 
@@ -228,7 +242,7 @@ Each step ends with something to try on both systems, and with a commit once it 
    screen of a book. *Check:* a book on each system, with Play in the middle of the work, and the time until the Redmi's
    engine is free; the app killed during a job leaves no
    half-made audio, and the job starts again.
-3. **4c. Recordings.** First Opus in MP4 on both phones, and the share of words found in recordings of another chapter, reader or book. Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
+3. **4c. Recordings.** First the share of words found in recordings of another chapter, reader or book. Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
    whole chapter on the Redmi with its time and memory; the lock screen's slider, which waits for this since 3c.
 4. **4d. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
    hours a day, and MIUI has rules of its own), and long runs on both phones.
@@ -252,7 +266,7 @@ All seven as proposed.
 
 1. **Does Android go on with the screen off?** A book of ten hours takes the Redmi over four hours, so with the screen on only it is of little
    use there. Yes, with a notification that shows the progress and can cancel, as the last step (4d).
-2. **Opus for recordings (18).** Kept beside AAC, in an MP4 file, if the phones play it well.
+2. **Opus for recordings (18).** Kept beside AAC, in an MP4 file, if the phones play it well. They do not, so it is AAC alone.
 3. **Going on after an interruption (8)** instead of starting over. Yes, within the limits there.
 4. **A recording that does not fit the text (22)** fails instead of being installed. Yes.
 5. **The model of the aligner on Apple** could also be a part of the app, 26 MB larger for everyone. It is downloaded, as on Android.

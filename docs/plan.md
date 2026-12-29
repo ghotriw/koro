@@ -29,7 +29,7 @@ Systems: iOS 27 and macOS 27, as koro-swift, since its screens are reused. Andro
 | Alignment, Phonon, text preparation for speech, word timings | Later: Kokoro on Apple (Core ML and Metal, already in Swift) |
 | Queue of speech jobs, what Play does, the next chapter, reading place | Audio output, audio session, Now Playing and MediaSession, background work |
 | Model manifests, checksums, installation | The download itself, which must go on in the background |
-| | AAC and Opus encoding: AVFoundation, MediaCodec |
+| | AAC encoding: AVFoundation, MediaCodec |
 
 Rules for the interface between the languages:
 
@@ -220,8 +220,8 @@ Previous never restarts the current entry. This is the phase with the most to lo
 
 - The queue of jobs, generation to a file, encoding, alignment with the user's recording, freeing audio.
 - Before an alignment the app makes the final file, as today: it cuts the start (`{skip}`), changes the tempo and encodes
-  AAC or Opus, with the system's means. A file that fits already is only copied. The core aligns that final file; Opus, which
-  speech-align cannot decode, is settled in [the page of the phase](phase-4.md). It silences the `{ignore}` ranges in the
+  AAC, with the system's means. A file that fits already is only copied. The core aligns that final file. Why there is no Opus
+  is told in [the page of the phase](phase-4.md). It silences the `{ignore}` ranges in the
   samples it gives to the model; no second file is made.
 - Model downloads with checksums on both systems.
 
