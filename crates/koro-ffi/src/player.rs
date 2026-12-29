@@ -50,7 +50,7 @@ impl KoroPlayer {
         // Once it is its turn, or the time could go back.
         let now = self.began.elapsed().as_millis() as u64;
         let answer = machine.handle(event, now, &self.library.0);
-        self.engine.set_wanted(machine.wants_speech());
+        self.engine.set_wanted(answer.wants_speech);
         answer
     }
 
@@ -298,6 +298,8 @@ pub struct Answer {
     pub shown: Option<Shown>,
     /// There is something to store: `KoroPlayer.store`, where the app makes its changes.
     pub stores: bool,
+    /// Speech is made for the user, or will be soon. When that ends, call `KoroWork.work`.
+    pub wants_speech: bool,
 }
 
 /// What the mini player, the readers and the lock screen show. They work out nothing themselves.

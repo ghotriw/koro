@@ -20,14 +20,18 @@ pub struct Files {
     pub covers: PathBuf,
     /// A folder for each book, named by its ID, with its images and its source.
     pub books: PathBuf,
+    /// What is being made. The store never names anything here.
+    pub making: PathBuf,
 }
 
 impl Files {
     pub fn open(root: &Path, store: &Connection) -> Result<Self> {
         let id: Uuid = store.query_row("SELECT id FROM library", [], |row| row.get(0))?;
         let own = root.join(FOLDER).join(id.to_string());
-        let files = Self { audio: own.join("Audio"), covers: own.join("Covers"), books: own.join("Books") };
-        for folder in [&files.audio, &files.covers, &files.books] {
+        let folder = |name| own.join(name);
+        let (audio, covers, books, making) = (folder("Audio"), folder("Covers"), folder("Books"), folder("Making"));
+        let files = Self { audio, covers, books, making };
+        for folder in [&files.audio, &files.covers, &files.books, &files.making] {
             fs::create_dir_all(folder)?;
         }
         Ok(files)
@@ -49,7 +53,9 @@ impl Files {
         let books: Vec<Uuid> =
             store.prepare("SELECT folder_id FROM books")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
         let books = books.iter().map(Uuid::to_string).collect();
-        for (folder, names) in [(&self.audio, audio), (&self.covers, covers), (&self.books, books)] {
+        let nothing = HashSet::new();
+        let kinds = [(&self.audio, audio), (&self.covers, covers), (&self.books, books), (&self.making, nothing)];
+        for (folder, names) in kinds {
             for item in fs::read_dir(folder)? {
                 let item = item?;
                 if !item.file_name().to_str().is_some_and(|name| names.contains(name)) {

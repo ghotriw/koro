@@ -87,10 +87,10 @@ class ReaderModelTest {
 
     /** The core answers the next event with this. */
     private fun TestScope.show(shown: PlayerShown) {
-        player.answer = { PlayerAnswer(emptyList(), shown, false) }
+        player.answer = { PlayerAnswer(emptyList(), shown, false, false) }
         library.player.send(PlayerEvent.CameToFront)
         testScheduler.runCurrent()
-        player.answer = { PlayerAnswer(emptyList(), null, false) }
+        player.answer = { PlayerAnswer(emptyList(), null, false, false) }
     }
 
     private fun shownReader(entry: String, follows: Boolean = true, isAway: Boolean = false, along: SpokenWord? = null, go: ReaderMove? = null) =
@@ -225,7 +225,7 @@ class ReaderModelTest {
         player.answer = { event ->
             val isAway = (event as? PlayerEvent.Reader)?.event == ReaderEvent.LinkFollowed
             val one = ShownReader(1u, true, isAway, "0", true, true, true, true, true, false, 0.0, 10.0, 0.0, word("0", 9, 10).takeIf { !isAway }, null)
-            PlayerAnswer(emptyList(), shown("0", one, word = word("0", 9, 10)), false)
+            PlayerAnswer(emptyList(), shown("0", one, word = word("0", 9, 10)), false, false)
         }
         reader(at = second + 4, saved = 9)
         assertEquals(
@@ -235,7 +235,7 @@ class ReaderModelTest {
         // The text stays, and so does the way back.
         assertEquals(listOf(second + 4, 0), listOf(line.offset, origin.value))
         assertNull(model.follow)
-        player.answer = { PlayerAnswer(emptyList(), null, false) }
+        player.answer = { PlayerAnswer(emptyList(), null, false, false) }
         model.goBack()
         advanceUntilIdle()
         assertEquals(ReaderEvent.WentBack(placeIn("0", 0)), player.read.last())
@@ -322,7 +322,7 @@ class ReaderModelTest {
         // What the user has just read comes first, and the answer to it is waited for.
         line.offset = 6
         linkTo("1", 4)
-        player.answer = { PlayerAnswer(emptyList(), shown("0", shownReader("0", follows = false), isWanted = false), false) }
+        player.answer = { PlayerAnswer(emptyList(), shown("0", shownReader("0", follows = false), isWanted = false), false, false) }
         follow()
         assertEquals(6, origin.value)
     }
@@ -334,12 +334,12 @@ class ReaderModelTest {
         for (isAway in listOf(true, false)) {
             follow()
             player.answer = {
-                PlayerAnswer(emptyList(), shown("0", shownReader("0", follows = isAway, isAway = isAway), isWanted = isAway), false)
+                PlayerAnswer(emptyList(), shown("0", shownReader("0", follows = isAway, isAway = isAway), isWanted = isAway), false, false)
             }
             model.goTo(text.chapters[1])
             advanceUntilIdle()
             assertEquals(isAway, origin.value != null)
-            player.answer = { PlayerAnswer(emptyList(), null, false) }
+            player.answer = { PlayerAnswer(emptyList(), null, false, false) }
         }
     }
 

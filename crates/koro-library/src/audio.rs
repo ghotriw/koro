@@ -158,6 +158,7 @@ impl EntryRecord {
         }
         self.keep_place(change, false)?;
         self.discard_file(change);
+        change.forget_audio_in_job(self)?;
         self.audio = None;
         self.audio_is_freed = false;
         self.listened = None;
@@ -233,10 +234,24 @@ impl EntryRecord {
     }
 }
 
+/// Audio whose file is in the library's folder, but not named by the store yet.
+pub(crate) struct BroughtIn {
+    new: NewAudio,
+    hash: String,
+    size: u64,
+    name: String,
+    unfinished: Unfinished,
+}
+
 impl Library {
     /// Gives the entry new audio, in place of what it had. The place of the user stays at the same word.
     pub fn install_audio(&self, entry: Uuid, new: NewAudio) -> Result<()> {
-        // Before the change, which holds up every other: a long file takes a while.
+        let new = self.bring_in(new)?;
+        self.change(|change| change.install(entry, new))
+    }
+
+    /// Before the change, which holds up every other: a long file takes a while.
+    pub(crate) fn bring_in(&self, new: NewAudio) -> Result<BroughtIn> {
         let mut file = fs::File::open(&new.file)?;
         let hash = koro_book::hash_of_file(&mut file)?;
         let size = file.metadata()?.len();
@@ -258,35 +273,7 @@ impl Library {
             fs::copy(&new.file, &destination)?;
         }
         crate::files::sync(&destination)?;
-        self.change(|change| {
-            change.added.take(unfinished);
-            let mut record = EntryRecord::find(change, entry)?.ok_or(Error::EntryDeleted)?;
-            if new.text != *record.text {
-                return Err(Error::OtherText);
-            }
-            timings::require_usable(&new.words, record.text_length)?;
-            record.keep_place(change, false)?;
-
-            let previous = record.audio.as_ref().map(|audio| audio.hash.clone());
-            let is_same = previous.as_ref() == Some(&hash);
-            if !is_same && record.has_recording() {
-                record.deleted_recordings.extend(previous);
-            }
-            record.discard_file(change);
-            change.replaced.add(new.file);
-            let timings_hash = record.set_words(change, &new.words)?;
-            record.audio =
-                Some(Json(Audio { hash: hash.clone(), size, origin: new.origin, text: new.text, timings_hash }));
-            record.audio_file = Some(name);
-            record.audio_is_freed = false;
-
-            let mut position = record.position();
-            position.settle(&hash, is_in_book(change, &record)?, &new.words, record.text_length);
-            record.set_position(position);
-            record.keep_place(change, is_same)?;
-            record.mark_updated(change.now);
-            record.save(change)
-        })
+        Ok(BroughtIn { new, hash, size, name, unfinished })
     }
 
     /// Frees the space of generated audio on this device. All that is known of it stays: it belongs to audio that can be
@@ -305,6 +292,38 @@ impl Library {
             record.audio_is_freed = true;
             record.save(change)
         })
+    }
+}
+
+impl Change<'_> {
+    pub(crate) fn install(&mut self, entry: Uuid, brought: BroughtIn) -> Result<()> {
+        let BroughtIn { new, hash, size, name, unfinished } = brought;
+        self.added.take(unfinished);
+        let mut record = EntryRecord::find(self, entry)?.ok_or(Error::EntryDeleted)?;
+        if new.text != *record.text {
+            return Err(Error::OtherText);
+        }
+        timings::require_usable(&new.words, record.text_length)?;
+        record.keep_place(self, false)?;
+
+        let previous = record.audio.as_ref().map(|audio| audio.hash.clone());
+        let is_same = previous.as_ref() == Some(&hash);
+        if !is_same && record.has_recording() {
+            record.deleted_recordings.extend(previous);
+        }
+        record.discard_file(self);
+        self.replaced.add(new.file);
+        let timings_hash = record.set_words(self, &new.words)?;
+        record.audio = Some(Json(Audio { hash: hash.clone(), size, origin: new.origin, text: new.text, timings_hash }));
+        record.audio_file = Some(name);
+        record.audio_is_freed = false;
+
+        let mut position = record.position();
+        position.settle(&hash, is_in_book(self, &record)?, &new.words, record.text_length);
+        record.set_position(position);
+        record.keep_place(self, is_same)?;
+        record.mark_updated(self.now);
+        record.save(self)
     }
 }
 

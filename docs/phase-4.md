@@ -9,6 +9,10 @@ iPhone the download goes on while the app is in the background. Who throws the a
 `scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 
+Of 4b the encoders are tried (8, 14), and the core has the queue: `jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them, and `KoroWork`
+is what the apps get. Both apps compile with it and do not use it yet: their encoders, the thread that calls `work`, and the screen of a book come next.
+Until then it has only spoken with a fake engine and a fake encoder.
+
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
 differs.
@@ -33,8 +37,10 @@ decodes MP3, AAC, ALAC, FLAC, Vorbis and WAV itself. The encoder is the system's
 The core still starts no thread. The app has one thread for this work, beside that of `make`:
 
 - **`work(tools)`** does the next job and returns what became of it, or that there is nothing to do. The app calls it again until there
-  is nothing. The core tells when it is worth another call: a job was added, a model came, the speech ended.
-- **`tools`** is what the core needs of the system, called on the same thread and with no lock held:
+  is nothing. It is worth another call when the library tells of a job (`Changes.jobs`), a model came, the player no longer wants speech
+  (`Answer.wants_speech`), or the app is back from the background.
+- **`tools`** is what the core needs of the system, called on the same thread. The library is free then, but the engine is speaking: nothing
+  there may install or delete a model, or wait for that, since it waits for the engine.
   - an encoder: open a file, take samples, finish or drop it;
   - a conversion of a recording into the final file, with what to leave out at its start and its tempo;
   - the samples of a final file, for the aligner, if the core cannot decode it itself (18);
@@ -74,6 +80,8 @@ The core still starts no thread. The app has one thread for this work, beside th
    are random and never used again. Another choice of file or a cancelled job removes the job, so its ID tells an old result.
 6. **The order:** first what the user listens to and waits for, then what was asked for a single entry, then the chapters of a book in
    their order. A higher one interrupts.
+   **Editing a text does not take back what was asked for.** Generated audio goes with its text, and a *replace* or *regenerate* that waited becomes a
+   *create*. Koro-swift drops the job, and nobody tells the user. Two books are made one after the other, the one asked for first before the other, also when more of its chapters are asked for later.
 7. **Listening comes first.** No job runs while speech on the fly plays or is wanted, also between its refills. A file that plays holds
    up nothing.
 
@@ -115,7 +123,8 @@ The core still starts no thread. The app has one thread for this work, beside th
       Apple's systems believe it only together with a `roll` group, 54 bytes that Media3 does not write; without it they leave out
       88 ms of the sound. We add it to the closed file. On Android 15 the end of the sound gets lost (96 ms) unless some silence
       is fed after it. A minute takes the Redmi 2.7 s. `EncoderActivity` of the probe has all this.
-15. **"Generate Again" over a recording** asks first, since the recording may be the only copy.
+15. **"Generate Again" over a recording** asks first, since the recording may be the only copy. The core is told which one the user agreed
+    to lose, and refuses when another one came meanwhile.
 16. **A text with nothing to say** fails with that reason and leaves the entry as it was.
     **So does a job without enough free space,** which says how much it needs, and the next one follows. It is looked at before a job begins or
     goes on, and before a chosen file is copied; a disk that fills up later fails the job in the same way. The estimates, half as much again

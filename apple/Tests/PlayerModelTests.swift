@@ -17,7 +17,7 @@ import Testing
     }
 
     private func answer(_ commands: [PlayerCommand] = [], _ shown: PlayerShown? = nil, stores: Bool = false) {
-        player.calls.answer { _ in PlayerAnswer(commands: commands, shown: shown, stores: stores) }
+        player.calls.answer { _ in PlayerAnswer(commands: commands, shown: shown, stores: stores, wantsSpeech: false) }
     }
 
     /// The core answers the next event with this.
@@ -50,8 +50,8 @@ import Testing
 
     @Test func eventsAndCommandsKeepTheirOrder() async {
         player.calls.answer { event in
-            guard case .sound(let number, _) = event else { return PlayerAnswer(commands: [], shown: nil, stores: false) }
-            return PlayerAnswer(commands: [PlayerCommand(number: number, action: .start)], shown: nil, stores: false)
+            guard case .sound(let number, _) = event else { return PlayerAnswer(commands: [], shown: nil, stores: false, wantsSpeech: false) }
+            return PlayerAnswer(commands: [PlayerCommand(number: number, action: .start)], shown: nil, stores: false, wantsSpeech: false)
         }
         for number in 1...100 as ClosedRange<UInt64> { sound.report(number, .ended) }
         await library.player.settle()
@@ -108,7 +108,7 @@ import Testing
         #expect(call.asked == .reader(reader: other.playback.id, event: .readTo(.sample("a", 3))))
         #expect(core.textCalls.asked.count == 1)
         answer()
-        call.answer(PlayerAnswer(commands: [], shown: nil, stores: false))
+        call.answer(PlayerAnswer(commands: [], shown: nil, stores: false, wantsSpeech: false))
         await opening.value
         #expect(core.textCalls.asked.count == 2)
     }

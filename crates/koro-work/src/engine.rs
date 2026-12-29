@@ -1,12 +1,12 @@
-//! The engine that speaks, for the player and later for the jobs.
+//! The engine that speaks, for the player and for the jobs.
 
-use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, TryLockError};
 
-use koro_playback::{Spoken, Stop};
-use koro_speech::{Error, Phonon, Speaker, Speech, UNITS, Unit};
+use koro_library::Speech as Voiced;
+use koro_playback::Spoken;
+use koro_speech::{Error, Flow, Phonon, Speaker, Speech, UNITS, Unit};
 
 // The buffer counts the samples of the engine.
 const _: () = assert!(koro_playback::SAMPLE_RATE == koro_speech::SAMPLE_RATE as usize);
@@ -53,30 +53,40 @@ impl SpeechEngine {
     }
 
     /// Speaks what the command `number` is for into its buffer, until enough is there, the text is over or the command has
-    /// ended. One call waits for the other. Where the engine fails, it goes on with the next unit from the last whole group on:
-    /// iOS can refuse the Neural Engine once the screen is locked.
+    /// ended. One call waits for the other.
     pub fn make(&self, number: u64, spoken: &Spoken) -> Result<(), Error> {
+        self.speak(&spoken.speech, &mut Heard { number, spoken })
+    }
+
+    /// Speaks what `listener` wants to hear, until it has enough. Where the engine fails, it goes on with the next unit from the last whole
+    /// group on: iOS can refuse the Neural Engine once the screen is locked.
+    pub(crate) fn speak(&self, speech: &Voiced, listener: &mut dyn Listener) -> Result<(), Error> {
         let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         let mut unit = self.unit.load(Ordering::Relaxed);
         loop {
-            let result = self.speak(self.units[unit], &mut loaded, number, spoken);
+            let result = self.speak_on(self.units[unit], &mut loaded, speech, listener);
             if let Ok(true) = result {
                 self.unit.store(unit, Ordering::Relaxed);
             }
-            if result.is_ok() || unit + 1 == self.units.len() || !spoken.buffer().begin_again(number) {
+            if result.is_ok() || unit + 1 == self.units.len() || !listener.begin_again() {
                 return result.map(|_| ());
             }
             unit += 1;
         }
     }
 
-    /// Says whether it spoke anything: the command can have ended before, and then nobody knows whether the unit can.
-    fn speak(&self, unit: Unit, loaded: &mut Option<Loaded>, number: u64, spoken: &Spoken) -> Result<bool, Error> {
-        if spoken.text_for(number).is_none() {
+    /// Says whether it spoke anything: nobody may want to hear it any more, and then nobody knows whether the unit can.
+    fn speak_on(
+        &self,
+        unit: Unit,
+        loaded: &mut Option<Loaded>,
+        speech: &Voiced,
+        listener: &mut dyn Listener,
+    ) -> Result<bool, Error> {
+        if listener.text().is_none() {
             return Ok(false);
         }
-        let voice = &spoken.speech.voice;
-        let name = voice.split(':').next().unwrap_or_default();
+        let name = engine_of(&speech.voice);
         let mut speaker = match loaded.take() {
             Some(there) if there.name == name && there.unit == unit => there.speaker,
             other => {
@@ -86,11 +96,11 @@ impl SpeechEngine {
             }
         };
         let mut has_spoken = false;
-        // Loading takes seconds, and the command can have ended meanwhile.
-        if let Some(text) = spoken.text_for(number) {
-            speaker.speak(text, voice, spoken.speech.speed, &mut |given| {
+        // Loading takes seconds, and the listener can be gone meanwhile.
+        if let Some(text) = listener.text() {
+            speaker.speak(&text, &speech.voice, speech.speed, &mut |given| {
                 has_spoken |= matches!(given, Speech::Group { .. });
-                flow(give(number, spoken, given))
+                listener.give(given)
             })?;
         }
         *loaded = Some(Loaded { name: name.into(), unit, speaker });
@@ -100,6 +110,11 @@ impl SpeechEngine {
     /// Lets the model go. False while it speaks or somebody wants to listen.
     pub fn unload(&self) -> bool {
         self.free_for(|| ()).is_some()
+    }
+
+    /// Whether somebody wants to listen. The jobs leave the engine to them.
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.is_wanted.load(Ordering::Relaxed)
     }
 
     /// Told by the player after every event.
@@ -131,13 +146,41 @@ impl SpeechEngine {
     }
 }
 
-fn give(number: u64, spoken: &Spoken, given: Speech) -> Result<(), Stop> {
-    match given {
-        Speech::Sound(samples) => spoken.buffer().add(number, samples),
-        Speech::Group { end, words } => spoken.buffer().complete(number, end, words),
-    }
+/// The engine that has the voice.
+pub(crate) fn engine_of(voice: &str) -> &str {
+    voice.split(':').next().unwrap_or_default()
 }
 
-fn flow(result: Result<(), Stop>) -> ControlFlow<()> {
-    if result.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+/// Who the engine speaks to.
+pub(crate) trait Listener {
+    /// What to speak now, from the last whole group on; none when nobody wants to hear it any more.
+    fn text(&self) -> Option<String>;
+    fn give(&mut self, given: Speech) -> Flow;
+    /// The engine has failed, and another one speaks from the last whole group on. False when there is nothing left to speak.
+    fn begin_again(&mut self) -> bool;
+}
+
+/// The player, which wants to hear the command `number`.
+struct Heard<'a> {
+    number: u64,
+    spoken: &'a Spoken,
+}
+
+impl Listener for Heard<'_> {
+    fn text(&self) -> Option<String> {
+        self.spoken.text_for(self.number).map(str::to_owned)
+    }
+
+    fn give(&mut self, given: Speech) -> Flow {
+        let mut buffer = self.spoken.buffer();
+        let result = match given {
+            Speech::Sound(samples) => buffer.add(self.number, samples),
+            Speech::Group { end, words } => buffer.complete(self.number, end, words),
+        };
+        if result.is_ok() { Flow::Continue(()) } else { Flow::Break(()) }
+    }
+
+    fn begin_again(&mut self) -> bool {
+        self.spoken.buffer().begin_again(self.number)
+    }
 }

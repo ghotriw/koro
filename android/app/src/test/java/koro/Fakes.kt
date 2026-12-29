@@ -84,7 +84,7 @@ class FakePlayer : KoroPlayerInterface {
     val events = mutableListOf<PlayerEvent>()
     /** What the readers did after they opened. */
     val read get() = events.mapNotNull { (it as? PlayerEvent.Reader)?.event }.filter { it !is ReaderEvent.Opened }
-    var answer: (PlayerEvent) -> PlayerAnswer = { PlayerAnswer(emptyList(), null, false) }
+    var answer: (PlayerEvent) -> PlayerAnswer = { PlayerAnswer(emptyList(), null, false, false) }
     /** An error of the core asks its library for its text, which is not here. */
     var failure: IOException? = null
     var stored = 0
@@ -147,7 +147,7 @@ fun note(id: String, entry: String, range: TextRange?, comment: String = "") =
     EntryNote(id, entry, "Quote $id", comment, range, TextIdentity(1u, entry), 0)
 
 fun changes(folders: Set<String> = emptySet(), folderPlaces: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
-    Changes(folders, folderPlaces, entries, places, emptySet())
+    Changes(folders, folderPlaces, entries, places, emptySet(), emptySet())
 
 /** A book of chapters named 0, 1, 2, each of paragraphs. A link is written as `[link]`, brackets included in its text. */
 fun book(vararg chapters: List<String>): ReadingText {

@@ -39,7 +39,7 @@ class PlayerModelTest {
         val library = library()
         player.answer = { event ->
             val number = (event as? PlayerEvent.Sound)?.number
-            PlayerAnswer(listOfNotNull(number?.let { PlayerCommand(it, PlayerAction.Start) }), null, false)
+            PlayerAnswer(listOfNotNull(number?.let { PlayerCommand(it, PlayerAction.Start) }), null, false, false)
         }
         // Also what comes before the library is open.
         for (number in 1uL..50uL) sound.report(number, SoundReport.Ended)
@@ -71,7 +71,7 @@ class PlayerModelTest {
         val library = library()
         library.open()
         advanceUntilIdle()
-        player.answer = { PlayerAnswer(emptyList(), null, true) }
+        player.answer = { PlayerAnswer(emptyList(), null, true, false) }
         player.failure = IOException("Broken")
         library.player.send(PlayerEvent.CameToFront)
         advanceUntilIdle()
@@ -115,7 +115,7 @@ class PlayerModelTest {
         val library = library()
         library.open()
         fun prepares(state: PlayerState, canSeek: Boolean): Boolean {
-            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state, canSeek = canSeek), false) }
+            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state, canSeek = canSeek), false, false) }
             library.player.send(PlayerEvent.CameToFront)
             advanceUntilIdle()
             return library.player.held.preparesSpeech
@@ -135,7 +135,7 @@ class PlayerModelTest {
             PlayerState.Preparing, PlayerState.Playing, PlayerState.Paused, PlayerState.Playing, PlayerState.Waiting(WaitingFor.MODEL),
             PlayerState.Playing, PlayerState.Finished, PlayerState.Idle)
         val held = states.map { state ->
-            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state), false) }
+            player.answer = { PlayerAnswer(emptyList(), shown("a").copy(state = state), false, false) }
             library.player.send(PlayerEvent.CameToFront)
             advanceUntilIdle()
             awake.isHeld
@@ -148,7 +148,7 @@ class PlayerModelTest {
         val library = library()
         library.open()
         for (isWanted in listOf(true, false)) {
-            player.answer = { PlayerAnswer(emptyList(), shown("a", isWanted = isWanted).copy(state = PlayerState.Waiting(WaitingFor.MODEL)), false) }
+            player.answer = { PlayerAnswer(emptyList(), shown("a", isWanted = isWanted).copy(state = PlayerState.Waiting(WaitingFor.MODEL)), false, false) }
             library.player.send(PlayerEvent.CameToFront)
             advanceUntilIdle()
             assertEquals(isWanted, sound.isWanted)

@@ -231,7 +231,8 @@ impl Machine {
             self.shown = shown.clone();
             shown
         });
-        Answer { commands, shown, stores: is_due && library.has_notes() }
+        let wants_speech = self.wants_speech();
+        Answer { commands, shown, stores: is_due && library.has_notes(), wants_speech }
     }
 
     /// What the engine and the player work on.

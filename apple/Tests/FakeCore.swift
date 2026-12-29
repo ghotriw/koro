@@ -81,7 +81,7 @@ final class FakeCore: KoroLibraryProtocol {
     private let observer = Mutex<(any LibraryObserver)?>(nil)
 
     func tell(folders: Set<String> = [], places: Set<String> = [], entries: Set<String> = [], notes: Set<String> = []) {
-        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, folderPlaces: places, entries: entries, places: [], notes: notes))
+        observer.withLock { $0 }?.changed(changes: Changes(folders: folders, folderPlaces: places, entries: entries, places: [], notes: notes, jobs: []))
     }
 
     func setObserver(observer: (any LibraryObserver)?) { self.observer.withLock { $0 = observer } }
@@ -135,7 +135,7 @@ final class FakeCore: KoroLibraryProtocol {
 
 /// A player that does nothing by itself.
 final class FakePlayer: KoroPlayerProtocol {
-    let calls = Calls<PlayerEvent, PlayerAnswer> { _ in PlayerAnswer(commands: [], shown: nil, stores: false) }
+    let calls = Calls<PlayerEvent, PlayerAnswer> { _ in PlayerAnswer(commands: [], shown: nil, stores: false, wantsSpeech: false) }
     let storeCalls = Calls<Void, Void> { _ in }
 
     func handle(event: PlayerEvent) -> PlayerAnswer { try! calls.call(event) }

@@ -124,7 +124,7 @@ import Testing
         player.calls.answer { _ in
             var shown = PlayerShown.sample("a")
             shown.state = state
-            return PlayerAnswer(commands: [], shown: shown, stores: false)
+            return PlayerAnswer(commands: [], shown: shown, stores: false, wantsSpeech: false)
         }
         model.send(.cameToFront)
         await model.settle()
@@ -146,7 +146,7 @@ import Testing
         let (player, background) = (FakePlayer(), FakeBackground())
         let model = PlayerModel(player, sound: FakeSound(), background: background)
         await show(.preparing, player, model)
-        player.calls.answer { _ in PlayerAnswer(commands: [], shown: nil, stores: false) }
+        player.calls.answer { _ in PlayerAnswer(commands: [], shown: nil, stores: false, wantsSpeech: false) }
         background.expires?()
         #expect(background.log == ["hold", "let go"], "the system ends an app that still holds it")
         await model.settle()

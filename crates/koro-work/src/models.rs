@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use koro_book::hash_of_file;
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{ENGINES, SpeechEngine};
+use crate::engine::{ENGINES, SpeechEngine, engine_of};
 use crate::pack::{MARKER, Pack, PackFile};
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +126,19 @@ impl Models {
             Some(installed) => installed.version,
             None => self.pack(id).map_or(id, |pack| &pack.version).into(),
         })
+    }
+
+    /// The version of the model that speaks this voice: the one here, else the one that can be loaded.
+    pub fn version_for(&self, voice: &str) -> String {
+        let id = engine_of(voice);
+        let of_pack = || self.pack(id).map_or_else(|_| id.to_owned(), |pack| pack.version.clone());
+        self.version(id).unwrap_or_else(of_pack)
+    }
+
+    /// Whether the voice can speak now.
+    pub fn can_speak(&self, voice: &str) -> bool {
+        let id = engine_of(voice);
+        ENGINES.contains(&id) && self.is_installed(id)
     }
 
     /// The engines that have a model.

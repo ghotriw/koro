@@ -1081,6 +1081,7 @@ name = "koro-work"
 version = "0.1.0"
 dependencies = [
  "koro-book",
+ "koro-library",
  "koro-playback",
  "koro-speech",
  "serde",

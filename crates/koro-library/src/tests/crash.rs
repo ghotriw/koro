@@ -24,6 +24,19 @@ fn child() {
             let file = root.join("new.m4a");
             library.install_audio(entry.id, NewAudio { file, origin: generated(), text: entry.text, words })
         }
+        "job" => {
+            let entry = library.entries(folder.unwrap()).unwrap().remove(0);
+            let speech = Speech { voice: "phonon:Anna".into(), speed: 1.0 };
+            library.generate_again(entry.id, speech, None, &|_| "1".into()).unwrap();
+            let job = library.job(entry.id).unwrap().unwrap().id;
+            let input = library.job_input(job, &|_| "1".into()).unwrap().unwrap();
+            let file = library.place_to_make("made.m4a");
+            std::fs::write(&file, "new").unwrap();
+            let new = Made { file, words: timings(2.0) };
+            // Not before: what was stored so far has a commit too.
+            unsafe { std::env::set_var("KORO_DIE_AT", std::env::var("KORO_THEN_DIE_AT").unwrap()) };
+            library.finish_job(&input, new, &|_| "1".into()).map(drop)
+        }
         "hold" => {
             println!("result: held");
             std::io::stdin().read_line(&mut String::new()).unwrap();
@@ -69,9 +82,13 @@ fn prepare() -> (TempDir, Uuid, Uuid) {
 
 /// Does `work` in a process that dies at `place`, and opens the library again.
 fn killed(root: &Path, work: &str, place: &str) -> Library {
+    killed_with(root, work, ("KORO_DIE_AT", place))
+}
+
+fn killed_with(root: &Path, work: &str, (when, place): (&str, &str)) -> Library {
     let run = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "tests::crash::child", "--nocapture"])
-        .envs([(ROOT, root.to_str().unwrap()), (WORK, work), ("KORO_DIE_AT", place)])
+        .envs([(ROOT, root.to_str().unwrap()), (WORK, work), (when, place)])
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&run.stdout);
@@ -119,6 +136,18 @@ fn a_replaced_file_is_the_old_or_the_new_one_and_never_both() {
         assert_eq!(std::fs::read_to_string(file).unwrap(), expected);
         assert_eq!(library.words(entry).unwrap(), timings(if expected == "old" { 1.0 } else { 2.0 }));
         assert_eq!(library.file_names().len(), 2, "{place}");
+    }
+}
+
+/// Else audio would be made twice, or never.
+#[test]
+fn a_job_ends_with_its_audio_or_not_at_all() {
+    for (place, expected, jobs) in [(BEFORE, "old", 1), (AFTER, "new", 0)] {
+        let (root, _, entry) = prepare();
+        let library = killed_with(root.path(), "job", ("KORO_THEN_DIE_AT", place));
+        let AudioState::Here(file) = library.entry(entry).unwrap().audio else { panic!("{place}") };
+        assert_eq!(std::fs::read_to_string(file).unwrap(), expected);
+        assert_eq!((library.jobs().unwrap().len(), library.file_names().len()), (jobs, 2), "{place}");
     }
 }
 

@@ -7,6 +7,7 @@ mod crash;
 mod edits;
 mod folders;
 mod import;
+mod jobs;
 mod merge;
 mod notices;
 mod opening;
@@ -154,7 +155,7 @@ impl Library {
 
     /// Every file of the library, by its path in it.
     fn file_names(&self) -> Vec<String> {
-        [&self.files.audio, &self.files.covers, &self.files.books]
+        [&self.files.audio, &self.files.covers, &self.files.books, &self.files.making]
             .into_iter()
             .flat_map(|folder| files_in(folder))
             .collect()

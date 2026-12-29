@@ -134,7 +134,7 @@ import Testing
     @Test func itsButtonsAreEventsOfTheSystem() async {
         let player = FakePlayer()
         let library = LibraryModel(FakeCore(), player: player, sound: FakeSound())
-        player.calls.answer { [shown = shown()] _ in PlayerAnswer(commands: [], shown: shown, stores: false) }
+        player.calls.answer { [shown = shown()] _ in PlayerAnswer(commands: [], shown: shown, stores: false, wantsSpeech: false) }
         library.player.send(.cameToFront)
         await library.player.settle()
         let surface = library.nowPlaying.surface
@@ -145,7 +145,7 @@ import Testing
         #expect(player.calls.asked.suffix(2) == [
             .button(from: .system, button: .pause), .button(from: .system, button: .seek(entry: "a", to: .seconds(5))),
         ])
-        player.calls.answer { [shown = shown(.paused)] _ in PlayerAnswer(commands: [], shown: shown, stores: false) }
+        player.calls.answer { [shown = shown(.paused)] _ in PlayerAnswer(commands: [], shown: shown, stores: false, wantsSpeech: false) }
         library.player.send(.cameToFront)
         await library.player.settle()
         surface.toggle()

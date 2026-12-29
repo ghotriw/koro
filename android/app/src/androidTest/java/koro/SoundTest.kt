@@ -29,7 +29,7 @@ class Speaking : KoroPlayerInterface {
     /** So often speech is still wanted. */
     @Volatile var refusals = 0
 
-    override fun handle(event: PlayerEvent) = PlayerAnswer(emptyList(), null, false)
+    override fun handle(event: PlayerEvent) = PlayerAnswer(emptyList(), null, false, false)
     override fun store() = Unit
 
     override fun make(number: ULong) {

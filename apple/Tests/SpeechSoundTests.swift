@@ -26,7 +26,7 @@ private final class Speaking: KoroPlayerProtocol {
 
     let state = Mutex(State())
 
-    func handle(event: PlayerEvent) -> PlayerAnswer { PlayerAnswer(commands: [], shown: nil, stores: false) }
+    func handle(event: PlayerEvent) -> PlayerAnswer { PlayerAnswer(commands: [], shown: nil, stores: false, wantsSpeech: false) }
     func store() throws {}
 
     func make(number: UInt64) throws {

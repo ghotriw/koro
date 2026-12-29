@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::error::Result;
+use crate::jobs::JobRecord;
 use crate::records::{EntryRecord, FolderRecord, NoteRecord};
 use crate::store::Record;
 
@@ -24,6 +25,8 @@ pub struct Changes {
     pub places: HashSet<Uuid>,
     /// Entries whose notes changed.
     pub notes: HashSet<Uuid>,
+    /// Entries whose job came, went, failed or is tried again.
+    pub jobs: HashSet<Uuid>,
 }
 
 /// The columns of an entry and of a folder with the place of the user.
@@ -62,6 +65,10 @@ pub fn watch(store: &Connection) -> Result<()> {
     trigger("DELETE", NoteRecord::TABLE, &[], &[("note", "OLD.entry_id")]);
     let both = [("note", "OLD.entry_id"), ("note", "NEW.entry_id")];
     trigger("UPDATE", NoteRecord::TABLE, NoteRecord::COLUMNS, &both);
+
+    trigger("INSERT", JobRecord::TABLE, &[], &[("job", "NEW.entry_id")]);
+    trigger("DELETE", JobRecord::TABLE, &[], &[("job", "OLD.entry_id")]);
+    trigger("UPDATE", JobRecord::TABLE, JobRecord::COLUMNS, &[("job", "NEW.entry_id")]);
     Ok(store.execute_batch(&sql)?)
 }
 
@@ -76,6 +83,7 @@ pub fn take(store: &Connection) -> Result<Changes> {
             "folder place" => &mut changes.folder_places,
             "entry" => &mut changes.entries,
             "place" => &mut changes.places,
+            "job" => &mut changes.jobs,
             _ => &mut changes.notes,
         };
         touched.insert(row.get(1)?);

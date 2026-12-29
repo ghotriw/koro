@@ -16,6 +16,7 @@ use koro_library::{Changes, Library, Progress, QueueItem, Result, Speech, Track,
 
 pub use machine::Machine;
 pub use next::Direction;
+pub use sentences::text_from;
 pub use shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
 pub use speech::{SAMPLE_RATE, SpeechBuffer, Speeches, Spoken, Stop, Taken};
 
@@ -236,4 +237,6 @@ pub struct Answer {
     pub shown: Option<Shown>,
     /// The library has notes to store: `Library::store`, where the app makes its changes.
     pub stores: bool,
+    /// Speech is made for the user, or will be soon. When that ends, the work that waited for it goes on.
+    pub wants_speech: bool,
 }

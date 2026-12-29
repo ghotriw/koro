@@ -343,6 +343,7 @@ pub struct Changes {
     pub entries: HashSet<Uuid>,
     pub places: HashSet<Uuid>,
     pub notes: HashSet<Uuid>,
+    pub jobs: HashSet<Uuid>,
 }
 
 #[uniffi::remote(Enum)]
@@ -373,6 +374,8 @@ pub enum LibraryError {
     /// The text on the screen is no longer the one of the entry.
     #[error("the text has changed meanwhile")]
     OtherText,
+    #[error("the audio was replaced meanwhile")]
+    OtherAudio,
     /// Ask whether to delete the recording.
     #[error("nothing in the new text matches the recording")]
     RecordingWouldBeLost,
@@ -399,6 +402,7 @@ impl From<koro_library::Error> for LibraryError {
             Error::ChangedMeanwhile => Self::ChangedMeanwhile,
             Error::ContentsChanged => Self::ContentsChanged,
             Error::OtherText => Self::OtherText,
+            Error::OtherAudio => Self::OtherAudio,
             Error::RecordingWouldBeLost => Self::RecordingWouldBeLost,
             Error::OtherFormat { .. } => Self::OtherFormat,
             other => Self::Failed { reason: other.to_string() },

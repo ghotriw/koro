@@ -148,7 +148,7 @@ class NowPlayingTest {
         library.nowPlaying.surface = surface
         library.open()
         advanceUntilIdle()
-        player.answer = { PlayerAnswer(emptyList(), file(PlayerState.Paused), false) }
+        player.answer = { PlayerAnswer(emptyList(), file(PlayerState.Paused), false, false) }
         library.player.send(PlayerEvent.CameToFront)
         advanceUntilIdle()
         assertEquals("Emma", surface.content!!.folder)

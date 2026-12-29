@@ -62,8 +62,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-ffi`: the UniFFI interface, the only library the apps link. `src/library.rs` declares the types of `koro-library`
   again and `src/player.rs` those of `koro-playback`, so a field that differs does not compile. `src/speech.rs` has the
   models and voices.
-- `koro-work`: what takes long: the models on the device, with their manifests, and the engine that speaks
-  (`docs/phase-4.md`).
+- `koro-work`: what takes long: the models on the device, with their manifests, the engine that speaks, and `Work`, which does
+  the jobs that make audio (`docs/phase-4.md`). `koro-library` keeps the jobs, on this device alone.
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
   `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. `machine.rs` has the whole state and the way of an event;
@@ -79,7 +79,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
   `LibraryModel` raises `revision`, `entryRevision` or `noteRevision`, and the screens ask again.
 - Every offset is in UTF-16 units. No byte offset leaves the core.
 - The core calls the app with no lock held, and only on the stack of the calling thread, never inside `with_stack`: Android
-  takes another stack for an overflow.
+  takes another stack for an overflow. Only the tools of `Work` are called while the engine is busy, so they call nothing of the
+  models.
 - An error has no field named `message`, and no type is named `Library`: the Kotlin bindings use both names.
 
 A new call goes into `koro-library`, then `koro-ffi/src/library.rs`, then the apps. The fake of the Swift tests

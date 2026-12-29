@@ -50,6 +50,7 @@ pub fn open(root: &Path) -> Result<Connection> {
         change.pragma_update(None, "user_version", FORMAT)?;
         change.commit()?;
     }
+    crate::jobs::prepare(&store)?;
     Ok(store)
 }
 

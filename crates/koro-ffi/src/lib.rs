@@ -4,6 +4,7 @@
 mod library;
 mod player;
 mod speech;
+mod work;
 
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::Path;
