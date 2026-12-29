@@ -28,4 +28,6 @@ android {
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-muxer:1.11.2")
 }

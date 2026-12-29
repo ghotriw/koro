@@ -7,5 +7,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Encodes and plays; EncoderActivity.kt says what it takes. -->
+        <activity android:name=".EncoderActivity" android:exported="true" />
     </application>
 </manifest>

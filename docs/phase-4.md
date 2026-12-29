@@ -84,8 +84,8 @@ The core still starts no thread. The app has one thread for this work, beside th
    - **One such unfinished file at most.** It is kept while the user listens or the app is in the background.
    - **It is dropped** when another job starts, its input changes, its encoder fails, or its model is deleted. The job then starts over.
    - After the end of the process every job starts over. An alignment always does: 10 s on the iPhone, 4 minutes on the Redmi.
-   - An encoder on the Mac bears a pause (15 s tried). The phones, longer pauses and the background are tried first in 4b. Where it does not
-     go, a job starts over as in koro-swift.
+   - The encoders bear it (29 December). On the Redmi and in the emulator ten minutes in the background, on the iPhone eleven, of which it was
+     stopped by the system for the last eight and a half: the file went on without a gap. On the iPhone one was also being written while the app went to the background.
 9. **Samples go straight to the encoder,** group by group, and no uncompressed file is written. Koro-swift wrote one of 350 MB for an hour
    and encoded it afterwards. That came from its first version, whose code calls the file "safe and simple"; no other reason is
    recorded. The last group is held back until it is whole, which is some megabytes at most. So there is also no
@@ -107,8 +107,14 @@ The core still starts no thread. The app has one thread for this work, beside th
     what was chosen. A later change of the app's voice neither changes the job nor makes the audio outdated, as in koro-swift. There "Start" also made it the voice of the app; here that is changed only in the settings, so
     that audio for one text does not change how the others are spoken.
 14. **Speech is AAC, 64 kbit/s, mono, 24 kHz,** as in koro-swift. The words must be where they are heard: an encoder puts some silence
-    first, and whether the file says so is the affair of each system. On the Mac `AVAudioFile`, given blocks
-    as they come, keeps them within 0.3 ms over five minutes, and the length to the sample (28 December). The phones are measured first in 4b.
+    first, and the file has to say so. Tried on 29 December with speech given in blocks of an odd size, on the iPhone 14 Pro, the
+    Redmi, the Mac and an emulator with Android 15. The words are within 0.01 ms of their place in `AVPlayer` and in ExoPlayer, also in a file of the other system.
+    - **Apple:** `AVAudioFile` does all of it. A minute takes the iPhone 0.18 s.
+    - **Android:** the encoder (`c2.android.aac.encoder`) puts 2048 samples first, 85 ms, and does not tell. `MediaMuxer` does not
+      write it down, so the file is written by Media3's `Mp4Muxer`, which makes an edit list of the packets with times before zero.
+      Apple's systems believe it only together with a `roll` group, 54 bytes that Media3 does not write; without it they leave out
+      88 ms of the sound. We add it to the closed file. On Android 15 the end of the sound gets lost (96 ms) unless some silence
+      is fed after it. A minute takes the Redmi 2.7 s. `EncoderActivity` of the probe has all this.
 15. **"Generate Again" over a recording** asks first, since the recording may be the only copy.
 16. **A text with nothing to say** fails with that reason and leaves the entry as it was.
     **So does a job without enough free space,** which says how much it needs, and the next one follows. It is looked at before a job begins or
