@@ -377,7 +377,7 @@ pub enum LibraryError {
     OtherAudio,
     /// Ask whether to delete the recording.
     #[error("nothing in the new text matches the recording")]
-    RecordingWouldBeLost,
+    RecordingWouldBeLost { recording: String },
     /// Ask whether to start over.
     #[error("the library was made by another version of Koro")]
     OtherFormat,
@@ -406,7 +406,7 @@ impl From<koro_library::Error> for LibraryError {
             Error::ContentsChanged => Self::ContentsChanged,
             Error::OtherText => Self::OtherText,
             Error::OtherAudio => Self::OtherAudio,
-            Error::RecordingWouldBeLost => Self::RecordingWouldBeLost,
+            Error::RecordingWouldBeLost { recording } => Self::RecordingWouldBeLost { recording },
             Error::OtherFormat { .. } => Self::OtherFormat,
             other => Self::Failed { reason: other.to_string() },
         }
@@ -583,9 +583,9 @@ impl KoroLibrary {
         id: Uuid,
         title: Option<TextChange>,
         markdown: Option<TextChange>,
-        deleting_recording: bool,
+        agreed: Option<String>,
     ) -> Result<()> {
-        Ok(self.0.edit_entry(id, title, markdown, deleting_recording)?)
+        Ok(self.0.edit_entry(id, title, markdown, agreed.as_deref())?)
     }
 
     pub fn move_entry(&self, id: Uuid, folder: Uuid) -> Result<()> {

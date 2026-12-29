@@ -104,7 +104,7 @@ impl Library {
         let now = self.entry(id)?;
         let title = title.map(|to| TextChange { from: now.title, to: to.into() });
         let body = body.map(|to| TextChange { from: self.markdown(id).unwrap_or_default(), to: to.into() });
-        self.edit_entry(id, title, body, deleting_recording)
+        self.edit_entry(id, title, body, if deleting_recording { now.audio_hash.as_deref() } else { None })
     }
 
     /// Sets all properties.

@@ -23,7 +23,7 @@ struct EntryEditor: View {
     @State private var text: String
     @State private var isSaving = false
     @State private var asksToDiscard = false
-    @State private var asksAboutRecording = false
+    @State private var recordingToDelete: String?
     @State private var error: String?
     /// Of a new entry, to be aligned with its text.
     @State private var recording: URL?
@@ -94,9 +94,9 @@ struct EntryEditor: View {
                 }
             }
             .discardQuestion($asksToDiscard, hasChanges: hasChanges) { dismiss() }
-            .confirmationDialog("Delete the recording?", isPresented: $asksAboutRecording, titleVisibility: .visible) {
-                Button("Save and Delete the Recording", role: .destructive) { save(deletingRecording: true) }
-            } message: {
+            .confirmationDialog("Delete the recording?", isPresented: .isSet($recordingToDelete), titleVisibility: .visible, presenting: recordingToDelete) { hash in
+                Button("Save and Delete the Recording", role: .destructive) { save(agreed: hash) }
+            } message: { _ in
                 Text("Nothing in the new text matches the recording of this entry.")
             }
             .confirmationDialog(
@@ -145,7 +145,7 @@ struct EntryEditor: View {
     private var isNew: Bool { if case .new = subject { true } else { false } }
 
     /// When it fails, the editor stays open with what the user wrote. `folder` gets it as a new entry.
-    private func save(deletingRecording: Bool = false, asNewIn folder: String? = nil) {
+    private func save(agreed: String? = nil, asNewIn folder: String? = nil) {
         isSaving = true
         let (trimmed, text) = (title.trimmingCharacters(in: .whitespacesAndNewlines), text)
         // Only what the user changed: the rest may have changed elsewhere meanwhile.
@@ -160,7 +160,7 @@ struct EntryEditor: View {
                     case .new(let folder): return try core.addEntry(folder: folder, title: trimmed, markdown: text)
                     case .entry(let entry, _):
                         try core.editEntry(
-                            id: entry.id, title: newTitle, markdown: newText, deletingRecording: deletingRecording)
+                            id: entry.id, title: newTitle, markdown: newText, agreed: agreed)
                         return nil
                     }
                 }
@@ -168,8 +168,8 @@ struct EntryEditor: View {
                 dismiss()
             } catch LibraryError.ChangedMeanwhile {
                 await findOther()
-            } catch LibraryError.RecordingWouldBeLost {
-                asksAboutRecording = true
+            } catch LibraryError.RecordingWouldBeLost(let hash) {
+                recordingToDelete = hash
             } catch LibraryError.EntryDeleted, LibraryError.FolderDeleted {
                 isDeleted = true
             } catch {

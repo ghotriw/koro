@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -186,6 +187,15 @@ private fun Reader(
         mutableStateOf(ReaderStyle(Typeface.valueOf(prefs.getString("font", "Serif")!!),
             prefs.getInt("size", 18), prefs.getInt("spacing", 140)))
     }
+    var reflow by remember(model) { mutableStateOf<Reflow?>(null) }
+    LaunchedEffect(reflow) {
+        val change = reflow ?: return@LaunchedEffect
+        change.placed.await()
+        if (reflow === change) {
+            model.afterStyleChange()
+            reflow = null
+        }
+    }
     var showsChapters by remember { mutableStateOf(false) }
     var showsNotes by rememberSaveable { mutableStateOf(false) }
     var showsAudio by rememberSaveable { mutableStateOf(false) }
@@ -196,9 +206,11 @@ private fun Reader(
                 navigationIcon = { BackButton(close) },
                 actions = {
                     StylePicker(style) {
+                        if (style == it) return@StylePicker
+                        if (reflow == null) model.beforeStyleChange()
+                        reflow = Reflow()
                         style = it
                         prefs.edit().putString("font", it.family.name).putInt("size", it.size).putInt("spacing", it.spacing).apply()
-                        text.pictureChanges += 1
                     }
                     if (opening.isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
                     // The chapters of a whole book have theirs on its own screen.
@@ -242,7 +254,7 @@ private fun Reader(
     ) { padding ->
         // The last lines can be scrolled out from under the button.
         androidx.compose.runtime.CompositionLocalProvider(LocalStyle provides style) {
-            TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model)
+            TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model, reflow)
         }
     }
     AsksToLeaveChapter(playback)
@@ -418,6 +430,10 @@ private fun KeepPlace(list: LazyListState, line: ListReadingLine, model: ReaderM
     }
 }
 
+private class Reflow {
+    val placed = kotlinx.coroutines.CompletableDeferred<Unit>()
+}
+
 @Composable
 private fun TextList(
     text: ReaderText,
@@ -427,6 +443,7 @@ private fun TextList(
     padding: PaddingValues,
     below: Dp,
     model: ReaderModel,
+    reflow: Reflow?,
 ) {
     // Also a finger that moves nothing, or holds the thumb at the edge.
     val held = Modifier.pointerInput(model) {
@@ -442,7 +459,15 @@ private fun TextList(
     }
     BoxWithConstraints(Modifier.padding(padding).fillMaxSize().then(held)) {
         val height = constraints.maxHeight
-        LazyColumn(Modifier.fillMaxSize().selectable(text, selector, model), list, PaddingValues(bottom = below)) {
+        // The viewport can stay the same size even when every line has changed.
+        val measured = Modifier.fillMaxSize().layout { child, bounds ->
+            val page = child.measure(bounds)
+            layout(page.width, page.height) {
+                page.place(0, 0)
+                reflow?.placed?.complete(Unit)
+            }
+        }
+        LazyColumn(measured.selectable(text, selector, model), list, PaddingValues(bottom = below)) {
             items(text.blocks.size, key = { it }, contentType = { text.blocks[it].kind::class }) { index ->
                 Block(text, index, images, model::follow)
             }

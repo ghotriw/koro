@@ -380,7 +380,7 @@ impl App {
 
     fn edit(&self, entry: Uuid, to: &str) {
         let from = self.library.markdown(entry).unwrap();
-        self.library.edit_entry(entry, None, Some(TextChange { from, to: to.into() }), false).unwrap();
+        self.library.edit_entry(entry, None, Some(TextChange { from, to: to.into() }), None).unwrap();
     }
 
     /// Audio that comes from elsewhere.

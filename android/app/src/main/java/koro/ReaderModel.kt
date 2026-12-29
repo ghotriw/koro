@@ -241,6 +241,15 @@ class ReaderModel(
         }
     }
 
+    /** Keep the last real reading position while the old lines are replaced. */
+    fun beforeStyleChange() {
+        tellPlace()
+        known = null
+    }
+
+    // Playback may have moved on while the new lines were being laid out.
+    fun afterStyleChange() = resized(displayed)
+
     /** The text has another size, and the user was at this place before that. It comes back to the line. */
     fun resized(before: Int) {
         if (moving?.isActive == true) {

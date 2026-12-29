@@ -197,7 +197,7 @@ class ReaderTest {
         val parent = runBlocking { library.askInOrder { it.addFolder(FolderProperties("Writing", "folder.fill", true), null, null) } }
         val draft = Draft("", title = "A long title ".repeat(400), text = "My body").asNew()
         val deleted = runBlocking { library.askInOrder {
-            val id = draft.save(it, parent, null, false)!!
+            val id = draft.save(it, parent, null, null)!!
             it.deleteEntry(id)
             id
         } }
@@ -284,7 +284,7 @@ class ReaderTest {
         val parent = library.folders!!.single { it.name == "My folder" }.id
         val id = runBlocking { library.askInOrder {
             val id = it.entries(parent).single().id
-            it.editEntry(id, null, TextChange("First version", "Other"), false)
+            it.editEntry(id, null, TextChange("First version", "Other"), null)
             id
         } }
         click("Save")
@@ -341,11 +341,17 @@ class ReaderTest {
         val after = if (before == "Sans") "Monospace" else "Sans"
         try {
             open(Opening.Place.Chapter(chapter(0), null))
+            compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 900f), 1000) }
+            rest()
+            val anchor = place()!!
             waitFor("Aa")
             compose.onNodeWithText("Aa").performClick()
             compose.onNodeWithText(after).performClick()
             compose.onNodeWithText("Done").performClick()
             assertEquals(after, prefs.getString("font", null))
+            rest()
+            leave()
+            assertEquals(anchor, place())
         } finally {
             prefs.edit().putString("font", before).apply()
         }
@@ -363,7 +369,7 @@ class ReaderTest {
             core.changeFolder(first, original, original.copy(name = "Changed", continuousPlayback = false), null)
             assertTrue(!core.folder(first).continuousPlayback)
             val before = core.folder(first).members
-            val id = Draft("", text = "Body", title = " Title ").asNew().save(core, first, null, false)!!
+            val id = Draft("", text = "Body", title = " Title ").asNew().save(core, first, null, null)!!
             assertEquals("Title", core.entry(id).title)
             val file = File(folder.parentFile, "import-$first.txt")
             file.writeText("Another")

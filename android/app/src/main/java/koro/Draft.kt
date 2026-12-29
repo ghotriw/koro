@@ -47,16 +47,18 @@ data class Draft(
         text = if (text == started) other.text else text,
     )
 
-    fun save(core: KoroLibraryInterface, folder: String, id: String?, deleteRecording: Boolean): String? {
+    fun save(core: KoroLibraryInterface, folder: String, id: String?, agreed: String?): String? {
         if (id == null) return core.addEntryWithId(folder, title.trim(), text, requireNotNull(newId))
         fun change(from: String, to: String) = if (from == to) null else TextChange(from, to)
-        core.editEntry(id, if (title == original) null else change(original, title.trim()), change(started, text), deleteRecording)
+        core.editEntry(id, if (title == original) null else change(original, title.trim()), change(started, text), agreed)
         return null
     }
 }
 
+private val canonicalId = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
 class DraftFile(private val file: File, private val delete: (File) -> Unit = { Files.deleteIfExists(it.toPath()) }) {
-    fun read(): Draft? {
+    fun read(newEntry: Boolean = false): Draft? {
         if (!file.exists()) return null
         return DataInputStream(file.inputStream().buffered()).use { input ->
             fun field(): String {
@@ -65,31 +67,41 @@ class DraftFile(private val file: File, private val delete: (File) -> Unit = { F
                 return ByteArray(length).also { input.readFully(it) }.decodeToString()
             }
             val draft = Draft(field(), field(), field(), field(), field(), input.readDouble())
-            // Drafts from before IDs ended after the tempo.
-            if (input.available() == 0) draft else draft.copy(newId = input.readUTF().ifEmpty { null })
+            val id = try {
+                input.readUTF().ifEmpty { null }
+            } catch (_: java.io.UTFDataFormatException) {
+                throw EOFException()
+            }
+            // UUID.fromString also accepts abbreviated groups that UniFFI cannot lift.
+            if ((newEntry && id == null) || (id != null && !canonicalId.matches(id))) throw EOFException()
+            draft.copy(newId = id)
         }
     }
 
     fun write(value: Draft?) {
-        if (value == null) {
-            delete(file)
-            return
-        }
         val temp = File(file.parentFile, file.name + ".new")
-        val stream = temp.outputStream()
-        DataOutputStream(stream.buffered()).use { output ->
-            for (field in listOf(value.started, value.original, value.text, value.title, value.recording)) {
-                val bytes = field.encodeToByteArray()
-                output.writeInt(bytes.size)
-                output.write(bytes)
+        try {
+            if (value == null) {
+                delete(file)
+                return
             }
-            output.writeDouble(value.tempo)
-            output.writeUTF(value.newId.orEmpty())
-            output.flush()
-            // Else a phone that goes out leaves an empty file under the right name.
-            stream.fd.sync()
+            val stream = temp.outputStream()
+            DataOutputStream(stream.buffered()).use { output ->
+                for (field in listOf(value.started, value.original, value.text, value.title, value.recording)) {
+                    val bytes = field.encodeToByteArray()
+                    output.writeInt(bytes.size)
+                    output.write(bytes)
+                }
+                output.writeDouble(value.tempo)
+                output.writeUTF(value.newId.orEmpty())
+                output.flush()
+                // Else a phone that goes out leaves an empty file under the right name.
+                stream.fd.sync()
+            }
+            Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temp.toPath())
         }
-        Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE)
     }
 }
 
@@ -115,7 +127,7 @@ class Writing(
         writer = scope.launch {
             val loaded = library.attempt {
                 val saved = try {
-                    file.read()
+                    file.read(newEntry)
                 } catch (_: EOFException) {
                     // It would keep the entry from being edited for ever.
                     withContext(main) { library.problem = "What was written before is damaged and could not be brought back." }
@@ -127,7 +139,6 @@ class Writing(
                         removeSavedDraft()
                         initial()
                     }
-                    newEntry && saved.newId == null -> saved.asNew()
                     else -> saved
                 }
                 withContext(main) { value = restored }
@@ -150,17 +161,12 @@ class Writing(
         updates.trySend(Write(draft))
     }
 
-    private suspend fun committed(id: String): Boolean {
-        var found = false
-        library.attempt {
-            try {
-                library.ask { it.entry(id) }
-                found = true
-            } catch (_: LibraryException.EntryDeleted) {
-                // The ID may never have been used. Only the add can distinguish a tombstone.
-            }
-        }
-        return found
+    private suspend fun committed(id: String): Boolean = try {
+        library.ask { it.entry(id) }
+        true
+    } catch (_: LibraryException.EntryDeleted) {
+        // The ID may never have been used. Only the add can distinguish a tombstone.
+        false
     }
 
     /** The editor disables changes before this call. The worker drains the write even if the screen goes away. */

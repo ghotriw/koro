@@ -86,14 +86,14 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
     val draft = writing.value
     val busy = operation.busy
     var discard by remember { mutableStateOf(false) }
-    val ask = when (operation.conflict) {
+    val conflict = operation.conflict
+    val ask = when (conflict) {
         is LibraryException.ChangedMeanwhile -> Ask.Replace
         is LibraryException.RecordingWouldBeLost -> Ask.Recording
         is LibraryException.EntryDeleted, is LibraryException.FolderDeleted -> Ask.Deleted
         else -> if (discard) Ask.Discard else null
     }
     fun finish() {
-        draft?.recording?.takeIf { it.isNotEmpty() }?.let { releaseRecording(context, Uri.parse(it)) }
         writing.drop()
         dismiss()
     }
@@ -105,9 +105,9 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
         Question(if (writing.failed) "The entry could not be opened." else "Opening entry…", { if (!busy) dismiss() }) {}
         return
     }
-    fun save(value: Draft = draft, target: String? = id, remove: Boolean = false) {
+    fun save(value: Draft = draft, target: String? = id, agreed: String? = null) {
         val uri = Uri.parse(value.recording)
-        operation.entry(writing, value, folder, target, remove, { checkRecording(context, uri) }) { new ->
+        operation.entry(writing, value, folder, target, agreed, { checkRecording(context, uri) }) { new ->
             attachRecording(library, context, new, uri, value.tempo, emptyList(), fromDraft = true)
         }
     }
@@ -130,7 +130,6 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
                         if (id == null) {
                             if (draft.recording.isEmpty()) TextButton({ pick.launch(arrayOf("audio/*", "application/ogg")) }, enabled = !busy) { Text("Add recording…") }
                             else TextButton({
-                                releaseRecording(context, Uri.parse(draft.recording))
                                 writing.update(draft.copy(recording = ""))
                             }, enabled = !busy) { Text("Remove recording (${draft.tempo}×)") }
                         }
@@ -152,7 +151,8 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
             TextButton(::finish) { Text("Discard") }
         }
         Ask.Recording -> Question("Delete the recording? Nothing in the new text matches the recording of this entry.", ::cancel) {
-            TextButton({ save(remove = true) }) { Text("Save and delete the recording") }
+            val hash = (conflict as LibraryException.RecordingWouldBeLost).recording
+            TextButton({ save(agreed = hash) }) { Text("Save and delete the recording") }
         }
         Ask.Replace -> Question("This entry was changed elsewhere. If you take the other one, your title and text are copied.", ::cancel) {
             val latest = requireNotNull(operation.other)

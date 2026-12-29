@@ -59,12 +59,12 @@ class EditorSave(private val library: LibraryModel, private val scope: Coroutine
     }
 
     fun entry(
-        writing: Writing, draft: Draft, folder: String, id: String?, remove: Boolean,
+        writing: Writing, draft: Draft, folder: String, id: String?, agreed: String?,
         checkRecording: suspend () -> Unit = {}, attach: (String) -> Unit,
     ) = run(id, handleConflict = true) {
         if (id == null) writing.persist(draft)
         if (draft.recording.isNotEmpty()) checkRecording()
-        val new = library.askInOrder { draft.save(it, folder, id, remove) }
+        val new = library.askInOrder { draft.save(it, folder, id, agreed) }
         // The entry already exists. No pending draft write may recreate it during a long copy.
         writing.erase()
         if (new != null && draft.recording.isNotEmpty()) attach(new)

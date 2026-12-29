@@ -31,7 +31,9 @@ alignment with the tools of 4c. A failure to copy leaves the text in the library
 Android reads the original title and Markdown together with `entryForEditing`, also on a conflict. The editor compares
 the title before trimming a replacement, so editing the body alone leaves spaces in an imported title intact. On a conflict the user can keep
 writing, take the other version after copying their own title and text, or replace only the fields they edited. Losing a recording needs
-a separate yes. After deletion the text can be copied or saved as a new entry if the folder is still there.
+a separate yes. Both editors get the hash of the recording at risk in the error and send it back with consent.
+The edit checks that hash in its transaction. If a different recording would be lost, the editor asks again.
+After deletion the text can be copied or saved as a new entry if the folder is still there.
 
 On Android each entry, each note comment and each folder's new entry has a private draft file outside the library. This
 supersedes the in-memory limit in phase 2. A worker replaces the file atomically with the latest pending edit, including
@@ -43,7 +45,8 @@ A draft file that is damaged is given up with a message, so that the entry can b
 
 On reopening, a draft whose ID names an existing entry has already been saved. The editor removes it and starts
 fresh. EntryDeleted on a read also covers an ID never used, so the draft stays. Other read errors leave the draft in
-place and are shown. A cleanup failure after commit is reported separately and cannot turn Save back on.
+place and block editing until the check can be completed. Android checks the UUID while decoding the file,
+before calling UniFFI. Failed writes and discards remove the temporary file too. A cleanup failure after commit is reported separately and cannot turn Save back on.
 
 Text files are copied one at a time in selection order. Fetching a document and preparing a cover run outside the
 queue of library changes. A failed import names the file and the next one is still tried. The entry title takes one
@@ -53,12 +56,17 @@ Entry, comment and folder saves belong to the process's library model. A restore
 the pending save or its result. The folder editor keeps the original ID and properties across the cover picker, so a
 change made elsewhere to an untouched property survives. A recording in a draft has a persisted read grant when the
 provider allows one. The user is told when access is temporary. A file that cannot be opened before Save leaves the
-draft in place. Once the core returns the new ID, the editor attempts draft cleanup before starting the copy. The grant is released on removal, discard or completion of the copy, including failure. A failed copy leaves
-the saved entry and reports why it has no recording.
+draft in place. Once the core returns the new ID, the editor attempts draft cleanup before starting the copy. A failed copy leaves
+the saved entry and reports why it has no recording. Android releases unused recording permissions only when
+opening the library, when no copy is running. It scans only new-entry drafts and keeps every URI they reference.
+If the directory cannot be listed or any new-entry draft cannot be read, it releases nothing.
+A new-entry draft without a UUID is damaged.
 
 Android uses a list with menus and Move up/down, the system document picker for covers and audio, and a sheet for all
 notes. Its reader uses Android font families, 12–40 sp and line spacing from 100 to 200 percent. The defaults stay at
-18 sp serif and 140 percent to keep the previous layout. These choices are local to the device. Visual polish is in phase 6.
+18 sp serif and 140 percent to keep the previous layout. Before a style change the reader takes the current
+place. Once the new layout is ready it restores that place or the word playback has reached in the meantime,
+without reporting a scroll. These choices are local to the device. Visual polish is in phase 6.
 
 **4d checks.** The JVM tests restore a long entry and comment in fresh models, check the original values and remove the
 draft. On the API 35 emulator the tests create a folder and entry, edit through a conflict and a deletion, discard a draft,
@@ -330,7 +338,7 @@ Both systems get all of them, on Android in a plain form:
 
 - **The audio of a book:** voice and speed, and for each chapter its audio, its chosen file and its job. Generate selected, all, or from here
   to the end; align the chosen files; free; cancel; for one chapter also "Generate Again", "Choose File…" and "Use the Book's Voice". A
-  question comes before audio is replaced.
+  question comes before audio is replaced. Both apps omit chapters without text from the audio screen. The contents and reading order stay the same.
 - **An entry outside a book:** "Generate Audio…" and "Align with Audio File…" with a tempo, in the reader. A new entry can be begun with a
   recording.
 - **Settings:** the app's voice and speed, the bit rate of recordings and "Stereo", and the models with their size and "Delete".

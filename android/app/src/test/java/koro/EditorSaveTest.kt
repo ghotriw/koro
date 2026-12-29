@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.koro.KoroLibraryInterface
+import uniffi.koro.LibraryException
 import uniffi.koro.RecordingFormat
 import uniffi.koro.TextChange
 
@@ -21,13 +22,54 @@ import uniffi.koro.TextChange
 class EditorSaveTest {
     @Test fun editingOnlyTheTextKeepsTheImportedTitle() {
         val core = object : KoroLibraryInterface by FakeCore() {
-            override fun editEntry(id: String, title: TextChange?, markdown: TextChange?, deletingRecording: Boolean) {
+            override fun editEntry(id: String, title: TextChange?, markdown: TextChange?, agreed: String?) {
                 assertNull(title)
                 assertEquals(TextChange("Old", "New"), markdown)
             }
         }
-        Draft("Old", " File ", "New").save(core, "folder", "id", false)
+        Draft("Old", " File ", "New").save(core, "folder", "id", null)
         assertEquals("Mine\n\nOld", Draft("Old", " File ", title = "Mine").copied)
+    }
+
+    @Test fun consentForTheFirstFileDoesNotDismissTheSecondQuestion() = runTest {
+        val dir = createTempDirectory().toFile()
+        try {
+            var current = "first"
+            val core = object : KoroLibraryInterface by FakeCore() {
+                override fun editEntry(id: String, title: TextChange?, markdown: TextChange?, agreed: String?) {
+                    if (agreed != current) throw LibraryException.RecordingWouldBeLost(current)
+                }
+            }
+            val source = object : LibrarySource {
+                override fun open() = Core(core, FakePlayer())
+                override fun startOver() = open()
+            }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val model = LibraryModel(source, FakeSound(), FakeSettings(), backgroundScope, dispatcher)
+            model.open()
+            val file = DraftFile(File(dir, "draft"))
+            val writing = Writing(file, model, backgroundScope, dispatcher)
+            val draft = Draft("Original", "Title", "New text")
+            writing.start { draft }
+            runCurrent()
+            writing.update(draft)
+            val editor = model.editor("session")
+            fun save(hash: String?) {
+                editor.entry(writing, draft, "folder", "entry", hash) { error("copy") }
+                runCurrent()
+            }
+            save(null)
+            val first = (editor.conflict as LibraryException.RecordingWouldBeLost).recording
+            current = "second"
+            save(first)
+            assertFalse(editor.done)
+            assertEquals(draft, file.read())
+            val second = (editor.conflict as LibraryException.RecordingWouldBeLost).recording
+            assertEquals(current, second)
+            save(second)
+            assertTrue(editor.done)
+            assertNull(file.read())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun theNewScreenSeesTheSameSaveAndTheRecordingGoesToItsOnlyEntry() {
@@ -47,7 +89,7 @@ class EditorSaveTest {
             val draft = Draft("", text = "Keep me", title = "Story", recording = "missing").asNew()
             writing.update(draft)
             val save = model.editor("new")
-            save.entry(writing, draft, "folder", null, false, { throw IOException("No access") }) { error("copy") }
+            save.entry(writing, draft, "folder", null, null, { throw IOException("No access") }) { error("copy") }
             runCurrent()
             assertFalse(save.busy || save.done)
             assertEquals("No access", model.problem)
@@ -117,7 +159,7 @@ class EditorSaveTest {
                     writing.stop()
                     val restored = model.editor("session")
                     assertTrue(restored.busy)
-                    restored.entry(writing, draft, folder, null, false) { error("second copy") }
+                    restored.entry(writing, draft, folder, null, null) { error("second copy") }
                     return id
                 }
             }
@@ -132,20 +174,17 @@ class EditorSaveTest {
             writing.start { Draft("") }
             runCurrent()
             writing.update(draft)
-            var released = false
-            model.editor("session").entry(writing, draft, "folder", null, false) { id ->
+            model.editor("session").entry(writing, draft, "folder", null, null) { id ->
                 assertEquals(mode == "cleanup", file.exists())
-                model.chooseRecording(id, RecordingFormat(1.0, 64000u, false), emptyList(), File(dir, "audio"), { released = true }) {
-                    assertFalse(released)
+                model.chooseRecording(id, RecordingFormat(1.0, 64000u, false), emptyList(), File(dir, "audio"), fromDraft = true) {
                     it.writeText("sound")
                     if (mode == "copy") Runtime.getRuntime().halt(42)
                     "sound.m4a"
                 }
             }
             runCurrent()
-            model.editor("session").entry(writing, draft, "folder", null, false) { error("duplicate") }
+            model.editor("session").entry(writing, draft, "folder", null, null) { error("duplicate") }
             runCurrent()
-            assertTrue(released)
             assertEquals(1, count)
             assertTrue(model.editor("session").done)
             assertEquals(listOf(listOf(draft.newId, "sound", "sound.m4a")), work.chosen)

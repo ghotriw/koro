@@ -115,7 +115,7 @@ fn a_recording_with_no_words_left_is_deleted_only_with_consent() {
     let (library, entry) = with_audio(recording());
     let before = library.entry_record(entry);
     let result = library.edit_now(entry, None, Some("nothing alike"), false);
-    assert!(matches!(result, Err(Error::RecordingWouldBeLost)));
+    assert!(matches!(result, Err(Error::RecordingWouldBeLost { recording }) if recording == sha("A")));
     assert_eq!(library.entry_record(entry), before);
     assert!(library.markdown(entry).unwrap() == "alpha beta gamma" && file(&library, entry).exists());
 
@@ -192,4 +192,22 @@ fn passages_are_found_again_after_a_large_edit() {
     assert!(found.iter().all(|word| word.starts_with("word")));
     // The order stays, and no text is used twice.
     assert!(found.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+fn replacing_a_recording_while_the_editor_asks_requires_fresh_consent() {
+    let (library, entry) = with_audio(recording());
+    let edit = |agreed| {
+        let body = TextChange { from: "alpha beta gamma".into(), to: "nothing alike".into() };
+        library.edit_entry(entry, None, Some(body), agreed)
+    };
+    let Err(Error::RecordingWouldBeLost { recording: first }) = edit(None) else { panic!() };
+    install(&library, entry, "B", recording());
+    let before = library.entry_record(entry);
+    let Err(Error::RecordingWouldBeLost { recording: second }) = edit(Some(&first)) else { panic!() };
+    assert_eq!(second, sha("B"));
+    assert_eq!(library.entry_record(entry), before);
+    assert!(file(&library, entry).exists());
+    edit(Some(&second)).unwrap();
+    assert_eq!(library.entry(entry).unwrap().audio, AudioState::None);
 }

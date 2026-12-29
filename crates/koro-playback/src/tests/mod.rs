@@ -305,7 +305,14 @@ impl Test {
 
     fn edit(&self, entry: Uuid, body: &str) {
         let from = self.library().markdown(entry).unwrap();
-        self.library().edit_entry(entry, None, Some(TextChange { from, to: body.into() }), true).unwrap();
+        self.library()
+            .edit_entry(
+                entry,
+                None,
+                Some(TextChange { from, to: body.into() }),
+                self.library().entry(entry).unwrap().audio_hash.as_deref(),
+            )
+            .unwrap();
     }
 
     fn set_plays_on(&self, plays_on: bool) {

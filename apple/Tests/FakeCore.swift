@@ -122,7 +122,7 @@ final class FakeCore: KoroLibraryProtocol {
     func deleteEntry(id: String) throws { throw Broken() }
     func deleteFolder(id: String, agreed: UInt64) throws { throw Broken() }
     func deleteNote(id: String) throws { throw Broken() }
-    func editEntry(id: String, title: TextChange?, markdown: TextChange?, deletingRecording: Bool) throws { throw Broken() }
+    func editEntry(id: String, title: TextChange?, markdown: TextChange?, agreed: String?) throws { throw Broken() }
     func entries(folder: String) throws -> [Entry] { throw Broken() }
     func entryForEditing(id: String) throws -> EntryForEditing { throw Broken() }
     func markdown(id: String) throws -> String { throw Broken() }

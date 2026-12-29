@@ -137,7 +137,28 @@ fun keepRecording(context: Context, uri: Uri, library: LibraryModel) {
     }
 }
 
-fun releaseRecording(context: Context, uri: Uri) {
+// At library open, no recording copy from the previous process can still be running.
+fun releaseUnusedRecordings(context: Context) {
+    val persisted = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
+    unusedRecordings(context.noBackupFilesDir, persisted).forEach { releaseRecording(context, Uri.parse(it)) }
+}
+
+internal fun unusedRecordings(directory: File, persisted: Set<String>): Set<String> {
+    if (persisted.isEmpty()) return emptySet()
+    val unused = persisted.toMutableSet()
+    for (file in directory.listFiles() ?: return emptySet()) {
+        if (!file.name.startsWith("draft-new-") || file.name.endsWith(".new")) continue
+        val draft = try {
+            DraftFile(file).read(newEntry = true) ?: return emptySet()
+        } catch (_: IOException) {
+            return emptySet()
+        }
+        unused.remove(draft.recording)
+    }
+    return unused
+}
+
+private fun releaseRecording(context: Context, uri: Uri) {
     try {
         context.contentResolver.releasePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)
     } catch (_: SecurityException) {
@@ -166,7 +187,7 @@ fun attachRecording(
     library.chooseRecording(
         entry, RecordingSettings(context).format(tempo), agreed,
         File(context.cacheDir, "${UUID.randomUUID()}.recording"),
-        releaseDraft = if (fromDraft) ({ releaseRecording(context, uri) }) else null,
+        fromDraft = fromDraft,
     ) {
         // The copy, and the library copies it once more, with what it wants for safety.
         val needed = documentSize(context, uri)?.let { size -> size * 5 / 2 }

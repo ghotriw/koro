@@ -49,10 +49,10 @@ interface LibrarySource {
     fun startOver(): Core
 }
 
-class LibraryFolder(context: Context, private val models: () -> KoroModels) : LibrarySource {
+class LibraryFolder(private val context: Context, private val models: () -> KoroModels) : LibrarySource {
     private val path = File(context.filesDir, "library").path
-    override fun open() = Core(KoroLibrary.open(path), models())
-    override fun startOver() = Core(KoroLibrary.startOver(path), models())
+    override fun open() = Core(KoroLibrary.open(path), models()).also { releaseUnusedRecordings(context) }
+    override fun startOver() = Core(KoroLibrary.startOver(path), models()).also { releaseUnusedRecordings(context) }
 }
 
 /**
@@ -269,19 +269,12 @@ class LibraryModel(
      * user agreed to lose. `fetch` puts it into the file it is given and says its name. */
     fun chooseRecording(
         entry: String, format: RecordingFormat, agreed: List<String>?, copy: File,
-        releaseDraft: (() -> Unit)? = null, fetch: (File) -> String?,
+        fromDraft: Boolean = false, fetch: (File) -> String?,
     ) {
-        if (entry in work.copying) {
-            releaseDraft?.invoke()
-            return
-        }
+        if (entry in work.copying) return
         scope.launch {
-            val isChosen = try {
-                attempt { work.chooseFile(entry, format, copy, fetch) }
-            } finally {
-                releaseDraft?.invoke()
-            }
-            if (!isChosen && releaseDraft != null) {
+            val isChosen = attempt { work.chooseFile(entry, format, copy, fetch) }
+            if (!isChosen && fromDraft) {
                 problem = "The entry was saved without its recording. " + (problem ?: "Copy cancelled.")
             }
             // The user can have pressed Play before or meanwhile.

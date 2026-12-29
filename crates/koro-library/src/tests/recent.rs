@@ -305,7 +305,7 @@ fn a_note_made_during_an_edit_moves_with_the_text() {
     test.change(|change| {
         test.read_to(8);
         let mut record = entry(change, test.entry)?;
-        let edit = record.change_text(change, "so one two three", false)?.unwrap();
+        let edit = record.change_text(change, "so one two three", None)?.unwrap();
         change.edits.insert(test.entry, edit);
         record.save(change)
     })
@@ -319,7 +319,7 @@ fn a_note_made_during_an_edit_moves_with_the_text() {
         let text = test.library.entry(test.entry).unwrap().text;
         test.note(&[Progress::Read { entry: test.entry, offset: 3, text }]).unwrap();
         let mut record = entry(change, test.entry)?;
-        record.change_text(change, "all is new", false)?;
+        record.change_text(change, "all is new", None)?;
         record.save(change)
     })
     .unwrap();

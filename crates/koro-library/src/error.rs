@@ -32,7 +32,7 @@ pub enum Error {
     OutsideText,
     /// Asked before an edit costs a recording, which may be the only copy.
     #[error("nothing in the new text matches the recording")]
-    RecordingWouldBeLost,
+    RecordingWouldBeLost { recording: String },
     /// It would be stored as nothing, and what it belongs to could not be read again.
     #[error("the number is not one that can be stored")]
     InvalidNumber,

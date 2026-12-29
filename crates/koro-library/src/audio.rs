@@ -168,12 +168,7 @@ impl EntryRecord {
     /// Generated audio speaks the old text and can be made again, so it goes. A recording stays, with the timings of the
     /// words that are still there; if none are, the edit fails unless the user agreed to delete it. A change that keeps
     /// the text, such as one word made bold, keeps everything.
-    pub fn change_text(
-        &mut self,
-        change: &mut Change,
-        body: &str,
-        deleting_recording: bool,
-    ) -> Result<Option<TextEdit>> {
+    pub fn change_text(&mut self, change: &mut Change, body: &str, agreed: Option<&str>) -> Result<Option<TextEdit>> {
         let old = self.projection(change)?;
         let new = project(self.kind, body.as_bytes())?;
         let mut edit = None;
@@ -186,12 +181,13 @@ impl EntryRecord {
                     let audio = self.audio.as_mut().expect("a recording is audio");
                     audio.text = new.identity();
                     audio.timings_hash = timings_hash;
-                } else if deleting_recording {
-                    let hash = self.audio.as_ref().map(|audio| audio.hash.clone());
-                    self.remove_audio(change)?;
-                    self.deleted_recordings.extend(hash);
                 } else {
-                    return Err(Error::RecordingWouldBeLost);
+                    let recording = self.audio.as_ref().expect("a recording is audio").hash.clone();
+                    if agreed != Some(recording.as_str()) {
+                        return Err(Error::RecordingWouldBeLost { recording });
+                    }
+                    self.remove_audio(change)?;
+                    self.deleted_recordings.push(recording);
                 }
             } else {
                 self.remove_audio(change)?;

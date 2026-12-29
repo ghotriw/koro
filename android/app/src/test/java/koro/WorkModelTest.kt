@@ -186,15 +186,13 @@ class WorkModelTest {
         assertEquals(listOf(listOf("a") to listOf("old"), listOf("new") to emptyList()), core.aligned)
     }
 
-    @Test fun aFailedCopyReleasesAccessAndExplainsWhatWasSaved() = runTest {
+    @Test fun aFailedCopyExplainsWhatWasSaved() = runTest {
         val library = library()
-        var released = false
         val file = File.createTempFile("koro", null)
-        library.chooseRecording("new", RecordingFormat(1.0, 64000u, false), emptyList(), file, { released = true }) {
+        library.chooseRecording("new", RecordingFormat(1.0, 64000u, false), emptyList(), file, fromDraft = true) {
             throw IOException("File removed")
         }
         runCurrent()
-        assertEquals(true, released)
         assertEquals("The entry was saved without its recording. File removed", library.problem)
         assertEquals(0, core.aligned.size)
     }

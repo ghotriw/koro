@@ -132,6 +132,20 @@ fn generate_passes_over_what_needs_nothing() {
 }
 
 #[test]
+fn only_the_audio_screen_skips_empty_chapters() {
+    let test = test();
+    let library = &test.library;
+    let first = test.chapters[0];
+    library.change_record(first, |entry: &mut EntryRecord| entry.text_length = 0);
+    let audio = library.book_audio(test.book, &voice("Anna"), &one).unwrap();
+    assert_eq!(audio.chapters.len(), 1);
+    assert_eq!(audio.chapters[0].entry.id, test.chapters[1]);
+    let book = library.book(test.book).unwrap();
+    assert_eq!(book.chapters[0].id, first);
+    assert!(book.rows.iter().any(|row| row.chapter == Some(0)));
+}
+
+#[test]
 fn the_screen_shows_what_each_chapter_has() {
     let test = test();
     test.spoken(test.chapters[0], "Teddy");

@@ -139,12 +139,12 @@ fn an_edit_that_changes_nothing_is_none() {
     let change = |from: &str, to: &str| Some(TextChange { from: from.into(), to: to.into() });
     edited
         .library
-        .edit_entry(edited.entry, change("Entry", "Title"), change("one two", "one two three"), false)
+        .edit_entry(edited.entry, change("Entry", "Title"), change("one two", "one two three"), None)
         .unwrap();
     assert_eq!(edited.library.entry_record(edited.entry), before);
     assert!(changes.0.lock().unwrap().is_empty());
     // One that starts from another text is still refused.
-    let late = edited.library.edit_entry(edited.entry, None, change("one two", "one"), false);
+    let late = edited.library.edit_entry(edited.entry, None, change("one two", "one"), None);
     assert!(matches!(late, Err(Error::ChangedMeanwhile)));
 }
 
@@ -182,15 +182,15 @@ fn an_edit_of_a_text_that_changed_meanwhile_is_refused() {
     let edited = entry_with("one");
     let (library, id) = (&edited.library, edited.entry);
     let change = |from: &str, to: &str| Some(TextChange { from: from.into(), to: to.into() });
-    library.edit_entry(id, None, change("one", "first"), false).unwrap();
+    library.edit_entry(id, None, change("one", "first"), None).unwrap();
     let before = library.entry_record(id);
-    let second = library.edit_entry(id, change("Entry", "Title"), change("one", "second"), false);
+    let second = library.edit_entry(id, change("Entry", "Title"), change("one", "second"), None);
     assert!(matches!(second, Err(Error::ChangedMeanwhile)));
     assert_eq!(library.entry_record(id), before);
     // The other field, the same change, and one that knows of the first are none that would lose anything.
-    library.edit_entry(id, change("Entry", "Title"), None, false).unwrap();
-    library.edit_entry(id, None, change("one", "first"), false).unwrap();
-    library.edit_entry(id, None, change("first", "second"), false).unwrap();
+    library.edit_entry(id, change("Entry", "Title"), None, None).unwrap();
+    library.edit_entry(id, None, change("one", "first"), None).unwrap();
+    library.edit_entry(id, None, change("first", "second"), None).unwrap();
     assert_eq!(library.markdown(id).unwrap(), "second");
 }
 

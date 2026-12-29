@@ -309,7 +309,7 @@ impl Library {
         id: Uuid,
         title: Option<TextChange>,
         body: Option<TextChange>,
-        deleting_recording: bool,
+        agreed: Option<&str>,
     ) -> Result<()> {
         self.change(|change| {
             let mut record = entry(change, id)?;
@@ -321,7 +321,7 @@ impl Library {
                 let source = record.source(change)?;
                 body.check(std::str::from_utf8(&source).map_err(|_| Error::DamagedText)?)?;
                 if source != body.to.as_bytes() {
-                    let edit = record.change_text(change, &body.to, deleting_recording)?;
+                    let edit = record.change_text(change, &body.to, agreed)?;
                     change.edits.extend(edit.map(|edit| (id, edit)));
                     is_updated = true;
                 }

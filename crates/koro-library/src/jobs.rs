@@ -577,7 +577,12 @@ impl Library {
                     entry: self.show_entry(record, folder.kind),
                 }
             };
-            let chapters = store.entries_of(book)?.into_iter().filter(|entry| entry.is_primary).map(chapter).collect();
+            let chapters = store
+                .entries_of(book)?
+                .into_iter()
+                .filter(|entry| entry.is_primary && entry.text_length > 0)
+                .map(chapter)
+                .collect();
             Ok(BookAudio { title: folder.name.clone(), chapters, speech: speech.clone() })
         })
     }

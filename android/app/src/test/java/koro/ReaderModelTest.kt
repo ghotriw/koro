@@ -133,6 +133,29 @@ class ReaderModelTest {
         assertEquals(second + 4, left.value)
     }
 
+    @Test fun reflowDoesNotReportTheTemporaryLineAsRead() = runTest {
+        reader(at = second + 4)
+        model.beforeStyleChange()
+        line.offset = second + 1
+        model.tellPlace()
+        assertEquals(second + 4, model.place)
+        model.afterStyleChange()
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        assertEquals(emptyList<ReaderEvent>(), player.read)
+    }
+
+    @Test fun playbackAdvancesDuringStyleChangeWithoutReportingReading() = runTest {
+        reader()
+        model.beforeStyleChange()
+        show(shown("1", shownReader("1", along = word("1", 4, 7)), word = word("1", 4, 7)))
+        line.offset = second + 1
+        model.afterStyleChange()
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        assertEquals(emptyList<ReaderEvent>(), player.read)
+    }
+
     @Test fun anotherSizeShowsTheSamePlace() = runTest {
         reader(at = second + 4)
         // The lines break elsewhere.
