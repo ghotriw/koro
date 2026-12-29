@@ -14,7 +14,7 @@ a recording step by step and aligns it, `fit.rs` has the rule, and the player wa
 both apps converts the recordings (18). Both apps have the screens, and Play has the chosen file aligned. All of it was tried in a simulator and in an
 emulator, with the real files dialog and the real aligner: a recording that was made 1.25 times faster has every word within 0.15 s of its place. A chapter of 56 minutes (8,600 words) took the
 Redmi 7 minutes with the app on the screen: 3:37 to convert it, 3:33 to align it, with 422 MB of memory at most. To be done: a book aligned by the developer on each phone, and the
-slider of the lock screen. A new entry with a recording (23) is there on Apple alone, since Android cannot write entries yet (`phase-2.md`).
+slider of the lock screen. A new entry with a recording (23) is there on Apple alone, since Android cannot write entries before 4d.
 
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
@@ -22,7 +22,7 @@ sheet in its reader. A book is made whole and then plays, with the real engine, 
 phones (29 December): on the Redmi speech comes at once after Play in the middle of the work, and the chapter goes on after the pause; on the iPhone it goes on after a minute in
 the background.
 
-Until 4d Android works only while the system lets the app: Koro keeps the screen on while it makes something, and on the iPhone too.
+Until 4e Android works only while the system lets the app: Koro keeps the screen on while it makes something, and on the iPhone too.
 
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
@@ -274,7 +274,7 @@ Fetching freed audio from another device needs a sync and comes with phase 5. Un
     for later. By Apple's documentation iOS 27 wants that entitlement for any use of the Neural Engine in the background, so also for speech on
     the fly. On the iPhone 14 Pro it speaks behind the locked screen without it (`phase-3.md`).
 30. **Mac:** work goes on, and the Mac does not fall asleep meanwhile.
-31. **Android:** work goes on with the screen off, with a notification (4d).
+31. **Android:** work goes on with the screen off, with a notification (4e).
 
 ## Screens
 
@@ -304,7 +304,18 @@ Each step ends with something to try on both systems, and with a commit once it 
    half-made audio, and the job starts again.
 3. **4c. Recordings.** First the share of words found in recordings of another chapter, reader or book (22). Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
    whole chapter on the Redmi with its time and memory; the lock screen's slider, which waits for this since 3c.
-4. **4d. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
+4. **4d. Android catches up in the library.** Added on 29 December, taken from phase 6: a sync can be tried in both directions only when both systems can change
+   everything, and the core has all of it already. It comes before the work in the background, which it does not need. The rules and questions are those of the Apple app; the look stays plain until phase 6.
+   - Folders: make, change, move and delete them, books too.
+   - Entries: write, edit, move, order and delete them, add text files, and begin one with a recording (23).
+   - The notes of the whole library.
+   - The font and the size of the text in the reader.
+   - "Mark as Finished" and "Mark as Unfinished".
+
+   *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
+   system ends the app or the text was changed meanwhile.
+
+5. **4e. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
    hours a day, and MIUI has rules of its own), and long runs on both phones.
 
 ## How it is tested
@@ -325,7 +336,7 @@ Kokoro, sharing a chapter as a file, fetching from another device, and generatin
 All seven as proposed.
 
 1. **Does Android go on with the screen off?** A book of ten hours takes the Redmi over four hours, so with the screen on only it is of little
-   use there. Yes, with a notification that shows the progress and can cancel, as the last step (4d).
+   use there. Yes, with a notification that shows the progress and can cancel, as a step of its own (4e).
 2. **Opus for recordings (18).** Kept beside AAC, in an MP4 file, if the phones play it well. They do not, so it is AAC alone.
 3. **Going on after an interruption (8)** instead of starting over. Yes, within the limits there.
 4. **A recording that does not fit the text (22)** fails instead of being installed. Yes.

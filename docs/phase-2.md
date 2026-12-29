@@ -31,7 +31,7 @@ By hand, on the devices. The app is on the iPhone, the Mac and the Redmi 10C:
 - Speech and alignment on the Redmi by ear, left over from phase 0.
 
 Not done in Android: folders (making, changing, moving, deleting), writing and editing entries, and the notes of the whole
-library. The plan asks for none of them in phase 2; phase 6 brings Android to the level of the Apple app.
+library. The plan asks for none of them in phase 2; they come in phase 4 (4d in `phase-4.md`).
 
 Known, and left for now:
 

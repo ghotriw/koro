@@ -224,6 +224,8 @@ Previous never restarts the current entry. This is the phase with the most to lo
   is told in [the page of the phase](phase-4.md). It silences the `{ignore}` ranges in the
   samples it gives to the model; no second file is made.
 - Model downloads with checksums on both systems.
+- Android gets what its library still lacks: folders, writing and editing entries, all notes, the style of the text. Phase 5 needs it, to
+  try a sync in both directions.
 
 **Check:** a book generated and a book aligned on each system; the app killed in the middle leaves no half-made
 audio in the library, and the job starts again.
@@ -243,7 +245,7 @@ After this phase the Apple app can replace koro-swift for a user with one device
 
 ### Phase 6. Android as a product, and release
 
-- Android screens brought to the level of the Apple app: selection, notes, queue, settings, sharing.
+- The look of the Android screens brought to the level of the Apple app, and sharing. What they can do is there since phase 4.
 - The shared folder for Android, as decided below.
 - Licenses, release builds, documentation. koro-swift is archived.
 
