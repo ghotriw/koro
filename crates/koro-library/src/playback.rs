@@ -92,6 +92,11 @@ impl Track {
         !self.words_reach_end && self.words.iter().all(|word| word.end_offset <= offset)
     }
 
+    /// Whether `seconds` is in the sound of that rest.
+    pub fn is_after_words(&self, seconds: f64) -> bool {
+        !self.words_reach_end && self.words.last().is_some_and(|word| word.end <= seconds)
+    }
+
     /// Whether it is spoken when it is played: a chapter whenever its file is not here, and another text only when it never
     /// had audio.
     pub fn is_spoken(&self) -> bool {

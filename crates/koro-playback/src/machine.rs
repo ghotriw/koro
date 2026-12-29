@@ -78,6 +78,8 @@ struct Held {
     is_at_start: bool,
     /// It was loaded at its saved place, so at the end it starts over.
     is_from_saved: bool,
+    /// Where it starts over then, when the user has read in the rest without times since it was loaded.
+    starts_over_at: Option<f64>,
     /// The player went back to its end: it stays finished once it is loaded.
     rests_finished: bool,
     /// Where the library says the user is. Something else came from another device.
@@ -840,8 +842,12 @@ impl Turn<'_> {
             moves_book,
         };
         let Place { entry, offset, text } = held.place();
-        if !self.note(&[listened])? && moves_book {
+        if !self.note(&[listened])? {
             // The library has other audio already. There these seconds are a place in the text.
+            if !moves_book {
+                // It was only tried. Should it play before the player gets that audio, it is noted then.
+                return Ok(());
+            }
             self.note(&[Progress::Read { entry, offset, text }])?;
         }
         self.is_noted();

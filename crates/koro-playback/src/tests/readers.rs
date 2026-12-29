@@ -533,3 +533,59 @@ fn the_slider_of_what_failed_chooses_a_place() {
     assert_eq!(test.entry(0).place, Some(WORDS[2]));
     assert!(matches!(test.shown.state, State::Failed(_)));
 }
+
+/// The words of the audio can stop before the text does.
+#[test]
+fn reading_back_to_the_last_timed_word_leaves_the_rest_without_times() {
+    let mut test = collection(&[Audio]);
+    test.install_words(test.entries[0], even_words(0.5)[..2].to_vec());
+    test.tell();
+    test.open(1, 0);
+    test.settle();
+    test.press_in(1, Button::Skip(60.0));
+    test.settle();
+    test.read(1, 0, WORDS[1]);
+    assert_eq!(test.shown.seconds, 12.5);
+    // In the rest nobody knows better, and it stays.
+    test.press_in(1, Button::Skip(60.0));
+    test.settle();
+    test.read(1, 0, WORDS[3]);
+    assert_eq!(test.shown.seconds, 72.5);
+}
+
+#[test]
+fn a_place_read_before_the_audio_is_loaded_is_no_end() {
+    let mut test = heard_to_the_end();
+    test.read(1, 0, WORDS[2]);
+    test.settle();
+    assert_eq!((test.shown.seconds, test.saved(0)), (25.0, 25.0));
+}
+
+/// A text heard to its end, whose audio is not loaded yet.
+fn heard_to_the_end() -> Test {
+    let mut test = collection(&[Audio]);
+    test.install_words(test.entries[0], even_words(1.0)[..2].to_vec());
+    test.arrive(0, WORDS[1], Some(LENGTH), 0);
+    test.tell();
+    test.open(1, 0);
+    assert_eq!(test.shown.seconds, LENGTH);
+    test
+}
+
+#[test]
+fn play_before_the_audio_is_loaded_starts_over_what_was_heard_to_its_end() {
+    let mut test = heard_to_the_end();
+    test.press_in(1, Button::Play);
+    test.settle();
+    assert_eq!((&test.shown.state, test.shown.seconds), (&State::Playing, 0.0));
+}
+
+#[test]
+fn a_place_that_arrives_while_the_audio_loads_does_not_move_what_starts_over() {
+    let mut test = heard_to_the_end();
+    test.press(Button::Play);
+    test.arrive(0, WORDS[1], Some(55.0), 60_000);
+    test.tell();
+    test.settle();
+    assert_eq!((&test.shown.state, test.shown.seconds), (&State::Playing, 0.0));
+}

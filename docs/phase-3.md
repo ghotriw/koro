@@ -624,6 +624,9 @@ cargo test any_history` tries other histories. In them the app also quits and is
 button that is shown as one that works has to do something. They found seven faults that no written case had. One they missed:
 after a jump the engine went on with the old text, up to its two minutes. The model of the engine looked its text up anew each
 time, while the real one keeps it until the call returns. The test app showed it in the emulator, and now the histories keep it too.
+Three more came on 29 December from some thousands of new histories, all of them places that were lost: a skip in a chapter that was
+never played, when its new audio came at that moment; reading back to the last word with a time, from the sound after it; and
+reading on in the rest without times, in audio that was heard to its end and not loaded yet.
 Not ported: the tests of restores, which are not here yet. Those of what the system shows come with 3c.
 
 Each rule that is new here gets a written case, since the merge has shown that random histories alone miss too much.

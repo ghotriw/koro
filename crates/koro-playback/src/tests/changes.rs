@@ -257,3 +257,21 @@ fn the_end_of_audio_that_was_replaced_is_not_the_end_of_the_new_one() {
     assert_eq!((test.held(), test.is_finished(0), test.is_finished(1)), (Some(0), false, false));
     assert!(matches!(test.shown.state, State::Waiting(_)));
 }
+
+/// The player learns of the new audio only after the user has moved in the old one, which was never played.
+#[test]
+fn a_skip_before_the_first_play_is_kept_when_other_audio_came() {
+    let mut test = book(&[Audio]);
+    test.open(1, 0);
+    test.settle();
+    test.press(Button::Skip(60.0));
+    test.settle();
+    assert_eq!(test.shown.word.as_ref().map(|word| word.start), Some(11));
+    test.install_words(test.entries[0], even_words(0.5));
+    test.press(Button::Skip(-20.0));
+    test.press(Button::Play);
+    test.settle();
+    test.tell();
+    test.settle();
+    assert_eq!((&test.shown.state, test.shown.word.as_ref().map(|word| word.start)), (&State::Playing, Some(6)));
+}

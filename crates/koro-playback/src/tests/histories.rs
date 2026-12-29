@@ -432,7 +432,9 @@ impl History {
             Button::Previous => one(|reader| reader.can_go_previous, shown.can_go_previous),
             // At its start there is nowhere to go, nor from its last word.
             Button::Skip(seconds) => {
-                let last = f64::from(WORDS[3]) / f64::from(END);
+                let (_, text) = self.test.library().text(entry.unwrap()).unwrap().unwrap();
+                let last = crate::sentences::word_at(&text, u32::MAX).0;
+                let last = f64::from(last) / f64::from(crate::sentences::units(&text).max(1));
                 let has_room = if *seconds < 0.0 { share > 0.0 } else { share < last - 0.1 };
                 one(|reader| reader.can_skip, shown.can_skip) && has_room
             }
@@ -731,11 +733,12 @@ impl History {
             }
             // One that was heard to its end starts over, which is not noted.
             let start = track.start.filter(|start| *start <= LENGTH - 0.5 || sound.seconds > 0.0).unwrap_or(0.0);
-            // A place without a word is at the one before it, and there the sound stays where it was.
+            // A place without a word is at the one before it or in the rest after it, and there the sound stays where it was.
             let has_word = track.at.place.is_none_or(|(at, _)| track.words.iter().any(|word| at < word.end_offset));
             let is_in_word =
                 |word: &TimedWord| [start, sound.seconds].iter().all(|at| (word.start..word.end).contains(at));
-            let is_there = (start - sound.seconds).abs() <= 0.1 || !has_word && track.words.iter().any(is_in_word);
+            let stays = track.words.iter().any(is_in_word) || track.is_after_words(sound.seconds);
+            let is_there = (start - sound.seconds).abs() <= 0.1 || !has_word && stays;
             assert!(is_there, "{track:?} {:#?}", self.done);
             if self.in_book && track.is_primary {
                 assert_eq!(track.at.book.unwrap().0.entry, id, "{:#?}", self.done);

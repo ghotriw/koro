@@ -60,6 +60,7 @@ impl Turn<'_> {
             was_tapped: false,
             is_at_start: !wants && seconds == 0.0,
             is_from_saved: at.is_none(),
+            starts_over_at: None,
             rests_finished: false,
             known: track.at.clone(),
             noted_at: self.now,
@@ -127,7 +128,8 @@ impl Turn<'_> {
 
     /// Puts the paused player at `offset` of the text, and loads it if needed. At the word it is at already, its exact
     /// seconds stay. `is_named`: the user chose the place, and the start of a chapter is then the start of its audio.
-    /// `exact` are the seconds of the place in an entry that is loaded now, when they are known. Says whether the sound moved.
+    /// `exact` are the seconds of the place, when they are known: in an entry that is loaded now, or after the last timed word. Says
+    /// whether the sound moved.
     pub(super) fn move_sound_to(
         &mut self,
         track: &Track,
@@ -153,8 +155,17 @@ impl Turn<'_> {
             }
             // At the end no word is spoken any more, also not the last one.
             let is_over = held.phase == Phase::Finished || held.offset() >= track.text_length;
-            let is_same_word = !is_over && track.time_of(offset) == track.time_of(held.offset());
-            let Some(seconds) = track.resume_time(offset).filter(|_| !is_same_word) else { return Ok(false) };
+            // Words can stop before the text does. In the sound after them the last one is long over, though none has followed.
+            let is_in_rest = track.is_after_words(held.seconds);
+            let is_same_word = !is_over
+                && track.time_of(offset) == track.time_of(held.offset())
+                && (!is_in_rest || track.is_untimed(offset));
+            let exact = exact.filter(|_| is_in_rest);
+            if exact == Some(held.seconds) {
+                return Ok(false);
+            }
+            let seconds = exact.or_else(|| track.resume_time(offset)).filter(|_| !is_same_word);
+            let Some(seconds) = seconds else { return Ok(false) };
             self.move_sound(seconds);
             return Ok(true);
         }
@@ -288,8 +299,9 @@ impl Turn<'_> {
         let Some(duration) = held.sound.as_ref().and_then(|sound| sound.duration) else { return Ok(()) };
         if starts_from_saved && held.seconds > 0.0 && held.seconds >= duration - END {
             // It was heard to its end, so it starts over. That is no move to note.
-            (held.noted_seconds, held.is_at_start) = (0.0, !held.wants);
-            self.seek_sound(0.0);
+            let start = held.starts_over_at.unwrap_or(0.0);
+            (held.noted_seconds, held.is_at_start) = (start, !held.wants && start == 0.0);
+            self.seek_sound(start);
         } else if held.seconds > duration {
             let (rests, has_played) = (held.rests_finished, held.has_played);
             let was_noted = held.noted_seconds == held.seconds;

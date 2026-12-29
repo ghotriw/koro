@@ -324,6 +324,7 @@ impl Turn<'_> {
             if held.sound.is_some() {
                 if track.is_untimed(place.offset) {
                     // The audio cannot say where in the rest of the text the user is.
+                    held.starts_over_at = track.resume_time(place.offset);
                     self.note(&[read])?;
                     self.is_noted();
                     return self.remember(true, true);
