@@ -42,6 +42,7 @@ import uniffi.koro.AudioOrigin
 import uniffi.koro.AudioState
 import uniffi.koro.BookAudio
 import uniffi.koro.ChapterAudio
+import uniffi.koro.ChosenFile
 import uniffi.koro.Entry
 import uniffi.koro.EntryAudio
 import uniffi.koro.JobFailure
@@ -59,7 +60,9 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
     var selection by remember(id) { mutableStateOf(setOf<String>()) }
     /** What waits for a yes, since it replaces audio. */
     var replacing by remember { mutableStateOf<List<ChapterAudio>?>(null) }
-    var recorded by remember { mutableStateOf<Entry?>(null) }
+    /** Recordings that would be replaced, and what is done once the user agrees to that. */
+    var losing by remember { mutableStateOf<Losing?>(null) }
+    val pick = rememberRecordingPicker()
     val speech = library.folders?.find { it.id == id }?.speech
     LaunchedEffect(id, library.entryRevision, library.work.revision, speech, voice) {
         library.attempt { page = library.work.ask { it.bookAudio(id, voice) } }
@@ -79,6 +82,13 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
     /** `agreed` is the recording that the user was asked about. */
     fun again(entry: Entry, agreed: String?) = library.changeJobs { it.generateAgain(entry.id, voice, agreed) }
 
+    /** Asks first when some of them have a recording already. */
+    fun align(chapters: List<ChapterAudio>) {
+        val agreed = chapters.map { it.entry }.filter { it.hasRecording }.mapNotNull { it.audioHash }
+        val start = { library.changeJobs { it.align(chapters.map { chapter -> chapter.entry.id }, agreed) } }
+        if (agreed.isEmpty()) start() else losing = Losing(agreed.size, start)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -90,6 +100,11 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                         Menu("Generate", R.drawable.more) { act ->
                             Item("Generate selected (${chosen.size})", chosen.any { it.isNeeded }) { act { ask(chosen) } }
                             Item("Generate all", page.chapters.any { it.isNeeded }) { act { ask(page.chapters) } }
+                            // One that failed is tried again by itself.
+                            val files = page.chapters.filter { it.chosen != null && it.job == null }
+                            // A file that is still copied would be left out, or the one before it aligned.
+                            val isCopying = page.chapters.any { it.entry.id in library.work.copying }
+                            Item("Align the chosen files", files.isNotEmpty() && !isCopying) { act { align(files) } }
                             Item("Select all") { act { selection = page.chapters.map { it.entry.id }.toSet() } }
                             Item("Clear selection", selection.isNotEmpty()) { act { selection = emptySet() } }
                             Item("Cancel all", jobs.isNotEmpty()) { act { library.changeJobs { it.cancel(jobs) } } }
@@ -111,7 +126,9 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                     supportingContent = {
                         Column {
                             Text(entry.audioText(chapter.isOutdated, facts))
-                            chapter.job?.let { JobLine(it, percent) }
+                            chapter.chosen?.let { Text("File: ${it.text}") }
+                            if (entry.id in library.work.copying) Text("Copying the file…")
+                            chapter.job?.let { JobLine(it, percent, chapter.chosen != null) }
                         }
                     },
                     leadingContent = {
@@ -126,12 +143,17 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                             if (job is JobState.Failed) Item("Try again") { act { library.changeJobs { it.retry(entry.id) } } }
                             when {
                                 job != null -> Item("Cancel") { act { library.changeJobs { it.cancel(listOf(entry.id)) } } }
+                                chapter.chosen != null -> Item("Align", entry.id !in library.work.copying) { act { align(listOf(chapter)) } }
                                 entry.audioHash == null -> Item("Generate", chapter.isNeeded) { act { ask(listOf(chapter)) } }
-                                else -> Item("Generate again") { act { if (entry.hasRecording) recorded = entry else again(entry, null) } }
+                                else -> Item("Generate again") {
+                                    act { if (entry.hasRecording) losing = Losing(1) { again(entry, entry.audioHash) } else again(entry, null) }
+                                }
                             }
                             Item("Generate from here to the end") {
                                 act { ask(shown.chapters.dropWhile { it.entry.id != entry.id }) }
                             }
+                            Item("Choose file…", entry.textLength > 0u && entry.id !in library.work.copying) { act { pick(entry, false) } }
+                            if (chapter.chosen != null) Item(entry.forgetTitle(isInBook = true), entry.id !in library.work.copying) { act { library.changeJobs { it.forgetFile(entry.id) } } }
                         }
                     },
                 )
@@ -154,8 +176,10 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
             },
         )
     }
-    recorded?.let { entry -> AskToLoseRecording({ recorded = null }) { again(entry, entry.audioHash) } }
+    losing?.let { AskToLoseRecordings(it.count, { losing = null }, it.replace) }
 }
+
+private class Losing(val count: Int, val replace: () -> Unit)
 
 @Composable
 private fun VoiceOfBook(page: BookAudio, choose: (Speech) -> Unit) {
@@ -174,7 +198,7 @@ private fun VoiceOfBook(page: BookAudio, choose: (Speech) -> Unit) {
 
 /** The models that jobs wait for, with their downloads. */
 @Composable
-private fun MissingModels(jobs: List<JobState?>, models: ModelsModel) {
+fun MissingModels(jobs: List<JobState?>, models: ModelsModel) {
     for (name in models.facts?.names.orEmpty()) {
         if (JobState.NoModel(name) in jobs) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
@@ -182,9 +206,9 @@ private fun MissingModels(jobs: List<JobState?>, models: ModelsModel) {
 
 /** How far a job is. `percent` is that of what is made at this moment. */
 @Composable
-private fun JobLine(job: JobState, percent: Int?) {
+fun JobLine(job: JobState, percent: Int?, isAlignment: Boolean = false) {
     if (percent != null && job !is JobState.Failed) {
-        Text("Generating, $percent%")
+        Text(if (isAlignment) "Aligning, $percent%" else "Generating, $percent%")
         LinearProgressIndicator({ percent / 100f }, Modifier.fillMaxWidth().padding(vertical = 4.dp))
     } else {
         Text(job.text(LocalContext.current), color = if (job is JobState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -200,8 +224,8 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
     val app = library.player.voice
     var shown by remember { mutableStateOf<EntryAudio?>(null) }
     var chosen by remember { mutableStateOf<Speech?>(null) }
-    /** The one the user is asked about, whichever comes meanwhile. */
-    var recorded by remember { mutableStateOf<Entry?>(null) }
+    var losing by remember { mutableStateOf<Losing?>(null) }
+    val pick = rememberRecordingPicker()
     LaunchedEffect(id, library.entryRevision, library.work.revision, app) {
         library.attempt { shown = library.work.ask { it.entryAudio(id, app) } }
     }
@@ -214,7 +238,7 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
             // A job keeps the voice it was asked for with.
             val voice = if (job != null) speech else chosen ?: speech
             fun generate(agreed: String?) = library.changeJobs { it.generateAgain(id, voice, agreed) }
-            if (!isInBook && facts != null) {
+            if (!isInBook && facts != null && audio.chosen == null) {
                 Heading("Voice")
                 VoiceRows(voice, facts, isEnabled = job == null) { chosen = it }
                 Footer("For the audio of this text alone.")
@@ -225,31 +249,32 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
                 supportingContent = {
                     Column {
                         Text(entry.audioText(audio.isOutdated, facts))
-                        if (job != null) JobLine(job, library.work.progress?.takeIf { it.entry == id }?.percent)
+                        audio.chosen?.let { Text("File: ${it.text}") }
+                        if (id in library.work.copying) Text("Copying the file…")
+                        if (job != null) JobLine(job, library.work.progress?.takeIf { it.entry == id }?.percent, audio.chosen != null)
                     }
                 },
             )
             Column(Modifier.padding(horizontal = 4.dp)) {
                 if (job is JobState.Failed) TextButton({ library.changeJobs { it.retry(id) } }) { Text("Try again") }
                 if (job != null) TextButton({ library.changeJobs { it.cancel(listOf(id)) } }) { Text("Cancel") }
-                else TextButton({ if (entry.hasRecording) recorded = entry else generate(null) }, enabled = entry.textLength > 0u) {
-                    Text(if (entry.audioHash == null) "Generate" else "Generate again")
+                else if (audio.chosen != null) TextButton(enabled = id !in library.work.copying, onClick = {
+                    val agreed = listOfNotNull(entry.audioHash.takeIf { entry.hasRecording })
+                    val start = { library.changeJobs { it.align(listOf(id), agreed) } }
+                    if (agreed.isEmpty()) start() else losing = Losing(1, start)
+                }) { Text("Align") }
+                else TextButton(
+                    { if (entry.hasRecording) losing = Losing(1) { generate(entry.audioHash) } else generate(null) }, enabled = entry.textLength > 0u,
+                ) { Text(if (entry.audioHash == null) "Generate" else "Generate again") }
+                TextButton({ pick(entry, true) }, enabled = entry.textLength > 0u && id !in library.work.copying) {
+                    Text(if (audio.chosen == null) "Align with audio file…" else "Choose another file…")
                 }
+                if (audio.chosen != null) TextButton({ library.changeJobs { it.forgetFile(id) } }, enabled = id !in library.work.copying) { Text(entry.forgetTitle(isInBook)) }
             }
-            recorded?.let { AskToLoseRecording({ recorded = null }) { generate(it.audioHash) } }
+            losing?.let { AskToLoseRecordings(it.count, { losing = null }, it.replace) }
         }
     }
 }
-
-/** Before a recording is replaced, which may be the only copy. */
-@Composable
-private fun AskToLoseRecording(close: () -> Unit, replace: () -> Unit) = AlertDialog(
-    onDismissRequest = close,
-    confirmButton = { TextButton({ close(); replace() }) { Text("Delete the recording", color = MaterialTheme.colorScheme.error) } },
-    dismissButton = { TextButton(close) { Text("Cancel") } },
-    title = { Text("Replace your recording?") },
-    text = { Text("It is deleted once the new audio is ready. Koro cannot bring it back.") },
-)
 
 /** A button with a menu. An item closes it and then does what it is for: `act`. */
 @Composable
@@ -268,6 +293,11 @@ private fun Menu(name: String, icon: Int, items: @Composable (act: (() -> Unit) 
 
 @Composable
 private fun Item(text: String, isEnabled: Boolean = true, act: () -> Unit) = DropdownMenuItem({ Text(text) }, act, enabled = isEnabled)
+
+/** What gives a chosen file up: then the audio it has stays, or it is spoken. */
+private fun Entry.forgetTitle(isInBook: Boolean) = if (isInBook && !hasRecording) "Use the book's voice" else "Remove the chosen file"
+
+private val ChosenFile.text get() = if (format.tempo == 1.0) name else "$name · ${named(format.tempo)}"
 
 val Entry.hasRecording get() = audioOrigin is AudioOrigin.UserFile
 

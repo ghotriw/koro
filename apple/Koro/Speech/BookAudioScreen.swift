@@ -12,7 +12,8 @@ struct BookAudioScreen: View {
     @State private var selection: Set<String> = []
     /// What waits for a yes, since it replaces audio.
     @State private var replacing: Request?
-    @State private var recorded: Entry?
+    @State private var losing: LosesRecording?
+    @State private var picker = RecordingPicker()
 
     private struct Request {
         let entries: [String]
@@ -41,7 +42,8 @@ struct BookAudioScreen: View {
                 Section {
                     ForEach(page.chapters, id: \.entry.id) { chapter in
                         ChapterRow(
-                            chapter: chapter, percent: percent(chapter), isSelected: selection.contains(chapter.entry.id),
+                            chapter: chapter, percent: work.percent(of: chapter.entry.id), isCopying: work.copying.contains(chapter.entry.id),
+                            isSelected: selection.contains(chapter.entry.id),
                             speed: spoken(chapter.entry), toggle: { selection.formSymmetricDifference([chapter.entry.id]) },
                             act: { act($0, on: chapter.entry.id) }
                         )
@@ -66,7 +68,8 @@ struct BookAudioScreen: View {
         } message: {
             Text("\($0.replaced) of these chapters have audio with another voice, speed or model. It plays until the new one is ready.")
         }
-        .asksToLoseRecording($recorded) { again($0, agreed: $0.audioHash) }
+        .asksToLoseRecording($losing)
+        .picksRecording(picker)
     }
 
     private func load() async {
@@ -76,14 +79,13 @@ struct BookAudioScreen: View {
 
     private func spoken(_ entry: Entry) -> Double? { library.models?.facts.speed(of: entry) }
 
-    /// What is made now is known here before the core is asked again.
-    private func percent(_ chapter: ChapterAudio) -> Int? { work.progress.flatMap { $0.entry == chapter.entry.id ? $0.percent : nil } }
-
     private func menu(_ page: BookAudio) -> some View {
         Menu("Generate", systemImage: "waveform.badge.plus") {
             let chosen = page.chapters.filter { selection.contains($0.entry.id) }
             Button("Generate Selected (\(chosen.count))") { ask(chosen) }.disabled(!chosen.contains(where: \.isNeeded))
             Button("Generate All") { ask(page.chapters) }.disabled(!page.chapters.contains(where: \.isNeeded))
+            Button("Align the Chosen Files") { align(page.chapters.filter(\.isToAlign)) }
+                .disabled(!page.chapters.contains(where: \.isToAlign) || page.chapters.contains { work.copying.contains($0.entry.id) })
             Divider()
             Button("Select All") { selection = Set(page.chapters.map(\.entry.id)) }
             Button("Clear Selection") { selection = [] }.disabled(selection.isEmpty)
@@ -98,11 +100,27 @@ struct BookAudioScreen: View {
         guard let page, let chapter = page.chapters.first(where: { $0.entry.id == id }) else { return }
         switch command {
         case .generate: ask([chapter])
-        case .generateAgain: if chapter.entry.hasRecording { recorded = chapter.entry } else { again(chapter.entry, agreed: nil) }
+        case .generateAgain:
+            if chapter.entry.hasRecording {
+                losing = LosesRecording(count: 1) { again(chapter.entry, agreed: chapter.entry.audioHash) }
+            } else {
+                again(chapter.entry, agreed: nil)
+            }
         case .generateFromHere: ask(Array(page.chapters.drop { $0.entry.id != id }))
         case .retry: change { try $0.retry(entry: id) }
         case .cancel: change { try $0.cancel(entries: [id]) }
+        case .chooseFile: picker.open(for: chapter.entry, aligns: false)
+        case .align: align([chapter])
+        case .forgetFile: change { try $0.forgetFile(entry: id) }
         }
+    }
+
+    /// Asks first when some of them have a recording already.
+    private func align(_ chapters: [ChapterAudio]) {
+        let entries = chapters.map(\.entry.id)
+        let agreed = chapters.map(\.entry).filter(\.hasRecording).compactMap(\.audioHash)
+        let start = { change { _ = try $0.align(entries: entries, agreed: agreed) } }
+        if agreed.isEmpty { start() } else { losing = LosesRecording(count: agreed.count, replace: start) }
     }
 
     /// Asks first when some of them have audio. The core gets all that were asked for and passes over what needs nothing: one chapter goes before
@@ -130,10 +148,12 @@ struct BookAudioScreen: View {
 
 /// One chapter, compared by what it shows: a long book has hundreds, and the progress comes often.
 private struct ChapterRow: View, Equatable {
-    enum Command { case generate, generateAgain, generateFromHere, retry, cancel }
+    enum Command { case generate, generateAgain, generateFromHere, retry, cancel, chooseFile, align, forgetFile }
 
     let chapter: ChapterAudio
     let percent: Int?
+    /// Another window can have chosen a file.
+    let isCopying: Bool
     let isSelected: Bool
     /// The one it was made with.
     let speed: Double?
@@ -141,7 +161,7 @@ private struct ChapterRow: View, Equatable {
     let act: (Command) -> Void
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.chapter == other.chapter && one.percent == other.percent && one.isSelected == other.isSelected && one.speed == other.speed
+        one.chapter == other.chapter && one.percent == other.percent && one.isCopying == other.isCopying && one.isSelected == other.isSelected && one.speed == other.speed
     }
 
     var body: some View {
@@ -154,7 +174,8 @@ private struct ChapterRow: View, Equatable {
                 Text(chapter.entry.title.isEmpty ? "Untitled" : chapter.entry.title).lineLimit(2)
                 Text(chapter.entry.audioText(isOutdated: chapter.isOutdated, speed: speed)).font(.caption)
                     .foregroundStyle(chapter.isOutdated ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                if let job = chapter.job { JobLine(job: job, percent: percent).padding(.top, 2) }
+                if let chosen = chapter.chosen { Text("File: \(chosen.text)").font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if let job = chapter.job { JobLine(job: job, percent: percent, isAlignment: chapter.chosen != nil).padding(.top, 2) }
             }
             Spacer(minLength: 0)
             Menu {
@@ -173,12 +194,19 @@ private struct ChapterRow: View, Equatable {
         if let job = chapter.job {
             if case .failed = job { Button("Try Again", systemImage: "arrow.clockwise") { act(.retry) } }
             Button("Cancel", systemImage: "xmark", role: .destructive) { act(.cancel) }
+        } else if chapter.chosen != nil {
+            Button("Align", systemImage: "waveform") { act(.align) }.disabled(isCopying)
         } else if chapter.entry.audioHash == nil {
             Button("Generate", systemImage: "waveform.badge.plus") { act(.generate) }.disabled(!chapter.isNeeded)
         } else {
             Button("Generate Again", systemImage: "arrow.clockwise") { act(.generateAgain) }
         }
         Button("Generate from Here to the End", systemImage: "arrow.down.to.line") { act(.generateFromHere) }
+        Divider()
+        Button("Choose File…", systemImage: "doc.badge.plus") { act(.chooseFile) }.disabled(chapter.entry.textLength == 0 || isCopying)
+        if chapter.chosen != nil {
+            Button(chapter.entry.forgetTitle(isInBook: true), systemImage: "person.wave.2") { act(.forgetFile) }.disabled(isCopying)
+        }
     }
 }
 
@@ -187,11 +215,12 @@ struct JobLine: View {
     let job: JobState
     /// Of what is made at this moment.
     let percent: Int?
+    var isAlignment = false
 
     var body: some View {
         if let percent, !isFailed {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Generating, \(percent)%").monospacedDigit()
+                Text(isAlignment ? "Aligning, \(percent)%" : "Generating, \(percent)%").monospacedDigit()
                 ProgressView(value: Double(percent), total: 100)
             }
             .font(.caption)
@@ -225,7 +254,8 @@ struct EntryAudioSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var shown: EntryAudio?
     @State private var chosen: Speech?
-    @State private var recorded: Entry?
+    @State private var losing: LosesRecording?
+    @State private var picker = RecordingPicker()
 
     private struct Version: Equatable {
         let entries: Int
@@ -238,7 +268,7 @@ struct EntryAudioSheet: View {
             Form {
                 if let shown {
                     if let models = library.models {
-                        if !shown.isInBook {
+                        if !shown.isInBook, shown.audio.chosen == nil {
                             // A job keeps the voice it was asked for with.
                             let hasJob = shown.audio.job != nil
                             let voice = hasJob ? shown.speech : chosen ?? shown.speech
@@ -251,15 +281,17 @@ struct EntryAudioSheet: View {
                         MissingModelsOfJobs(jobs: [shown.audio.job].compactMap(\.self), models: models)
                     }
                     audio(shown.audio)
+                    recording(shown)
                 }
             }
-            .editorSize(height: 380)
+            .editorSize(height: 460)
             .navigationTitle("Audio")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
         .task(id: Version(entries: library.entryRevision, jobs: work.revision, app: library.player.voice)) { await load() }
-        .asksToLoseRecording($recorded) { generate($0, agreed: $0.audioHash) }
+        .asksToLoseRecording($losing)
+        .picksRecording(picker)
     }
 
     private func audio(_ audio: ChapterAudio) -> some View {
@@ -267,16 +299,45 @@ struct EntryAudioSheet: View {
             LabeledContent(
                 "Audio", value: audio.entry.audioText(isOutdated: audio.isOutdated, speed: library.models?.facts.speed(of: audio.entry)))
             if let job = audio.job {
-                JobLine(job: job, percent: work.progress.flatMap { $0.entry == id ? $0.percent : nil })
+                JobLine(job: job, percent: work.percent(of: id), isAlignment: audio.chosen != nil)
                 if case .failed = job { Button("Try Again") { change { [id] in try $0.retry(entry: id) } } }
                 Button("Cancel", role: .destructive) { change { [id] in try $0.cancel(entries: [id]) } }
+            } else if audio.chosen != nil {
+                Button("Align") {
+                    let agreed = audio.entry.hasRecording ? [audio.entry.audioHash].compactMap(\.self) : []
+                    let start = { change { [id] in _ = try $0.align(entries: [id], agreed: agreed) } }
+                    if agreed.isEmpty { start() } else { losing = LosesRecording(count: 1, replace: start) }
+                }
+                .disabled(work.copying.contains(id))
             } else {
                 Button(audio.entry.audioHash == nil ? "Generate" : "Generate Again") {
-                    if audio.entry.hasRecording { recorded = audio.entry } else { generate(audio.entry, agreed: nil) }
+                    if audio.entry.hasRecording {
+                        losing = LosesRecording(count: 1) { generate(audio.entry, agreed: audio.entry.audioHash) }
+                    } else {
+                        generate(audio.entry, agreed: nil)
+                    }
                 }
                 .disabled(audio.entry.textLength == 0)
             }
         }
+    }
+
+    private func recording(_ shown: EntryAudio) -> some View {
+        Section {
+            if let chosen = shown.audio.chosen {
+                LabeledContent("File", value: chosen.text)
+                Button("Choose Another File…") { picker.open(for: shown.audio.entry, aligns: true) }
+                Button(shown.audio.entry.forgetTitle(isInBook: shown.isInBook)) { change { [id] in try $0.forgetFile(entry: id) } }
+            } else {
+                Button("Align with Audio File…") { picker.open(for: shown.audio.entry, aligns: true) }
+                    .disabled(shown.audio.entry.textLength == 0)
+            }
+        } header: {
+            Text("Your Recording")
+        } footer: {
+            Text("A recording that reads this text. Its words are found, and the text follows it.")
+        }
+        .disabled(work.copying.contains(id))
     }
 
     private func load() async {
@@ -299,15 +360,13 @@ struct EntryAudioSheet: View {
     private func change(_ work: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) { library.changeJobs(in: window, work) }
 }
 
-extension View {
-    /// Asks before a recording is replaced, which may be the only copy.
-    fileprivate func asksToLoseRecording(_ entry: Binding<Entry?>, _ replace: @escaping (Entry) -> Void) -> some View {
-        confirmationDialog("Replace your recording?", isPresented: .isSet(entry), titleVisibility: .visible, presenting: entry.wrappedValue) { entry in
-            Button("Delete the Recording", role: .destructive) { replace(entry) }
-        } message: { _ in
-            Text("It is deleted once the new audio is ready. Koro cannot bring it back.")
-        }
-    }
+extension ChapterAudio {
+    /// "Align the Chosen Files" takes it. One that failed is tried again by itself.
+    fileprivate var isToAlign: Bool { chosen != nil && job == nil }
+}
+
+extension ChosenFile {
+    fileprivate var text: String { format.tempo == 1 ? name : "\(name) · \(format.tempo.formatted())×" }
 }
 
 extension BookAudio {
@@ -326,6 +385,9 @@ extension BookAudio {
 }
 
 extension Entry {
+    /// What gives a chosen file up: then the audio it has stays, or it is spoken.
+    fileprivate func forgetTitle(isInBook: Bool) -> LocalizedStringKey { isInBook && !hasRecording ? "Use the Book's Voice" : "Remove the Chosen File" }
+
     var hasRecording: Bool { if case .userFile = audioOrigin { true } else { false } }
 
     /// What audio there is, and what it was made with. `speed` is that of the engine: the library keeps it in steps.

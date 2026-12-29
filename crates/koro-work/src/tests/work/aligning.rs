@@ -199,6 +199,72 @@ fn one_asked_for_by_itself_goes_before_the_chapters() {
     app.assert_whole(two);
 }
 
+/// Whoever pressed Play waits for nothing else, also when that was asked for by itself.
+#[test]
+fn what_the_user_waits_to_hear_interrupts_every_other_job() {
+    for moment in ["Gamma", "the aligner listens"] {
+        let app = app();
+        let other = if moment == "Gamma" { app.entry(ONE) } else { app.recorded(SPOKEN, SPOKEN) };
+        if moment == "Gamma" {
+            app.generate(&[other]);
+        }
+        let awaited = app.recorded(HALF, HALF);
+        app.at(moment, move |app| app.models.engine().set_awaited(Some(awaited)));
+        app.step();
+        app.step();
+        assert!(app.recording_of(awaited).is_some() && !app.has_audio(other), "{moment}");
+        app.run();
+        assert!(app.has_audio(other));
+    }
+}
+
+#[test]
+fn a_model_that_comes_for_the_listener_interrupts_what_runs() {
+    let app = app();
+    let aligner = app.root.path().join("Models/aligner");
+    fs::remove_dir(&aligner).unwrap();
+    let (other, awaited) = (app.entry(ONE), app.recorded(HALF, HALF));
+    app.again(other, "Anna");
+    app.models.engine().set_awaited(Some(awaited));
+    app.at("Gamma", move |_| fs::create_dir(&aligner).unwrap());
+    app.step();
+    app.step();
+    assert!(app.recording_of(awaited).is_some() && !app.has_audio(other));
+}
+
+/// The place in the line is that of the listener, and not of the job.
+#[test]
+fn whom_the_user_left_waits_in_line_again() {
+    let app = app();
+    let entries = [(); 3].map(|()| app.recorded(SPOKEN, SPOKEN));
+    app.models.engine().set_awaited(Some(entries[2]));
+    app.models.engine().set_awaited(None);
+    app.step();
+    assert_eq!(entries.map(|entry| app.has_audio(entry)), [true, false, false]);
+    app.models.engine().set_awaited(Some(entries[2]));
+    app.step();
+    assert_eq!(entries.map(|entry| app.has_audio(entry)), [true, false, true]);
+}
+
+#[test]
+fn a_failed_one_that_is_tried_again_for_the_listener_comes_first() {
+    let app = app();
+    let entries = [(); 2].map(|()| app.entry(SPOKEN));
+    app.choose(entries[0], SPOKEN);
+    app.choose(entries[1], "One day in another book.");
+    app.align(&entries);
+    app.models.engine().set_awaited(Some(entries[1]));
+    app.step();
+    assert_eq!(app.state(entries[1]), Some(JobState::Failed(JobFailure::OtherRecording)));
+    assert!(!app.has_audio(entries[0]));
+    app.library.retry_job(entries[1]).unwrap();
+    app.step();
+    assert_eq!(app.state(entries[1]), Some(JobState::Failed(JobFailure::OtherRecording)));
+    assert!(!app.has_audio(entries[0]));
+    app.step();
+    assert!(app.has_audio(entries[0]));
+}
+
 #[test]
 fn what_changes_meanwhile_ends_it_at_once() {
     type Change = fn(&App, Uuid);

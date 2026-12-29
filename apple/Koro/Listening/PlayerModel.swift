@@ -21,6 +21,9 @@ final class PlayerModel {
         var rate = 1.0
         /// The engine works, and nothing can sound yet.
         var preparesSpeech = false
+
+        /// The entry, when the user wants to hear it and its chosen file is not aligned yet.
+        var awaitedFile: String? { isWanted && state == .waiting(.file) ? entry : nil }
     }
 
     private(set) var held = Held()
@@ -34,6 +37,8 @@ final class PlayerModel {
     @ObservationIgnored var told: (PlayerShown) -> Void = { _ in }
     /// Speech is made for nobody any more, and other work can have the engine.
     @ObservationIgnored var speechEnded: () -> Void = {}
+    /// Told the entry that begins to wait for its chosen file, which the user wants to hear.
+    @ObservationIgnored var wantsFile: (String) -> Void = { _ in }
     @ObservationIgnored private var wantsSpeech = false
     @ObservationIgnored private let background: (any BackgroundTime)?
     @ObservationIgnored private let core: any KoroPlayerProtocol
@@ -114,6 +119,8 @@ final class PlayerModel {
     private func show(_ shown: PlayerShown) {
         stayAwake(shown.state == .preparing)
         let now = Held(shown)
+        let awaited = now.awaitedFile
+        if let awaited, awaited != held.awaitedFile { wantsFile(awaited) }
         if now != held { held = now }
         if shown.word != word { word = shown.word }
         readers.removeAll { $0.reader == nil }

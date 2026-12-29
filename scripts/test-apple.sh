@@ -7,6 +7,8 @@
 #     scripts/test-apple.sh simulator BOOK    imports the EPUB, reads, closes and opens it again, and writes an
 #                                             entry. The pictures are in .tmp/shots. ONLY=name runs one test.
 #                                             MODELS=FOLDER, with the model `phonon` in it, also lets it speak.
+#                                             RECORDING=NAME of an audio file that is in Files on the simulator, without what follows its last dot,
+#                                             and TEXT=FILE with what it says also have it aligned, with `aligner` in MODELS.
 #                                             DOWNLOADS=FOLDER, which is emptied, also downloads the voices
 set -e
 action=test
@@ -15,6 +17,7 @@ cd "$(dirname "$0")/.."
 if [ "$1" = simulator ]; then
     export TEST_RUNNER_KORO_BOOK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") TEST_RUNNER_KORO_SHOTS=$PWD/.tmp/shots
     export TEST_RUNNER_KORO_MODELS=${MODELS:+$(cd "$MODELS" && pwd)}
+    export TEST_RUNNER_KORO_RECORDING=$RECORDING TEST_RUNNER_KORO_TEXT=${TEXT:+$(cd "$(dirname "$TEXT")" && pwd)/$(basename "$TEXT")}
     if [ -n "$DOWNLOADS" ]; then
         rm -rf "$DOWNLOADS/phonon" "$DOWNLOADS/.loading"
         mkdir -p "$DOWNLOADS"

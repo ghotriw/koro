@@ -265,6 +265,12 @@ impl Machine {
         self.held.as_ref().is_some_and(|held| held.wants) && !self.speeches.is_empty()
     }
 
+    /// The entry the user wants to hear, which waits for its chosen file to be aligned.
+    pub fn awaited_file(&self) -> Option<Uuid> {
+        let held = self.held.as_ref()?;
+        (held.wants && held.phase == Phase::Waiting && held.track.has_chosen_file).then_some(held.track.id)
+    }
+
     #[cfg(test)]
     pub fn number(&self) -> u64 {
         self.number

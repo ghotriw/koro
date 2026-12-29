@@ -976,3 +976,16 @@ fn every_reader_goes_along_and_a_free_one_starts_where_it_is() {
     test.settle();
     assert_eq!((test.held(), test.reader(2).controls_sound), (Some(1), true));
 }
+
+#[test]
+fn a_chosen_file_is_awaited_only_while_the_user_wants_it() {
+    let mut test = spoken(&[Silent, Silent]);
+    test.choose_file(1, true);
+    test.tell();
+    test.play(0);
+    assert_eq!(test.machine.awaited_file(), None);
+    test.start_from(1, 0);
+    assert_eq!(test.machine.awaited_file(), Some(test.entries[1]));
+    test.press(Button::Pause);
+    assert_eq!(test.machine.awaited_file(), None);
+}

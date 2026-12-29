@@ -312,3 +312,29 @@ fn a_text_that_is_read_otherwise_now_has_no_script() {
         assert!(matches!(test.library.script(entry), Err(Error::OtherText)));
     }
 }
+
+#[test]
+fn play_asks_once_and_repeats_nothing() {
+    let test = test();
+    let listen = || test.library.align_to_listen(test.entry, &one).unwrap();
+    listen();
+    assert_eq!(test.library.jobs().unwrap(), [], "there is no file");
+    let other = test.library.new_entry(test.folder, "two");
+    test.choose("sound");
+    test.choose_for(other, "other", "b.mp3");
+    test.library.align(&[other, test.entry], &[], &one).unwrap();
+    let jobs = test.library.jobs().unwrap();
+    listen();
+    assert_eq!(test.library.jobs().unwrap(), jobs, "it is asked for already, and keeps its place");
+    test.library.cancel_jobs(&[test.entry]).unwrap();
+    listen();
+    let input = test.input().unwrap();
+
+    test.library.fail_job(input.job, Some(&input), JobFailure::OtherRecording, &one).unwrap();
+    listen();
+    assert_eq!(test.library.job(test.entry).unwrap().unwrap().failure, Some(JobFailure::OtherRecording));
+    test.library.cancel_jobs(&[test.entry]).unwrap();
+    test.install("recording", AudioOrigin::UserFile { name: "a.mp3".into() });
+    listen();
+    assert_eq!(test.library.job(test.entry).unwrap(), None, "nobody agreed to lose the recording");
+}

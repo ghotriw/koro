@@ -178,7 +178,7 @@ impl Models {
     }
 
     /// Takes the file that was loaded for `path`, wherever the system has put it, and with the last one the model is
-    /// installed, once the engine has finished what it speaks. A file for a model that was deleted meanwhile, or that no version here knows, is only deleted.
+    /// installed; a new version of one that is here once the engine has finished what it speaks. A file for a model that was deleted meanwhile, or that no version here knows, is only deleted.
     pub fn arrived(&self, id: &str, url: &str, file: &Path) -> Result<(), ModelError> {
         let result = self.take(id, url, file);
         let _ = fs::remove_file(file);
@@ -234,6 +234,10 @@ impl Models {
         let installed = Installed { version: pack.version.clone(), revision: pack.revision.clone(), size };
         fs::write(loading.join(MARKER), serde_json::to_vec(&installed).expect("it is plain"))?;
         // If the app ends here or between the two, all files are loaded, and the next launch installs them.
+        if !self.is_installed(&pack.id) {
+            // Nobody reads its files yet, so nobody is waited for: a chapter takes minutes.
+            return Ok(fs::rename(loading, self.folder(&pack.id))?);
+        }
         self.engine.wait_free_for(|| {
             let old = self.take_away(&pack.id, OLD)?;
             let renamed = fs::rename(loading, self.folder(&pack.id));

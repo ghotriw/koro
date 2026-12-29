@@ -20,6 +20,7 @@ struct PlayerBar: View {
             if controlsSound {
                 PlayerMessages(held: player.held)
                 MissingModel(held: player.held)
+                WaitingRecording(held: player.held)
             }
             // Another chapter must not get what the user drags in this one.
             let entry = playback.status?.entry
@@ -230,7 +231,8 @@ private struct PlayerProgress: View {
 extension PlayerModel.Held {
     /// Why it does not play, and what was passed over since it could not be played.
     var messages: [(text: String, isFailure: Bool)] {
-        [notice, skipped.map { ("Skipped “\($0)”: the audio can't be played", false) }].compactMap(\.self)
+        // `WaitingRecording` says more of a file.
+        [state == .waiting(.file) ? nil : notice, skipped.map { ("Skipped “\($0)”: the audio can't be played", false) }].compactMap(\.self)
     }
 
     /// Why it does not play.
@@ -238,7 +240,7 @@ extension PlayerModel.Held {
         switch state {
         case .waiting(.model): ("The voice is not on this device yet", false)
         case .waiting(.noText): ("There is no text to speak here", false)
-        case .waiting(.file): ("Its recording was not aligned yet", false)
+        case .waiting(.file): ("Its recording is not aligned yet", false)
         case .waiting(.missing): ("Its audio is not on this device", false)
         case .waiting(.freed): ("Its audio was removed from this device", false)
         case .failed(.noAudio): ("The audio file is missing", true)

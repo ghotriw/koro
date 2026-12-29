@@ -11,7 +11,10 @@ its screen in 4b, since it could not be changed before.
 
 Of 4c the rule for a recording that does not fit is measured (22), and the core is there: `chosen.rs` in `koro-library` keeps the chosen files, `work.rs` converts
 a recording step by step and aligns it, `fit.rs` has the rule, and the player waits for a chosen file instead of an `AudioSource`. `RecordingFile` in
-both apps converts the recordings (18). Missing in the apps: the screens, and Play, which asks for "Align" where the player waits for a `File`.
+both apps converts the recordings (18). Both apps have the screens, and Play has the chosen file aligned. All of it was tried in a simulator and in an
+emulator, with the real files dialog and the real aligner: a recording that was made 1.25 times faster has every word within 0.15 s of its place. A chapter of 56 minutes (8,600 words) took the
+Redmi 7 minutes with the app on the screen: 3:37 to convert it, 3:33 to align it, with 422 MB of memory at most. To be done: a book aligned by the developer on each phone, and the
+slider of the lock screen. A new entry with a recording (23) is there on Apple alone, since Android cannot write entries yet (`phase-2.md`).
 
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
@@ -159,6 +162,9 @@ The core still starts no thread. The app has one thread for this work, beside th
     chosen, with "Use the Book's Voice", and with the entry. A failed or cancelled job keeps it.
     Tempo, bit rate and "Stereo" are stored with the choice, so that Play needs no settings; to change them, choose the file again.
     "Align" over a recording asks first and is told which one the user agreed to lose, as in 15.
+    **Play** has the file aligned (`align_to_listen`), each time the user begins to wait for it. While they wait it goes before every other job and interrupts it. The
+    player tells the engine whom the user waits for (`set_awaited`), and nothing of that is stored: who is left waits in line again. It does not try again what
+    failed, nor replace a recording: there the player shows "Try Again" or "Align", as koro-swift does. A job that was cancelled comes back with the next Play.
     **The synced `AudioSource` goes.** In koro-swift the choice of a file is told to the other devices at once: there the chapter can no longer be
     spoken, and no recording comes until it is aligned. Now an entry is of a recording once it has one, which `AudioOrigin`
     says already. Without audio it is spoken everywhere but on the device where a file is chosen. A recording is given up by
@@ -280,6 +286,9 @@ Both systems get all of them, on Android in a plain form:
 - **An entry outside a book:** "Generate Audio…" and "Align with Audio File…" with a tempo, in the reader. A new entry can be begun with a
   recording.
 - **Settings:** the app's voice and speed, the bit rate of recordings and "Stereo", and the models with their size and "Delete".
+- **Choosing a file:** it asks for its speed, 0.5 to 2. In a book it is then only chosen, and "Align" is a button of its own, also for all chosen files at once; outside a
+  book it is aligned at once. Koro-swift chooses the file of a chapter without a speed. On Android the file is copied while the user goes on, since the system can end the
+  screen that waits for it. Where the entry has a recording, or is no chapter, the button that gives the file up is "Remove the Chosen File" and not "Use the Book's Voice".
 
 ## Order
 

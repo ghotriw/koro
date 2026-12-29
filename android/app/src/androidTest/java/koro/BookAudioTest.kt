@@ -25,15 +25,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.koro.AudioOrigin
 import uniffi.koro.AudioState
+import uniffi.koro.ButtonSource
 import uniffi.koro.ImportListener
 import uniffi.koro.ImportRequest
 import uniffi.koro.ImportStep
 import uniffi.koro.KoroLibrary
 import uniffi.koro.KoroModels
+import uniffi.koro.PlayerButton
 import uniffi.koro.PlayerState
+import uniffi.koro.RecordingFormat
 import uniffi.koro.Speech
 
-/** Phonon makes the audio of a book, which then plays. `MODELS=FOLDER scripts/test-android.sh emulator`. */
+/** Phonon makes the audio of a book, which then plays. With the model `aligner` in the folder too it is then aligned as a recording. `MODELS=FOLDER scripts/test-android.sh emulator`. */
 @RunWith(AndroidJUnit4::class)
 class BookAudioTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -65,9 +68,11 @@ class BookAudioTest {
         }
         val playback = library.player.reader()
         val showsAudio = mutableStateOf(true)
+        val shown = mutableStateOf(book)
+        val read = mutableStateOf(playback)
         compose.setContent {
             CompositionLocalProvider(LocalLibrary provides library) {
-                if (showsAudio.value) BookAudioScreen(book) {} else ReaderScreen(Opening(book, isBook = true), playback, {}, {})
+                if (showsAudio.value) BookAudioScreen(shown.value) {} else ReaderScreen(Opening(shown.value, isBook = true), read.value, {}, {})
             }
         }
         fun appears(text: String, wait: Long = 10_000) =
@@ -89,6 +94,39 @@ class BookAudioTest {
         // Only audio has a length at once.
         compose.waitUntil(10_000) { library.player.held.state == PlayerState.Playing && (playback.progress.duration ?: 0.0) > 3 }
         compose.waitUntil(20_000) { library.player.word != null }
+        compose.onNodeWithContentDescription("Pause").performClick()
+
+        // The speech of the first chapter is a recording for the same book without audio, and Play has it aligned.
+        if (!File(models, "aligner").exists()) return
+        val spoken = entries.first { it.title == "One" }
+        val file = File((spoken.audio as AudioState.Here).v1)
+        val again = runBlocking {
+            val request = ImportRequest(epub().path, "book.epub", null, library.player.voice)
+            library.ask { it.importBook(request, listener) }.folder
+        }
+        val chapter = runBlocking { library.ask { it.entries(again) } }.first { it.title == "One" }
+        compose.runOnUiThread {
+            library.player.press(PlayerButton.Close, ButtonSource.MiniPlayer)
+            library.chooseRecording(chapter.id, RecordingFormat(1.25, 64_000u, false), null, File(folder, "copy")) { file.copyTo(it); "One.m4a" }
+            shown.value = again
+            showsAudio.value = true
+        }
+        appears("One.m4a · 1.25×")
+        val reader = library.player.reader()
+        compose.runOnUiThread {
+            read.value = reader
+            showsAudio.value = false
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("Play")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Play").performClick()
+        appears("Aligning")
+        // It plays by itself once it is aligned, faster than the speech was.
+        compose.waitUntil(60_000) { library.player.held.state == PlayerState.Playing && library.player.word != null }
+        assertEquals(chapter.id, library.player.held.entry)
+        assertEquals("One.m4a", (runBlocking { library.ask { it.entry(chapter.id) } }.audioOrigin as AudioOrigin.UserFile).name)
+        val words = listOf(spoken, chapter).map { entry -> runBlocking { library.ask { it.words(entry.id) } } }
+        assertEquals(words[0].size, words[1].size)
+        for ((old, new) in words[0].zip(words[1])) assertEquals("${old.startOffset}", old.start / 1.25, new.start, 0.15)
         compose.onNodeWithContentDescription("Pause").performClick()
     }
 

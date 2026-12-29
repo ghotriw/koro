@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, TryLockError};
 
-use koro_library::Speech as Voiced;
+use koro_library::{Speech as Voiced, Uuid};
 use koro_playback::Spoken;
 use koro_speech::{Align, Aligner, Error, Flow, Phonon, Speaker, Speech, UNITS, Unit, WordInRecording};
 
@@ -33,6 +33,8 @@ pub struct SpeechEngine {
     loaded: Mutex<Option<Loaded>>,
     /// The player wants speech, also while nothing is made for it at this moment.
     is_wanted: AtomicBool,
+    /// The entry whose chosen file the user waits to hear.
+    awaited: Mutex<Option<Uuid>>,
 }
 
 enum Loaded {
@@ -47,7 +49,15 @@ impl SpeechEngine {
     ) -> Self {
         let (loaded, is_wanted) = (Mutex::default(), AtomicBool::new(false));
         let load_aligner: LoadAligner = Box::new(|| Err(Error::Voice(ALIGNER.into())));
-        Self { load: Box::new(load), load_aligner, units, unit: AtomicUsize::new(0), loaded, is_wanted }
+        Self {
+            load: Box::new(load),
+            load_aligner,
+            units,
+            unit: AtomicUsize::new(0),
+            loaded,
+            is_wanted,
+            awaited: Mutex::default(),
+        }
     }
 
     pub fn with_aligner(mut self, load: impl Fn() -> Result<Box<dyn Align>, Error> + Send + Sync + 'static) -> Self {
@@ -165,6 +175,15 @@ impl SpeechEngine {
     /// Told by the player after every event.
     pub fn set_wanted(&self, is_wanted: bool) {
         self.is_wanted.store(is_wanted, Ordering::Relaxed);
+    }
+
+    pub(crate) fn awaited(&self) -> Option<Uuid> {
+        *self.awaited.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Told by the player after every event: its job goes before all others for as long as the user waits.
+    pub fn set_awaited(&self, entry: Option<Uuid>) {
+        *self.awaited.lock().unwrap_or_else(PoisonError::into_inner) = entry;
     }
 
     /// Lets the model go and keeps everybody from loading one while `work` runs. None, and nothing is done, while it speaks or

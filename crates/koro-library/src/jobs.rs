@@ -288,6 +288,21 @@ impl Change<'_> {
         Ok(())
     }
 
+    /// A job for the chosen file of the entry; none without one. `agreed` as for `Library::align`.
+    fn alignment_of(&self, entry: &EntryRecord, agreed: &[String]) -> Result<Option<JobRecord>> {
+        let Some(chosen) = ChosenRecord::find(self, entry.id)? else { return Ok(None) };
+        let recording = hash_of_recording(entry);
+        if recording.as_ref().is_some_and(|hash| !agreed.contains(hash)) {
+            return Err(Error::OtherAudio);
+        }
+        entry.script(self).map_err(|error| match error {
+            Error::UnreadableText(reason) => Error::Directives { entry: entry.title.clone(), reason },
+            other => other,
+        })?;
+        let job = new_job(entry, JobKind::Align, true, self.next_number()?, None);
+        Ok(Some(JobRecord { audio: recording, chosen: Some(chosen.id), ..job }))
+    }
+
     fn next_number(&self) -> Result<i64> {
         Ok(self.query_row("SELECT coalesce(max(asked), 0) + 1 FROM jobs", [], |row| row.get(0))?)
     }
@@ -350,7 +365,7 @@ impl Library {
         })
     }
 
-    /// "Align", and Play on an entry with a chosen file: a job for each of the entries that has one. The others are passed over. `agreed`
+    /// "Align": a job for each of the entries that has one. The others are passed over. `agreed`
     /// are the hashes of the recordings the user agreed to lose: any other one is `OtherAudio`. Directives that make no sense are an error,
     /// and then there is no job for any. Says how many jobs there are now of these entries.
     pub fn align(&self, entries: &[Uuid], agreed: &[String], versions: Versions) -> Result<u32> {
@@ -359,22 +374,26 @@ impl Library {
             let mut count = 0;
             for &id in entries {
                 let Some(entry) = EntryRecord::find(change, id)? else { continue };
-                let Some(chosen) = ChosenRecord::find(change, id)? else { continue };
-                let recording = hash_of_recording(&entry);
-                if recording.as_ref().is_some_and(|hash| !agreed.contains(hash)) {
-                    return Err(Error::OtherAudio);
-                }
-                entry.script(change).map_err(|error| match error {
-                    Error::UnreadableText(reason) => Error::Directives { entry: entry.title.clone(), reason },
-                    other => other,
-                })?;
+                let Some(job) = change.alignment_of(&entry, agreed)? else { continue };
                 let is_single = entries.len() == 1;
                 let asked = if is_single { None } else { change.number_of(entry.folder_id)? };
-                let job = new_job(&entry, JobKind::Align, is_single, asked.unwrap_or(number), None);
-                change.ask(&entry, JobRecord { audio: recording, chosen: Some(chosen.id), ..job }, versions)?;
+                change.ask(&entry, JobRecord { is_single, asked: asked.unwrap_or(number), ..job }, versions)?;
                 count += 1;
             }
             Ok(count)
+        })
+    }
+
+    /// Play on an entry that waits for its chosen file: a job for it, if it has none. That it goes before the others is up to who does them. A job that failed
+    /// is left to the user, and so is a recording that would be lost.
+    pub fn align_to_listen(&self, id: Uuid, versions: Versions) -> Result<()> {
+        self.change(|change| {
+            let entry = entry(change, id)?;
+            if hash_of_recording(&entry).is_some() || JobRecord::find(change, id)?.is_some() {
+                return Ok(());
+            }
+            let Some(job) = change.alignment_of(&entry, &[])? else { return Ok(()) };
+            change.ask(&entry, job, versions)
         })
     }
 

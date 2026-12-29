@@ -17,6 +17,7 @@ struct EntryEditor: View {
 
     let subject: Subject
     @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var text: String
@@ -24,6 +25,10 @@ struct EntryEditor: View {
     @State private var asksToDiscard = false
     @State private var asksAboutRecording = false
     @State private var error: String?
+    /// Of a new entry, to be aligned with its text.
+    @State private var recording: URL?
+    @State private var tempo = 1.0
+    @State private var isPicking = false
     /// What the user started from.
     @State private var started: (title: String, text: String)
     /// What the entry is now, when it was changed elsewhere meanwhile.
@@ -44,13 +49,28 @@ struct EntryEditor: View {
         _text = State(initialValue: started.1)
     }
 
-    private var hasChanges: Bool { (title, text) != started }
+    private var hasChanges: Bool { (title, text) != started || recording != nil }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("Title", text: $title) }
                 Section("Text, with Markdown") { TextEditor(text: $text).frame(minHeight: 260) }
+                if isNew, library.work != nil {
+                    Section {
+                        if let recording {
+                            LabeledContent("File", value: recording.lastPathComponent)
+                            Button("Remove the File") { self.recording = nil }
+                        } else {
+                            Button("Align with Audio File…") { isPicking = true }
+                        }
+                    } header: {
+                        Text("Your Recording")
+                    } footer: {
+                        Text("A recording that reads this text. Without one the text is spoken.")
+                    }
+                    if recording != nil { TempoSection(tempo: $tempo) }
+                }
             }
             // What is written now would not be saved, and lost when the editor closes.
             .disabled(isSaving)
@@ -63,6 +83,14 @@ struct EntryEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.disabled(isSaving || title.isBlank || text.isBlank)
+                }
+            }
+            .fileImporter(isPresented: $isPicking, allowedContentTypes: [.audio]) { result in
+                switch result {
+                case .success(let file):
+                    recording = file
+                    if title.isBlank { title = file.deletingPathExtension().lastPathComponent }
+                case .failure(let error): self.error = error.localizedDescription
                 }
             }
             .discardQuestion($asksToDiscard, hasChanges: hasChanges) { dismiss() }
@@ -125,14 +153,16 @@ struct EntryEditor: View {
         Task {
             defer { isSaving = false }
             do {
-                try await library.inOrder { core in
+                let new = try await library.inOrder { core -> String? in
                     switch subject {
-                    case .new(let folder): _ = try core.addEntry(folder: folder, title: title, markdown: text)
+                    case .new(let folder): return try core.addEntry(folder: folder, title: title, markdown: text)
                     case .entry(let entry, _):
                         try core.editEntry(
                             id: entry.id, title: newTitle, markdown: newText, deletingRecording: deletingRecording)
+                        return nil
                     }
                 }
+                if let new, let recording { await align(new, with: recording) }
                 dismiss()
             } catch LibraryError.ChangedMeanwhile {
                 await findOther()
@@ -143,6 +173,16 @@ struct EntryEditor: View {
             } catch {
                 self.error = error.text
             }
+        }
+    }
+
+    /// The entry is there already, and stays without its recording when that cannot be had.
+    private func align(_ entry: String, with recording: URL) async {
+        do {
+            try await library.chooseRecording(recording, for: entry, tempo: tempo)
+            library.changeJobs(in: window) { _ = try $0.align(entries: [entry], agreed: []) }
+        } catch {
+            library.show("The entry is saved without its recording. \(error.text)", in: window)
         }
     }
 

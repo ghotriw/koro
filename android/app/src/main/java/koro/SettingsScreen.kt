@@ -45,7 +45,7 @@ import kotlin.math.abs
 import uniffi.koro.Speech
 import uniffi.koro.Voice
 
-/** The voice of the app and the models. */
+/** The voice of the app, how recordings are kept, and the models. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(close: () -> Unit) {
@@ -57,6 +57,7 @@ fun SettingsScreen(close: () -> Unit) {
             Heading("Voice")
             VoiceRows(player.voice, facts, choose = player::choose)
             Footer("Reads whatever has no audio and no voice of its own.")
+            RecordingRows()
             Heading("Models")
             for (name in facts.names) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), deletes = true)
             Footer("They work on this phone, without a network. Audio that was made stays when they are deleted.")

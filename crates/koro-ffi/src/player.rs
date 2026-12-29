@@ -51,6 +51,7 @@ impl KoroPlayer {
         let now = self.began.elapsed().as_millis() as u64;
         let answer = machine.handle(event, now, &self.library.0);
         self.engine.set_wanted(answer.wants_speech);
+        self.engine.set_awaited(machine.awaited_file());
         answer
     }
 
@@ -360,7 +361,7 @@ pub enum Waiting {
     NoText,
     /// The model that speaks its voice.
     Model,
-    /// The user's own file, which was not chosen yet.
+    /// The recording the user chose for it was not aligned yet: `KoroWork.align_to_listen`.
     File,
     /// Another device has it.
     Missing,

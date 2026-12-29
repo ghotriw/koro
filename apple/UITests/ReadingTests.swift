@@ -301,6 +301,74 @@ final class ReadingTests: XCTestCase {
         app.buttons["Pause"].tap()
     }
 
+    /// A new entry with the recording `KORO_RECORDING`, which is in Files under "On My iPhone", and beside `KORO_TEXT`, what it says. The model of the aligner
+    /// is needed too.
+    @MainActor
+    func testARecordingIsAligned() throws {
+        continueAfterFailure = false
+        let environment = ProcessInfo.processInfo.environment
+        guard let models = environment["KORO_MODELS"], !models.isEmpty, let name = environment["KORO_RECORDING"], !name.isEmpty,
+            let text = environment["KORO_TEXT"], !text.isEmpty
+        else { throw XCTSkip("RECORDING and TEXT are not set") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launch()
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        let folder = "Aligned \(Int(Date.now.timeIntervalSince1970))"
+        choose("New Folder", in: app)
+        type(folder, into: app.textFields["Name"])
+        app.buttons["Save"].tap()
+        app.staticTexts[folder].tap()
+        choose("New Entry", in: app)
+        type("Lesson", into: app.textFields["Title"])
+        type(try String(contentsOfFile: text, encoding: .utf8), into: app.textViews.firstMatch)
+        app.swipeUp()
+        pick(name, with: "Align with Audio File…", in: app)
+        XCTAssert(app.buttons["Remove the File"].waitForExistence(timeout: 10))
+        keep(app, "new entry with a recording")
+        app.buttons["Save"].tap()
+        XCTAssert(app.staticTexts["Lesson"].waitForExistence(timeout: 20))
+        app.staticTexts["Lesson"].tap()
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
+        app.buttons["Play"].tap()
+        keep(app, "aligning")
+        XCTAssert(app.buttons["Total time"].waitForExistence(timeout: 90))
+        XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: false, timeout: 20))
+        keep(app, "recording plays")
+        app.buttons["Pause"].tap()
+
+        // Another file over it: the user is asked, and the old one stays until then.
+        app.buttons["Audio"].tap()
+        app.swipeUp()
+        pick(name, with: "Align with Audio File…", in: app)
+        XCTAssert(app.navigationBars["Audio File"].waitForExistence(timeout: 10))
+        app.sliders["Speed"].adjust(toNormalizedSliderPosition: 0.5)
+        keep(app, "speed of a recording")
+        app.buttons["Align"].firstMatch.tap()
+        XCTAssert(app.buttons["Delete the Recording"].waitForExistence(timeout: 5))
+        keep(app, "a recording would be lost")
+        app.buttons["Delete the Recording"].tap()
+        let aligning = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Aligning'")).firstMatch
+        XCTAssert(aligning.waitForExistence(timeout: 20))
+        keep(app, "aligning again")
+        XCTAssert(aligning.waitForNonExistence(timeout: 90))
+        keep(app, "aligned again")
+    }
+
+    @MainActor
+    private func pick(_ file: String, with button: String, in app: XCUIApplication) {
+        XCTAssert(app.buttons[button].waitForExistence(timeout: 5))
+        app.buttons[button].tap()
+        let row = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", file)).firstMatch
+        if !row.waitForExistence(timeout: 10) {
+            keep(app, "files")
+            app.buttons["Browse"].firstMatch.tap()
+        }
+        XCTAssert(row.waitForExistence(timeout: 10))
+        row.tap()
+    }
+
     /// Writes a text and opens it, in an app that speaks. Nothing is heard.
     @MainActor
     private func openToSpeak(_ text: String) throws -> XCUIApplication {

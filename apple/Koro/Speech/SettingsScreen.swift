@@ -1,7 +1,7 @@
 import KoroBindings
 import SwiftUI
 
-/// The voice of the app and the models.
+/// The voice of the app, how recordings are kept, and the models.
 struct SettingsScreen: View {
     let models: ModelsModel
     let player: PlayerModel
@@ -14,6 +14,7 @@ struct SettingsScreen: View {
                 speeds: models.facts.speeds[player.voice.voice] ?? [player.voice.speed],
                 footer: "Reads whatever has no audio and no voice of its own."
             ) { player.choose($0) }
+            RecordingSettingsSection()
             Section {
                 ForEach(models.facts.names, id: \.self) { ModelRow(name: $0, models: models, deletes: true) }
             } header: {

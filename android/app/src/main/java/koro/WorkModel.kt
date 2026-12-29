@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.koro.KoroWorkInterface
 import uniffi.koro.LibraryException
+import uniffi.koro.RecordingFormat
 
 /** The audio that is being made, for the screens. The core decides which is next; this gives it a thread, and calls it whenever there can be something
  * to do. All of it is on the main thread but the calls of the core. */
@@ -31,6 +33,9 @@ class WorkModel(
         private set
     /** What is being made at this moment. */
     var progress by mutableStateOf<Progress?>(null)
+        private set
+    /** The entries whose recordings are being copied. */
+    var copying by mutableStateOf(setOf<String>())
         private set
     private var isWorking = false
     /** Something came since the last call began. */
@@ -81,6 +86,19 @@ class WorkModel(
 
     /** Asks the core for something to show. It waits until the library is open. Changes go through `LibraryModel.changeJobs`. */
     suspend fun <T> ask(work: (KoroWorkInterface) -> T): T = call(io, work)
+
+    /** Gives the entry a recording: `fetch` puts it into `copy` and says its name. It takes as long as the file is large, so it is none of the changes that
+     * wait for each other. */
+    suspend fun chooseFile(entry: String, format: RecordingFormat, copy: File, fetch: (File) -> String?) {
+        copying += entry
+        try {
+            val name = withContext(io) { fetch(copy) }
+            ask { it.chooseFile(entry, copy.path, name ?: "Recording", format, free()) }
+        } finally {
+            copy.delete()
+            copying -= entry
+        }
+    }
 
     suspend fun <T> call(dispatcher: CoroutineDispatcher, work: (KoroWorkInterface) -> T): T {
         val core = checkNotNull(core()) { "There is no work here" }

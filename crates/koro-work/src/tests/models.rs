@@ -228,6 +228,23 @@ fn a_model_somebody_listens_to_is_not_deleted() {
     test.models.delete("phonon").unwrap();
 }
 
+/// The engine can be at a chapter for minutes.
+#[test]
+fn a_model_that_was_not_there_waits_for_nobody() {
+    let test = test();
+    test.load();
+    test.arrives("a.bin", "aaaa").unwrap();
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let in_time = test.models.engine().wait_free_for(|| {
+            scope.spawn(|| done.send(test.arrives("sub/b.bin", "bbbbbb")).unwrap());
+            is_done.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+        });
+        assert!(in_time);
+    });
+    assert_eq!(test.state(), INSTALLED);
+}
+
 #[test]
 fn an_old_model_stays_until_the_new_one_is_there() {
     let mut test = test();

@@ -69,6 +69,7 @@ fun PlayerBar(playback: ReaderPlayback, chapter: ReadingChapter?, press: (Player
             if (status.controlsSound) {
                 PlayerMessages(held)
                 MissingModel(held, Modifier.widthIn(max = 480.dp))
+                WaitingRecording(held, Modifier.widthIn(max = 480.dp))
             }
             Row(Modifier.widthIn(max = 480.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 // Another chapter must not get what the user drags in this one.
@@ -272,6 +273,7 @@ fun MiniPlayer(open: (Opening) -> Unit) {
                 Button("Close", R.drawable.close, 24.dp) { press(PlayerButton.Close) }
             }
             MissingModel(held, Modifier.padding(horizontal = 16.dp))
+            WaitingRecording(held, Modifier.padding(horizontal = 16.dp))
         }
     }
 }

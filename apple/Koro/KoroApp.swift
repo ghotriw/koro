@@ -41,7 +41,7 @@ struct KoroApp: App {
         #if os(macOS)
             Settings {
                 if let library = launcher.library, let models = library.models {
-                    SettingsScreen(models: models, player: library.player).frame(width: 480, height: 420)
+                    SettingsScreen(models: models, player: library.player).frame(width: 480, height: 560)
                 }
             }
         #endif
@@ -234,6 +234,9 @@ extension Error {
     /// What went wrong, for the user. The core's errors have a text of their own, which Foundation does not know of: it would
     /// give the name of the case.
     nonisolated var text: String {
+        if case .NoSpace(let needed) = self as? LibraryError {
+            return String(localized: "Not enough space: \(Int64(clamping: needed).formatted(.byteCount(style: .file))) are needed")
+        }
         let ofTheCore = (self as? LibraryError)?.description ?? (self as? ModelsError)?.text
         guard let text = ofTheCore, let first = text.first else { return localizedDescription }
         return first.uppercased() + text.dropFirst()

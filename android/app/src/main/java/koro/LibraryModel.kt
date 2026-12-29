@@ -30,6 +30,7 @@ import uniffi.koro.KoroWorkInterface
 import uniffi.koro.LibraryException
 import uniffi.koro.LibraryObserver
 import uniffi.koro.PlayerEvent
+import uniffi.koro.RecordingFormat
 
 /** The library of the app, for the screens. */
 val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no library here") }
@@ -90,6 +91,7 @@ class LibraryModel(
     init {
         player.told = { nowPlaying.show(it, folder(it.folder)) }
         player.speechEnded = work::wake
+        player.wantsFile = ::alignToListen
     }
 
     private fun folder(id: String?) = folders?.find { it.id == id }
@@ -230,6 +232,21 @@ class LibraryModel(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { attempt { work.call(changes, change) } }
     }
 
+    /** What is still copied takes the place of the file there is now, so it is waited for. */
+    private fun alignToListen(entry: String) { if (entry !in work.copying) changeJobs { it.alignToListen(entry) } }
+
+    /** The entry gets a recording, which outlives the screen as a change does. With `agreed` it is aligned then, and those are the recordings the
+     * user agreed to lose. `fetch` puts it into the file it is given and says its name. */
+    fun chooseRecording(entry: String, format: RecordingFormat, agreed: List<String>?, copy: File, fetch: (File) -> String?) {
+        if (entry in work.copying) return
+        scope.launch {
+            val isChosen = attempt { work.chooseFile(entry, format, copy, fetch) }
+            // The user can have pressed Play before or meanwhile.
+            if (player.held.awaitedFile == entry) alignToListen(entry)
+            if (isChosen && agreed != null) changeJobs { it.align(listOf(entry), agreed) }
+        }
+    }
+
     /** Says whether `work` was done; if not, shows why. Once the caller is cancelled nobody wants to know: a later question was
      * asked instead, or the screen is gone. */
     suspend fun attempt(work: suspend () -> Unit): Boolean {
@@ -239,7 +256,7 @@ class LibraryModel(
         } catch (_: LibraryException.Cancelled) {
         } catch (error: LibraryException) {
             currentCoroutineContext().ensureActive()
-            problem = error.toString()
+            problem = if (error is LibraryException.NoSpace) "Not enough space: ${(error.needed + 999_999uL) / 1_000_000uL} MB are needed" else error.toString()
         } catch (error: IOException) {
             currentCoroutineContext().ensureActive()
             problem = error.message

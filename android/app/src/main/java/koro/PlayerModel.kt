@@ -98,11 +98,15 @@ data class HeldEntry(
 
     val waitsForModel get() = state == PlayerState.Waiting(WaitingFor.MODEL)
 
+    /** The entry, when the user wants to hear it and its chosen file is not aligned yet. */
+    val awaitedFile get() = entry.takeIf { isWanted && state == PlayerState.Waiting(WaitingFor.FILE) }
+
     class Message(val text: String, val isFailure: Boolean)
 
     /** Why it does not play, and what was passed over since it could not be played. */
     val messages: List<Message>
-        get() = listOfNotNull(notice, skipped?.let { Message("Skipped “$it”: the audio can't be played", false) })
+        // `WaitingRecording` says more of a file.
+        get() = listOfNotNull(notice.takeIf { state != PlayerState.Waiting(WaitingFor.FILE) }, skipped?.let { Message("Skipped “$it”: the audio can't be played", false) })
 
     val notice: Message?
         get() = when (state) {
@@ -110,7 +114,7 @@ data class HeldEntry(
                 when (state.v1) {
                     WaitingFor.MODEL -> "The voice is not on this device yet"
                     WaitingFor.NO_TEXT -> "There is no text to speak here"
-                    WaitingFor.FILE -> "Its recording was not aligned yet"
+                    WaitingFor.FILE -> "Its recording is not aligned yet"
                     WaitingFor.MISSING -> "Its audio is not on this device"
                     WaitingFor.FREED -> "Its audio was removed from this device"
                 },
@@ -154,6 +158,8 @@ class PlayerModel(
         private set
     /** Speech is made for nobody any more, and other work can have the engine. */
     var speechEnded: () -> Unit = {}
+    /** Told the entry that begins to wait for its chosen file, which the user wants to hear. */
+    var wantsFile: (String) -> Unit = {}
     private var wantsSpeech = false
     /** Told everything that is shown. */
     var told: (PlayerShown) -> Unit = {}
@@ -221,7 +227,9 @@ class PlayerModel(
         // The system does not let the phone sleep while it sounds, but it does while speech is made and nothing sounds yet.
         if (shown.isActive) awake?.hold() else awake?.letGo()
         sound.isWanted = shown.isWanted
+        val awaited = held.awaitedFile
         held = HeldEntry(shown)
+        held.awaitedFile?.let { if (it != awaited) wantsFile(it) }
         word = shown.word
         for (one in shown.readers) readers.find { it.id == one.reader }?.show(one)
         told(shown)

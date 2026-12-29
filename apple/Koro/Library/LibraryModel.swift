@@ -67,6 +67,7 @@ final class LibraryModel {
             self?.player.send(.enginesChanged($0))
             self?.work?.changed()
         }
+        self.player.wantsFile = { [weak self] in self?.alignToListen($0) }
         self.player.speechEnded = { [weak work] in work?.wake() }
         work?.failed = { [weak self] in self?.show($0) }
         nowPlaying.press = { [weak self] in self?.player.press($0, from: .system) }
@@ -201,7 +202,7 @@ final class LibraryModel {
     }
 
     /// Makes a change that outlives the screen that asked for it, and shows in `window` why it failed.
-    func change(in window: WindowModel, _ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> Void) {
+    func change(in window: WindowModel?, _ work: @escaping @Sendable (any KoroLibraryProtocol) throws -> Void) {
         // Put into the queue here and now, so that the order is that of the calls.
         changes.async { [core] in
             let result = Result { try work(core) }
@@ -213,7 +214,7 @@ final class LibraryModel {
     }
 
     /// As `change`, for the jobs that make audio: after the voice the user chose before, and one after the other.
-    func changeJobs(in window: WindowModel, _ change: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) {
+    func changeJobs(in window: WindowModel? = nil, _ change: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) {
         guard let work else { return }
         self.change(in: window) { _ in try work.now(change) }
     }
@@ -230,6 +231,19 @@ final class LibraryModel {
             show(error.text, in: window)
         }
         return false
+    }
+
+    /// The entry gets this recording to be aligned, in place of one chosen before.
+    func chooseRecording(_ file: URL, for entry: String, tempo: Double) async throws {
+        // The user can have pressed Play before or meanwhile.
+        defer { if player.held.awaitedFile == entry { alignToListen(entry) } }
+        try await work?.chooseFile(file, for: entry, format: RecordingSettings.format(tempo: tempo))
+    }
+
+    /// What is still copied takes the place of the file there is now, so it is waited for.
+    private func alignToListen(_ entry: String) {
+        guard work?.copying.contains(entry) == false else { return }
+        changeJobs { try $0.alignToListen(entry: entry) }
     }
 
     // MARK: - Files

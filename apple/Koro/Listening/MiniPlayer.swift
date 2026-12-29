@@ -37,6 +37,7 @@ struct MiniPlayer: View {
                     button("Close", "xmark.circle.fill") { player.press(.close, from: .miniPlayer) }
                 }
                 MissingModel(held: held)
+                WaitingRecording(held: held)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 12)

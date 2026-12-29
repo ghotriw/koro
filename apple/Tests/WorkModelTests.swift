@@ -21,7 +21,14 @@ final class FakeWork: KoroWorkProtocol {
     let cancelled = Calls<[String], Void> { _ in }
     func generate(entries: [String], app: Speech) throws -> UInt32 { throw Broken() }
     func generateAgain(entry: String, speech: Speech, agreed: String?) throws { throw Broken() }
-    func chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: UInt64?) throws { throw Broken() }
+    struct Choice: Equatable { let entry, name, contents: String; let format: RecordingFormat }
+    let chosen = Calls<Choice, Void> { _ in }
+    func chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: UInt64?) throws {
+        guard free ?? 0 > 0 else { throw Broken() }
+        try chosen.call(Choice(entry: entry, name: name, contents: try String(contentsOfFile: file, encoding: .utf8), format: format))
+    }
+    let listened = Calls<String, Void> { _ in }
+    func alignToListen(entry: String) throws { try listened.call(entry) }
     func forgetFile(entry: String) throws { throw Broken() }
     func align(entries: [String], agreed: [String]) throws -> UInt32 { throw Broken() }
     func cancel(entries: [String]) throws { try cancelled.call(entries) }
@@ -151,6 +158,79 @@ final class FakeAwake: Awake {
         first.answer(())
         try await model.inOrder { _ in }
         #expect(core.cancelled.asked == (0..<20).map { ["\($0)"] })
+    }
+
+    /// Once for each time the user wants it, whatever else is shown meanwhile. A job that was cancelled stays so.
+    @Test func whoPlaysAChosenFileHasItAligned() async throws {
+        let player = FakePlayer()
+        let model = LibraryModel(FakeCore(), player: player, work: work, sound: FakeSound())
+        func shows(_ entry: String, isWanted: Bool, _ state: PlayerState = .waiting(.file), seconds: Double = 0) async throws {
+            player.calls.answer { _ in
+                var shown = PlayerShown.sample(entry, isWanted: isWanted)
+                (shown.state, shown.seconds) = (state, seconds)
+                return PlayerAnswer(commands: [], shown: shown, stores: false, wantsSpeech: false)
+            }
+            model.player.send(.cameToFront)
+            await model.player.settle()
+            try await model.inOrder { _ in }
+        }
+        try await shows("a", isWanted: false)
+        #expect(core.listened.asked == [])
+        try await shows("a", isWanted: true)
+        try await shows("a", isWanted: true, seconds: 1)
+        #expect(core.listened.asked == ["a"])
+        try await shows("b", isWanted: true)
+        try await shows("b", isWanted: false)
+        try await shows("b", isWanted: true)
+        try await shows("c", isWanted: true, .waiting(.model))
+        #expect(core.listened.asked == ["a", "b", "b"])
+    }
+
+    @Test func aRecordingIsChosenAsTheSettingsSay() async throws {
+        let model = LibraryModel(FakeCore(), player: FakePlayer(), work: work, sound: FakeSound())
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString) Глава 1.mp3")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "sound".write(to: file, atomically: true, encoding: .utf8)
+        try await model.chooseRecording(file, for: "a", tempo: 1.25)
+        let call = try #require(core.chosen.asked.first)
+        #expect((call.entry, call.name, call.contents) == ("a", file.lastPathComponent, "sound"))
+        #expect(call.format.tempo == 1.25)
+
+        let name = UUID().uuidString
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        #expect(RecordingSettings.format(tempo: 1, in: settings) == RecordingFormat(tempo: 1, bitRate: 64_000, isStereo: false))
+        settings.set(96, forKey: RecordingSettings.bitRateKey)
+        settings.set(true, forKey: RecordingSettings.stereoKey)
+        #expect(RecordingSettings.format(tempo: 1, in: settings) == RecordingFormat(tempo: 1, bitRate: 96_000, isStereo: true))
+    }
+
+    /// Two windows can choose for the same text. Play waits for the file that is copied.
+    @Test func oneFileIsCopiedForATextAtATime() async throws {
+        let player = FakePlayer()
+        let model = LibraryModel(FakeCore(), player: player, work: work, sound: FakeSound())
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp3")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "sound".write(to: file, atomically: true, encoding: .utf8)
+        core.chosen.hold()
+        async let first: Void = model.chooseRecording(file, for: "a", tempo: 1)
+        let copy = await core.chosen.next()
+        #expect(work.copying == ["a"])
+        await #expect(throws: LibraryError.self) { try await model.chooseRecording(file, for: "a", tempo: 2) }
+        player.calls.answer { _ in
+            var shown = PlayerShown.sample("a")
+            shown.state = .waiting(.file)
+            return PlayerAnswer(commands: [], shown: shown, stores: false, wantsSpeech: false)
+        }
+        model.player.send(.cameToFront)
+        await model.player.settle()
+        try await model.inOrder { _ in }
+        #expect(core.listened.asked == [])
+        copy.answer(())
+        try await first
+        try await model.inOrder { _ in }
+        #expect(work.copying == [] && core.listened.asked == ["a"])
+        #expect(core.chosen.asked.map(\.format.tempo) == [1])
     }
 
     private func settled() async { await wait { work.progress == nil && !awake.isHeld } }

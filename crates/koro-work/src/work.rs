@@ -110,7 +110,7 @@ impl Work {
         };
         // Before anything is read: what changes from now on is seen by the job.
         let stored = Cell::new(library.stored_changes());
-        let turn = Turn { work: self, library, models, tools, stored };
+        let turn = Turn { work: self, library, models, tools, stored, awaited: Cell::default() };
         if let Some(making) = unfinished.take_if(|making| !turn.fits(&making.input)) {
             making.cancel();
         }
@@ -170,6 +170,8 @@ struct Turn<'a> {
     tools: &'a dyn Tools,
     /// What the library had stored when it was looked at last.
     stored: Cell<u64>,
+    /// The entry the user waited to hear then, as `Turn::awaited_now`.
+    awaited: Cell<Option<Uuid>>,
 }
 
 /// Why a job failed, and with what.
@@ -231,6 +233,11 @@ impl Turn<'_> {
         self.work.is_paused.load(Ordering::Relaxed) || self.models.engine().is_wanted()
     }
 
+    /// The entry whose recording the user waits to hear, once there is a model to align it.
+    fn awaited_now(&self) -> Option<Uuid> {
+        self.models.engine().awaited().filter(|_| self.models.is_installed(ALIGNER))
+    }
+
     fn versions(&self) -> impl Fn(&str) -> String {
         |voice| self.models.version_for(voice)
     }
@@ -251,13 +258,17 @@ impl Turn<'_> {
     }
 
     /// The first job that can be done. One that is no longer needed goes. The one that was `interrupted` still fits, and goes on unless one that
-    /// was asked for by itself comes before it.
+    /// was asked for by itself comes before it. What the user waits to hear comes before all.
     fn next(&self, interrupted: Option<Uuid>) -> Result<Option<Job>> {
         let mut jobs = self.library.jobs()?;
         jobs.retain(|job| job.failure.is_none());
         let interrupted = interrupted.and_then(|id| jobs.iter().find(|job| job.id == id).cloned());
+        let awaited = self.awaited_now();
+        jobs.sort_by_key(|job| Some(job.entry) != awaited);
         for job in jobs {
-            if interrupted.as_ref().is_some_and(|interrupted| interrupted.is_single || !job.is_single) {
+            if Some(job.entry) != awaited
+                && interrupted.as_ref().is_some_and(|interrupted| interrupted.is_single || !job.is_single)
+            {
                 break;
             }
             match self.library.job_input(job.id, &self.versions()) {
@@ -270,21 +281,25 @@ impl Turn<'_> {
         Ok(interrupted)
     }
 
-    /// Whether a job that was asked for by itself waits while another one runs.
+    /// Whether another job waits that goes before the running one: that of the entry the user waits to hear, or one that was asked for by
+    /// itself while a chapter of many runs.
     fn comes_first(&self, running: Uuid) -> bool {
         let jobs = self.library.jobs().unwrap_or_default();
-        !jobs.iter().any(|job| job.id == running && job.is_single)
-            && jobs.iter().filter(|job| job.is_single && job.failure.is_none()).any(|job| {
-                let input = self.library.job_input(job.id, &self.versions());
-                input.is_ok_and(|input| input.is_some_and(|input| self.can_do(&input.task)))
-            })
+        let awaited = self.awaited.get();
+        let rank = |job: &Job| (Some(job.entry) == awaited, job.is_single);
+        let Some(own) = jobs.iter().find(|job| job.id == running).map(rank) else { return false };
+        jobs.iter().filter(|job| rank(job) > own && job.failure.is_none()).any(|job| {
+            let input = self.library.job_input(job.id, &self.versions());
+            input.is_ok_and(|input| input.is_some_and(|input| self.can_do(&input.task)))
+        })
     }
 
     /// Asked all the time: whoever wants to listen has the engine soon.
-    fn has_to_stop(&self, input: &JobInput, is_single: bool) -> bool {
-        let stored = self.library.stored_changes();
+    fn has_to_stop(&self, input: &JobInput) -> bool {
+        let (stored, awaited) = (self.library.stored_changes(), self.awaited_now());
         let is_other = self.stored.replace(stored) != stored;
-        self.has_to_rest() || is_other && (!self.fits(input) || !is_single && self.comes_first(input.job))
+        let is_other = self.awaited.replace(awaited) != awaited || is_other;
+        self.has_to_rest() || is_other && (!self.fits(input) || self.comes_first(input.job))
     }
 
     /// `share` is 0 to 1, and `told` the percent that was told last.
@@ -306,7 +321,7 @@ impl Turn<'_> {
                 let making = match input {
                     Some(input) => match input.task.clone() {
                         JobTask::Align(recording) => {
-                            return self.align(&input, &recording, job.is_single).map(|()| None);
+                            return self.align(&input, &recording).map(|()| None);
                         }
                         JobTask::Speak { speech, model_version } => self.begin(input, speech, model_version)?,
                     },
@@ -330,7 +345,6 @@ impl Turn<'_> {
             making,
             group: vec![],
             is_stopped: Cell::new(false),
-            is_single: job.is_single,
             encoder_failed: None,
             told: None,
             call: Cell::default(),
@@ -410,9 +424,9 @@ impl Turn<'_> {
     }
 
     /// Makes the audio of a recording: first the final file, then the words in it. When something else comes first it begins anew later.
-    fn align(&self, input: &JobInput, recording: &Recording, is_single: bool) -> Result<(), Failed> {
+    fn align(&self, input: &JobInput, recording: &Recording) -> Result<(), Failed> {
         let file = self.place_for(input);
-        let result = self.convert_and_align(input, recording, is_single, &file);
+        let result = self.convert_and_align(input, recording, &file);
         let _ = fs::remove_file(&file);
         match result {
             // The error can come of a change, such as another file that was chosen.
@@ -421,13 +435,7 @@ impl Turn<'_> {
         }
     }
 
-    fn convert_and_align(
-        &self,
-        input: &JobInput,
-        recording: &Recording,
-        is_single: bool,
-        file: &Path,
-    ) -> Result<(), Failed> {
+    fn convert_and_align(&self, input: &JobInput, recording: &Recording, file: &Path) -> Result<(), Failed> {
         let fails = |failure| Err(Failed::with(input, failure));
         let mut told = None;
         self.tell(input, 0.0, &mut told);
@@ -454,7 +462,7 @@ impl Turn<'_> {
             return fails(JobFailure::NoSpace { needed });
         }
         loop {
-            if self.has_to_stop(input, is_single) {
+            if self.has_to_stop(input) {
                 converter.cancel();
                 return Ok(());
             }
@@ -472,7 +480,7 @@ impl Turn<'_> {
         let found = self.models.engine().align(file, &script.text, &ignored, &mut |heard| {
             let share = if seconds > 0.0 { (heard / seconds).min(1.0) } else { 0.0 };
             self.tell(input, CONVERSION + share * (1.0 - CONVERSION), &mut told);
-            if self.has_to_stop(input, is_single) { Flow::Break(()) } else { Flow::Continue(()) }
+            if self.has_to_stop(input) { Flow::Break(()) } else { Flow::Continue(()) }
         });
         let found = match found {
             Ok(found) => found,
@@ -523,7 +531,6 @@ struct Maker<'a> {
     group: Vec<f32>,
     /// Something else comes first, or the job is no longer needed.
     is_stopped: Cell<bool>,
-    is_single: bool,
     encoder_failed: Option<String>,
     told: Option<u8>,
     /// Where the call of the engine begins in the text and in the sound.
@@ -552,7 +559,7 @@ impl Maker<'_> {
     /// Asked at every block of sound.
     fn has_to_stop(&self) -> bool {
         if !self.is_stopped.get() {
-            self.is_stopped.set(self.turn.has_to_stop(&self.making.input, self.is_single));
+            self.is_stopped.set(self.turn.has_to_stop(&self.making.input));
         }
         self.is_stopped.get()
     }

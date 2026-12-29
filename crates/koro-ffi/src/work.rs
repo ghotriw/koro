@@ -77,7 +77,7 @@ pub struct RecordingFormat {
     pub is_stereo: bool,
 }
 
-/// A recording that waits to be aligned.
+/// A recording that waits to be aligned, or is being aligned.
 #[uniffi::remote(Record)]
 pub struct ChosenFile {
     pub name: String,
@@ -295,11 +295,17 @@ impl KoroWork {
         Ok(self.library.0.forget_file(entry)?)
     }
 
-    /// "Align", and Play where the player waits for a `File`: for each of the entries that has a chosen file. The others are passed over. A
+    /// "Align": for each of the entries that has a chosen file. The others are passed over. A
     /// recording an entry has may be the only copy: ask first, and give its `audio_hash` in `agreed`. Any other one is `OtherAudio`. A mistake in the
     /// directives of a text is an error that names it, and nothing is begun. Says how many recordings it is.
     pub fn align(&self, entries: Vec<Uuid>, agreed: Vec<String>) -> Result<u32> {
         Ok(self.library.0.align(&entries, &agreed, &self.versions())?)
+    }
+
+    /// Play where the player waits for a `File`: whenever it is shown as wanted there and was not before. The file is aligned before all others for as long as the user waits. It does nothing
+    /// for a job that failed or an entry that has another recording: there the user has to say so.
+    pub fn align_to_listen(&self, entry: Uuid) -> Result<()> {
+        Ok(self.library.0.align_to_listen(entry, &self.versions())?)
     }
 
     pub fn cancel(&self, entries: Vec<Uuid>) -> Result<()> {

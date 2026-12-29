@@ -1,5 +1,6 @@
 package koro
 
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -17,8 +18,10 @@ import uniffi.koro.EntryAudio
 import uniffi.koro.KoroWorkInterface
 import uniffi.koro.PlayerAnswer
 import uniffi.koro.PlayerEvent
+import uniffi.koro.PlayerState
 import uniffi.koro.RecordingFormat
 import uniffi.koro.Speech
+import uniffi.koro.WaitingFor
 import uniffi.koro.WorkTools
 
 /** Work that does what the test says at each call, and answers whether to call again. */
@@ -34,9 +37,15 @@ class FakeWork : KoroWorkInterface {
     val cancelled = mutableListOf<List<String>>()
     override fun generate(entries: List<String>, app: Speech): UInt = error("not expected")
     override fun generateAgain(entry: String, speech: Speech, agreed: String?) = error("not expected")
-    override fun chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: ULong?) = error("not expected")
+    override fun chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: ULong?) {
+        chosen += listOf(entry, File(file).readText(), name)
+    }
+    val chosen = mutableListOf<List<String>>()
+    val listened = mutableListOf<String>()
+    override fun alignToListen(entry: String) { listened += entry }
     override fun forgetFile(entry: String) = error("not expected")
-    override fun align(entries: List<String>, agreed: List<String>): UInt = error("not expected")
+    override fun align(entries: List<String>, agreed: List<String>): UInt { aligned += entries to agreed; return 1u }
+    val aligned = mutableListOf<Pair<List<String>, List<String>>>()
     override fun cancel(entries: List<String>) { cancelled += entries }
     override fun retry(entry: String) = error("not expected")
 }
@@ -125,6 +134,71 @@ class WorkModelTest {
             runCurrent()
             assertEquals(called, core.called)
         }
+    }
+
+    private fun TestScope.library(player: FakePlayer = FakePlayer()): LibraryModel {
+        val source = object : LibrarySource {
+            override fun open() = Core(FakeCore(), player, core)
+            override fun startOver() = open()
+        }
+        return LibraryModel(source, FakeSound(), FakeSettings(), backgroundScope, StandardTestDispatcher(testScheduler)).also { it.open() }
+    }
+
+    /** Once for each time the user wants it, whatever else is shown meanwhile. A job that was cancelled stays so. */
+    @Test fun whoPlaysAChosenFileHasItAligned() = runTest {
+        val player = FakePlayer()
+        val library = library(player)
+        fun shows(entry: String, isWanted: Boolean, waiting: WaitingFor = WaitingFor.FILE, seconds: Double = 0.0) {
+            player.answer = {
+                PlayerAnswer(emptyList(), shown(entry, isWanted = isWanted).copy(state = PlayerState.Waiting(waiting), seconds = seconds), false, false)
+            }
+            library.player.send(PlayerEvent.CameToFront)
+            runCurrent()
+        }
+        shows("a", isWanted = false)
+        assertEquals(listOf<String>(), core.listened)
+        shows("a", isWanted = true)
+        shows("a", isWanted = true, seconds = 1.0)
+        assertEquals(listOf("a"), core.listened)
+        shows("b", isWanted = true)
+        shows("b", isWanted = false)
+        shows("b", isWanted = true)
+        shows("c", isWanted = true, WaitingFor.MODEL)
+        assertEquals(listOf("a", "b", "b"), core.listened)
+    }
+
+    @Test fun aRecordingIsCopiedChosenAndThenAligned() = runTest {
+        val library = library()
+        val format = RecordingFormat(1.25, 64_000u, false)
+        fun choose(entry: String, agreed: List<String>?, fetch: (File) -> String?): File {
+            val copy = File.createTempFile("koro", null)
+            library.chooseRecording(entry, format, agreed, copy, fetch)
+            runCurrent()
+            assertEquals(setOf<String>() to false, library.work.copying to copy.exists())
+            return copy
+        }
+        choose("a", listOf("old")) { assertEquals(setOf("a"), library.work.copying); it.writeText("sound"); "Глава 1.mp3" }
+        choose("b", null) { it.writeText("other"); null }
+        assertEquals(listOf(listOf("a", "sound", "Глава 1.mp3"), listOf("b", "other", "Recording")), core.chosen)
+        choose("c", listOf()) { throw IOException("Broken") }
+        assertEquals("Broken", library.problem)
+        assertEquals(listOf(listOf("a") to listOf("old")), core.aligned)
+    }
+
+    @Test fun playWaitsForTheFileThatIsCopied() = runTest {
+        val player = FakePlayer()
+        val library = library(player)
+        val shown = shown("a").copy(state = PlayerState.Waiting(WaitingFor.FILE))
+        player.answer = { PlayerAnswer(emptyList(), shown, false, false) }
+        library.chooseRecording("a", RecordingFormat(1.0, 64_000u, false), null, File.createTempFile("koro", null)) {
+            library.player.send(PlayerEvent.CameToFront)
+            it.writeText("new")
+            "new.mp3"
+        }
+        // The copy is a step of its own, and Play comes before it.
+        library.player.send(PlayerEvent.CameToFront)
+        runCurrent()
+        assertEquals(listOf("a") to 1, core.listened to core.chosen.size)
     }
 
     /** Of a voice that was chosen and what is made with it, the voice is first. Nobody has to stay on the screen for it. */
