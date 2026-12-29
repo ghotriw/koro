@@ -36,6 +36,8 @@ struct App {
     /// The speaker fails at these words, once each.
     fails_at: Shared<Vec<&'static str>>,
     encoders: Arc<Mutex<Encoders>>,
+    /// The recording is copied, and has so many bytes.
+    copy_size: Mutex<Option<u64>>,
     root: TempDir,
 }
 
@@ -145,6 +147,10 @@ struct FakeConverter {
 impl Converter for FakeConverter {
     fn seconds(&self) -> f64 {
         30.0
+    }
+    fn copy_size(&self) -> Option<u64> {
+        let app = unsafe { &*(self.app as *const App) };
+        *app.copy_size.lock().unwrap()
     }
     fn step(&mut self) -> Result<Option<f64>, String> {
         let app = unsafe { &*(self.app as *const App) };
@@ -277,7 +283,8 @@ fn app_on(units: &'static [Unit]) -> Box<App> {
     fs::create_dir_all(models.join("aligner")).unwrap();
     let models = Models::open(models, Pack::all(), Arc::new(engine));
     let (work, encoders) = (Work::default(), Arc::default());
-    let app = Box::new(App { library, models, work, folder, calls, happens, fails_at, encoders, root });
+    let copy_size = Mutex::default();
+    let app = Box::new(App { library, models, work, folder, calls, happens, fails_at, encoders, copy_size, root });
     *address.lock().unwrap() = Some(&raw const *app as usize);
     app
 }

@@ -51,6 +51,8 @@ pub struct Conversion {
 pub trait Converter {
     /// The length of the final file in seconds, as far as it is known.
     fn seconds(&self) -> f64;
+    /// Bytes of the final file when it is a copy of the recording.
+    fn copy_size(&self) -> Option<u64>;
     /// Converts some seconds more and says how much is done, 0 to 1. None once the file is whole.
     fn step(&mut self) -> Result<Option<f64>, String>;
     /// Nobody wants it any more. Its file is removed after this.
@@ -445,7 +447,8 @@ impl Turn<'_> {
             Err(reason) => return fails(self.failure(reason, 0)),
         };
         let seconds = converter.seconds().max(0.0);
-        let needed = (seconds * f64::from(recording.format.bit_rate) / 8.0 * MARGIN).ceil() as u64;
+        let encoded = seconds * f64::from(recording.format.bit_rate) / 8.0;
+        let needed = (converter.copy_size().map_or(encoded, |bytes| bytes as f64) * MARGIN).ceil() as u64;
         if self.lacks(needed) {
             converter.cancel();
             return fails(JobFailure::NoSpace { needed });

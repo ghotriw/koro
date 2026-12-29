@@ -153,6 +153,16 @@ fn it_needs_the_space_of_the_final_file() {
     app.assert_clean();
 }
 
+#[test]
+fn a_copy_needs_the_space_of_its_recording() {
+    let app = app();
+    let entry = app.recorded(SPOKEN, SPOKEN);
+    *app.copy_size.lock().unwrap() = Some(1_000);
+    app.encoders.lock().unwrap().is_full = true;
+    app.run();
+    assert_eq!(app.state(entry), Some(JobState::Failed(JobFailure::NoSpace { needed: 1_500 })));
+}
+
 /// It starts over then: nothing of it is kept.
 #[test]
 fn listening_interrupts_it_and_it_starts_over() {

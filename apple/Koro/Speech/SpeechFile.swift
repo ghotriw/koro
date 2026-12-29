@@ -1,40 +1,37 @@
 import AVFoundation
 import KoroBindings
 
-/// Speech that is being encoded into an MP4 file, in AAC. `AVAudioFile` notes how much silence the encoder puts first, so every
-/// word is heard at its time. It bears a rest of minutes, also while the app is stopped in the background.
-nonisolated final class SpeechFile: SpeechEncoder, @unchecked Sendable {
-    // Only the thread that does the work uses it.
+/// Sound that is being encoded into an MP4 file, in AAC-LC. `AVAudioFile` notes how much silence the encoder puts first, so all of it is
+/// heard at its time. It bears a rest of minutes, also while the app is stopped in the background.
+nonisolated final class AACFile {
     private let file: AVAudioFile
     private let url: URL
-    private var count = 0
+    /// Samples of each channel that are in the file.
+    private(set) var count = 0
 
-    init(_ path: String) throws {
+    init(_ path: String, rate: Double, channels: Int, bitRate: Int) throws {
         url = URL(filePath: path)
         file = try AVAudioFile(
             forWriting: url,
             settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: bitRate,
             ])
     }
 
-    private static let rate = 24_000.0
-
-    func append(samples: Data) throws {
-        let count = samples.count / MemoryLayout<Float>.size
+    /// Adds so many samples of each channel, which `fill` puts into the buffer.
+    func append(_ count: Int, fill: (AVAudioPCMBuffer) throws -> Void) throws {
         guard count > 0 else { return }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count)),
-            let channel = buffer.floatChannelData
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count))
         else { throw EncoderError.Failed(reason: "The sound does not fit into the memory.") }
-        _ = samples.copyBytes(to: UnsafeMutableBufferPointer(start: channel[0], count: count))
         buffer.frameLength = AVAudioFrameCount(count)
-        try told { try file.write(from: buffer) }
+        try fill(buffer)
+        try file.write(from: buffer)
         self.count += count
     }
 
     func finish() throws {
         file.close()
-        try told { try Self.check(url, has: count) }
+        try Self.check(url, has: count)
     }
 
     /// Closing a file says nothing of a disk that is full, and what is there takes the place of audio that plays.
@@ -43,11 +40,34 @@ nonisolated final class SpeechFile: SpeechEncoder, @unchecked Sendable {
     }
 
     func cancel() { file.close() }
+}
 
-    /// The core knows no other error.
-    private func told(_ work: () throws -> Void) throws {
-        do { try work() } catch { throw EncoderError.Failed(reason: error.localizedDescription) }
+/// The core knows no other error.
+nonisolated func told<T>(_ work: () throws -> T) throws -> T {
+    do { return try work() } catch let error as EncoderError { throw error } catch {
+        throw EncoderError.Failed(reason: error.localizedDescription)
     }
+}
+
+/// Speech that is being encoded.
+nonisolated final class SpeechFile: SpeechEncoder, @unchecked Sendable {
+    // Only the thread that does the work uses it.
+    private let file: AACFile
+
+    init(_ path: String) throws { file = try AACFile(path, rate: 24_000, channels: 1, bitRate: 48_000) }
+
+    func append(samples: Data) throws {
+        let count = samples.count / MemoryLayout<Float>.size
+        try told {
+            try file.append(count) { buffer in
+                _ = samples.copyBytes(to: UnsafeMutableBufferPointer(start: buffer.floatChannelData![0], count: count))
+            }
+        }
+    }
+
+    func finish() throws { try told { try file.finish() } }
+
+    func cancel() { file.cancel() }
 }
 
 /// What the jobs of the core need of the system.
@@ -65,12 +85,11 @@ nonisolated final class SystemTools: WorkTools {
     }
 
     func encoder(file: String) throws -> any SpeechEncoder {
-        do { return try SpeechFile(file) } catch { throw EncoderError.Failed(reason: error.localizedDescription) }
+        try told { try SpeechFile(file) }
     }
 
-    /// Nothing in the app chooses a recording yet, so no job asks for this.
     func converter(from: String, to: String, conversion: Conversion) throws -> any RecordingConverter {
-        throw EncoderError.Failed(reason: "Recordings cannot be converted yet.")
+        try told { try RecordingFile(from, to, conversion) }
     }
 
     func progress(entry: String, percent: UInt8) { show(entry, percent) }

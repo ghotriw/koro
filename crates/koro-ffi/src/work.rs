@@ -32,8 +32,8 @@ pub trait WorkTools: Send + Sync {
     fn free_space(&self) -> Option<u64>;
     /// Begins an MP4 file of mono speech, 24 kHz, in AAC with 48 kbit/s.
     fn encoder(&self, file: PathBuf) -> std::result::Result<Arc<dyn SpeechEncoder>, EncoderError>;
-    /// Begins `to`, the final file of the recording `from`: an MP4 file in AAC-LC, whatever the recording is. One that already is as it is to be is
-    /// copied. HE-AAC never is: the aligner cannot read it.
+    /// Begins `to`, the final file of the recording `from`: an MP4 file in AAC-LC, whatever the recording is. One that is so already, with no more bits
+    /// or channels than wanted, is copied. HE-AAC never is: the aligner cannot read it.
     fn converter(
         &self,
         from: PathBuf,
@@ -50,6 +50,8 @@ pub trait WorkTools: Send + Sync {
 pub trait RecordingConverter: Send + Sync {
     /// The length of the final file in seconds, as far as it is known.
     fn seconds(&self) -> f64;
+    /// Bytes of the final file when it is a copy of the recording.
+    fn copy_size(&self) -> Option<u64>;
     /// Converts some seconds more, for less than a second, and says how much is done, 0 to 1. None once the file is whole.
     fn step(&self) -> std::result::Result<Option<f64>, EncoderError>;
     /// Its file is removed after this.
@@ -126,6 +128,9 @@ struct Converter(Arc<dyn RecordingConverter>);
 impl koro_work::Converter for Converter {
     fn seconds(&self) -> f64 {
         self.0.seconds()
+    }
+    fn copy_size(&self) -> Option<u64> {
+        self.0.copy_size()
     }
     fn step(&mut self) -> std::result::Result<Option<f64>, String> {
         self.0.step().map_err(|error| error.to_string())
@@ -410,6 +415,9 @@ mod tests {
     impl RecordingConverter for System {
         fn seconds(&self) -> f64 {
             1.0
+        }
+        fn copy_size(&self) -> Option<u64> {
+            None
         }
         fn step(&self) -> std::result::Result<Option<f64>, EncoderError> {
             Ok(None)

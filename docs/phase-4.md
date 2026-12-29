@@ -10,8 +10,8 @@ iPhone the download goes on while the app is in the background. Who throws the a
 its screen in 4b, since it could not be changed before.
 
 Of 4c the rule for a recording that does not fit is measured (22), and the core is there: `chosen.rs` in `koro-library` keeps the chosen files, `work.rs` converts
-a recording step by step and aligns it, `fit.rs` has the rule, and the player waits for a chosen file instead of an `AudioSource`. Missing in the apps:
-the converters, the screens, and Play, which asks for "Align" where the player waits for a `File`.
+a recording step by step and aligns it, `fit.rs` has the rule, and the player waits for a chosen file instead of an `AudioSource`. `RecordingFile` in
+both apps converts the recordings (18). Missing in the apps: the screens, and Play, which asks for "Align" where the player waits for a `File`.
 
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
@@ -167,6 +167,25 @@ The core still starts no thread. The app has one thread for this work, beside th
     file that fits is only copied. **Always AAC-LC,** with bit rate, and stereo if wanted; 64 kbit/s, mono, is
     the default. Koro-swift also offers Opus, in a CAF file, which Android does not know. A chosen file in Opus is converted, if the system can decode it.
     So is one in HE-AAC, also when nothing else would change: `speech-align` decodes AAC-LC alone (Symphonia refuses SBR).
+
+    A file fits when it is AAC-LC in MP4, alone in its file, nothing of it is cut out, and it has no more bits and channels than
+    wanted. Koro-swift wants the same bit rate and encodes one of 48 kbit/s anew for 64, which only loses.
+    - **Apple:** `AVAssetReader` reads, cuts and changes the tempo (`.timeDomain`), and `AVAudioFile` encodes, as for speech. The rate is 44.1 or 48 kHz,
+      and 24 kHz for two channels in less than 64 kbit/s, as in koro-swift.
+      iOS interrupts the reading of an app that it stops in the background (`AVErrorOperationInterrupted`). That is no error: the next step opens it
+      again where the file ends. Tried on the iPhone, 41 s in the background in the middle of a chapter: the sound after it is at its place to the sample.
+    - **Android:** `MediaExtractor` and the decoder of the system read, Media3's Sonic changes the tempo, and the encoder of the speech encodes. The rate
+      of the recording stays, since Sonic would change it badly; only one above 48 kHz becomes 48.
+      What the user cut out of an MP4 file is often still in it, and only its list of edits (`elst`) says so. `MediaExtractor` plays it all, so the app
+      applies the list itself; parts in another order than in the file are refused. Apple's systems do it alone.
+      The system leaves out 6.5 ms too much at the start of Opus in an MP4 file; Ogg is right.
+
+    A lesson of 5:47 in MP3 was converted on the Mac and in the emulator, to mono and to stereo: the sound is at its place to the sample, by the
+    decoders of Apple and of ffmpeg, and the aligner finds the same words at the same times as in the MP3 (768 of 769; the worst is 40 ms beside).
+    A conversion takes the Mac 1.2 s, the iPhone 18 s for a chapter of 56 minutes (30 s with another tempo), and the Redmi 33 to 37 s, so an hour about 6 minutes; on its slow cores, where Android can put an app in the
+    background, three to four times as long. Half of that is handing the decoder one MP3 packet of 26 ms after the other. The encoder gets much at once,
+    since every call of a codec takes the Redmi about a millisecond. A piece takes at most 0.5 s.
+
     **Why no Opus (decided on 29 December).** In an MP4 file it was tried on both phones with clicks at known places, in the samples that the player decoded (iOS 27.2.1; Android 13 with Media3
     1.11.2). Both encode and play every rate, but as the systems write the files the sound is not where it should be, and no error says so:
 

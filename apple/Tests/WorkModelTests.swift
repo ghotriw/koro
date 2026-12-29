@@ -195,10 +195,10 @@ final class FakeAwake: Awake {
         let file = try SpeechFile(path.path(percentEncoded: false))
         try file.append(samples: Data(count: 200_000))
         try file.finish()
-        try SpeechFile.check(path, has: 50_000)
-        #expect(throws: (any Error).self) { try SpeechFile.check(path, has: 50_001) }
+        try AACFile.check(path, has: 50_000)
+        #expect(throws: (any Error).self) { try AACFile.check(path, has: 50_001) }
         try Data(contentsOf: path).prefix(500).write(to: path)
-        #expect(throws: (any Error).self) { try SpeechFile.check(path, has: 50_000) }
+        #expect(throws: (any Error).self) { try AACFile.check(path, has: 50_000) }
     }
 
     @Test func aFileThatCannotBeMadeSaysWhy() {
