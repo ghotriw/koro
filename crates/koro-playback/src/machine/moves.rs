@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use koro_library::{Progress, Result, Uuid};
 
-use super::{FailedFor, Moving, Phase, Turn};
+use super::{FailedFor, Moving, Phase, Start, Turn};
 use crate::Source;
 use crate::next::{Direction, next};
 use crate::shown::Question;
@@ -96,7 +96,7 @@ impl Turn<'_> {
             self.load(origin, Some(end.unwrap_or(0.0)), true)?;
             self.machine.moving = None;
             if let Some(held) = self.machine.held.as_mut().filter(|held| held.sound.is_some()) {
-                (held.phase, held.rests_finished) = (Phase::Finished, true);
+                (held.phase, held.start) = (Phase::Finished, Start::Finished);
             }
         } else {
             return self.finish();

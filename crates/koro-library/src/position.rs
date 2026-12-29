@@ -106,6 +106,14 @@ impl Position {
                 return;
             }
         }
+        // Where the timings still stop before both, the user has read there and nobody knows better.
+        let is_after = |word: &TimedWord| {
+            word.end <= seconds
+                && self.place.as_ref().is_some_and(|place| at == place.at && word.end_offset <= place.offset)
+        };
+        if words.iter().all(is_after) && !reach_end(words, text) {
+            return;
+        }
         if let Some(offset) = heard_place(seconds, None, words, text.length(), || reach_end(words, text)) {
             self.place = Some(Place { offset, text: text.identity(), at });
         }

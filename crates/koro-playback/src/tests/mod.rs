@@ -14,6 +14,7 @@ mod protocol;
 mod readers;
 mod speaking;
 mod speech;
+mod starts;
 
 use std::cell::Cell;
 use std::collections::HashSet;

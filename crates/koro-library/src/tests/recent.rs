@@ -42,8 +42,15 @@ impl Noted {
 
     fn heard(&self, seconds: f64) {
         let audio = sha("A");
-        self.note(&[Progress::Listened { entry: self.entry, audio, seconds, duration: None, moves_book: true }])
-            .unwrap();
+        self.note(&[Progress::Listened {
+            entry: self.entry,
+            audio,
+            seconds,
+            duration: None,
+            place: None,
+            moves_book: true,
+        }])
+        .unwrap();
     }
 
     fn place(&self) -> Option<u32> {
@@ -186,7 +193,14 @@ fn a_preview_leaves_the_place_of_the_book() {
     let words = vec![word(0, 3, 1.0, 2.0), word(4, 10, 2.0, 3.0)];
     let audio = NewAudio { file: library.staged("A"), origin: generated(), text: two.text, words };
     library.install_audio(two.id, audio).unwrap();
-    let tried = Progress::Listened { entry: two.id, audio: sha("A"), seconds: 2.5, duration: None, moves_book: false };
+    let tried = Progress::Listened {
+        entry: two.id,
+        audio: sha("A"),
+        seconds: 2.5,
+        duration: None,
+        place: None,
+        moves_book: false,
+    };
     library.note(&[tried]).unwrap();
     assert_eq!(library.folder(book).unwrap().reading_place, None);
     assert_eq!(library.entry(two.id).unwrap().place, Some(4));
@@ -372,12 +386,32 @@ fn the_later_one_of_a_note_and_another_devices_place_holds() {
     assert_eq!(test.stored_place(), Some((8, Time(9_000))));
 }
 
+/// Where the words of the audio stop before the text does, neither of the two says where the other is.
+#[test]
+fn reading_in_the_rest_without_times_keeps_the_seconds() {
+    let test = noted();
+    test.set_time(2_000);
+    let (id, text) = (test.entry, test.library.entry(test.entry).unwrap().text);
+    let audio = test.library.track(id).unwrap().unwrap().audio_hash.unwrap();
+    let listened = |text| {
+        let place = Some((8, text));
+        Progress::Listened { entry: id, audio: audio.clone(), seconds: 0.5, duration: None, place, moves_book: true }
+    };
+    test.note(&[listened(text)]).unwrap();
+    assert_eq!((test.place(), test.start_time(id).unwrap()), (Some(8), Some(0.5)));
+    test.store().unwrap();
+    assert_eq!((test.place(), test.start_time(id).unwrap()), (Some(8), Some(0.5)));
+    let other = TextIdentity { version: 1, hash: "another text".into() };
+    assert!(matches!(test.note(&[listened(other)]), Err(Error::OtherText)));
+}
+
 #[test]
 fn an_entry_that_played_to_its_end_is_finished() {
     let test = noted();
     test.set_time(2_000);
     let (id, audio) = (test.entry, sha("A"));
-    let ended = Progress::Listened { entry: id, audio, seconds: 3.0, duration: Some(3.0), moves_book: true };
+    let ended =
+        Progress::Listened { entry: id, audio, seconds: 3.0, duration: Some(3.0), place: None, moves_book: true };
     test.note(&[ended, Progress::Finished { entry: id }]).unwrap();
     let entry = test.library.entry(id).unwrap();
     assert_eq!((entry.place, entry.finished_at), (Some(13), Some(Time(2_000))));
@@ -394,7 +428,8 @@ fn of_several_notes_all_are_made_or_none() {
     let test = noted();
     let read = Progress::Read { entry: test.entry, offset: 4, text: test.text.clone() };
     let audio = sha("other");
-    let other = Progress::Listened { entry: test.entry, audio, seconds: 1.0, duration: None, moves_book: true };
+    let other =
+        Progress::Listened { entry: test.entry, audio, seconds: 1.0, duration: None, place: None, moves_book: true };
     assert!(matches!(test.note(&[read, other]), Err(Error::OtherAudio)));
     assert!(!test.has_notes());
 }
@@ -421,7 +456,7 @@ fn any_changes_between_a_note_and_the_store_show_and_store_the_same() {
                     0 | 1 => Some(Progress::Read { entry, offset: value, text: text.clone() }),
                     2 | 3 => shown.audio_hash.map(|audio| {
                         let (seconds, duration) = (f64::from(value) * 0.3, Some(3.3));
-                        Progress::Listened { entry, audio, seconds, duration, moves_book: true }
+                        Progress::Listened { entry, audio, seconds, duration, place: None, moves_book: true }
                     }),
                     4 => Some(Progress::Finished { entry }),
                     5 => {

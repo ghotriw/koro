@@ -260,6 +260,21 @@ fn fuller_timings_of_the_same_audio_place_the_same_position_again() {
 }
 
 #[test]
+fn new_timings_that_still_stop_before_the_place_read_to_leave_it() {
+    let text = markdown_document("one two three four").projection();
+    let at = Some(Place { offset: 14, text: text.identity(), at: EARLIER });
+    let listened = Some(Listened { seconds: 5.0, audio: "A".into(), at: EARLIER });
+    let mut position = Position { place: at.clone(), listened };
+    position.derive_place("A", true, &timings(1.0), &text);
+    assert_eq!(position.place, at);
+    // Timings that reach it know better.
+    let whole = [timings(1.0), vec![word(14, 18, 4.0, 6.0)]].concat();
+    position.place.as_mut().unwrap().offset = 16;
+    position.derive_place("A", true, &whole, &text);
+    assert_eq!(position.place.unwrap().offset, 14);
+}
+
+#[test]
 fn offsets_count_utf16_and_marks_after_the_last_word_belong_to_the_end() {
     let heard = |markdown: &str, seconds: f64, words: &[TimedWord]| {
         let mut position = Position::default();

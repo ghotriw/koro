@@ -67,7 +67,8 @@ cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
   `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. `machine.rs` has the whole state and the way of an event;
-  the files in `machine/` are more methods of the same `Turn`, not machines of their own.
+  the files in `machine/` are more methods of the same `Turn`, not machines of their own. Where the sound starts is a table with
+  a test for all of it: `docs/playback-start.md`.
 
 ### The boundary
 

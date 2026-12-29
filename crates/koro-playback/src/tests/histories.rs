@@ -44,6 +44,8 @@ struct History {
     speaks: bool,
     /// The call of the engine that is done, and nobody told.
     made: Option<u64>,
+    /// The sound that the user moved by a skip or by reading before it was loaded.
+    moved_early: Option<u64>,
     /// What the calls are for: the engine keeps it until it returns.
     calls: Vec<(u64, Arc<Spoken>)>,
     /// Where the sound was when it was interrupted, or was put since by anything but the user.
@@ -80,6 +82,7 @@ impl History {
             readers: [None; 3],
             speaks,
             made: None,
+            moved_early: None,
             calls: vec![],
             interrupted_at: None,
             engines,
@@ -151,7 +154,18 @@ impl History {
                 | Event::InterruptionBegan
                 | Event::OutputLost
         );
+        let moves = matches!(
+            event,
+            Event::Button { button: Button::Skip(_), .. }
+                | Event::Reader {
+                    event: ReaderEvent::ReadTo(_) | ReaderEvent::PlaceChosen(_) | ReaderEvent::WentBack(_),
+                    ..
+                }
+        );
         self.test.send(event);
+        if let Some(sound) = self.test.player.sound.as_ref().filter(|sound| moves && !sound.is_ready) {
+            self.moved_early = Some(sound.number);
+        }
         self.test.shelf.fails.set(false);
         self.test.shelf.queue_fails.set(false);
         self.test.shelf.text_fails.set(false);
@@ -369,6 +383,11 @@ impl History {
                     let is_there = (self.test.shown.share - share).abs() < 5.0 / f64::from(END);
                     // That it started over is noted once a word was heard.
                     let is_there = is_there || share == 0.0 && self.test.shown.share > 0.8;
+                    // All of it was heard, and only the end was not told yet: it starts over.
+                    let is_there = is_there || share == 1.0 && self.test.shown.share == 0.0;
+                    // The emoji is no word, so the one before it is spoken again.
+                    let is_there =
+                        is_there || before.word.as_ref().is_some_and(|word| (word.start, word.end) == (17, 19));
                     assert!(is_there, "it is where it was: {before:?} {:?} {:#?}", self.test.shown, self.done);
                 }
                 self.send(Event::EnginesChanged(engines), Notes::Heard);
@@ -590,8 +609,9 @@ impl History {
             if is_broken {
                 self.send(Event::Sound { number, report: Report::Failed }, Notes::Anything);
             } else {
-                // A place beyond the end is put right.
-                let notes = if self.test.shown.seconds > LENGTH { Notes::Heard } else { Notes::Nothing };
+                // A place beyond the end is put right, and one that was counted from an end that nobody knew yet.
+                let is_corrected = self.test.shown.seconds > LENGTH || self.moved_early == Some(number);
+                let notes = if is_corrected { Notes::Heard } else { Notes::Nothing };
                 self.send(Event::Sound { number, report: Report::Loaded(Some(LENGTH)) }, notes);
             }
         } else if let Some(number) = sound.seek.take() {
@@ -628,7 +648,9 @@ impl History {
                         let text = crate::sentences::text_from(speech.text_for(number).unwrap(), offset);
                         let end_offset = offset + text.split(' ').next().unwrap().encode_utf16().count() as u32;
                         let early = TimedWord { start_offset: offset, end_offset, start: time, end: time + 1.0 };
-                        _ = speech.buffer().early(number, early);
+                        if end_offset > offset {
+                            _ = speech.buffer().early(number, early);
+                        }
                     }
                 }
             }

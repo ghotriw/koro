@@ -94,7 +94,7 @@ impl Library {
 
     fn save_listened(&self, id: Uuid, audio: &str, seconds: f64, duration: Option<f64>) -> Result<()> {
         let audio = audio.to_owned();
-        self.note(&[Progress::Listened { entry: id, audio, seconds, duration, moves_book: true }])?;
+        self.note(&[Progress::Listened { entry: id, audio, seconds, duration, place: None, moves_book: true }])?;
         self.store()
     }
 

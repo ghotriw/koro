@@ -2,7 +2,7 @@
 
 use koro_library::{Progress, Result, Track, Uuid};
 
-use super::{Held, Moved, Phase, Reader, Turn};
+use super::{Held, Moved, Phase, Reader, SAVED, Start, Turn};
 use crate::shown::{Go, SpokenWord};
 use crate::{Place, ReaderEvent, ReaderId, Source};
 
@@ -101,7 +101,7 @@ impl Turn<'_> {
             let is_meant = from == Source::Reader(reader.id) || reader.shows(held);
             if is_meant && reader.follows && !reader.is_away {
                 reader.go = Some(Go { number, place: place.clone() });
-                reader.at = Some(place.entry);
+                (reader.at, reader.along) = (Some(place.entry), None);
             }
         }
     }
@@ -117,7 +117,7 @@ impl Turn<'_> {
             let (entry, text) = (held.track.id, &held.track.text);
             let range = match held.word() {
                 Some(word) => Some(word),
-                None if held.sound.is_none() => {
+                None if held.sound.is_none() || held.rest_offset().is_some() => {
                     let offset = held.offset().min(held.track.text_length - 1);
                     Some((offset, offset + 1))
                 }
@@ -184,6 +184,7 @@ impl Turn<'_> {
             go: None,
             along: None,
             at: Some(entry),
+            known: (Uuid::nil(), None),
         };
         let played = self.machine.held.as_ref().filter(|held| held.has_played && reader.shows(held));
         // What waits for its audio leads only the readers of its own chapter.
@@ -196,6 +197,9 @@ impl Turn<'_> {
         self.machine.readers.push(reader);
         self.rest_reader(id, !is_chosen)?;
         let Some(track) = self.library.track(entry)? else { return Ok(()) };
+        if let Some(reader) = self.machine.reader(id) {
+            reader.known = (entry, track.at.place);
+        }
         // Playing in the same folder, the player says where that resumes.
         let plays_there =
             self.machine.held.as_ref().is_some_and(|held| held.wants && held.track.folder == track.folder);
@@ -264,6 +268,9 @@ impl Turn<'_> {
             // Its place is still the one before the link.
             return Ok(());
         }
+        if reader.place.entry != place.entry {
+            reader.known = (track.id, track.at.place);
+        }
         reader.place = place.clone();
         if plays {
             return self.rest_reader(id, false);
@@ -288,7 +295,7 @@ impl Turn<'_> {
             self.note(&[read])?;
             self.remember(true, true)?;
             if let Some(held) = &mut self.machine.held {
-                (held.opened_at, held.was_tapped) = (None, false);
+                held.start = SAVED;
             }
             self.note_used()?;
             return self.catch_up(&track);
@@ -306,12 +313,20 @@ impl Turn<'_> {
             // The user takes over from the system, as with a button.
             self.machine.is_interrupted = false;
         }
-        let moved = leads && self.move_sound_to(&track, place.offset, is_named, None)?;
+        let moved = leads && self.move_sound_to(&track, place.offset, is_named, false)?;
         if moved {
             self.forget_moves();
         }
+        let held = self.machine.held.as_mut().filter(|held| leads && held.track.id == track.id && held.sound.is_some());
+        let mut may_move = false;
+        if let Some(Start::Saved { over, .. }) = held.map(|held| &mut held.start)
+            && let Some(seconds) = track.resume_time(place.offset)
+        {
+            // It is not loaded. Should it have been heard to its end, it starts here.
+            (*over, may_move) = (Some(seconds), true);
+        }
         if !is_reading {
-            if moved {
+            if moved || may_move {
                 self.wait_to_note();
             }
             return Ok(());
@@ -323,11 +338,7 @@ impl Turn<'_> {
         if let Some(held) = held {
             if held.sound.is_some() {
                 if track.is_untimed(place.offset) {
-                    // The audio cannot say where in the rest of the text the user is.
-                    held.starts_over_at = track.resume_time(place.offset);
-                    self.note(&[read])?;
-                    self.is_noted();
-                    return self.remember(true, true);
+                    return self.save_in_rest(place.offset);
                 }
                 // One place: that of the audio is the one in the text. A place that came meanwhile is the earlier one.
                 let arrived = self.library.whereabouts(track.id)?.is_some_and(|at| at != held.known);
@@ -338,7 +349,7 @@ impl Turn<'_> {
                 self.note(&[Progress::CameTo { entry, offset, text }])?;
                 return self.remember(false, true);
             }
-            held.opened_at = None;
+            held.start = SAVED;
             self.note(&[read])?;
             return self.remember(true, true);
         }
@@ -395,7 +406,7 @@ impl Turn<'_> {
             self.note(&[read])?;
             self.remember(true, true)?;
             if let Some(held) = &mut self.machine.held {
-                (held.opened_at, held.was_tapped) = (None, true);
+                held.start = Start::Tapped(place.offset);
             }
         }
         if let Some(reader) = self.machine.reader(id) {

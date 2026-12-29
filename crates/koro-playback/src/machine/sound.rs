@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use koro_library::{Progress, Result, Track, Uuid};
 
-use super::{FailedFor, Held, Moving, Phase, Preparation, Prepared, Sound, Turn, Upcoming, waits};
+use super::{FailedFor, Held, Moving, Phase, Preparation, Prepared, SAVED, Sound, Start, Turn, Upcoming, waits};
 use crate::next::{Direction, next};
 use crate::speech::Spoken;
-use crate::{Action, Report};
+use crate::{Action, Report, Source};
 
 /// While it plays, the place is noted this often, in milliseconds.
 const NOTE_EVERY: u64 = 15_000;
@@ -56,12 +56,8 @@ impl Turn<'_> {
             noted_offset: 0,
             is_opened: false,
             is_last,
-            opened_at: None,
-            was_tapped: false,
+            start: if at.is_none() { Start::Saved { at: saved, over: None } } else { Start::Here },
             is_at_start: !wants && seconds == 0.0,
-            is_from_saved: at.is_none(),
-            starts_over_at: None,
-            rests_finished: false,
             known: track.at.clone(),
             noted_at: self.now,
             track,
@@ -115,28 +111,23 @@ impl Turn<'_> {
         }
         // Moving in an entry that ended does not make it unfinished: the player is only somewhere else.
         held.phase = if sound.is_loaded { Phase::Ready } else { Phase::Loading };
-        held.rests_finished = false;
+        if held.start == Start::Finished {
+            held.start = Start::Here;
+        }
     }
 
     /// The user moves the sound.
     pub(super) fn move_sound(&mut self, seconds: f64) {
         let Some(held) = &mut self.machine.held else { return };
         let end = held.sound.as_ref().and_then(|sound| sound.duration).unwrap_or(f64::INFINITY);
-        (held.is_from_saved, held.is_at_start) = (false, false);
+        (held.start, held.is_at_start) = (Start::Here, false);
         self.seek_sound(seconds.min(end).max(0.0));
     }
 
     /// Puts the paused player at `offset` of the text, and loads it if needed. At the word it is at already, its exact
     /// seconds stay. `is_named`: the user chose the place, and the start of a chapter is then the start of its audio.
-    /// `exact` are the seconds of the place, when they are known: in an entry that is loaded now, or after the last timed word. Says
-    /// whether the sound moved.
-    pub(super) fn move_sound_to(
-        &mut self,
-        track: &Track,
-        offset: u32,
-        is_named: bool,
-        exact: Option<f64>,
-    ) -> Result<bool> {
+    /// `is_saved`: it is the place the library has, maybe with its exact seconds. Says whether the sound moved.
+    pub(super) fn move_sound_to(&mut self, track: &Track, offset: u32, is_named: bool, is_saved: bool) -> Result<bool> {
         let held = self.machine.held.as_ref().filter(|held| held.track.id == track.id);
         let has_played = self.machine.held.as_ref().is_some_and(|held| held.has_played);
         if let Some(held) = held
@@ -153,6 +144,9 @@ impl Turn<'_> {
                 self.move_sound(0.0);
                 return Ok(true);
             }
+            if is_saved && matches!(held.start, Start::Over { .. }) {
+                return Ok(false);
+            }
             // At the end no word is spoken any more, also not the last one.
             let is_over = held.phase == Phase::Finished || held.offset() >= track.text_length;
             // Words can stop before the text does. In the sound after them the last one is long over, though none has followed.
@@ -160,7 +154,7 @@ impl Turn<'_> {
             let is_same_word = !is_over
                 && track.time_of(offset) == track.time_of(held.offset())
                 && (!is_in_rest || track.is_untimed(offset));
-            let exact = exact.filter(|_| is_in_rest);
+            let exact = track.start.filter(|_| is_saved && is_in_rest);
             if exact == Some(held.seconds) {
                 return Ok(false);
             }
@@ -171,13 +165,14 @@ impl Turn<'_> {
         }
         let is_waiting = held.is_some_and(|held| held.phase == Phase::Waiting);
         if track.file().is_some() {
-            self.load(track.id, exact.or(track.resume_time(offset)).or(Some(0.0)), false)?;
+            let at = track.resume_time(offset).unwrap_or(0.0);
+            self.load(track.id, if is_saved { None } else { Some(at) }, false)?;
         } else {
             if !is_waiting {
                 self.load(track.id, Some(0.0), false)?;
             }
             if let Some(held) = self.machine.held.as_mut().filter(|held| held.track.id == track.id) {
-                (held.opened_at, held.was_tapped) = (Some(offset), false);
+                held.start = if is_saved { SAVED } else { Start::Opened(offset) };
             }
         }
         if has_played {
@@ -235,7 +230,7 @@ impl Turn<'_> {
             Report::Loaded(duration) if !sound.is_loaded => {
                 sound.is_loaded = true;
                 sound.duration = duration.filter(|duration| duration.is_finite() && *duration > 0.0);
-                held.phase = if held.rests_finished { Phase::Finished } else { Phase::Ready };
+                held.phase = if held.start == Start::Finished { Phase::Finished } else { Phase::Ready };
                 if let Some(speech) = &sound.speech {
                     // It is known now when the word is spoken that it starts at.
                     held.seconds = speech.buffer().position();
@@ -295,19 +290,50 @@ impl Turn<'_> {
     /// The place it was loaded at was chosen before anybody knew where the audio ends.
     fn correct_start(&mut self) -> Result<()> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
-        let starts_from_saved = std::mem::take(&mut held.is_from_saved);
+        let start = held.start;
+        if let Start::Saved { .. } = start {
+            held.start = Start::Here;
+        }
         let Some(duration) = held.sound.as_ref().and_then(|sound| sound.duration) else { return Ok(()) };
-        if starts_from_saved && held.seconds > 0.0 && held.seconds >= duration - END {
-            // It was heard to its end, so it starts over. That is no move to note.
-            let start = held.starts_over_at.unwrap_or(0.0);
-            (held.noted_seconds, held.is_at_start) = (start, !held.wants && start == 0.0);
-            self.seek_sound(start);
-        } else if held.seconds > duration {
-            let (rests, has_played) = (held.rests_finished, held.has_played);
+        if let Start::Saved { at, over } = start
+            && is_end(at, duration)
+        {
+            // It was heard to its end, so it starts over. That is no move to note before it plays, unless the user moved it.
+            let has_moved = over.is_some();
+            let over = over.unwrap_or(0.0).min(duration);
+            let rest = held.track.at.place.map(|(offset, _)| offset).filter(|offset| held.track.is_untimed(*offset));
+            let has_played = held.has_played;
+            held.is_at_start = !held.wants && over == 0.0;
+            if !held.wants && !has_moved {
+                (held.start, held.noted_seconds) = (Start::Over { at }, over);
+            }
+            self.seek_sound(over);
+            // A chapter that was opened since is noted with Play.
+            if has_moved && self.machine.held.as_ref().is_some_and(|held| !held.is_opened) {
+                match rest {
+                    Some(offset) => self.save_in_rest(offset)?,
+                    None => self.save(true, Some(has_played))?,
+                }
+            }
+            // The text that goes with it can be where that seemed to be.
+            self.go(Source::System);
+            return Ok(());
+        }
+        if let Start::Saved { over: Some(_), .. } = start
+            && !held.is_opened
+            && let Some(offset) = held.track.at.place.map(|(offset, _)| offset)
+            && held.track.is_untimed(offset)
+            && held.seconds <= duration
+        {
+            // The user has read in the rest since, and the sound stays where it is.
+            return self.save_in_rest(offset);
+        }
+        if held.seconds > duration {
+            let has_played = held.has_played;
             let was_noted = held.noted_seconds == held.seconds;
             self.seek_sound(duration);
-            if let Some(held) = self.machine.held.as_mut().filter(|_| rests) {
-                (held.phase, held.rests_finished) = (Phase::Finished, true);
+            if let Some(held) = self.machine.held.as_mut().filter(|_| start == Start::Finished) {
+                (held.phase, held.start) = (Phase::Finished, start);
             }
             if was_noted {
                 // What was noted when the user moved it was beyond the end.
@@ -484,6 +510,11 @@ impl Turn<'_> {
             self.command(Action::DropPrepared);
         }
     }
+}
+
+/// Whether nothing is left to hear after the saved seconds.
+pub(super) fn is_end(saved: f64, duration: f64) -> bool {
+    saved > 0.0 && saved >= duration - END
 }
 
 impl Sound {

@@ -2,7 +2,9 @@
 
 use koro_library::{AudioSource, Changes, Progress, Result, Track, TrackAudio, Uuid};
 
-use super::{Held, Phase, ROUNDING, Turn};
+use super::sound::is_end;
+use super::{Held, Phase, ROUNDING, SAVED, Start, Turn};
+use crate::shown::Go;
 use crate::{Place, Source};
 
 impl Turn<'_> {
@@ -10,6 +12,11 @@ impl Turn<'_> {
         self.machine.around = None;
         self.held_changed()?;
         let is_touched = |entry: &Uuid| changes.entries.contains(entry) || changes.places.contains(entry);
+        for index in 0..self.machine.readers.len() {
+            if is_touched(&self.machine.readers[index].place.entry) {
+                self.take_arrived_reading(index)?;
+            }
+        }
         let readers = self.machine.readers.iter().filter(|reader| is_touched(&reader.place.entry));
         for (id, entry, was_moved) in
             readers.map(|reader| (reader.id, reader.place.entry, reader.moved.is_some())).collect::<Vec<_>>()
@@ -51,6 +58,7 @@ impl Turn<'_> {
     fn held_changed(&mut self) -> Result<()> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         let Some(new) = self.library.track(held.track.id)? else { return self.entry_is_gone() };
+        held.keep_start(&new);
         let known_book = held.known.book;
         let has_file = new.file().is_some();
         if held.speech().is_some() && !has_file && new.audio_source == AudioSource::Speech {
@@ -65,10 +73,7 @@ impl Turn<'_> {
                 held.known.book = known_book;
             }
         } else {
-            if held.track.text != new.text {
-                held.opened_at = None;
-            }
-            held.track = new;
+            held.take_track(new);
         }
         self.take_arrived_place()?;
         self.take_arrived_book_place()?;
@@ -87,20 +92,19 @@ impl Turn<'_> {
         let Some(held) = &mut self.machine.held else { return Ok(()) };
         if new.file().is_some() {
             let was_waiting = held.phase == Phase::Waiting;
-            let at = self.audio_start(&new);
-            let was_opened = at.is_some() && !self.machine.held.as_ref().is_some_and(|held| held.was_tapped);
-            self.load(id, at, false)?;
-            if was_opened {
+            let was_tapped = self.machine.held.as_ref().is_some_and(|held| matches!(held.start, Start::Tapped(_)));
+            let (at, is_noted) = self.load_awaited(&new)?;
+            if is_noted {
+                return Ok(());
+            }
+            if at.is_some() && !was_tapped {
                 self.wait_to_note();
             }
             return if was_waiting { self.awaited_came() } else { Ok(()) };
         }
         if held.phase == Phase::Waiting {
             // It has no audio to lose.
-            if held.track.text != new.text {
-                held.opened_at = None;
-            }
-            held.track = new;
+            held.take_track(new);
             return Ok(());
         }
         if new.audio == TrackAudio::None {
@@ -116,7 +120,7 @@ impl Turn<'_> {
 
     /// A place in the entry that came from another device moves the paused player. A playing one goes on, and its next note
     /// is the later one.
-    fn take_arrived_place(&mut self) -> Result<()> {
+    pub(super) fn take_arrived_place(&mut self) -> Result<()> {
         let Some(held) = self.machine.held.as_mut().filter(|held| !held.wants) else { return Ok(()) };
         let at = held.track.at.clone();
         if (&held.known.place, &held.known.listened_at) == (&at.place, &at.listened_at) {
@@ -125,7 +129,7 @@ impl Turn<'_> {
         let is_new_place = held.known.place != at.place;
         (held.known.place, held.known.listened_at) = (at.place, at.listened_at);
         if held.phase == Phase::Waiting && is_new_place && at.place.is_some() {
-            (held.opened_at, held.was_tapped) = (None, false);
+            held.start = SAVED;
             self.follow_arrival();
         } else if held.speech().is_some() {
             if is_new_place && at.place.is_some_and(|(offset, _)| offset != held.offset()) {
@@ -133,19 +137,60 @@ impl Turn<'_> {
                 self.follow_arrival();
             }
         } else if held.sound.is_some() {
-            let start = held.track.start.unwrap_or(0.0);
-            if (start - held.seconds).abs() > ROUNDING {
-                self.move_sound(start);
+            let at = held.track.start.unwrap_or(0.0);
+            let is_loaded = held.phase != Phase::Loading;
+            // It was heard to its end there, so it starts over.
+            let is_over = held.sound.as_ref().and_then(|sound| sound.duration).is_some_and(|length| is_end(at, length));
+            let seconds = if is_over { 0.0 } else { at };
+            let moves = (seconds - held.seconds).abs() > ROUNDING;
+            // After the last word the text can move while the sound stays.
+            let moves_text = is_new_place && held.rest_offset().is_some();
+            if moves {
+                self.move_sound(seconds);
                 self.is_noted();
+            }
+            if moves || moves_text {
                 self.follow_arrival();
+            }
+            if let Some(held) = self.machine.held.as_mut().filter(|_| is_over || !is_loaded) {
+                held.start = if is_over { Start::Over { at } } else { Start::Saved { at, over: None } };
             }
         }
         Ok(())
     }
 
-    /// The same for the place in the book, which can be in another chapter. The end of a chapter is where listening ended
+    /// A place from another device moves an open text whose sound the player does not have. One that plays, or waits to, goes
+    /// on, and so does one whose slider the user has moved.
+    fn take_arrived_reading(&mut self, index: usize) -> Result<()> {
+        let machine = &mut *self.machine;
+        let reader = &mut machine.readers[index];
+        let Some(track) = self.library.track(reader.place.entry)? else { return Ok(()) };
+        let known = std::mem::replace(&mut reader.known, (track.id, track.at.place));
+        let has_arrived = known.0 == track.id && known.1 != track.at.place;
+        let Some((offset, _)) = track.at.place.filter(|_| has_arrived) else { return Ok(()) };
+        let is_led = |held: &Held| {
+            held.track.id == track.id
+                || held.wants && held.is_in_text_of(&track)
+                || reader.follows && reader.shows(held)
+        };
+        // After a link the app goes back to the place before it.
+        if machine.held.as_ref().is_some_and(is_led)
+            || reader.is_away
+            || reader.moved.is_some()
+            || reader.place.text != track.text
+            || reader.place.offset == offset
+        {
+            return Ok(());
+        }
+        reader.place.offset = offset;
+        machine.number += 1;
+        reader.go = Some(Go { number: machine.number, place: reader.place.clone() });
+        Ok(())
+    }
+
+    /// Another place in the book moves the paused player too. It can be in another chapter. The end of a chapter is where listening ended
     /// there, and no place to play from.
-    fn take_arrived_book_place(&mut self) -> Result<()> {
+    pub(super) fn take_arrived_book_place(&mut self) -> Result<()> {
         let Some(held) = self.machine.held.as_mut().filter(|held| !held.wants && held.has_played) else {
             return Ok(());
         };
@@ -161,16 +206,11 @@ impl Turn<'_> {
         };
         // The place in the chapter came with it and has the exact seconds.
         let is_at_place = track.at.place.is_some_and(|(offset, _)| offset == place.offset);
-        let exact = track.start.filter(|_| is_at_place);
-        if !self.move_sound_to(&track, place.offset, false, exact)? {
+        if !self.move_sound_to(&track, place.offset, false, is_at_place)? {
             return Ok(());
         }
         self.is_noted();
         self.forget_moves();
-        if let Some(held) = self.machine.held.as_mut().filter(|held| held.sound.is_none()) {
-            // It is the saved place of a chapter without audio, or of its book.
-            held.was_tapped = false;
-        }
         if track.id != id {
             self.note_opened()?;
         }
@@ -183,7 +223,8 @@ impl Turn<'_> {
         if let Some(held) = &mut self.machine.held {
             (held.noted_seconds, held.is_opened) = (held.seconds, false);
             if held.speech().is_some() {
-                (held.noted_offset, held.opened_at) = (held.offset(), None);
+                held.noted_offset = held.offset();
+                held.forget_opened();
             }
         }
     }

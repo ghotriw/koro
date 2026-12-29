@@ -31,8 +31,16 @@ pub enum Progress {
     Read { entry: Uuid, offset: u32, text: TextIdentity },
     /// They listened to `seconds` of the audio with the hash `audio`, which lasts `duration`, when that is known. What a
     /// player still says of audio that was replaced meanwhile is `OtherAudio`: its seconds mean nothing in the new one.
-    /// `moves_book` is false where the audio was only tried.
-    Listened { entry: Uuid, audio: String, seconds: f64, duration: Option<f64>, moves_book: bool },
+    /// `moves_book` is false where the audio was only tried. `place` is where they read meanwhile, when the words of the audio
+    /// cannot say it: in the rest of a text that they do not reach.
+    Listened {
+        entry: Uuid,
+        audio: String,
+        seconds: f64,
+        duration: Option<f64>,
+        place: Option<(u32, TextIdentity)>,
+        moves_book: bool,
+    },
     /// Playback came to `offset` of a chapter. Only the book is there now: the chapter keeps its own place.
     CameTo { entry: Uuid, offset: u32, text: TextIdentity },
     /// They opened the entry to read it, or it began to play: a collection resumes at it. A book has its reading place.
@@ -257,8 +265,8 @@ impl Recent {
     fn note(&mut self, store: &Connection, progress: &Progress, now: Time) -> Result<()> {
         match progress {
             Progress::Read { entry, offset, text } => self.note_read(store, *entry, *offset, text, now),
-            Progress::Listened { entry, audio, seconds, duration, moves_book } => {
-                self.note_listened(store, *entry, audio, *seconds, *duration, *moves_book, now)
+            Progress::Listened { entry, audio, seconds, duration, place, moves_book } => {
+                self.note_listened(store, *entry, audio, (*seconds, *duration), place.as_ref(), *moves_book, now)
             }
             Progress::CameTo { entry, offset, text } => {
                 let record = self.entry(store, *entry)?;
@@ -311,8 +319,8 @@ impl Recent {
         store: &Connection,
         id: Uuid,
         audio: &str,
-        seconds: f64,
-        duration: Option<f64>,
+        (seconds, duration): (f64, Option<f64>),
+        read: Option<&(u32, TextIdentity)>,
         moves_book: bool,
         now: Time,
     ) -> Result<()> {
@@ -325,8 +333,16 @@ impl Recent {
         }
         let mut position = record.position();
         let at = position.next_date(now);
-        position.listen(seconds, audio, duration, &record.words(store)?, &record.projection(store)?, at);
-        let offset = position.place.as_ref().map(|place| place.offset);
+        let whole = record.projection(store)?;
+        position.listen(seconds, audio, duration, &record.words(store)?, &whole, at);
+        let mut offset = position.place.as_ref().map(|place| place.offset);
+        if let Some((read, text)) = read {
+            let read = offset_in(&record, *read, text, &self.edits).ok_or(Error::OtherText)?;
+            offset = Some(floor_offset(whole.text(), read));
+            // With one date for both, the audio starts at the seconds.
+            let own = floor_offset(whole.text(), read.min(record.text_length.saturating_sub(1)));
+            position.place = Some(Place { offset: own, text: record.text.0.clone(), at });
+        }
         let notes = self.entries.entry(id).or_default();
         notes.listened = position.listened;
         // Without timings the earlier place stays, with its date.

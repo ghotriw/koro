@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use koro_library::{Progress, Result, Speech, Track};
 
-use super::{FailedFor, Held, Machine, Phase, Preparation, Sound, Turn};
+use super::{FailedFor, Held, Machine, Phase, Preparation, SAVED, Sound, Start, Turn};
 use crate::sentences::{units, word_at};
 use crate::speech::{Spoken, estimate};
 use crate::{Action, Command, Place, Source, Target};
@@ -44,7 +44,11 @@ impl Turn<'_> {
         }
         // A reader can have put it at the saved place too.
         let saved = held.track.at.place.map(|(offset, _)| offset);
-        let is_saved = !held.was_tapped && (held.opened_at.is_none() || held.opened_at == saved);
+        let is_saved = match held.start {
+            Start::Opened(offset) => Some(offset) == saved,
+            Start::Tapped(_) => false,
+            _ => true,
+        };
         self.speak(held.waiting_offset(), is_saved)
     }
 
@@ -82,7 +86,10 @@ impl Turn<'_> {
         let number = self.command(Action::Speak { rate, plays: true });
         let Some(held) = &mut self.machine.held else { return Ok(false) };
         (held.phase, held.seconds) = (Phase::Loading, spoken.buffer().position());
-        (held.is_at_start, held.is_from_saved, held.rests_finished, held.was_tapped) = (false, false, false, false);
+        held.is_at_start = false;
+        if !matches!(held.start, Start::Opened(_)) {
+            held.start = Start::Here;
+        }
         held.sound = Some(Sound::new(number, Some(spoken)));
         held.noted_offset = held.offset();
         let wants = held.wants;
@@ -121,7 +128,7 @@ impl Turn<'_> {
         self.deactivate();
         if let Some(held) = &mut self.machine.held {
             (held.sound, held.phase, held.seconds) = (None, Phase::Waiting, 0.0);
-            (held.opened_at, held.was_tapped) = (offset, false);
+            held.start = offset.map_or(SAVED, Start::Opened);
         }
     }
 
@@ -160,7 +167,15 @@ impl Turn<'_> {
             let offset = word_at(&whole, guess).0;
             return self.seek(from, Target::Offset { offset, text });
         }
-        self.seek(from, Target::Seconds(held.seconds + seconds))
+        let start = held.start;
+        self.seek(from, Target::Seconds(held.seconds + seconds))?;
+        if let Start::Saved { at, over } = start
+            && let Some(held) = self.machine.held.as_mut().filter(|held| held.has_file())
+        {
+            // It is not loaded, so what was the saved place can still be the end.
+            held.start = Start::Saved { at, over: Some((over.unwrap_or(0.0) + seconds).max(0.0)) };
+        }
+        Ok(())
     }
 
     /// The app has another voice, or another model came or went.
