@@ -35,7 +35,7 @@ pub use commands::{CoverChange, FolderProperties, NewNote, TextChange};
 pub use error::{Error, Result};
 pub use hierarchy::Contents;
 pub use import::{ImportObserver, ImportOutcome, ImportRequest, ImportStep};
-pub use jobs::{BookAudio, ChapterAudio, Job, JobFailure, JobInput, JobKind, Made, Versions};
+pub use jobs::{BookAudio, ChapterAudio, EntryAudio, Job, JobFailure, JobInput, JobKind, Made, Versions};
 pub use koro_book::TimedWord;
 pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTarget};
 pub use merge::{Manifest, Merged, Need, Object, Objects};

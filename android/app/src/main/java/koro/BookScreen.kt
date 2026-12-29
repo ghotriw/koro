@@ -35,13 +35,16 @@ import uniffi.koro.BookPage
 /** A book: its cover, how much is read, "Resume", and its contents, or its chapters when it has none. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookScreen(id: String, open: (Opening) -> Unit, close: () -> Unit) {
+fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close: () -> Unit) {
     val library = LocalLibrary.current
     var book by remember(id) { mutableStateOf<BookPage?>(null) }
     LaunchedEffect(id, library.revision) {
         library.attempt { book = library.ask { it.book(id) } }
     }
-    Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(close) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(
+            title = {}, navigationIcon = { BackButton(close) },
+            actions = { IconButton(openAudio) { Icon(painterResource(R.drawable.audio), "Audio") } },
+        ) }) { padding ->
         val shown = book ?: return@Scaffold
         LazyColumn(contentPadding = padding) {
             item { Header(shown) { open(Opening(id, isBook = true)) } }

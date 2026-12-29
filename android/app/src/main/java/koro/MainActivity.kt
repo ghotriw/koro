@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import uniffi.koro.FolderKind
 import uniffi.koro.LibraryException
@@ -129,6 +131,9 @@ private fun Koro() {
                 path = path.dropLast(1)
             }
             BackHandler(path.isNotEmpty(), ::close)
+            // The phone does not fall asleep over the work, while Koro is on the screen.
+            val isWorking by remember { derivedStateOf { library.work.progress != null } }
+            LocalView.current.keepScreenOn = isWorking
             val playback = if (path.lastOrNull() is Opening) readers.getOrPut(path.size, library.player::reader) else null
             val hasMiniPlayer = library.player.held.hasMiniPlayer(playback?.status?.entry)
             Column {
@@ -137,12 +142,13 @@ private fun Koro() {
                         when (val route = path.lastOrNull()) {
                             null -> LibraryScreen(null, ::open, ::close)
                             SettingsRoute -> SettingsScreen(::close)
+                            is AudioRoute -> BookAudioScreen(route.book, ::close)
                             is Opening -> ReaderScreen(route, playback!!, ::open, ::close)
                             is FolderRoute -> {
                                 val folders = library.folders
                                 val folder = folders?.find { it.id == route.id }
                                 when (folder?.kind) {
-                                    FolderKind.BOOK -> BookScreen(route.id, ::open, ::close)
+                                    FolderKind.BOOK -> BookScreen(route.id, ::open, { open(AudioRoute(route.id)) }, ::close)
                                     FolderKind.COLLECTION -> LibraryScreen(route.id, ::open, ::close)
                                     // Not read yet, or gone, such as one of a library that was started over.
                                     null -> {

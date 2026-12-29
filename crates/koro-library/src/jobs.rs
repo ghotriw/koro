@@ -102,8 +102,18 @@ pub type Versions<'a> = &'a dyn Fn(&str) -> String;
 pub struct BookAudio {
     pub title: String,
     pub speech: Speech,
-    /// All of them, in their order.
+    /// Those in the flow of the book, in their order. Another one is a text of its own, with its audio in its reader.
     pub chapters: Vec<ChapterAudio>,
+}
+
+/// The audio of one entry that is read on its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntryAudio {
+    pub audio: ChapterAudio,
+    /// What it is spoken with: the voice of its book, that of its job, or the one of the app.
+    pub speech: Speech,
+    /// Of an entry outside a book the user chooses it.
+    pub is_in_book: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -407,6 +417,27 @@ impl Library {
         })
     }
 
+    /// `app` is the voice of the app, for what has none of its own.
+    pub fn entry_audio(&self, id: Uuid, app: &Speech, versions: Versions) -> Result<EntryAudio> {
+        let app = app.clone().normalized()?;
+        self.read(|store| {
+            let record = store.entry(id)?;
+            let Voicing { speech, book } = Voicing::of(store, &record, &app)?;
+            let job = JobRecord::find(store, id)?;
+            let own = job.as_ref().and_then(|job| job.speech.as_ref()).map(|speech| speech.0.clone());
+            let speech = own.unwrap_or(speech);
+            let kind = store.folder(record.folder_id)?.kind;
+            let audio = ChapterAudio {
+                // Outside a book the voice was chosen for this text alone, and no other one makes it outdated.
+                is_outdated: book.is_some() && is_outdated(&record, &speech, versions),
+                is_needed: kind_for(&record, &speech, versions).is_some(),
+                job: job.map(|job| show(job, Some(speech.voice.clone()))),
+                entry: self.show_entry(record, kind),
+            };
+            Ok(EntryAudio { audio, speech, is_in_book: book.is_some() })
+        })
+    }
+
     /// `app` is the voice of the app, for a book that has none of its own yet.
     pub fn book_audio(&self, book: Uuid, app: &Speech, versions: Versions) -> Result<BookAudio> {
         // As `generate` keeps it.
@@ -424,7 +455,7 @@ impl Library {
                 }),
                 entry: self.show_entry(record, folder.kind),
             };
-            let chapters = store.entries_of(book)?.into_iter().map(chapter).collect();
+            let chapters = store.entries_of(book)?.into_iter().filter(|entry| entry.is_primary).map(chapter).collect();
             Ok(BookAudio { title: folder.name.clone(), chapters, speech: speech.clone() })
         })
     }

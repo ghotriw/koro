@@ -12,6 +12,9 @@ data object SettingsRoute : Route { private fun readResolve(): Any = SettingsRou
 
 data class FolderRoute(val id: String) : Route
 
+/** The audio of a book. */
+data class AudioRoute(val book: String) : Route
+
 /** A text to read, a whole book or one entry, and where it opens. */
 data class Opening(val id: String, val isBook: Boolean, val place: Place = Place.Saved) : Route {
     sealed interface Place : Serializable {

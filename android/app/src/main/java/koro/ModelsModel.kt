@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import java.io.File
 import java.io.IOException
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +21,7 @@ import uniffi.koro.KoroModelsInterface
 import uniffi.koro.ModelFile
 import uniffi.koro.ModelState
 import uniffi.koro.ModelsException
+import uniffi.koro.Speech
 
 /** None where a screen is shown without them, as in a test. */
 val LocalModels = staticCompositionLocalOf<ModelsModel?> { null }
@@ -54,6 +57,9 @@ class ModelsModel(
         val voices = core.voices()
         /** Those of each voice. */
         val speeds = voices.associate { it.id to core.speeds(it.id) }
+
+        /** The speed of the engine that is meant: the library keeps them in steps of 0.05. */
+        fun speed(speech: Speech) = speeds[speech.voice]?.minByOrNull { abs(it - speech.speed) } ?: speech.speed
     }
 
     var facts by mutableStateOf<Facts?>(null)
@@ -265,8 +271,7 @@ private class Speed {
 }
 
 /** What can be written for a model, in bytes; the system frees some for that. */
-fun freeSpace(context: Context): ULong {
-    val folder = context.getExternalFilesDir(null) ?: context.filesDir
+fun freeSpace(context: Context, folder: File): ULong {
     return try {
         val storage = context.getSystemService(StorageManager::class.java)
         storage.getAllocatableBytes(storage.getUuidForPath(folder)).toULong()

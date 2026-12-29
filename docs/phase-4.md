@@ -9,9 +9,13 @@ iPhone the download goes on while the app is in the background. Who throws the a
 `scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 
-Of 4b the encoders are tried (8, 14), and the core has the queue: `jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them, and `KoroWork`
-is what the apps get. Both apps compile with it and do not use it yet: their encoders, the thread that calls `work`, and the screen of a book come next.
-Until then it has only spoken with a fake engine and a fake encoder.
+Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
+`WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
+sheet in its reader. A book is made whole and then plays, with the real engine, in a simulator and in an emulator. The developer tried it on both
+phones (29 December): on the Redmi speech comes at once after Play in the middle of the work, and the chapter goes on after the pause; on the iPhone it goes on after a minute in
+the background.
+
+Until 4d Android works only while the system lets the app: Koro keeps the screen on while it makes something, and on the iPhone too.
 
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
@@ -122,7 +126,8 @@ The core still starts no thread. The app has one thread for this work, beside th
       write it down, so the file is written by Media3's `Mp4Muxer`, which makes an edit list of the packets with times before zero.
       Apple's systems believe it only together with a `roll` group, 54 bytes that Media3 does not write; without it they leave out
       88 ms of the sound. We add it to the closed file. On Android 15 the end of the sound gets lost (96 ms) unless some silence
-      is fed after it. A minute takes the Redmi 2.7 s. `EncoderActivity` of the probe has all this.
+      is fed after it. A minute takes the Redmi 2.7 s. `SpeechFile` in the app has all this, and `EncoderActivity` of
+      the probe measures it on a phone.
 15. **"Generate Again" over a recording** asks first, since the recording may be the only copy. The core is told which one the user agreed
     to lose, and refuses when another one came meanwhile.
 16. **A text with nothing to say** fails with that reason and leaves the entry as it was.

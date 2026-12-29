@@ -85,8 +85,8 @@ class SpokenTest {
 
         compose.onNodeWithContentDescription("Play").performClick()
         compose.waitUntil(30_000) { player.held.state == PlayerState.Finished }
-        compose.waitForIdle()
-        assertEquals(1f, share())
+        // The screen follows a moment later.
+        compose.waitUntil(5000) { share() == 1f }
         folder.deleteRecursively()
     }
 }

@@ -29,6 +29,17 @@ final class ModelsModel {
             voices = core.voices()
             speeds = Dictionary(uniqueKeysWithValues: voices.map { ($0.id, core.speeds(voice: $0.id)) })
         }
+
+        /// The speed of the engine that is meant: the library keeps them in steps of 0.05.
+        func speed(of speech: Speech) -> Double {
+            speeds[speech.voice]?.min { abs($0 - speech.speed) < abs($1 - speech.speed) } ?? speech.speed
+        }
+
+        /// The one its audio was made with; none without generated audio.
+        func speed(of entry: Entry) -> Double? {
+            guard case .generated(let voice, let speed, _) = entry.audioOrigin else { return nil }
+            return self.speed(of: Speech(voice: voice, speed: speed))
+        }
     }
 
     let facts: Facts

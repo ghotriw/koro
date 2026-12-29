@@ -422,6 +422,7 @@ private struct Reader: View {
     @State private var showsChapters = false
     @State private var showsNotes = false
     @State private var edited: EntryEditor.Subject?
+    @State private var showsAudio = false
 
     var body: some View {
         Group {
@@ -486,6 +487,9 @@ private struct Reader: View {
         .sheet(isPresented: $showsChapters) { chapters }
         .sheet(isPresented: $showsNotes) { notes }
         .sheet(item: $edited) { EntryEditor(subject: $0) }
+        .sheet(isPresented: $showsAudio) {
+            if let entry = model.entry, let work = library.work { EntryAudioSheet(id: entry.id, work: work) }
+        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -496,6 +500,10 @@ private struct Reader: View {
                 .popover(isPresented: $showsStyle) {
                     ReaderStylePicker(style: $style).presentationCompactAdaptation(.popover)
                 }
+            // The chapters of a whole book have theirs on its own screen.
+            if model.entry != nil, library.work != nil {
+                Button("Audio", systemImage: "waveform") { showsAudio = true }
+            }
             if let entry = model.entry, !entry.isReadOnly {
                 Button("Edit", systemImage: "pencil") {
                     Task {

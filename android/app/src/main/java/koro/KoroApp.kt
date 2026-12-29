@@ -23,10 +23,13 @@ class KoroApp : Application() {
     /** The models on this phone, for the player and for the settings. Whoever opens them is away from the main thread. They are beside
      * the downloads, so that a file is moved and not copied. */
     private val core by lazy { KoroModels(File(getExternalFilesDir(null) ?: filesDir, "Models").path) }
-    val library by lazy { LibraryModel(LibraryFolder(this) { core }, SystemSound(this), StoredSettings(this), scope, awake = WakeLock(this)) }
+    val library by lazy { LibraryModel(LibraryFolder(this) { core }, SystemSound(this), StoredSettings(this), scope, awake = WakeLock(this)) { freeSpace(this, filesDir) } }
     val models by lazy {
-        val tell = { engines: List<String> -> library.player.send(PlayerEvent.EnginesChanged(engines)) }
-        ModelsModel(SystemDownloads(this), { freeSpace(this) }, scope, enginesChanged = tell) { core }
+        val tell = { engines: List<String> ->
+            library.player.send(PlayerEvent.EnginesChanged(engines))
+            library.work.changed()
+        }
+        ModelsModel(SystemDownloads(this), { freeSpace(this, getExternalFilesDir(null) ?: filesDir) }, scope, enginesChanged = tell) { core }
     }
     /** What the lock screen shows and controls. */
     val sessionPlayer by lazy { SessionPlayer(this, library.player) }

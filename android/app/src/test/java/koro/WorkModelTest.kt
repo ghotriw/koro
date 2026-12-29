@@ -1,0 +1,145 @@
+package koro
+
+import java.io.IOException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import uniffi.koro.BookAudio
+import uniffi.koro.Changes
+import uniffi.koro.EntryAudio
+import uniffi.koro.KoroWorkInterface
+import uniffi.koro.PlayerAnswer
+import uniffi.koro.PlayerEvent
+import uniffi.koro.Speech
+import uniffi.koro.WorkTools
+
+/** Work that does what the test says at each call, and answers whether to call again. */
+class FakeWork : KoroWorkInterface {
+    val calls = ArrayDeque<(WorkTools) -> Boolean>()
+    var called = 0
+    var unloaded = 0
+    override fun work(tools: WorkTools): Boolean { called += 1; return calls.removeFirstOrNull()?.invoke(tools) ?: false }
+    override fun setPaused(isPaused: Boolean) = error("not on Android")
+    override fun unloadModel(): Boolean { unloaded += 1; return true }
+    override fun bookAudio(book: String, app: Speech): BookAudio = error("not expected")
+    override fun entryAudio(entry: String, app: Speech): EntryAudio = error("not expected")
+    val cancelled = mutableListOf<List<String>>()
+    override fun generate(entries: List<String>, app: Speech): UInt = error("not expected")
+    override fun generateAgain(entry: String, speech: Speech, agreed: String?) = error("not expected")
+    override fun cancel(entries: List<String>) { cancelled += entries }
+    override fun retry(entry: String) = error("not expected")
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WorkModelTest {
+    private val core = FakeWork()
+    private val said = mutableListOf<String>()
+
+    private fun TestScope.work() = WorkModel({ 7uL }, this, StandardTestDispatcher(testScheduler), said::add) { core }
+
+    @Test fun itIsCalledUntilThereIsNothingToDo() = runTest {
+        val work = work()
+        core.calls += listOf({ true }, { true }, { false })
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(3, core.called)
+    }
+
+    /** The core can have looked before the job came. */
+    @Test fun whatComesMeanwhileIsAskedForAfterwards() = runTest {
+        val work = work()
+        core.calls += { work.changed(); work.wake(); false }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(2 to 1, core.called to work.revision)
+    }
+
+    @Test fun aFailureOfTheLibraryIsSaidAndTheNextJobIsTried() = runTest {
+        val work = work()
+        core.calls += { throw IOException("Broken") }
+        work.wake()
+        advanceUntilIdle()
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(listOf("Broken") to 2, said.toList() to core.called)
+    }
+
+    @Test fun theProgressIsShownWhileItWorks() = runTest {
+        val work = work()
+        core.calls += { it.progress("a", 40u); assertEquals(7uL, it.freeSpace()); true }
+        core.calls += { assertEquals(WorkModel.Progress("a", 40), work.progress); false }
+        work.wake()
+        advanceUntilIdle()
+        assertNull(work.progress)
+        assertEquals(2, core.called)
+    }
+
+    @Test fun theModelGoesAWhileAfterTheWork() = runTest {
+        val work = work()
+        work.wake()
+        advanceTimeBy(30_000)
+        work.wake()
+        advanceTimeBy(50_000)
+        assertEquals(0, core.unloaded)
+        advanceTimeBy(20_000)
+        assertEquals(1, core.unloaded)
+    }
+
+    @Test fun jobsAndTheEndOfListeningWakeIt() = runTest {
+        val (fake, player) = FakeCore() to FakePlayer()
+        val source = object : LibrarySource {
+            override fun open() = Core(fake, player, core)
+            override fun startOver() = open()
+        }
+        val library = LibraryModel(source, FakeSound(), FakeSettings(), backgroundScope, StandardTestDispatcher(testScheduler))
+        library.open()
+        runCurrent()
+        // Jobs of an earlier run.
+        assertEquals(1, core.called)
+        // The place of the user is saved all the time, and is nothing to it.
+        fake.changed(changes(places = setOf("a")))
+        runCurrent()
+        assertEquals(1, core.called)
+        // The voice of a book, which its jobs depend on.
+        fake.changed(changes(folders = setOf("a")))
+        runCurrent()
+        assertEquals(2 to 0, core.called to library.work.revision)
+        fake.changed(Changes(emptySet(), emptySet(), emptySet(), emptySet(), emptySet(), setOf("a")))
+        runCurrent()
+        assertEquals(3 to 1, core.called to library.work.revision)
+
+        for ((wants, called) in listOf(true to 3, true to 3, false to 4, false to 4)) {
+            player.answer = { PlayerAnswer(emptyList(), null, false, wants) }
+            library.player.send(PlayerEvent.CameToFront)
+            runCurrent()
+            assertEquals(called, core.called)
+        }
+    }
+
+    /** Of a voice that was chosen and what is made with it, the voice is first. Nobody has to stay on the screen for it. */
+    @Test fun changesOfJobsAreMadeInTurnWithThoseOfTheLibrary() = runTest {
+        val (fake, held) = FakeCore() to Held()
+        val source = object : LibrarySource {
+            override fun open() = Core(fake, FakePlayer(), core)
+            override fun startOver() = open()
+        }
+        val library = LibraryModel(source, FakeSound(), FakeSettings(), backgroundScope, held)
+        library.open()
+        fun all() { runCurrent(); while (held.waiting.isNotEmpty()) { held.waiting.removeFirst().run(); runCurrent() } }
+        all()
+        val done = mutableListOf<String>()
+        library.change { done += "voice ${core.cancelled.size}" }
+        for (number in 0 until 5) library.changeJobs { it.cancel(listOf("$number")) }
+        library.change { done += "last ${core.cancelled.size}" }
+        all()
+        assertEquals(listOf("voice 0", "last 5"), done)
+        assertEquals((0 until 5).map { listOf("$it") }, core.cancelled)
+    }
+}

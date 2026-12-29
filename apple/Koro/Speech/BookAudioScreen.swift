@@ -1,0 +1,361 @@
+import KoroBindings
+import SwiftUI
+
+/// The audio of a book: its voice, and for each chapter what there is and what is being made. Nothing is made until the user asks.
+struct BookAudioScreen: View {
+    let id: String
+    let work: WorkModel
+
+    @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
+    @State private var page: BookAudio?
+    @State private var selection: Set<String> = []
+    /// What waits for a yes, since it replaces audio.
+    @State private var replacing: Request?
+    @State private var recorded: Entry?
+
+    private struct Request {
+        let entries: [String]
+        let count: Int
+        let replaced: Int
+    }
+
+    /// The page is asked for again when one of these is another one.
+    private struct Version: Equatable {
+        let entries: Int
+        let jobs: Int
+        let book: Speech?
+        let app: Speech
+    }
+
+    var body: some View {
+        List {
+            if let page {
+                if let models = library.models {
+                    VoiceSection(
+                        voice: page.speech, voices: models.facts.voices, speeds: models.facts.speeds[page.speech.voice] ?? [page.speech.speed],
+                        footer: page.voiceNote
+                    ) { speech in library.change(in: window) { [id] in try $0.setSpeech(id: id, speech: speech) } }
+                    MissingModelOfJobs(isNeeded: page.chapters.contains { $0.job == .noModel }, voice: page.speech.voice, models: models)
+                }
+                Section {
+                    ForEach(page.chapters, id: \.entry.id) { chapter in
+                        ChapterRow(
+                            chapter: chapter, percent: percent(chapter), isSelected: selection.contains(chapter.entry.id),
+                            speed: spoken(chapter.entry), toggle: { selection.formSymmetricDifference([chapter.entry.id]) },
+                            act: { act($0, on: chapter.entry.id) }
+                        )
+                        .equatable()
+                    }
+                } header: {
+                    Text("Chapters")
+                } footer: {
+                    Text(page.summary)
+                }
+            }
+        }
+        .navigationTitle("Audio")
+        .inlineTitle()
+        .toolbar { if let page { ToolbarItem(placement: .primaryAction) { menu(page) } } }
+        .task(
+            id: Version(
+                entries: library.entryRevision, jobs: work.revision, book: library.folder(id)?.speech, app: library.player.voice)
+        ) { await load() }
+        .confirmationDialog("Replace the audio?", isPresented: .isSet($replacing), titleVisibility: .visible, presenting: replacing) { request in
+            Button("Generate \(request.count) Chapters") { generate(request.entries) }
+        } message: {
+            Text("\($0.replaced) of these chapters have audio with another voice, speed or model. It plays until the new one is ready.")
+        }
+        .asksToLoseRecording($recorded) { again($0, agreed: $0.audioHash) }
+    }
+
+    private func load() async {
+        let voice = library.player.voice
+        await library.attempt(in: window) { page = try await work.ask { [id] in try $0.bookAudio(book: id, app: voice) } }
+    }
+
+    private func spoken(_ entry: Entry) -> Double? { library.models?.facts.speed(of: entry) }
+
+    /// What is made now is known here before the core is asked again.
+    private func percent(_ chapter: ChapterAudio) -> Int? { work.progress.flatMap { $0.entry == chapter.entry.id ? $0.percent : nil } }
+
+    private func menu(_ page: BookAudio) -> some View {
+        Menu("Generate", systemImage: "waveform.badge.plus") {
+            let chosen = page.chapters.filter { selection.contains($0.entry.id) }
+            Button("Generate Selected (\(chosen.count))") { ask(chosen) }.disabled(!chosen.contains(where: \.isNeeded))
+            Button("Generate All") { ask(page.chapters) }.disabled(!page.chapters.contains(where: \.isNeeded))
+            Divider()
+            Button("Select All") { selection = Set(page.chapters.map(\.entry.id)) }
+            Button("Clear Selection") { selection = [] }.disabled(selection.isEmpty)
+            Divider()
+            let jobs = page.chapters.filter { $0.job != nil }.map(\.entry.id)
+            Button("Cancel All", role: .destructive) { change { try $0.cancel(entries: jobs) } }.disabled(jobs.isEmpty)
+        }
+    }
+
+    /// With the page there is now: a row that looks the same keeps the action it had.
+    private func act(_ command: ChapterRow.Command, on id: String) {
+        guard let page, let chapter = page.chapters.first(where: { $0.entry.id == id }) else { return }
+        switch command {
+        case .generate: ask([chapter])
+        case .generateAgain: if chapter.entry.hasRecording { recorded = chapter.entry } else { again(chapter.entry, agreed: nil) }
+        case .generateFromHere: ask(Array(page.chapters.drop { $0.entry.id != id }))
+        case .retry: change { try $0.retry(entry: id) }
+        case .cancel: change { try $0.cancel(entries: [id]) }
+        }
+    }
+
+    /// Asks first when some of them have audio. The core gets all that were asked for and passes over what needs nothing: one chapter goes before
+    /// whole books, and the rest of a book is no single chapter.
+    private func ask(_ chapters: [ChapterAudio]) {
+        let needed = chapters.filter(\.isNeeded)
+        let request = Request(entries: chapters.map(\.entry.id), count: needed.count, replaced: needed.count(where: \.isOutdated))
+        if request.replaced > 0 { replacing = request } else { generate(request.entries) }
+    }
+
+    private func generate(_ entries: [String]) {
+        let voice = library.player.voice
+        selection = []
+        change { _ = try $0.generate(entries: entries, app: voice) }
+    }
+
+    /// `agreed` is the recording that the user was asked about.
+    private func again(_ entry: Entry, agreed: String?) {
+        let voice = library.player.voice
+        change { try $0.generateAgain(entry: entry.id, speech: voice, agreed: agreed) }
+    }
+
+    private func change(_ work: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) { library.changeJobs(in: window, work) }
+}
+
+/// One chapter, compared by what it shows: a long book has hundreds, and the progress comes often.
+private struct ChapterRow: View, Equatable {
+    enum Command { case generate, generateAgain, generateFromHere, retry, cancel }
+
+    let chapter: ChapterAudio
+    let percent: Int?
+    let isSelected: Bool
+    /// The one it was made with.
+    let speed: Double?
+    let toggle: () -> Void
+    let act: (Command) -> Void
+
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.chapter == other.chapter && one.percent == other.percent && one.isSelected == other.isSelected && one.speed == other.speed
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Button(action: toggle) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            }
+            .accessibilityLabel(isSelected ? "Deselect" : "Select")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(chapter.entry.title.isEmpty ? "Untitled" : chapter.entry.title).lineLimit(2)
+                Text(chapter.entry.audioText(isOutdated: chapter.isOutdated, speed: speed)).font(.caption)
+                    .foregroundStyle(chapter.isOutdated ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                if let job = chapter.job { JobLine(job: job, percent: percent).padding(.top, 2) }
+            }
+            Spacer(minLength: 0)
+            Menu {
+                commands
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 32, height: 32)
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More")
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var commands: some View {
+        if let job = chapter.job {
+            if case .failed = job { Button("Try Again", systemImage: "arrow.clockwise") { act(.retry) } }
+            Button("Cancel", systemImage: "xmark", role: .destructive) { act(.cancel) }
+        } else if chapter.entry.audioHash == nil {
+            Button("Generate", systemImage: "waveform.badge.plus") { act(.generate) }.disabled(!chapter.isNeeded)
+        } else {
+            Button("Generate Again", systemImage: "arrow.clockwise") { act(.generateAgain) }
+        }
+        Button("Generate from Here to the End", systemImage: "arrow.down.to.line") { act(.generateFromHere) }
+    }
+}
+
+/// How far a job is.
+struct JobLine: View {
+    let job: JobState
+    /// Of what is made at this moment.
+    let percent: Int?
+
+    var body: some View {
+        if let percent, !isFailed {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Generating, \(percent)%").monospacedDigit()
+                ProgressView(value: Double(percent), total: 100)
+            }
+            .font(.caption)
+        } else {
+            Text(job.text).font(.caption).foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        }
+    }
+
+    private var isFailed: Bool { if case .failed = job { true } else { false } }
+}
+
+/// The model that jobs wait for, with its download.
+private struct MissingModelOfJobs: View {
+    let isNeeded: Bool
+    let voice: String
+    let models: ModelsModel
+
+    var body: some View {
+        let name = voice.prefix { $0 != ":" }
+        if isNeeded, models.facts.names.contains(String(name)) {
+            Section { ModelRow(name: String(name), models: models) } footer: { Text("The chapters wait for it.") }
+        }
+    }
+}
+
+/// The audio of one entry that is no part of a whole book: "Generate Audio…".
+struct EntryAudioSheet: View {
+    let id: String
+    let work: WorkModel
+
+    @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
+    @Environment(\.dismiss) private var dismiss
+    @State private var shown: EntryAudio?
+    @State private var chosen: Speech?
+    @State private var recorded: Entry?
+
+    private struct Version: Equatable {
+        let entries: Int
+        let jobs: Int
+        let app: Speech
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let shown {
+                    if let models = library.models {
+                        if !shown.isInBook {
+                            // A job keeps the voice it was asked for with.
+                            let hasJob = shown.audio.job != nil
+                            let voice = hasJob ? shown.speech : chosen ?? shown.speech
+                            VoiceSection(
+                                voice: voice, voices: models.facts.voices, speeds: models.facts.speeds[voice.voice] ?? [voice.speed],
+                                footer: "For the audio of this text alone."
+                            ) { chosen = $0 }
+                            .disabled(hasJob)
+                        }
+                        MissingModelOfJobs(isNeeded: shown.audio.job == .noModel, voice: shown.speech.voice, models: models)
+                    }
+                    audio(shown.audio)
+                }
+            }
+            .editorSize(height: 380)
+            .navigationTitle("Audio")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
+        .task(id: Version(entries: library.entryRevision, jobs: work.revision, app: library.player.voice)) { await load() }
+        .asksToLoseRecording($recorded) { generate($0, agreed: $0.audioHash) }
+    }
+
+    private func audio(_ audio: ChapterAudio) -> some View {
+        Section {
+            LabeledContent(
+                "Audio", value: audio.entry.audioText(isOutdated: audio.isOutdated, speed: library.models?.facts.speed(of: audio.entry)))
+            if let job = audio.job {
+                JobLine(job: job, percent: work.progress.flatMap { $0.entry == id ? $0.percent : nil })
+                if case .failed = job { Button("Try Again") { change { [id] in try $0.retry(entry: id) } } }
+                Button("Cancel", role: .destructive) { change { [id] in try $0.cancel(entries: [id]) } }
+            } else {
+                Button(audio.entry.audioHash == nil ? "Generate" : "Generate Again") {
+                    if audio.entry.hasRecording { recorded = audio.entry } else { generate(audio.entry, agreed: nil) }
+                }
+                .disabled(audio.entry.textLength == 0)
+            }
+        }
+    }
+
+    private func load() async {
+        let voice = library.player.voice
+        await library.attempt(in: window) {
+            do {
+                shown = try await work.ask { [id] in try $0.entryAudio(entry: id, app: voice) }
+            } catch LibraryError.EntryDeleted {
+                dismiss()
+            }
+        }
+    }
+
+    private func generate(_ entry: Entry, agreed: String?) {
+        guard let shown else { return }
+        let voice = chosen ?? shown.speech
+        change { try $0.generateAgain(entry: entry.id, speech: voice, agreed: agreed) }
+    }
+
+    private func change(_ work: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) { library.changeJobs(in: window, work) }
+}
+
+extension View {
+    /// Asks before a recording is replaced, which may be the only copy.
+    fileprivate func asksToLoseRecording(_ entry: Binding<Entry?>, _ replace: @escaping (Entry) -> Void) -> some View {
+        confirmationDialog("Replace your recording?", isPresented: .isSet(entry), titleVisibility: .visible, presenting: entry.wrappedValue) { entry in
+            Button("Delete the Recording", role: .destructive) { replace(entry) }
+        } message: { _ in
+            Text("It is deleted once the new audio is ready. Koro cannot bring it back.")
+        }
+    }
+}
+
+extension BookAudio {
+    fileprivate var voiceNote: LocalizedStringKey {
+        chapters.contains(where: \.isOutdated)
+            ? "Some chapters have audio with another voice, speed or model. It plays until you generate it again."
+            : "Another voice or speed makes the generated audio outdated. Nothing is made until you ask."
+    }
+
+    fileprivate var summary: String {
+        // Those that can have audio: a cover has no text.
+        let all = chapters.filter { $0.entry.textLength > 0 || $0.entry.audioHash != nil }
+        let ready = all.count { if case .here = $0.entry.audio { !$0.isOutdated } else { false } }
+        return String(localized: "\(ready) of \(all.count) chapters are ready")
+    }
+}
+
+extension Entry {
+    var hasRecording: Bool { if case .userFile = audioOrigin { true } else { false } }
+
+    /// What audio there is, and what it was made with. `speed` is that of the engine: the library keeps it in steps.
+    func audioText(isOutdated: Bool, speed: Double?) -> String {
+        guard let audioOrigin else { return textLength == 0 ? String(localized: "No text") : String(localized: "No audio") }
+        let made =
+            switch audioOrigin {
+            case .generated(let voice, let kept, _): "\(voice.split(separator: ":").last ?? "") · \((speed ?? kept).formatted())×"
+            case .userFile(let name): String(localized: "Your recording · \(name)")
+            }
+        return switch audio {
+        case .missing: String(localized: "Not on this device · \(made)")
+        case .freed: String(localized: "Removed from this device · \(made)")
+        case .none, .here: isOutdated ? String(localized: "Outdated · \(made)") : made
+        }
+    }
+}
+
+extension JobState {
+    /// What it waits for, or why it failed.
+    var text: String {
+        switch self {
+        case .waiting, .working: String(localized: "Waiting for its turn")
+        case .noModel: String(localized: "The voice is not on this device yet")
+        case .failed(.nothingToSay): String(localized: "There is nothing to say in this text")
+        case .failed(.noSpace(let needed)):
+            String(localized: "Not enough space: \(Int64(clamping: needed).formatted(.byteCount(style: .file))) are needed")
+        case .failed(.other(let reason)): String(localized: "It failed: \(reason)")
+        }
+    }
+}

@@ -27,6 +27,8 @@ final class LibraryModel {
     let player: PlayerModel
     /// What speaks; none in tests.
     let models: ModelsModel?
+    /// What makes audio; none in most tests.
+    let work: WorkModel?
     /// What the lock screen shows of it.
     let nowPlaying: NowPlayingPublisher
 
@@ -49,19 +51,28 @@ final class LibraryModel {
     @ObservationIgnored private let storage: any KoroPlayerProtocol
 
     init(
-        _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, models: ModelsModel? = nil, sound: any SoundOutput,
+        _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, models: ModelsModel? = nil, work: WorkModel? = nil,
+        sound: any SoundOutput,
         lockScreen: (any LockScreen)? = nil, background: (any BackgroundTime)? = nil
     ) {
         self.core = core
         storage = player
         self.models = models
+        self.work = work
         self.player = PlayerModel(player, sound: sound, background: background)
         nowPlaying = NowPlayingPublisher(lockScreen)
         self.player.store = { [weak self] in self?.store() }
         self.player.told = { [weak self] shown in self?.nowPlaying.show(shown, folder: self?.folder(shown.folder)) }
-        models?.enginesChanged = { [weak self] in self?.player.send(.enginesChanged($0)) }
+        models?.enginesChanged = { [weak self] in
+            self?.player.send(.enginesChanged($0))
+            self?.work?.changed()
+        }
+        self.player.speechEnded = { [weak work] in work?.wake() }
+        work?.failed = { [weak self] in self?.show($0) }
         nowPlaying.press = { [weak self] in self?.player.press($0, from: .system) }
         core.setObserver(observer: Observer(library: self))
+        // Jobs of an earlier run.
+        work?.wake()
         Task { await refresh() }
     }
 
@@ -69,6 +80,12 @@ final class LibraryModel {
         if !changes.entries.isEmpty { entryRevision += 1 }
         if !changes.notes.isEmpty { noteRevision += 1 }
         revision += 1
+        if !changes.jobs.isEmpty {
+            work?.changed()
+        } else if !changes.folders.isEmpty || !changes.entries.isEmpty {
+            // Another voice of a book, or audio from elsewhere, can end what waits.
+            work?.wake()
+        }
         player.send(.libraryChanged(changes))
         if !changes.folderPlaces.isEmpty { hasOldPlaces = true }
         if !changes.folders.isEmpty || hasOldPlaces && lists > 0 { Task { await refresh() } }
@@ -195,6 +212,12 @@ final class LibraryModel {
         }
     }
 
+    /// As `change`, for the jobs that make audio: after the voice the user chose before, and one after the other.
+    func changeJobs(in window: WindowModel, _ change: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) {
+        guard let work else { return }
+        self.change(in: window) { _ in try work.now(change) }
+    }
+
     /// Says whether `work` was done; if not, shows why in `window`.
     @discardableResult
     func attempt(in window: WindowModel?, _ work: () async throws -> Void) async -> Bool {
@@ -221,6 +244,8 @@ final class LibraryModel {
         }
         importing = Import(step: "Copying", share: 0)
         isCancelled.set(false)
+        // It keeps the voice the app has now.
+        let voice = player.voice
         return Task {
             await attempt(in: window) {
                 let listener = Listener(library: self, isCancelled: isCancelled)
@@ -228,7 +253,7 @@ final class LibraryModel {
                     let scoped = file.startAccessingSecurityScopedResource()
                     defer { if scoped { file.stopAccessingSecurityScopedResource() } }
                     let path = file.path(percentEncoded: false)
-                    let request = ImportRequest(file: path, fileName: file.lastPathComponent, parent: parent, speech: nil)
+                    let request = ImportRequest(file: path, fileName: file.lastPathComponent, parent: parent, speech: voice)
                     return try core.importBook(request: request, listener: listener)
                 }
                 if !outcome.losses.isEmpty {

@@ -31,6 +31,7 @@ struct KoroApp: App {
                 case .active:
                     launcher.library?.player.send(.cameToFront)
                     launcher.library?.nowPlaying.cameToFront()
+                    launcher.library?.work?.pause(false)
                 default: break
                 }
             }
@@ -55,6 +56,7 @@ struct KoroApp: App {
         func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
             guard let library = Launcher.shared.library, !isLeaving else { return .terminateNow }
             isLeaving = true
+            library.work?.pause(true)
             let reply = { [weak self] in
                 guard self?.isLeaving == true else { return }
                 self?.isLeaving = false
@@ -139,6 +141,7 @@ final class Launcher {
         /// The system lets the app store where the user is before it stops it.
         func wentToBackground() {
             guard let library else { return }
+            library.work?.pause(true)
             let app = UIApplication.shared
             var time = UIBackgroundTaskIdentifier.invalid
             let done: @MainActor @Sendable () -> Void = {
@@ -162,12 +165,18 @@ final class Launcher {
         let path = Self.folder.path(percentEncoded: false)
         let (modelCore, models) = await self.models()
         do {
-            let (core, player) = try await blocking {
+            let (core, player, work) = try await blocking {
                 let core = try startingOver ? KoroLibrary.startOver(folder: path) : KoroLibrary.open(folder: path)
-                return (core, KoroPlayer(library: core, models: modelCore))
+                return (core, KoroPlayer(library: core, models: modelCore), KoroWork(library: core, models: modelCore))
             }
+            let making = WorkModel(work, folder: Self.folder)
+            #if os(iOS)
+                // The system can start the app only to give it the files of a model.
+                if UIApplication.shared.applicationState == .background { making.pause(true) }
+            #endif
             let library = LibraryModel(
-                core, player: player, models: models, sound: SystemSound(player), lockScreen: SystemLockScreen(), background: Self.background)
+                core, player: player, models: models, work: making, sound: SystemSound(player),
+                lockScreen: SystemLockScreen(), background: Self.background)
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []

@@ -25,6 +25,8 @@ import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.KoroModels
 import uniffi.koro.KoroPlayer
 import uniffi.koro.KoroPlayerInterface
+import uniffi.koro.KoroWork
+import uniffi.koro.KoroWorkInterface
 import uniffi.koro.LibraryException
 import uniffi.koro.LibraryObserver
 import uniffi.koro.PlayerEvent
@@ -33,8 +35,8 @@ import uniffi.koro.PlayerEvent
 val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no library here") }
 
 /** An open library, and what plays from it. */
-class Core(val library: KoroLibraryInterface, val player: KoroPlayerInterface) {
-    constructor(library: KoroLibrary, models: KoroModels) : this(library, KoroPlayer(library, models))
+class Core(val library: KoroLibraryInterface, val player: KoroPlayerInterface, val work: KoroWorkInterface? = null) {
+    constructor(library: KoroLibrary, models: KoroModels) : this(library, KoroPlayer(library, models), KoroWork(library, models))
 }
 
 /** Makes a library ready in a folder. */
@@ -61,6 +63,7 @@ class LibraryModel(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     awake: Awake? = null,
+    free: () -> ULong = { ULong.MAX_VALUE },
 ) {
     private val core = CompletableDeferred<Core>()
     /** One change at a time, in the order they were asked for: of two places the later one stays. */
@@ -81,7 +84,13 @@ class LibraryModel(
     /** What the lock screen shows of it. */
     val nowPlaying = NowPlaying()
 
-    init { player.told = { nowPlaying.show(it, folder(it.folder)) } }
+    /** What makes audio. */
+    val work = WorkModel(free, scope, io, { problem = it }) { core.await().work }
+
+    init {
+        player.told = { nowPlaying.show(it, folder(it.folder)) }
+        player.speechEnded = work::wake
+    }
 
     private fun folder(id: String?) = folders?.find { it.id == id }
 
@@ -120,6 +129,8 @@ class LibraryModel(
                     }
                 })
                 core.complete(opened)
+                // Jobs of an earlier run.
+                work.wake()
                 refresh()
             } catch (error: LibraryException) {
                 failure = error
@@ -133,6 +144,9 @@ class LibraryModel(
         if (changes.entries.isNotEmpty()) entryRevision += 1
         if (changes.notes.isNotEmpty()) noteRevision += 1
         revision += 1
+        if (changes.jobs.isNotEmpty()) work.changed()
+        // Another voice of a book, or audio from elsewhere, can end what waits.
+        else if (changes.folders.isNotEmpty() || changes.entries.isNotEmpty()) work.wake()
         player.send(PlayerEvent.LibraryChanged(changes))
         if (changes.folderPlaces.isNotEmpty()) hasOldPlaces = true
         if (changes.folders.isNotEmpty() || hasOldPlaces && lists > 0) refresh()
@@ -209,6 +223,11 @@ class LibraryModel(
     fun change(failed: () -> Unit = {}, work: (KoroLibraryInterface) -> Unit) {
         // It waits in line before this returns, so that the order is that of the calls.
         scope.launch(start = CoroutineStart.UNDISPATCHED) { if (!attempt { askInOrder(work) }) failed() }
+    }
+
+    /** As `change`, for the jobs that make audio: after the voice the user chose before, and one after the other. */
+    fun changeJobs(change: (KoroWorkInterface) -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { attempt { work.call(changes, change) } }
     }
 
     /** Says whether `work` was done; if not, shows why. Once the caller is cancelled nobody wants to know: a later question was

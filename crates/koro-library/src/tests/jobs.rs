@@ -130,18 +130,21 @@ fn generate_passes_over_what_needs_nothing() {
 fn the_screen_shows_what_each_chapter_has() {
     let test = test();
     test.spoken(test.chapters[0], "Teddy");
-    test.spoken(test.chapters[1], "Anna");
-    test.generate(&test.chapters[2..]);
+    test.generate(&test.chapters[1..]);
     let shown = |versions: Versions| {
         let page = test.library.book_audio(test.book, &voice("Teddy"), versions).unwrap();
         assert_eq!((page.title.as_str(), page.speech), ("Test Book", voice("Anna")));
         let chapters = page.chapters.into_iter();
         chapters.map(|it| (it.is_outdated, it.is_needed, it.job.is_some())).collect::<Vec<_>>()
     };
-    assert_eq!(shown(&one), [(true, true, false), (false, false, false), (false, true, true)]);
+    // The third chapter is not in the flow of the book.
+    assert_eq!(shown(&one), [(true, true, false), (false, true, true)]);
+    test.library.cancel_jobs(&test.chapters).unwrap();
+    test.spoken(test.chapters[1], "Anna");
+    assert_eq!(shown(&one), [(true, true, false), (false, false, false)]);
     // Another model makes the rest outdated, and nothing is queued by itself.
-    assert_eq!(shown(&two), [(true, true, false), (true, true, false), (false, true, true)]);
-    assert_eq!(test.jobs().len(), 1);
+    assert_eq!(shown(&two), [(true, true, false), (true, true, false)]);
+    assert!(test.jobs().is_empty());
 }
 
 #[test]
@@ -454,4 +457,36 @@ fn the_screen_and_the_jobs_know_one_speed() {
     test.library.change_record(test.book, |book: &mut FolderRecord| book.speech = None);
     let page = test.library.book_audio(test.book, &app, &one).unwrap();
     assert_eq!((page.speech.speed, page.chapters[0].is_outdated), (0.9, false));
+}
+
+#[test]
+fn the_audio_of_an_entry_is_shown_with_its_job_and_its_voice() {
+    let test = test();
+    let entry = test.library.new_entry(test.library.new_folder("Mine", None), "one two three");
+    let shown = |id: Uuid| test.library.entry_audio(id, &voice("Teddy"), &one).unwrap();
+    // Outside a book: the voice of the app, then that of its job, and it does not become outdated.
+    assert_eq!((shown(entry).speech, shown(entry).is_in_book), (voice("Teddy"), false));
+    test.library.generate_again(entry, voice("Clara"), None, &one).unwrap();
+    assert_eq!(shown(entry).speech, voice("Clara"));
+    assert_eq!(shown(entry).audio.job.unwrap().voice, Some(voice("Clara").voice));
+    assert!(test.finish(&test.input(entry).unwrap()));
+    let made = shown(entry);
+    assert_eq!((made.audio.job, made.audio.is_outdated), (None, false));
+
+    // The third chapter is read on its own, with the voice of its book.
+    let chapter = test.chapters[2];
+    test.library.set_speech(test.book, voice("Anna")).unwrap();
+    test.spoken(chapter, "Clara");
+    let made = shown(chapter);
+    assert_eq!((made.speech, made.is_in_book, made.audio.is_outdated), (voice("Anna"), true, true));
+}
+
+/// Else the last chapter of a book would interrupt another book.
+#[test]
+fn the_rest_of_a_book_is_no_single_chapter() {
+    let test = test();
+    test.spoken(test.chapters[0], "Anna");
+    test.spoken(test.chapters[1], "Anna");
+    assert_eq!(test.generate(&test.chapters), 1);
+    assert!(!test.job(test.chapters[2]).is_single);
 }

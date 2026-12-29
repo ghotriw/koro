@@ -107,8 +107,18 @@ pub enum JobFailure {
 pub struct BookAudio {
     pub title: String,
     pub speech: Speech,
-    /// All of them, in their order.
+    /// Those in the flow of the book, in their order. Another one is a text of its own.
     pub chapters: Vec<ChapterAudio>,
+}
+
+/// The audio of one entry that is read on its own.
+#[derive(uniffi::Record)]
+pub struct EntryAudio {
+    pub audio: ChapterAudio,
+    /// What it is spoken with: the voice of its book, that of its job, or the one of the app.
+    pub speech: Speech,
+    /// Of an entry outside a book the user chooses it.
+    pub is_in_book: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -148,25 +158,26 @@ impl KoroWork {
         self.work.set_paused(is_paused);
     }
 
+    /// Frees the memory of the model, a minute after the last `work` found nothing to do. False while somebody speaks or listens: then it is
+    /// up to who that is.
+    pub fn unload_model(&self) -> bool {
+        self.models.0.engine().unload()
+    }
+
     /// `app` is the voice of the app, for a book that has none of its own yet.
     pub fn book_audio(&self, book: Uuid, app: Speech) -> Result<BookAudio> {
         let page = self.library.0.book_audio(book, &app, &self.versions())?;
-        let show = |chapter: koro_library::ChapterAudio| ChapterAudio {
-            job: chapter.job.map(|job| self.work.state(&job, &self.models.0)),
-            entry: chapter.entry,
-            is_outdated: chapter.is_outdated,
-            is_needed: chapter.is_needed,
-        };
         Ok(BookAudio {
             title: page.title,
             speech: page.speech,
-            chapters: page.chapters.into_iter().map(show).collect(),
+            chapters: page.chapters.into_iter().map(|it| self.show(it)).collect(),
         })
     }
 
-    /// The job of one entry; none when it has none.
-    pub fn job_state(&self, entry: Uuid) -> Result<Option<JobState>> {
-        Ok(self.library.0.job(entry)?.map(|job| self.work.state(&job, &self.models.0)))
+    /// The audio of an entry that is read on its own. `app` is the voice of the app, for what has none.
+    pub fn entry_audio(&self, entry: Uuid, app: Speech) -> Result<EntryAudio> {
+        let found = self.library.0.entry_audio(entry, &app, &self.versions())?;
+        Ok(EntryAudio { audio: self.show(found.audio), speech: found.speech, is_in_book: found.is_in_book })
     }
 
     /// "Generate": for each of the entries that has a text and no audio, or outdated audio. The others are passed over. Says how
@@ -193,6 +204,15 @@ impl KoroWork {
 }
 
 impl KoroWork {
+    fn show(&self, chapter: koro_library::ChapterAudio) -> ChapterAudio {
+        ChapterAudio {
+            job: chapter.job.map(|job| self.work.state(&job, &self.models.0)),
+            entry: chapter.entry,
+            is_outdated: chapter.is_outdated,
+            is_needed: chapter.is_needed,
+        }
+    }
+
     fn versions(&self) -> impl Fn(&str) -> String {
         |voice| self.models.0.version_for(voice)
     }
@@ -300,17 +320,18 @@ mod tests {
         let system = Arc::new(System::default());
         let tools = || Arc::new(Tools(system.clone()));
         let speech = Speech { voice: "phonon:Teddy".into(), speed: 1.0 };
-        work.generate_again(entry, speech, None).unwrap();
+        let state = || work.entry_audio(entry, speech.clone()).unwrap().audio.job;
+        work.generate_again(entry, speech.clone(), None).unwrap();
         let listener = player.clone();
         *happens.lock().unwrap() = Some(Box::new(move || {
             assert!(press(&listener, Button::Play).wants_speech);
         }));
         assert!(!work.work(tools()).unwrap());
-        assert_eq!(work.job_state(entry).unwrap(), Some(JobState::Waiting));
+        assert_eq!(state(), Some(JobState::Waiting));
         assert!(!work.work(tools()).unwrap());
         assert!(!press(&player, Button::Pause).wants_speech);
         while work.work(tools()).unwrap() {}
-        assert_eq!(work.job_state(entry).unwrap(), None);
+        assert_eq!(state(), None);
         assert!(matches!(library.0.entry(entry).unwrap().audio, AudioState::Here(_)));
         // Each word once: the third was dropped with its call, and is the first of the next.
         let samples = system

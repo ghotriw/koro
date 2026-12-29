@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -54,7 +55,7 @@ fun SettingsScreen(close: () -> Unit) {
         val facts = models?.facts ?: return@Scaffold
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding)) {
             Heading("Voice")
-            VoiceRows(player.voice, facts, player::choose)
+            VoiceRows(player.voice, facts, choose = player::choose)
             Footer("Reads whatever has no audio and no voice of its own.")
             Heading("Models")
             for (name in facts.names) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), deletes = true)
@@ -72,31 +73,34 @@ fun SettingsScreen(close: () -> Unit) {
 }
 
 @Composable
-private fun Heading(text: String, modifier: Modifier = Modifier) = Text(
+fun Heading(text: String, modifier: Modifier = Modifier) = Text(
     text, modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, MaterialTheme.colorScheme.primary,
     style = MaterialTheme.typography.titleSmall,
 )
 
 @Composable
-private fun Footer(text: String) = Text(
+fun Footer(text: String) = Text(
     text, Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp), MaterialTheme.colorScheme.onSurfaceVariant,
     style = MaterialTheme.typography.bodySmall,
 )
 
 /** Chooses a voice and its speed. */
 @Composable
-fun VoiceRows(voice: Speech, facts: ModelsModel.Facts, choose: (Speech) -> Unit) {
+fun VoiceRows(voice: Speech, facts: ModelsModel.Facts, isEnabled: Boolean = true, choose: (Speech) -> Unit) {
     var choosesVoice by remember { mutableStateOf(false) }
     var choosesSpeed by remember { mutableStateOf(false) }
     // One from another device or version is kept.
     val name = facts.voices.find { it.id == voice.voice }?.name ?: "${voice.voice} (not available)"
     val speeds = facts.speeds[voice.voice] ?: listOf(voice.speed)
     val speed = speeds.minByOrNull { abs(it - voice.speed) } ?: voice.speed
-    ListItem(headlineContent = { Text("Voice") }, supportingContent = { Text(name) }, modifier = Modifier.clickable { choosesVoice = true })
+    val colors = if (isEnabled) ListItemDefaults.colors() else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f).let {
+        ListItemDefaults.colors(headlineColor = it, supportingColor = it)
+    }
+    ListItem(headlineContent = { Text("Voice") }, supportingContent = { Text(name) }, colors = colors, modifier = Modifier.clickable(isEnabled) { choosesVoice = true })
     Box {
         ListItem(
-            headlineContent = { Text("Speed of speech") }, supportingContent = { Text(named(speed)) },
-            modifier = Modifier.clickable { choosesSpeed = true },
+            headlineContent = { Text("Speed of speech") }, supportingContent = { Text(named(speed)) }, colors = colors,
+            modifier = Modifier.clickable(isEnabled) { choosesSpeed = true },
         )
         DropdownMenu(choosesSpeed, { choosesSpeed = false }) {
             for (one in speeds) DropdownMenuItem(

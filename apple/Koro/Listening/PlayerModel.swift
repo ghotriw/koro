@@ -32,6 +32,9 @@ final class PlayerModel {
     @ObservationIgnored var store: () -> Void = {}
     /// Told all that is shown, also the time: for the lock screen.
     @ObservationIgnored var told: (PlayerShown) -> Void = { _ in }
+    /// Speech is made for nobody any more, and other work can have the engine.
+    @ObservationIgnored var speechEnded: () -> Void = {}
+    @ObservationIgnored private var wantsSpeech = false
     @ObservationIgnored private let background: (any BackgroundTime)?
     @ObservationIgnored private let core: any KoroPlayerProtocol
     @ObservationIgnored private let sound: any SoundOutput
@@ -104,6 +107,8 @@ final class PlayerModel {
         for command in answer.commands { sound.carryOut(command) }
         if let shown = answer.shown { show(shown) }
         if answer.stores { store() }
+        if wantsSpeech, !answer.wantsSpeech { speechEnded() }
+        wantsSpeech = answer.wantsSpeech
     }
 
     private func show(_ shown: PlayerShown) {

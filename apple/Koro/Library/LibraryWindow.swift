@@ -7,6 +7,8 @@ enum Route: Hashable {
     case folder(String)
     case reader(Opening)
     case notes
+    /// The audio of a book.
+    case audio(String)
 }
 
 /// A text to read, and where it opens.
@@ -76,6 +78,7 @@ struct LibraryWindow: View {
                         }
                     case .reader(let opening): ReaderScreen(opening: opening) { path.append(.reader($0)) }
                     case .notes: NotesScreen(scope: .all) { path.append(.reader($0)) }
+                    case .audio(let book): if let work = library.work { BookAudioScreen(id: book, work: work) }
                     }
                 }
         }
@@ -106,7 +109,7 @@ struct LibraryWindow: View {
         guard !window.isWriting else { return }
         let gone = path.firstIndex {
             switch $0 {
-            case .folder(let id): library.folder(id) == nil
+            case .folder(let id), .audio(let id): library.folder(id) == nil
             case .reader(let opening): opening.isBook && library.folder(opening.id) == nil
             case .notes: false
             }

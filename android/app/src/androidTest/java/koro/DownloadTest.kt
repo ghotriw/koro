@@ -64,7 +64,7 @@ class DownloadTest {
             CoroutineScope(Dispatchers.Main),
         )
         fun models(scope: CoroutineScope) = ModelsModel(
-            SystemDownloads(context), { freeSpace(context) }, scope,
+            SystemDownloads(context), { freeSpace(context, context.getExternalFilesDir(null)!!) }, scope,
             enginesChanged = { library.player.send(PlayerEvent.EnginesChanged(it)) },
         ) { core }
         val first = CoroutineScope(Dispatchers.Main)

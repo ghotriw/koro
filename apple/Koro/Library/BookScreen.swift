@@ -28,6 +28,9 @@ struct BookScreen: View {
         .navigationTitle(folder?.name ?? "")
         .inlineTitle()
         .toolbar {
+            if library.work != nil {
+                ToolbarItem(placement: .primaryAction) { Button("Audio", systemImage: "waveform") { open(.audio(id)) } }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if let folder {
                     Menu("More", systemImage: "ellipsis") { FolderMenu(folder: folder, actions: actions) }

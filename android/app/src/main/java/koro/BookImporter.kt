@@ -37,7 +37,8 @@ class BookImporter(private val context: Context, private val library: LibraryMod
             try {
                 library.attempt {
                     val name = withContext(Dispatchers.IO) { fetch(uri, copy) }
-                    val request = ImportRequest(copy.path, name, parent, null)
+                    // It keeps the voice the app has now.
+                    val request = ImportRequest(copy.path, name, parent, library.player.voice)
                     val started = System.nanoTime()
                     val outcome = library.ask { it.importBook(request, Listener()) }
                     log("imported ${outcome.title}, ${outcome.chapterCount} chapters", started)

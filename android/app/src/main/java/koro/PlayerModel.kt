@@ -152,6 +152,9 @@ class PlayerModel(
     /** The voice of the app, for what has none of its own. */
     var voice by mutableStateOf(settings.voice ?: firstVoice)
         private set
+    /** Speech is made for nobody any more, and other work can have the engine. */
+    var speechEnded: () -> Unit = {}
+    private var wantsSpeech = false
     /** Told everything that is shown. */
     var told: (PlayerShown) -> Unit = {}
     private val readers = mutableListOf<ReaderPlayback>()
@@ -210,6 +213,8 @@ class PlayerModel(
         for (command in answer.commands) sound.carryOut(command, core)
         answer.shown?.let(::show)
         if (answer.stores) store()
+        if (wantsSpeech && !answer.wantsSpeech) speechEnded()
+        wantsSpeech = answer.wantsSpeech
     }
 
     private fun show(shown: PlayerShown) {

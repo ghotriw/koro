@@ -183,6 +183,7 @@ private fun Reader(
     val copy = rememberCopy()
     var showsChapters by remember { mutableStateOf(false) }
     var showsNotes by rememberSaveable { mutableStateOf(false) }
+    var showsAudio by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -190,6 +191,8 @@ private fun Reader(
                 navigationIcon = { BackButton(close) },
                 actions = {
                     if (opening.isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
+                    // The chapters of a whole book have theirs on its own screen.
+                    if (!opening.isBook) IconButton({ showsAudio = true }) { Icon(painterResource(R.drawable.audio), "Audio") }
                     IconButton({ showsNotes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
                 },
             )
@@ -237,6 +240,7 @@ private fun Reader(
         model.goTo(it)
     }
     // Those of the whole book, also in a chapter that is read on its own.
+    if (showsAudio) EntryAudioSheet(opening.id) { showsAudio = false }
     if (showsNotes) NotesSheet(shown.book ?: opening.id, shown.book != null, chapter?.entry, close = { showsNotes = false }) {
         showsNotes = false
         // An entry whose note is no longer in it stays where it is.

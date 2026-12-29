@@ -262,6 +262,45 @@ final class ReadingTests: XCTestCase {
         app.buttons["Close"].tap()
     }
 
+    /// All of `Short.epub` is made, whatever KORO_BOOK is.
+    @MainActor
+    func testTheAudioOfABookIsMade() throws {
+        continueAfterFailure = false
+        guard let models = ProcessInfo.processInfo.environment["KORO_MODELS"], !models.isEmpty else { throw XCTSkip("MODELS names no folder") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launch()
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 3) { close.tap() }
+        app.open(try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Short", withExtension: "epub")))
+        sleep(3)
+        // The one that was imported last is the first.
+        app.collectionViews.firstMatch.cells.firstMatch.tap()
+        XCTAssert(app.buttons["Audio"].waitForExistence(timeout: 5))
+        app.buttons["Audio"].tap()
+        let generate = app.navigationBars.buttons["Generate"]
+        XCTAssert(generate.waitForExistence(timeout: 5))
+        keep(app, "audio of a book")
+        generate.tap()
+        app.buttons["Generate All"].tap()
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Generating'")).firstMatch.waitForExistence(timeout: 60))
+        keep(app, "making")
+        let ready = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", #"(\d+) of \1 chapters are ready"#)).firstMatch
+        for _ in 0..<6 where !ready.exists { app.swipeUp() }
+        XCTAssert(ready.waitForExistence(timeout: 300))
+        keep(app, "made")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read' OR label BEGINSWITH 'Resume'")).firstMatch.tap()
+        XCTAssert(app.buttons["Play"].waitForExistence(timeout: 10))
+        app.buttons["Play"].tap()
+        // Only audio has a length, and speech on the fly has none until it is made.
+        XCTAssert(app.buttons["Total time"].waitForExistence(timeout: 5))
+        XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: false, timeout: 20))
+        keep(app, "made audio plays")
+        app.buttons["Pause"].tap()
+    }
+
     /// Writes a text and opens it, in an app that speaks. Nothing is heard.
     @MainActor
     private func openToSpeak(_ text: String) throws -> XCUIApplication {
