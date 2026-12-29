@@ -369,12 +369,12 @@ fn a_change_of_a_job_is_told() {
 fn the_pace_is_the_median_of_what_was_made() {
     let test = test();
     assert_eq!(test.library.speech_pace().unwrap(), None);
-    // "One Local1 and far7…" of one byte: 1/8000 of a second.
+    // "One Local1 and far7…" of one byte: 1/6000 of a second.
     test.spoken(test.chapters[0], "A");
     let length = f64::from(test.library.entry(test.chapters[0]).unwrap().text_length);
-    assert_eq!(test.library.speech_pace().unwrap(), Some(length * 8000.0));
+    assert_eq!(test.library.speech_pace().unwrap(), Some(length * 6000.0));
     test.install(test.chapters[1], "a recording", recording());
-    assert_eq!(test.library.speech_pace().unwrap(), Some(length * 8000.0));
+    assert_eq!(test.library.speech_pace().unwrap(), Some(length * 6000.0));
 }
 
 /// What was asked for is made, of the new text.

@@ -407,7 +407,7 @@ impl Library {
                     let audio = entry.audio?.0;
                     let AudioOrigin::Generated { speed, .. } = audio.origin else { return None };
                     // As the apps encode it.
-                    let seconds = audio.size as f64 * 8.0 / 64_000.0;
+                    let seconds = audio.size as f64 * 8.0 / 48_000.0;
                     let pace = f64::from(entry.text_length) / (seconds * speed);
                     (pace.is_finite() && pace > 0.0).then_some(pace)
                 })

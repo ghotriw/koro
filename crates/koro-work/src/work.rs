@@ -18,7 +18,7 @@ use crate::models::Models;
 pub trait Tools {
     /// Bytes on the device; none when it does not say.
     fn free_space(&self) -> Option<u64>;
-    /// Begins a file of mono speech, 24 kHz, encoded with 64 kbit/s.
+    /// Begins a file of mono speech, 24 kHz, encoded with 48 kbit/s.
     fn encoder(&self, file: &Path) -> Result<Box<dyn Encoder>, String>;
     /// For the screen, once for each percent.
     fn progress(&self, entry: Uuid, percent: u8);
@@ -49,7 +49,7 @@ pub enum JobState {
 /// Speech is some megabytes at most until its group ends. More is an error of the engine, in seconds.
 const LONGEST_GROUP: usize = 120;
 /// Of the file, with its container.
-const BYTES_PER_HOUR: f64 = 29_000_000.0;
+const BYTES_PER_HOUR: f64 = 22_000_000.0;
 /// What the estimate may be off by.
 const MARGIN: f64 = 1.5;
 /// Until something was made here.

@@ -53,7 +53,7 @@ class SpeechFile(private val file: File) : SpeechEncoder {
     /** Before the file, which nobody would close when it fails. */
     private fun opened(): MediaCodec {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 1).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, 48_000)
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         }
         // The one of Android, whose silence is known. Every phone has it.

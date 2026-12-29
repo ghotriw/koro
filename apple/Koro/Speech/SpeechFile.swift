@@ -14,7 +14,7 @@ nonisolated final class SpeechFile: SpeechEncoder, @unchecked Sendable {
         file = try AVAudioFile(
             forWriting: url,
             settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
             ])
     }
 

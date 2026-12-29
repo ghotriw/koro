@@ -118,7 +118,20 @@ The core still starts no thread. The app has one thread for this work, beside th
     **An entry outside a book** has no voice. "Generate Audio…" asks for voice and speed, beginning with those of the app, and the job keeps
     what was chosen. A later change of the app's voice neither changes the job nor makes the audio outdated, as in koro-swift. There "Start" also made it the voice of the app; here that is changed only in the settings, so
     that audio for one text does not change how the others are spoken.
-14. **Speech is AAC, 64 kbit/s, mono, 24 kHz,** as in koro-swift. The words must be where they are heard: an encoder puts some silence
+14. **Speech is AAC, 48 kbit/s, mono, 24 kHz.** Koro-swift takes 64; 48 saves a quarter, 7 MB an hour. Compared on 29 December, six
+    pieces in three voices, 103 s, with the original, by Zimtohrli (times 1000, less is better) and ViSQOL (more is better), on average:
+
+    | kbit/s | Apple | Redmi |
+    |---|---|---|
+    | 64 | 0.25, 4.71 | 0.50, 4.70 |
+    | 48 | 0.73, 4.67 | 2.09, 4.57 |
+    | 40 | 1.26, 4.65 | 2.33, 4.59 |
+    | 32 | 7.33, 3.34 | 6.29, 3.55 |
+
+    The quality breaks down at 32. The user heard no difference between 64 and 48 in the three worst places of the Redmi.
+    40 would save only 3.6 MB more. The core counts with this number too: the free space (16) and the pace of speech.
+
+    The words must be where they are heard: an encoder puts some silence
     first, and the file has to say so. Tried on 29 December with speech given in blocks of an odd size, on the iPhone 14 Pro, the
     Redmi, the Mac and an emulator with Android 15. The words are within 0.01 ms of their place in `AVPlayer` and in ExoPlayer, also in a file of the other system.
     - **Apple:** `AVAudioFile` does all of it. A minute takes the iPhone 0.18 s.
@@ -133,7 +146,7 @@ The core still starts no thread. The app has one thread for this work, beside th
 16. **A text with nothing to say** fails with that reason and leaves the entry as it was.
     **So does a job without enough free space,** which says how much it needs, and the next one follows. It is looked at before a job begins or
     goes on, and before a chosen file is copied; a disk that fills up later fails the job in the same way. The estimates, half as much again
-    for safety: speech takes 29 MB an hour, its length guessed by the characters a second of the chapters made here, at first 15; a
+    for safety: speech takes 22 MB an hour, its length guessed by the characters a second of the chapters made here, at first 15; a
     recording takes its length after `{skip}` and the tempo at the bit rate chosen, or its own size when it is only copied; a copy its size.
 
 ## The user's own recording

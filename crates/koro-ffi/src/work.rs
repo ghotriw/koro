@@ -30,7 +30,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for EncoderError {
 pub trait WorkTools: Send + Sync {
     /// Bytes on the device; none when it does not say.
     fn free_space(&self) -> Option<u64>;
-    /// Begins an MP4 file of mono speech, 24 kHz, in AAC with 64 kbit/s.
+    /// Begins an MP4 file of mono speech, 24 kHz, in AAC with 48 kbit/s.
     fn encoder(&self, file: PathBuf) -> std::result::Result<Arc<dyn SpeechEncoder>, EncoderError>;
     /// For the screen, once for each percent.
     fn progress(&self, entry: Uuid, percent: u8);

@@ -532,8 +532,8 @@ fn without_space_a_job_fails_before_it_begins_and_when_it_goes_on() {
     app.encoders.lock().unwrap().is_full = true;
     app.generate(&[one]);
     app.run();
-    // 38 characters at 15 a second, 29 MB an hour, half as much again.
-    let needed = (38.0_f64 / 15.0 / 3600.0 * 29e6 * 1.5).ceil() as u64;
+    // 38 characters at 15 a second, 22 MB an hour, half as much again.
+    let needed = (38.0_f64 / 15.0 / 3600.0 * 22e6 * 1.5).ceil() as u64;
     assert_eq!(app.state(one), Some(JobState::Failed(JobFailure::NoSpace { needed })));
     assert_eq!(app.counts(), [0, 0, 0]);
 
