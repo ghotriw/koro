@@ -162,8 +162,8 @@ struct FolderScreen: View {
         Button("Copy Text", systemImage: "doc.on.doc") {
             Task {
                 await library.attempt(in: window) {
-                    let text = try await library.ask { try $0.markdown(id: entry.id) }
-                    Clipboard.copy("\(entry.title)\n\n\(text)")
+                    let now = try await library.ask { try $0.entryForEditing(id: entry.id) }
+                    Clipboard.copy("\(now.title)\n\n\(now.markdown)")
                 }
             }
         }
@@ -178,8 +178,8 @@ struct FolderScreen: View {
     private func edit(_ entry: Entry) {
         Task {
             await library.attempt(in: window) {
-                let text = try await library.ask { try $0.markdown(id: entry.id) }
-                edited = .entry(entry, markdown: text)
+                let now = try await library.ask { try $0.entryForEditing(id: entry.id) }
+                edited = .entry(entry, now)
             }
         }
     }

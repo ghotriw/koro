@@ -21,17 +21,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import uniffi.koro.FolderKind
 import uniffi.koro.LibraryException
 import uniffi.koro.PlayerEvent
 
@@ -144,19 +140,9 @@ private fun Koro() {
                             SettingsRoute -> SettingsScreen(::close)
                             is AudioRoute -> BookAudioScreen(route.book, ::close)
                             is Opening -> ReaderScreen(route, playback!!, ::open, ::close)
-                            is FolderRoute -> {
-                                val folders = library.folders
-                                val folder = folders?.find { it.id == route.id }
-                                when (folder?.kind) {
-                                    FolderKind.BOOK -> BookScreen(route.id, ::open, { open(AudioRoute(route.id)) }, ::close)
-                                    FolderKind.COLLECTION -> LibraryScreen(route.id, ::open, ::close)
-                                    // Not read yet, or gone, such as one of a library that was started over.
-                                    null -> {
-                                        Scaffold(topBar = { TopAppBar(title = {}, navigationIcon = { BackButton(::close) }) }) { Box(Modifier.padding(it)) }
-                                        LaunchedEffect(folders != null) { if (folders != null) close() }
-                                    }
-                                }
-                            }
+                            is FolderRoute -> if (route.isBook) {
+                                BookScreen(route.id, ::open, { open(AudioRoute(route.id)) }, ::close)
+                            } else LibraryScreen(route.id, ::open, ::close)
                         }
                     }
                 }

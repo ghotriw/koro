@@ -5,7 +5,7 @@ import SwiftUI
 struct EntryEditor: View {
     enum Subject: Identifiable {
         case new(folder: String)
-        case entry(Entry, markdown: String)
+        case entry(Entry, EntryForEditing)
 
         var id: String {
             switch self {
@@ -43,7 +43,7 @@ struct EntryEditor: View {
 
     init(subject: Subject) {
         self.subject = subject
-        let started = if case .entry(let entry, let markdown) = subject { (entry.title, markdown) } else { ("", "") }
+        let started = if case .entry(_, let now) = subject { (now.title, now.markdown) } else { ("", "") }
         _started = State(initialValue: started)
         _title = State(initialValue: started.0)
         _text = State(initialValue: started.1)
@@ -110,13 +110,13 @@ struct EntryEditor: View {
                     save()
                 }
                 Button("Take the Other One") {
-                    guard Clipboard.copy(text) else { return error = Clipboard.failure }
+                    guard Clipboard.copy(written) else { return error = Clipboard.failure }
                     (title, text) = (other.title, other.text)
                     started = (other.title, other.text)
                 }
                 Button("Keep Editing", role: .cancel) {}
             } message: { _ in
-                Text("Another window or device saved it while you were writing. If you take the other one, your text is copied.")
+                Text("Another window or device saved it while you were writing. If you take the other one, your title and text are copied.")
             }
             .confirmationDialog(
                 isNew ? "This folder was deleted" : "This entry was deleted", isPresented: $isDeleted, titleVisibility: .visible
@@ -125,8 +125,7 @@ struct EntryEditor: View {
                     Button("Save as a New Entry") { save(asNewIn: entry.folder) }
                 }
                 Button("Copy the Text and Close") {
-                    // The title too: nothing else has it any more.
-                    guard Clipboard.copy(title.isBlank ? text : "\(title)\n\n\(text)") else { return error = Clipboard.failure }
+                    guard Clipboard.copy(written) else { return error = Clipboard.failure }
                     dismiss()
                 }
                 Button("Keep Editing", role: .cancel) {}
@@ -140,14 +139,17 @@ struct EntryEditor: View {
         }
     }
 
+    /// All of it: nothing else has it any more.
+    private var written: String { title.isBlank ? text : "\(title)\n\n\(text)" }
+
     private var isNew: Bool { if case .new = subject { true } else { false } }
 
     /// When it fails, the editor stays open with what the user wrote. `folder` gets it as a new entry.
     private func save(deletingRecording: Bool = false, asNewIn folder: String? = nil) {
         isSaving = true
-        let (title, text) = (title.trimmingCharacters(in: .whitespacesAndNewlines), text)
+        let (trimmed, text) = (title.trimmingCharacters(in: .whitespacesAndNewlines), text)
         // Only what the user changed: the rest may have changed elsewhere meanwhile.
-        let newTitle = title == started.title ? nil : TextChange(from: started.title, to: title)
+        let newTitle = title == started.title ? nil : TextChange(from: started.title, to: trimmed)
         let newText = text == started.text ? nil : TextChange(from: started.text, to: text)
         let subject = folder.map { .new(folder: $0) } ?? subject
         Task {
@@ -155,7 +157,7 @@ struct EntryEditor: View {
             do {
                 let new = try await library.inOrder { core -> String? in
                     switch subject {
-                    case .new(let folder): return try core.addEntry(folder: folder, title: title, markdown: text)
+                    case .new(let folder): return try core.addEntry(folder: folder, title: trimmed, markdown: text)
                     case .entry(let entry, _):
                         try core.editEntry(
                             id: entry.id, title: newTitle, markdown: newText, deletingRecording: deletingRecording)
@@ -190,7 +192,8 @@ struct EntryEditor: View {
         guard case .entry(let entry, _) = subject else { return }
         do {
             other = try await library.ask { core in
-                Other(title: try core.entry(id: entry.id).title, text: try core.markdown(id: entry.id))
+                let now = try core.entryForEditing(id: entry.id)
+                return Other(title: now.title, text: now.markdown)
             }
         } catch LibraryError.EntryDeleted {
             isDeleted = true

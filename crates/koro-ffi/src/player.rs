@@ -461,7 +461,7 @@ mod tests {
             let library = Library::open(root.path()).unwrap();
             let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
             let folder = library.add_folder(new, None, None).unwrap();
-            let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta").unwrap();
+            let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta", None).unwrap();
             let player =
                 KoroPlayer::new(Arc::new(KoroLibrary(library)), Arc::new(KoroModels::new(root.path().join("Models"))));
             Self { root, player, entry }

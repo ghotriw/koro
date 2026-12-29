@@ -25,6 +25,8 @@ if [ "$1" = emulator ]; then
     argument=-Pandroid.testInstrumentationRunnerArguments
     ./gradlew --quiet :app:connectedDebugAndroidTest ${ONLY:+$argument.class=$ONLY} ${models:+$argument.models=$models} \
         ${DOWNLOADS:+$argument.downloads=1}
+    # Gradle calls it a success when the app could not be installed and nothing ran.
+    grep -q '<testcase' app/build/outputs/androidTest-results/connected/debug/*.xml || { echo "No test ran" >&2; exit 1; }
 else
     ./gradlew --quiet :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
 fi

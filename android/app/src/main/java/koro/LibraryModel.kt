@@ -32,6 +32,8 @@ import uniffi.koro.LibraryObserver
 import uniffi.koro.PlayerEvent
 import uniffi.koro.RecordingFormat
 
+class TextDocument(val fallback: String, val name: () -> String?, val copy: (File) -> Unit)
+
 /** The library of the app, for the screens. */
 val LocalLibrary = staticCompositionLocalOf<LibraryModel> { error("There is no library here") }
 
@@ -66,6 +68,10 @@ class LibraryModel(
     awake: Awake? = null,
     free: () -> ULong = { ULong.MAX_VALUE },
 ) {
+    private val editors = mutableMapOf<String, EditorSave>()
+    fun editor(key: String) = editors.getOrPut(key) { EditorSave(this, scope) }
+    fun forgetEditor(key: String) { editors.remove(key) }
+
     private val core = CompletableDeferred<Core>()
     /** One change at a time, in the order they were asked for: of two places the later one stays. */
     private val changes = io.limitedParallelism(1)
@@ -221,6 +227,30 @@ class LibraryModel(
         askInOrder { }
     }
 
+    /** A provider can wait on the network. Only the core call belongs in the queue of changes. */
+    fun importTexts(folder: String, directory: File, documents: List<TextDocument>) = scope.launch {
+        val failures = mutableListOf<String>()
+        for (document in documents) {
+            var name = document.fallback
+            val imported = attempt {
+                withContext(io) {
+                    name = document.name() ?: name
+                    val file = File.createTempFile("text", ".tmp", directory)
+                    try {
+                        document.copy(file)
+                        askInOrder { it.addTextFile(folder, file.path, name) }
+                    } finally {
+                        file.delete()
+                    }
+                }
+            }
+            if (!imported) {
+                failures += "$name: ${problem.orEmpty()}"
+                problem = failures.joinToString("\n")
+            }
+        }
+    }
+
     /** Makes a change. It outlives the screen that asked for it, and shows why it failed. */
     fun change(failed: () -> Unit = {}, work: (KoroLibraryInterface) -> Unit) {
         // It waits in line before this returns, so that the order is that of the calls.
@@ -237,10 +267,23 @@ class LibraryModel(
 
     /** The entry gets a recording, which outlives the screen as a change does. With `agreed` it is aligned then, and those are the recordings the
      * user agreed to lose. `fetch` puts it into the file it is given and says its name. */
-    fun chooseRecording(entry: String, format: RecordingFormat, agreed: List<String>?, copy: File, fetch: (File) -> String?) {
-        if (entry in work.copying) return
+    fun chooseRecording(
+        entry: String, format: RecordingFormat, agreed: List<String>?, copy: File,
+        releaseDraft: (() -> Unit)? = null, fetch: (File) -> String?,
+    ) {
+        if (entry in work.copying) {
+            releaseDraft?.invoke()
+            return
+        }
         scope.launch {
-            val isChosen = attempt { work.chooseFile(entry, format, copy, fetch) }
+            val isChosen = try {
+                attempt { work.chooseFile(entry, format, copy, fetch) }
+            } finally {
+                releaseDraft?.invoke()
+            }
+            if (!isChosen && releaseDraft != null) {
+                problem = "The entry was saved without its recording. " + (problem ?: "Copy cancelled.")
+            }
             // The user can have pressed Play before or meanwhile.
             if (player.held.awaitedFile == entry) alignToListen(entry)
             if (isChosen && agreed != null) changeJobs { it.align(listOf(entry), agreed) }

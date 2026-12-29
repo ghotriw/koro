@@ -75,6 +75,11 @@ class FakeCore : KoroLibraryInterface by nothing {
         unreadable?.let { throw it }
         return OpenText("Book", id, null, text, saved, emptyMap())
     }
+    val imported = mutableListOf<String>()
+    override fun addTextFile(folder: String, file: String, name: String): String {
+        imported += name
+        return name
+    }
     override fun addNote(new: NewNote): String { notes += new; return "note" }
 }
 

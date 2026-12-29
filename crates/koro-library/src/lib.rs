@@ -41,7 +41,7 @@ pub use jobs::{
     BookAudio, ChapterAudio, EntryAudio, Job, JobFailure, JobInput, JobKind, JobTask, Made, Recording, Versions,
 };
 pub use koro_book::TimedWord;
-pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTarget};
+pub use library::{AudioState, Entry, EntryForEditing, Folder, Library, Note, ReadingPlace, TextTarget};
 pub use merge::{Manifest, Merged, Need, Object, Objects};
 pub use notices::Changes;
 pub use playback::{QueueItem, Track, TrackAudio, Whereabouts};

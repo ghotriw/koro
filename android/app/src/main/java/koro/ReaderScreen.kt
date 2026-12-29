@@ -181,6 +181,11 @@ private fun Reader(
 
     val chapter by remember(text) { derivedStateOf { text.chapterAt(model.place) } }
     val copy = rememberCopy()
+    val prefs = remember { context.getSharedPreferences("reader", 0) }
+    var style by remember {
+        mutableStateOf(ReaderStyle(Typeface.valueOf(prefs.getString("font", "Serif")!!),
+            prefs.getInt("size", 18), prefs.getInt("spacing", 140)))
+    }
     var showsChapters by remember { mutableStateOf(false) }
     var showsNotes by rememberSaveable { mutableStateOf(false) }
     var showsAudio by rememberSaveable { mutableStateOf(false) }
@@ -190,6 +195,11 @@ private fun Reader(
                 title = { Text(chapter?.title ?: shown.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton(close) },
                 actions = {
+                    StylePicker(style) {
+                        style = it
+                        prefs.edit().putString("font", it.family.name).putInt("size", it.size).putInt("spacing", it.spacing).apply()
+                        text.pictureChanges += 1
+                    }
                     if (opening.isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
                     // The chapters of a whole book have theirs on its own screen.
                     if (!opening.isBook) IconButton({ showsAudio = true }) { Icon(painterResource(R.drawable.audio), "Audio") }
@@ -231,7 +241,9 @@ private fun Reader(
         },
     ) { padding ->
         // The last lines can be scrolled out from under the button.
-        TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model)
+        androidx.compose.runtime.CompositionLocalProvider(LocalStyle provides style) {
+            TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model)
+        }
     }
     AsksToLeaveChapter(playback)
     model.note?.let { NoteSheet(it) { model.note = null } }
@@ -460,7 +472,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
             val link = MaterialTheme.colorScheme.primary
             val styled = remember(block, link) { text.styled(index, link) }
             val level = (kind as? ReadingBlockKind.Heading)?.level?.toInt()
-            val size = if (level == null) 18 else (30 - 2 * level).coerceAtLeast(18)
+            val size = LocalStyle.current.size(level)
             val color = if (block.quotes > 0u) quiet else MaterialTheme.colorScheme.onSurface
             val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
             val spoken = MaterialTheme.colorScheme.tertiaryContainer
@@ -490,8 +502,8 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                         .semantics { if (actions.isNotEmpty()) customActions = actions },
                     color,
                     fontSize = size.sp,
-                    lineHeight = (size * 1.4).sp,
-                    fontFamily = FontFamily.Serif,
+                    lineHeight = (size * LocalStyle.current.spacing / 100f).sp,
+                    fontFamily = LocalStyle.current.family.font,
                     fontWeight = if (level == null) null else FontWeight.Bold,
                     onTextLayout = { layout ->
                         // The same block laid out again stays where it is.

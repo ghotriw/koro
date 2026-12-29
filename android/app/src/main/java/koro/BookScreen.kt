@@ -39,11 +39,17 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
     val library = LocalLibrary.current
     var book by remember(id) { mutableStateOf<BookPage?>(null) }
     LaunchedEffect(id, library.revision) {
-        library.attempt { book = library.ask { it.book(id) } }
+        library.attempt {
+            try {
+                book = library.ask { it.book(id) }
+            } catch (_: uniffi.koro.LibraryException.FolderDeleted) {
+                close()
+            }
+        }
     }
     Scaffold(topBar = { TopAppBar(
             title = {}, navigationIcon = { BackButton(close) },
-            actions = { IconButton(openAudio) { Icon(painterResource(R.drawable.audio), "Audio") } },
+            actions = { book?.let { FolderActions(it.folder) }; IconButton(openAudio) { Icon(painterResource(R.drawable.audio), "Audio") } },
         ) }) { padding ->
         val shown = book ?: return@Scaffold
         LazyColumn(contentPadding = padding) {
@@ -62,7 +68,12 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
                 } else {
                     ListItem(
                         headlineContent = { Text(text, label) },
-                        trailingContent = if (entry.finishedAt == null) null else ({ Icon(painterResource(R.drawable.check), "Finished") }),
+                        trailingContent = {
+                            androidx.compose.foundation.layout.Row {
+                                if (entry.finishedAt != null) Icon(painterResource(R.drawable.check), "Finished")
+                                Actions("Actions for $text") { FinishedAction(entry, it) }
+                            }
+                        },
                         // Where the item leads, whatever place the chapter had. An auxiliary chapter opens on its own.
                         modifier = Modifier.clickable {
                             open(Opening.of(entry, Opening.Place.Chapter(entry.id, row.anchor)))

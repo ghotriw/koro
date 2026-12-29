@@ -63,7 +63,7 @@ impl Library {
     }
 
     fn new_entry(&self, folder: Uuid, body: &str) -> Uuid {
-        self.add_entry(folder, "Entry".into(), body).unwrap()
+        self.add_entry(folder, "Entry".into(), body, None).unwrap()
     }
 
     fn folder_record(&self, id: Uuid) -> FolderRecord {

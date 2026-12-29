@@ -226,8 +226,9 @@ fn an_entry_does_not_go_into_a_book_nor_a_chapter_out_of_one() {
     for (entry, folder) in [(entry, book), (chapter, folder)] {
         assert!(matches!(library.move_entry(entry, folder), Err(Error::MoveNotPossible)));
     }
-    assert!(matches!(library.add_entry(book, "New".into(), "text"), Err(Error::MoveNotPossible)));
+    assert!(matches!(library.add_entry(book, "New".into(), "text", None), Err(Error::MoveNotPossible)));
     assert!(matches!(library.order_entries(book, &[]), Err(Error::MoveNotPossible)));
+    assert!(matches!(library.entry_for_editing(chapter), Err(Error::ReadOnly)));
     assert!(matches!(library.delete_entry(chapter), Err(Error::ReadOnly)));
     assert!(matches!(library.edit_now(chapter, None, Some("text"), false), Err(Error::ReadOnly)));
 }

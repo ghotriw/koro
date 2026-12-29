@@ -438,8 +438,8 @@ mod tests {
         let library = Library::open(&root.path().join("Library")).unwrap();
         let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
         let folder = library.add_folder(new, None, None).unwrap();
-        let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta").unwrap();
-        let other = library.add_entry(folder, "Two".into(), "one two").unwrap();
+        let entry = library.add_entry(folder, "One".into(), "alpha beta gamma delta", None).unwrap();
+        let other = library.add_entry(folder, "Two".into(), "one two", None).unwrap();
         let place = Place { entry: other, offset: 0, text: library.entry(other).unwrap().text };
         let library = Arc::new(KoroLibrary(library));
 

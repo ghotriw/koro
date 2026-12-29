@@ -14,13 +14,61 @@ a recording step by step and aligns it, `fit.rs` has the rule, and the player wa
 both apps converts the recordings (18). Both apps have the screens, and Play has the chosen file aligned. All of it was tried in a simulator and in an
 emulator, with the real files dialog and the real aligner: a recording that was made 1.25 times faster has every word within 0.15 s of its place. A chapter of 56 minutes (8,600 words) took the
 Redmi 7 minutes with the app on the screen: 3:37 to convert it, 3:33 to align it, with 422 MB of memory at most. To be done: a book aligned by the developer on each phone, and the
-slider of the lock screen. A new entry with a recording (23) is there on Apple alone, since Android cannot write entries before 4d.
+slider of the lock screen. A new entry with a recording (23) came to Android in 4d.
 
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
 sheet in its reader. A book is made whole and then plays, with the real engine, in a simulator and in an emulator. The developer tried it on both
 phones (29 December): on the Redmi speech comes at once after Play in the middle of the work, and the chapter goes on after the pause; on the iPhone it goes on after a minute in
 the background.
+
+**4d. Android library (29 December).** The library can make folders, edit and move folders and books, and delete them with
+the count and the membership the user agreed to. A folder takes Markdown entries and text files. An entry can be edited,
+moved, put in order, marked finished or unfinished, copied and deleted. A chapter can be marked from the contents of its book.
+Notes at the top of the library lead to their place. A new entry is saved first, then the recording is copied and queued for
+alignment with the tools of 4c. A failure to copy leaves the text in the library.
+
+Android reads the original title and Markdown together with `entryForEditing`, also on a conflict. The editor compares
+the title before trimming a replacement, so editing the body alone leaves spaces in an imported title intact. On a conflict the user can keep
+writing, take the other version after copying their own title and text, or replace only the fields they edited. Losing a recording needs
+a separate yes. After deletion the text can be copied or saved as a new entry if the folder is still there.
+
+On Android each entry, each note comment and each folder's new entry has a private draft file outside the library. This
+supersedes the in-memory limit in phase 2. A worker replaces the file atomically with the latest pending edit, including
+the original values for conflict checks. A new draft also has a UUID. Before asking the core to add the entry, the
+editor waits until that UUID and the latest text are on disk. The core checks the ID in the transaction that adds the
+entry. A repeat returns the same ID without touching a later edit. A tombstone gives EntryDeleted. The explicit
+“Save as a new entry” action generates another UUID. `addEntryWithId` is a call of its own, and Apple, whose drafts are not kept, uses `addEntry`.
+A draft file that is damaged is given up with a message, so that the entry can be edited.
+
+On reopening, a draft whose ID names an existing entry has already been saved. The editor removes it and starts
+fresh. EntryDeleted on a read also covers an ID never used, so the draft stays. Other read errors leave the draft in
+place and are shown. A cleanup failure after commit is reported separately and cannot turn Save back on.
+
+Text files are copied one at a time in selection order. Fetching a document and preparing a cover run outside the
+queue of library changes. A failed import names the file and the next one is still tried. The entry title takes one
+line, with the buttons outside the scrolling fields. An unchanged folder name keeps its original spaces.
+
+Entry, comment and folder saves belong to the process's library model. A restored screen uses its saved key to find
+the pending save or its result. The folder editor keeps the original ID and properties across the cover picker, so a
+change made elsewhere to an untouched property survives. A recording in a draft has a persisted read grant when the
+provider allows one. The user is told when access is temporary. A file that cannot be opened before Save leaves the
+draft in place. Once the core returns the new ID, the editor attempts draft cleanup before starting the copy. The grant is released on removal, discard or completion of the copy, including failure. A failed copy leaves
+the saved entry and reports why it has no recording.
+
+Android uses a list with menus and Move up/down, the system document picker for covers and audio, and a sheet for all
+notes. Its reader uses Android font families, 12–40 sp and line spacing from 100 to 200 percent. The defaults stay at
+18 sp serif and 140 percent to keep the previous layout. These choices are local to the device. Visual polish is in phase 6.
+
+**4d checks.** The JVM tests restore a long entry and comment in fresh models, check the original values and remove the
+draft. On the API 35 emulator the tests create a folder and entry, edit through a conflict and a deletion, discard a draft,
+mark both ways and choose a font. They also use the real core for moves, ordering, text import, notes and deletion with
+changed contents. A JVM test recreates the editor during the add and checks the single entry and the recording with a fake worker.
+The parent checks the disk after ending a child JVM immediately after a simulated commit and during the audio copy.
+The tests also inject a failed deletion and a blocked download. The Rust test retries the same ID after an edit and
+after deletion. The emulator restores the
+screen during an add and restores a folder editor after another change to the folder. The full picker and alignment
+on the Redmi and an actual Android process kill while writing remain to be tried.
 
 Until 4e Android works only while the system lets the app: Koro keeps the screen on while it makes something, and on the iPhone too.
 

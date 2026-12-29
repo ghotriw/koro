@@ -321,3 +321,30 @@ fn a_collection_resumes_at_an_entry_and_a_book_at_its_place() {
     assert_eq!(library.folder(book).unwrap().reading_place.unwrap().offset, two.text_length);
     assert_eq!(library.names(None)[0], "Test Book");
 }
+
+#[test]
+fn the_editor_reads_the_title_and_source_together() {
+    let Edited { library, entry } = entry_with("Before");
+    library.edit_now(entry, Some(" Revised "), Some("**After**"), false).unwrap();
+    let both = library.entry_for_editing(entry).unwrap();
+    assert_eq!((both.title.as_str(), both.markdown.as_str()), (" Revised ", "**After**"));
+    library.delete_entry(entry).unwrap();
+    assert!(matches!(library.entry_for_editing(entry), Err(Error::EntryDeleted)));
+}
+
+#[test]
+fn a_draft_can_be_added_once_even_after_an_edit_or_deletion() {
+    let library = library();
+    let folder = library.new_folder("Mine", None);
+    let id = Uuid::new_v4();
+    let add = || library.add_entry(folder, "First".into(), "Body", Some(id));
+    assert_eq!(add().unwrap(), id);
+    library.edit_now(id, Some("Other"), Some("Revised"), false).unwrap();
+    assert_eq!(add().unwrap(), id);
+    assert_eq!(library.entries(folder).unwrap().len(), 1);
+    let saved = library.entry_for_editing(id).unwrap();
+    assert_eq!((saved.title.as_str(), saved.markdown.as_str()), ("Other", "Revised"));
+    library.delete_entry(id).unwrap();
+    assert!(matches!(add(), Err(Error::EntryDeleted)));
+    assert!(library.entries(folder).unwrap().is_empty());
+}

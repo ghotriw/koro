@@ -1,6 +1,7 @@
 package koro
 
 import android.content.Context
+import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.format.Formatter
@@ -106,7 +107,7 @@ fun RecordingRows() {
 }
 
 /** The entry a file is picked for. It outlives the activity, which the system can end while its own screen picks the file. */
-private data class Picking(val entry: String, val title: String, /** The recording it has. */ val recording: String?, val aligns: Boolean) : Serializable
+data class Picking(val entry: String, val title: String, /** The recording it has. */ val recording: String?, val aligns: Boolean) : Serializable
 
 /** Lets the user pick a recording for an entry and asks for its speed. Call what it gives with the entry, and whether the file is aligned at once: in a
  * book the user chooses files for several chapters first. */
@@ -120,17 +121,7 @@ fun rememberRecordingPicker(): (Entry, Boolean) -> Unit {
     val (asked, uri) = picking to file
     if (asked != null && uri != null) RecordingDialog(asked, uri, close = { file = null }) { tempo ->
         file = null
-        library.chooseRecording(
-            asked.entry, RecordingSettings(context).format(tempo), if (asked.aligns) listOfNotNull(asked.recording) else null,
-            File(context.cacheDir, "${UUID.randomUUID()}.recording"),
-        ) {
-            // The copy, and the library copies it once more, with what it wants for safety.
-            val needed = documentSize(context, uri)?.let { size -> size * 5 / 2 }
-            if (needed != null && needed.toULong() > freeSpace(context, context.cacheDir)) {
-                throw IOException("Not enough space: ${Formatter.formatFileSize(context, needed)} are needed")
-            }
-            fetchDocument(context, uri, it)
-        }
+        attachRecording(library, context, asked.entry, uri, tempo, if (asked.aligns) listOfNotNull(asked.recording) else null)
     }
     return { entry, aligns ->
         picking = Picking(entry.id, entry.title.ifEmpty { "Untitled" }, entry.audioHash.takeIf { entry.hasRecording }, aligns)
@@ -138,8 +129,56 @@ fun rememberRecordingPicker(): (Entry, Boolean) -> Unit {
     }
 }
 
+fun keepRecording(context: Context, uri: Uri, library: LibraryModel) {
+    try {
+        context.contentResolver.takePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: SecurityException) {
+        library.problem = "This provider only allows temporary access. Your text is kept. You may need to choose the recording again."
+    }
+}
+
+fun releaseRecording(context: Context, uri: Uri) {
+    try {
+        context.contentResolver.releasePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: SecurityException) {
+        // A temporary grant, or one that was already revoked.
+    }
+}
+
+private fun unavailable(error: Exception) =
+    IOException("The recording is no longer available. Your draft is kept. Remove the recording or choose it again.", error)
+
+suspend fun checkRecording(context: Context, uri: Uri) = withContext(Dispatchers.IO) {
+    try {
+        context.contentResolver.openInputStream(uri)?.use { } ?: throw IOException()
+    } catch (error: IOException) {
+        throw unavailable(error)
+    } catch (error: SecurityException) {
+        throw unavailable(error)
+    } catch (error: IllegalArgumentException) {
+        throw unavailable(error)
+    }
+}
+
+fun attachRecording(
+    library: LibraryModel, context: Context, entry: String, uri: Uri, tempo: Double, agreed: List<String>?, fromDraft: Boolean = false,
+) {
+    library.chooseRecording(
+        entry, RecordingSettings(context).format(tempo), agreed,
+        File(context.cacheDir, "${UUID.randomUUID()}.recording"),
+        releaseDraft = if (fromDraft) ({ releaseRecording(context, uri) }) else null,
+    ) {
+        // The copy, and the library copies it once more, with what it wants for safety.
+        val needed = documentSize(context, uri)?.let { size -> size * 5 / 2 }
+        if (needed != null && needed.toULong() > freeSpace(context, context.cacheDir)) {
+            throw IOException("Not enough space: ${Formatter.formatFileSize(context, needed)} are needed")
+        }
+        fetchDocument(context, uri, it)
+    }
+}
+
 @Composable
-private fun RecordingDialog(asked: Picking, uri: Uri, close: () -> Unit, choose: (Double) -> Unit) {
+fun RecordingDialog(asked: Picking, uri: Uri, close: () -> Unit, choose: (Double) -> Unit) {
     val context = LocalContext.current
     val name by produceState("", uri) {
         // What cannot be named is told when it cannot be read.
@@ -175,10 +214,14 @@ private fun RecordingDialog(asked: Picking, uri: Uri, close: () -> Unit, choose:
 
 /** Copies a document of another app and returns its name. Both can take long, and the other app can refuse. */
 fun fetchDocument(context: Context, uri: Uri, copy: File): String? {
+    copyDocument(context, uri, copy)
+    return try { documentName(context, uri) } catch (_: RuntimeException) { null }
+}
+
+fun copyDocument(context: Context, uri: Uri, copy: File) {
     try {
         val source = context.contentResolver.openInputStream(uri) ?: throw IOException("The file cannot be read")
         source.use { from -> copy.outputStream().use(from::copyTo) }
-        return documentName(context, uri)
     } catch (error: RuntimeException) {
         // Such as a SecurityException, when there is no right to read it.
         throw IOException("The file cannot be read", error)

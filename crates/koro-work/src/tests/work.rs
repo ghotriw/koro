@@ -291,7 +291,7 @@ fn app_on(units: &'static [Unit]) -> Box<App> {
 
 impl App {
     fn entry(&self, text: &str) -> Uuid {
-        self.library.add_entry(self.folder, "Entry".into(), text).unwrap()
+        self.library.add_entry(self.folder, "Entry".into(), text, None).unwrap()
     }
 
     fn versions(&self) -> impl Fn(&str) -> String {

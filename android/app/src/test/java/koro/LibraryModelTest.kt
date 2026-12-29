@@ -47,6 +47,37 @@ class LibraryModelTest {
         assertEquals(1, library.entryRevision)
     }
 
+    @Test fun waitingForACloudFileDoesNotBlockChangesAndABadFileDoesNotStopTheBatch() = runTest {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val library = library(core, backgroundScope, kotlinx.coroutines.Dispatchers.IO)
+        library.open()
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val changed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        try {
+            val job = library.importTexts("folder", dir, listOf(
+                TextDocument("first", { "First.md" }) {
+                    entered.complete(Unit)
+                    check(resume.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                },
+                TextDocument("bad", { "Broken.txt" }) { throw IOException("Offline") },
+                TextDocument("last", { "Last.txt" }) {},
+            ))
+            entered.await()
+            library.change { changed.complete(Unit) }
+            changed.await()
+            assertEquals(emptyList<String>(), core.imported)
+            resume.countDown()
+            job.join()
+            assertEquals(listOf("First.md", "Last.txt"), core.imported)
+            assertEquals("Broken.txt: Offline", library.problem)
+            assertEquals(0, dir.listFiles()!!.size)
+        } finally {
+            resume.countDown()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun changesKeepTheirOrder() = runTest {
         val library = library(core, CoroutineScope(StandardTestDispatcher(testScheduler)), StandardTestDispatcher(testScheduler))
         val done = mutableListOf<Int>()

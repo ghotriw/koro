@@ -196,7 +196,7 @@ struct FolderEditor: View {
     /// When it fails, the editor stays open with what the user entered.
     private func save() {
         isSaving = true
-        let new = FolderProperties(name: trimmedName, icon: icon, continuousPlayback: isContinuous)
+        let new = FolderProperties(name: name == folder?.name ? name : trimmedName, icon: icon, continuousPlayback: isContinuous)
         let image: Data? = if case .image(let data) = cover { data } else { nil }
         let changesCover = cover != .unchanged
         Task {

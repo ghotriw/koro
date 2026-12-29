@@ -10,7 +10,7 @@ sealed interface Route : Serializable
 
 data object SettingsRoute : Route { private fun readResolve(): Any = SettingsRoute }
 
-data class FolderRoute(val id: String) : Route
+data class FolderRoute(val id: String, val isBook: Boolean) : Route
 
 /** The audio of a book. */
 data class AudioRoute(val book: String) : Route

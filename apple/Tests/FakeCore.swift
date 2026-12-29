@@ -112,6 +112,7 @@ final class FakeCore: KoroLibraryProtocol {
         try importCalls.call(request.fileName ?? "")
     }
 
+    func addEntryWithId(folder: String, title: String, markdown: String, id: String) throws -> String { throw Broken() }
     func addEntry(folder: String, title: String, markdown: String) throws -> String { throw Broken() }
     func addFolder(new: FolderProperties, cover: Data?, parent: String?) throws -> String { throw Broken() }
     func addNote(new: NewNote) throws -> String { throw Broken() }
@@ -123,6 +124,7 @@ final class FakeCore: KoroLibraryProtocol {
     func deleteNote(id: String) throws { throw Broken() }
     func editEntry(id: String, title: TextChange?, markdown: TextChange?, deletingRecording: Bool) throws { throw Broken() }
     func entries(folder: String) throws -> [Entry] { throw Broken() }
+    func entryForEditing(id: String) throws -> EntryForEditing { throw Broken() }
     func markdown(id: String) throws -> String { throw Broken() }
     func moveEntry(id: String, folder: String) throws { throw Broken() }
     func moveFolder(id: String, parent: String?) throws { throw Broken() }

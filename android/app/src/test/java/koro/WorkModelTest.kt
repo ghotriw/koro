@@ -172,7 +172,7 @@ class WorkModelTest {
         val format = RecordingFormat(1.25, 64_000u, false)
         fun choose(entry: String, agreed: List<String>?, fetch: (File) -> String?): File {
             val copy = File.createTempFile("koro", null)
-            library.chooseRecording(entry, format, agreed, copy, fetch)
+            library.chooseRecording(entry, format, agreed, copy, fetch = fetch)
             runCurrent()
             assertEquals(setOf<String>() to false, library.work.copying to copy.exists())
             return copy
@@ -180,9 +180,23 @@ class WorkModelTest {
         choose("a", listOf("old")) { assertEquals(setOf("a"), library.work.copying); it.writeText("sound"); "Глава 1.mp3" }
         choose("b", null) { it.writeText("other"); null }
         assertEquals(listOf(listOf("a", "sound", "Глава 1.mp3"), listOf("b", "other", "Recording")), core.chosen)
+        choose("new", emptyList()) { it.writeText("New recording"); "new.m4a" }
         choose("c", listOf()) { throw IOException("Broken") }
         assertEquals("Broken", library.problem)
-        assertEquals(listOf(listOf("a") to listOf("old")), core.aligned)
+        assertEquals(listOf(listOf("a") to listOf("old"), listOf("new") to emptyList()), core.aligned)
+    }
+
+    @Test fun aFailedCopyReleasesAccessAndExplainsWhatWasSaved() = runTest {
+        val library = library()
+        var released = false
+        val file = File.createTempFile("koro", null)
+        library.chooseRecording("new", RecordingFormat(1.0, 64000u, false), emptyList(), file, { released = true }) {
+            throw IOException("File removed")
+        }
+        runCurrent()
+        assertEquals(true, released)
+        assertEquals("The entry was saved without its recording. File removed", library.problem)
+        assertEquals(0, core.aligned.size)
     }
 
     @Test fun playWaitsForTheFileThatIsCopied() = runTest {

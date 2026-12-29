@@ -229,7 +229,7 @@ mod tests {
         let library = Library::open(root.path()).unwrap();
         let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
         let folder = library.add_folder(new, None, None).unwrap();
-        let entry = library.add_entry(folder, "One".into(), text).unwrap();
+        let entry = library.add_entry(folder, "One".into(), text, None).unwrap();
         let place = Place { entry, offset: 0, text: library.entry(entry).unwrap().text };
         let loads = Arc::new(AtomicUsize::new(0));
         let used = Arc::new(Mutex::new(vec![]));
@@ -542,7 +542,7 @@ mod tests {
         let library = Library::open(&root.path().join("library")).unwrap();
         let new = FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
         let folder = library.add_folder(new, None, None).unwrap();
-        let entry = library.add_entry(folder, "One".into(), "Alpha beta.").unwrap();
+        let entry = library.add_entry(folder, "One".into(), "Alpha beta.", None).unwrap();
         let place = Place { entry, offset: 0, text: library.entry(entry).unwrap().text };
         let (library, models) = (Arc::new(KoroLibrary(library)), root.path().join("Models"));
         for (is_there, expected) in [(false, State::Waiting(Waiting::Model)), (true, State::Preparing)] {

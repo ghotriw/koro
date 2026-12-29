@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use koro_book::TextIdentity;
 use koro_library::{
-    AudioOrigin, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit, Entry, Folder,
-    FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText, OpeningPlace, ReadingBlock,
-    ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech, TextChange, TextTarget,
-    Time, TimedWord, Uuid,
+    AudioOrigin, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit, Entry,
+    EntryForEditing, Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText,
+    OpeningPlace, ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind,
+    Speech, TextChange, TextTarget, Time, TimedWord, Uuid,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -118,6 +118,12 @@ pub enum AudioState {
     Here(PathBuf),
     Missing,
     Freed,
+}
+
+#[uniffi::remote(Record)]
+pub struct EntryForEditing {
+    pub title: String,
+    pub markdown: String,
 }
 
 #[uniffi::remote(Record)]
@@ -557,7 +563,13 @@ impl KoroLibrary {
     // Entries.
 
     pub fn add_entry(&self, folder: Uuid, title: String, markdown: String) -> Result<Uuid> {
-        Ok(self.0.add_entry(folder, title, &markdown)?)
+        Ok(self.0.add_entry(folder, title, &markdown, None)?)
+    }
+
+    /// The same with an ID that the app keeps with its draft: asked again it adds nothing, also after the entry was edited, and one that was
+    /// deleted since is `EntryDeleted`.
+    pub fn add_entry_with_id(&self, folder: Uuid, title: String, markdown: String, id: Uuid) -> Result<Uuid> {
+        Ok(self.0.add_entry(folder, title, &markdown, Some(id))?)
     }
 
     /// Adds a text or Markdown file. `name` is the one the user knows the file by.
@@ -617,6 +629,11 @@ impl KoroLibrary {
     /// Where the link or the note reference at an offset of the entry's text leads.
     pub fn target_at(&self, id: Uuid, offset: u32) -> Result<Option<TextTarget>> {
         Ok(self.0.target_at(id, offset)?)
+    }
+
+    /// What an editor begins with, read at one moment.
+    pub fn entry_for_editing(&self, id: Uuid) -> Result<EntryForEditing> {
+        Ok(self.0.entry_for_editing(id)?)
     }
 
     /// The source of an entry that can be edited.

@@ -508,8 +508,8 @@ private struct Reader: View {
                 Button("Edit", systemImage: "pencil") {
                     Task {
                         await library.attempt(in: window) {
-                            let text = try await library.ask { try $0.markdown(id: entry.id) }
-                            edited = .entry(entry, markdown: text)
+                            let now = try await library.ask { try $0.entryForEditing(id: entry.id) }
+                            edited = .entry(entry, now)
                         }
                     }
                 }

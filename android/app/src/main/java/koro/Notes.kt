@@ -28,8 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,12 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import uniffi.koro.EntryNote
 import uniffi.koro.KoroLibraryInterface
 import uniffi.koro.LibraryException
@@ -55,23 +50,31 @@ import uniffi.koro.TextChange
 fun loadNotes(library: KoroLibraryInterface, id: String, isBook: Boolean): List<NoteSection> =
     library.notes(if (isBook) NotesScope.Book(id) else NotesScope.Entry(id))
 
-private val NoteSection.title: String get() = entry?.title.orEmpty()
+private val NoteSection.title: String get() = entry?.title ?: "Without Entry"
 
 /** The quote, followed by the comment if there is one. */
 val EntryNote.copied: String get() = if (comment.isEmpty()) quote else "$quote\n\n$comment"
 
-fun copied(chapters: List<NoteSection>, isBook: Boolean): String = chapters.joinToString("\n\n\n") { chapter ->
-    (listOfNotNull(chapter.title.takeIf { isBook }) + chapter.notes.map { it.copied }).joinToString("\n\n")
+val NoteSection.heading get() = book?.let { "$it — $title" } ?: title
+
+fun NoteSection.opening(note: EntryNote): Opening? = entry?.let {
+    val place = note.range?.let { range -> Opening.Place.Chosen(note, range.start.toInt()) }
+        ?: if (book != null) Opening.Place.Chapter(it.id, null) else Opening.Place.Saved
+    Opening.of(it, place)
+}
+
+fun copied(chapters: List<NoteSection>, isBook: Boolean, all: Boolean = false): String = chapters.joinToString("\n\n\n") { chapter ->
+    (listOfNotNull(if (all) chapter.heading else chapter.title.takeIf { isBook }) + chapter.notes.map { it.copied }).joinToString("\n\n")
 }
 
 /** `current` is the chapter that is read now: the list opens at its notes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit, choose: (EntryNote) -> Unit) {
+fun NotesSheet(id: String?, isBook: Boolean, current: String?, close: () -> Unit, openAll: ((Opening) -> Unit)? = null, choose: (EntryNote) -> Unit) {
     val library = LocalLibrary.current
     var chapters by remember { mutableStateOf<List<NoteSection>?>(null) }
-    LaunchedEffect(id, library.noteRevision, library.entryRevision) {
-        library.attempt { chapters = library.ask { loadNotes(it, id, isBook) } }
+    LaunchedEffect(id, library.noteRevision, library.entryRevision, if (id == null) library.folders else null) {
+        library.attempt { chapters = library.ask { if (id == null) it.notes(NotesScope.All) else loadNotes(it, id, isBook) } }
     }
     // Writing outlives a turn of the phone.
     var edited by rememberSaveable { mutableStateOf<String?>(null) }
@@ -81,7 +84,7 @@ fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit,
         val shown = chapters ?: return@ModalBottomSheet
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("Notes", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            if (shown.isNotEmpty()) TextButton({ copy(copied(shown, isBook)) }) { Text("Copy all") }
+            if (shown.isNotEmpty()) TextButton({ copy(copied(shown, isBook, id == null)) }) { Text("Copy all") }
         }
         if (shown.isEmpty()) {
             Text(
@@ -99,7 +102,7 @@ fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit,
             for (chapter in shown) {
                 if (isBook) item(chapter.id) {
                     Text(
-                        chapter.title,
+                        if (id == null) chapter.heading else chapter.title,
                         Modifier.padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
                         MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.titleSmall,
@@ -108,7 +111,10 @@ fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit,
                 items(chapter.notes, key = { it.id }) { note ->
                     NoteRow(
                         note,
-                        open = { choose(note) },
+                        open = {
+                            if (openAll == null) choose(note)
+                            else chapter.opening(note)?.let(openAll)
+                        },
                         copy = { copy(note.copied) },
                         edit = { edited = note.id },
                         delete = { library.change { it.deleteNote(note.id) } },
@@ -120,8 +126,7 @@ fun NotesSheet(id: String, isBook: Boolean, current: String?, close: () -> Unit,
     val shown = chapters ?: return
     edited?.let { id ->
         val note = shown.firstNotNullOfOrNull { chapter -> chapter.notes.find { it.id == id } }
-        CommentEditor(id, note, copy) {
-            Draft.drop(id)
+        CommentEditor(id, note) {
             edited = null
         }
     }
@@ -157,80 +162,48 @@ private fun NoteRow(note: EntryNote, open: () -> Unit, copy: () -> Unit, edit: (
     )
 }
 
-/** A comment that is being written. `started` is what the user started from. */
-class Draft(val note: String, val started: String, written: String = started) {
-    // The user goes on after what is there.
-    var text by mutableStateOf(TextFieldValue(written, TextRange(written.length)))
-
-    companion object {
-        /** Those that were on the screen when it was taken down, such as for a turn of the phone. */
-        private val kept = HashMap<String, Draft>()
-        /** Android ends an app that wants to keep about a megabyte for all its screens. */
-        const val LONGEST = 20_000
-
-        /** A long one outlives the screen, but not the process. */
-        val Saver = listSaver<Draft, String>(
-            save = {
-                kept[it.note] = it
-                val written = it.text.text
-                if (it.started.length + written.length > LONGEST) listOf(it.note) else listOf(it.note, it.started, written)
-            },
-            restore = { saved -> kept.remove(saved[0]) ?: if (saved.size == 3) Draft(saved[0], saved[1], saved[2]) else null },
-        )
-
-        /** It is saved, or given up. */
-        fun drop(note: String) { kept.remove(note) }
-    }
-}
-
 /** Stays open with what the user wrote until it is saved or they give it up. `note` is as it is now; none when it was deleted
  * meanwhile. */
 @Composable
-private fun CommentEditor(id: String, note: EntryNote?, copy: (String) -> Unit, close: () -> Unit) {
-    val library = LocalLibrary.current
-    val scope = rememberCoroutineScope()
-    val draft = rememberSaveable(id, saver = Draft.Saver) { Draft(id, note?.comment.orEmpty()) }
-    var isSaving by remember { mutableStateOf(false) }
-    var asksToDiscard by remember { mutableStateOf(false) }
-    var asksToReplace by remember { mutableStateOf(false) }
-
-    fun save(from: String) {
-        isSaving = true
-        scope.launch {
-            try {
-                val isDone = library.attempt {
-                    try {
-                        library.askInOrder { it.setComment(id, TextChange(from, draft.text.text.trim())) }
-                    } catch (_: LibraryException.ChangedMeanwhile) {
-                        asksToReplace = true
-                    }
-                }
-                if (isDone && !asksToReplace) close()
-            } finally {
-                isSaving = false
-            }
-        }
+private fun CommentEditor(id: String, note: EntryNote?, dismiss: () -> Unit) {
+    val operation = editorSave(dismiss)
+    if (operation.done) return
+    val copy = rememberCopyThen()
+    val writing = writing("note-$id") { Draft(note?.comment.orEmpty()) }
+    val draft = writing.value
+    if (draft == null) {
+        if (writing.failed) Question("The comment could not be opened.", dismiss) {}
+        return
     }
-    val hasChanges = draft.text.text != draft.started
+    fun close() {
+        writing.drop()
+        dismiss()
+    }
+    val isSaving = operation.busy
+    var asksToDiscard by remember { mutableStateOf(false) }
+    val asksToReplace = operation.conflict is LibraryException.ChangedMeanwhile
+
+    fun save(from: String) = operation.comment(writing, id, TextChange(from, draft.text.trim()))
+    val hasChanges = draft.text != draft.started
     fun leave() {
         if (isSaving) return
         if (hasChanges) asksToDiscard = true else close()
     }
-    val isGone = note == null
-    LaunchedEffect(isGone) { if (isGone && !hasChanges) close() }
+    val isGone = note == null || operation.conflict is LibraryException.NoteDeleted
+    LaunchedEffect(isGone) { if (isGone && !hasChanges && !isSaving) close() }
 
     AlertDialog(
         onDismissRequest = ::leave,
         title = { Text(if (isGone) "This note was deleted" else "Comment") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (note == null) Text("Your comment cannot be saved any more, but you can copy it.")
+                if (isGone || note == null) Text("Your comment cannot be saved any more, but you can copy it.")
                 else Text(note.quote, maxLines = 4, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Serif)
-                OutlinedTextField(draft.text, { draft.text = it }, Modifier.fillMaxWidth(), enabled = !isSaving, minLines = 3)
+                OutlinedTextField(draft.text, { writing.update(draft.copy(text = it)) }, Modifier.fillMaxWidth(), enabled = !isSaving, minLines = 3)
             }
         },
         confirmButton = {
-            if (isGone) TextButton({ copy(draft.text.text) }) { Text("Copy") }
+            if (isGone) TextButton({ copy(draft.text, ::close) }, enabled = !isSaving) { Text("Copy the comment and close") }
             else TextButton({ save(draft.started) }, enabled = !isSaving) { Text("Save") }
         },
         dismissButton = { TextButton(::leave, enabled = !isSaving) { Text("Cancel") } },
@@ -238,19 +211,19 @@ private fun CommentEditor(id: String, note: EntryNote?, copy: (String) -> Unit, 
     if (asksToDiscard) AlertDialog(
         onDismissRequest = { asksToDiscard = false },
         text = { Text("Discard your changes?") },
-        confirmButton = { TextButton(close) { Text("Discard") } },
+        confirmButton = { TextButton(::close) { Text("Discard") } },
         dismissButton = { TextButton({ asksToDiscard = false }) { Text("Keep editing") } },
     )
     if (asksToReplace && note != null) AlertDialog(
-        onDismissRequest = { asksToReplace = false },
+        onDismissRequest = { operation.conflict = null },
         text = { Text("The comment was changed elsewhere meanwhile. It is now:\n\n${note.comment.ifEmpty { "(empty)" }}") },
         confirmButton = {
             TextButton({
-                asksToReplace = false
+                operation.conflict = null
                 // What it is now, as the user was shown.
                 save(note.comment)
             }) { Text("Replace it with mine") }
         },
-        dismissButton = { TextButton({ asksToReplace = false }) { Text("Keep editing") } },
+        dismissButton = { TextButton({ operation.conflict = null }) { Text("Keep editing") } },
     )
 }

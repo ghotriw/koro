@@ -304,12 +304,18 @@ impl Library {
 
     /// The Markdown of an entry, to be edited.
     pub fn markdown(&self, id: Uuid) -> Result<String> {
+        Ok(self.entry_for_editing(id)?.markdown)
+    }
+
+    /// Both original fields must belong to the same version, including after a conflict.
+    pub fn entry_for_editing(&self, id: Uuid) -> Result<EntryForEditing> {
         self.read(|store| {
             let record = store.entry(id)?;
             if record.kind != ContentKind::Markdown {
                 return Err(Error::ReadOnly);
             }
-            String::from_utf8(record.source(store)?).map_err(|_| Error::DamagedText)
+            let markdown = String::from_utf8(record.source(store)?).map_err(|_| Error::DamagedText)?;
+            Ok(EntryForEditing { title: record.title, markdown })
         })
     }
 
@@ -417,4 +423,10 @@ fn block_at(anchor: &str, text: &TextProjection) -> Option<String> {
     let blocks = text.blocks().iter().filter(|block| matches!(block.kind, Heading | Paragraph));
     let here = blocks.into_iter().find(|block| block.range.location <= offset && offset <= block.range.end());
     here.and_then(|block| slice(block.range))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct EntryForEditing {
+    pub title: String,
+    pub markdown: String,
 }

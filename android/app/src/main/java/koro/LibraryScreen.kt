@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -56,8 +57,15 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
     val folders = library.folders
     val folder = folders?.find { it.id == folderId }
     var entries by remember(folderId) { mutableStateOf(listOf<Entry>()) }
-    LaunchedEffect(folderId, library.entryRevision) {
-        if (folderId != null) library.attempt { entries = library.ask { it.entries(folderId) } }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(folderId, library.entryRevision, folder != null, editing) {
+        if (folderId != null && editing == null) library.attempt {
+            try {
+                entries = library.ask { it.entries(folderId) }
+            } catch (_: uniffi.koro.LibraryException.FolderDeleted) {
+                close()
+            }
+        }
     }
     DisposableEffect(library) {
         library.showsList(true)
@@ -66,12 +74,33 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importer.importBook(uri, folderId)
     }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var notes by rememberSaveable { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selected ->
+        if (folderId != null) library.importTexts(folderId, context.cacheDir, selected.map { uri ->
+            TextDocument(uri.lastPathSegment ?: "Text.txt", {
+                try { documentName(context, uri) } catch (_: RuntimeException) { null }
+            }) { copyDocument(context, uri, it) }
+        })
+    }
+    if (adding) FolderEditor(null, folderId) { adding = false }
+    if (folderId != null) editing?.let { EntryEditor(folderId, it.ifEmpty { null }) { editing = null } }
+    if (notes) NotesSheet(null, true, null, { notes = false }, openAll = { notes = false; open(it) }) {}
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(folder?.name ?: "Koro") },
                 navigationIcon = { if (folderId != null) BackButton(close) },
                 actions = {
+                    if (folderId == null) IconButton({ notes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
+                    Actions("Add") { choose ->
+                        Action("New folder") { choose { adding = true } }
+                        if (folderId != null) {
+                            Action("New entry") { choose { editing = "" } }
+                            Action("Add text files…") { choose { files.launch(arrayOf("text/*", "application/octet-stream")) } }
+                        }
+                    }
                     if (folderId == null) IconButton({ open(SettingsRoute) }) { Icon(painterResource(R.drawable.settings), "Settings") }
                 },
             )
@@ -81,17 +110,24 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            LazyColumn {
+            LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 100.dp)) {
                 items(folders.orEmpty().filter { it.parent == folderId }, key = { it.id }) { item ->
                     ListItem(
                         headlineContent = { Text(item.name) },
                         supportingContent = { Text(about(item)) },
-                        leadingContent = { Cover(item.cover, 48.dp) },
-                        modifier = Modifier.clickable { open(FolderRoute(item.id)) },
+                        leadingContent = {
+                            if (item.cover == null && item.kind == FolderKind.COLLECTION) Text(symbols.getOrNull(folderIcons.indexOf(item.icon)) ?: "📁")
+                            else Cover(item.cover, 48.dp)
+                        },
+                        trailingContent = { FolderActions(item) },
+                        modifier = Modifier.clickable { open(FolderRoute(item.id, item.kind == FolderKind.BOOK)) },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
-                    ListItem(headlineContent = { Text(entry.title) }, modifier = Modifier.clickable { open(Opening(entry.id, isBook = false)) })
+                    ListItem(headlineContent = { Text(entry.title) },
+                        leadingContent = if (entry.finishedAt == null) null else ({ Icon(painterResource(R.drawable.check), "Finished") }),
+                        trailingContent = { EntryActions(entry, entries) { editing = entry.id } },
+                        modifier = Modifier.clickable { open(Opening(entry.id, isBook = false)) })
                 }
             }
             importer.progress?.let { progress ->

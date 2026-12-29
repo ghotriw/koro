@@ -297,7 +297,7 @@ fn a_library_of_before_there_were_chosen_files_opens() {
     assert!(library.jobs().unwrap().is_empty());
     assert_eq!(library.generate(&[entry], voice(), &one).unwrap(), 1);
     let folder = library.entry(entry).unwrap().folder;
-    library.add_entry(folder, "New".into(), "text").unwrap();
+    library.add_entry(folder, "New".into(), "text", None).unwrap();
 }
 
 /// Another version of Koro can read other text out of the same source. Times in it would be stored as those of the old one.

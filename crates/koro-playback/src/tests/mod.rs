@@ -208,7 +208,7 @@ fn collection(chapters: &[Chapter]) -> Test {
     let mut test = Test::new();
     test.folder = test.new_folder("Mine");
     for chapter in chapters {
-        let entry = test.library().add_entry(test.folder, format!("Entry {}", test.entries.len()), TEXT).unwrap();
+        let entry = test.library().add_entry(test.folder, format!("Entry {}", test.entries.len()), TEXT, None).unwrap();
         test.entries.push(entry);
         if *chapter != Silent {
             test.install(entry, 1.0);

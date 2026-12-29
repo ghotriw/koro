@@ -260,15 +260,32 @@ impl Speech {
 // Entries.
 impl Library {
     /// Adds a Markdown entry at the end of the folder.
-    pub fn add_entry(&self, folder_id: Uuid, title: String, body: &str) -> Result<Uuid> {
-        let text = project(ContentKind::Markdown, body.as_bytes())?;
+    /// Retrying a draft must neither overwrite a later edit nor resurrect a deleted entry.
+    pub fn add_entry(&self, folder_id: Uuid, title: String, body: &str, id: Option<Uuid>) -> Result<Uuid> {
+        // Parse outside the store lock. A retry only needs the ID, even if the supplied text is invalid.
+        let text = project(ContentKind::Markdown, body.as_bytes());
         self.change(|change| {
+            if let Some(id) = id {
+                if EntryRecord::find(change, id)?.is_some() {
+                    return Ok(id);
+                }
+                if Tombstone::find(change, id)?.is_some() {
+                    return Err(Error::EntryDeleted);
+                }
+            }
+            let text = text?;
             if folder(change, folder_id)?.is_imported_book() {
                 return Err(Error::MoveNotPossible);
             }
             let position = next_position(change, folder_id)?;
-            let mut record =
-                EntryRecord::new(Uuid::new_v4(), folder_id, title, ContentKind::Markdown, position, change.now);
+            let mut record = EntryRecord::new(
+                id.unwrap_or_else(Uuid::new_v4),
+                folder_id,
+                title,
+                ContentKind::Markdown,
+                position,
+                change.now,
+            );
             record.set_source(change, body.as_bytes(), &text)?;
             change.note_activity(folder_id)?;
             Ok(record.id)
@@ -281,7 +298,7 @@ impl Library {
         let source = decode_text(&fs::read(file)?)?.replace("\r\n", "\n").replace('\r', "\n");
         let title = header_title(&source).ok().flatten();
         let name = Path::new(name).file_stem().map_or(name.into(), |stem| stem.to_string_lossy().into_owned());
-        self.add_entry(folder_id, title.unwrap_or(name), &source)
+        self.add_entry(folder_id, title.unwrap_or(name), &source, None)
     }
 
     /// Changes an entry's title or text; none leaves it as it is, and what it has already is no change. What becomes of the audio is said at
