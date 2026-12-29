@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use rusqlite::Connection;
 use uuid::Uuid;
 
+use crate::chosen::ChosenRecord;
 use crate::error::Result;
 use crate::jobs::JobRecord;
 use crate::records::{EntryRecord, FolderRecord, NoteRecord};
@@ -25,7 +26,7 @@ pub struct Changes {
     pub places: HashSet<Uuid>,
     /// Entries whose notes changed.
     pub notes: HashSet<Uuid>,
-    /// Entries whose job came, went, failed or is tried again.
+    /// Entries whose job came, went, failed or is tried again, or whose chosen file is another.
     pub jobs: HashSet<Uuid>,
 }
 
@@ -40,7 +41,7 @@ pub fn watch(store: &Connection) -> Result<()> {
     let (folder_places, folder_others): (Vec<&str>, Vec<&str>) =
         FolderRecord::COLUMNS.iter().partition(|column| FOLDER_PLACE.contains(column));
     // In memory: a phone may have no folder for temporary files.
-    let mut sql = String::from("PRAGMA temp_store = MEMORY; CREATE TEMP TABLE touched (kind TEXT, id BLOB);");
+    let mut sql = String::from("PRAGMA temp_store = MEMORY; CREATE TEMP TABLE touched (kind TEXT, id ANY);");
     let mut trigger = |event: &str, table: &str, changed: &[&str], touched: &[(&str, &str)]| {
         let differs: Vec<_> = changed.iter().map(|column| format!("OLD.{column} IS NOT NEW.{column}")).collect();
         let when = if differs.is_empty() { String::new() } else { format!("WHEN {}", differs.join(" OR ")) };
@@ -69,7 +70,20 @@ pub fn watch(store: &Connection) -> Result<()> {
     trigger("INSERT", JobRecord::TABLE, &[], &[("job", "NEW.entry_id")]);
     trigger("DELETE", JobRecord::TABLE, &[], &[("job", "OLD.entry_id")]);
     trigger("UPDATE", JobRecord::TABLE, JobRecord::COLUMNS, &[("job", "NEW.entry_id")]);
+
+    let both = |id| [("entry", id), ("job", id)];
+    trigger("INSERT", ChosenRecord::TABLE, &[], &both("NEW.entry_id"));
+    let gone = |id| [("entry", id), ("job", id), ("chosen file", "OLD.file")];
+    trigger("DELETE", ChosenRecord::TABLE, &[], &gone("OLD.entry_id"));
+    trigger("UPDATE", ChosenRecord::TABLE, &["file"], &gone("NEW.entry_id"));
     Ok(store.execute_batch(&sql)?)
+}
+
+/// The copies of recordings that the store names no more, also of an entry that went with its folder. Asked before `take`.
+pub fn gone_files(store: &Connection) -> Result<Vec<String>> {
+    let mut query = store.prepare_cached("DELETE FROM touched WHERE kind = 'chosen file' RETURNING id")?;
+    let files = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(files)
 }
 
 /// What was noted since the last time. A change that is undone takes its notices with it.

@@ -9,6 +9,10 @@ iPhone the download goes on while the app is in the background. Who throws the a
 `scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 
+Of 4c the rule for a recording that does not fit is measured (22), and the core is there: `chosen.rs` in `koro-library` keeps the chosen files, `work.rs` converts
+a recording step by step and aligns it, `fit.rs` has the rule, and the player waits for a chosen file instead of an `AudioSource`. Missing in the apps:
+the converters, the screens, and Play, which asks for "Align" where the player waits for a `File`.
+
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
 sheet in its reader. A book is made whole and then plays, with the real engine, in a simulator and in an emulator. The developer tried it on both
@@ -46,12 +50,11 @@ The core still starts no thread. The app has one thread for this work, beside th
 - **`tools`** is what the core needs of the system, called on the same thread. The library is free then, but the engine is speaking: nothing
   there may install or delete a model, or wait for that, since it waits for the engine.
   - an encoder: open a file, take samples, finish or drop it;
-  - a conversion of a recording into the final file, with what to leave out at its start and its tempo;
-  - the samples of a final file, for the aligner, if the core cannot decode it itself (18);
+  - a converter of a recording into the final file, with what to leave out at its start and its tempo, which does a piece with each call;
   - the free space;
   - the progress, for the screen only, at most once for a percent.
-- **Whether to go on** is another matter than the progress. The core looks after every block of sound, without a call to the app. A
-  conversion, which the app does, asks the core for every buffer. On the Redmi the engine has to be free within a second after Play;
+- **Whether to go on** is another matter than the progress. The core looks after every block of sound, without a call to the app. Between
+  two pieces of a conversion, which the app does, the core looks too. On the Redmi the engine has to be free within a second after Play;
   a pause of speech takes 0.3 to 0.6 s there today. For the aligner that is ten seconds of the recording, about 0.7 s; its last step
   cannot be stopped, and is measured.
 
@@ -154,6 +157,8 @@ The core still starts no thread. The app has one thread for this work, beside th
 17. **Choosing a file copies it** into the library's folder at once and is known to this device alone. Nothing is aligned
     before "Align", or Play on a chapter that has a chosen file. The copy goes when its audio is installed, when another one is
     chosen, with "Use the Book's Voice", and with the entry. A failed or cancelled job keeps it.
+    Tempo, bit rate and "Stereo" are stored with the choice, so that Play needs no settings; to change them, choose the file again.
+    "Align" over a recording asks first and is told which one the user agreed to lose, as in 15.
     **The synced `AudioSource` goes.** In koro-swift the choice of a file is told to the other devices at once: there the chapter can no longer be
     spoken, and no recording comes until it is aligned. Now an entry is of a recording once it has one, which `AudioOrigin`
     says already. Without audio it is spoken everywhere but on the device where a file is chosen. A recording is given up by
@@ -181,8 +186,22 @@ The core still starts no thread. The app has one thread for this work, beside th
 20. **What is not spoken is not looked for:** the parts from `Transcript::unspoken` are blanked in the text for the aligner, so every
     place stays the same.
 21. **A mistake in the directives is said before the work begins,** with the line it is in.
-22. **Words the recording leaves out get no time.** If the recording has too few of the words, the job fails and the audio stays as it
-    was. Koro-swift installs whatever comes out, also for the wrong file. The limit is found with recordings of other chapters, first in 4c.
+22. **Words the recording leaves out get no time.** If the recording does not fit the text, the job fails and the audio stays as it
+    was. Koro-swift installs whatever comes out, also for the wrong file. **A recording fits when some stretch of the text is surely in it:**
+    - a fifth of the words, but at least 10 and at most 50, or the whole of a shorter text;
+    - their scores are 0.5 on average, where a word that is not found counts as 0;
+    - from the first to the last of them there is at most a second for each word.
+
+    Words the model cannot read, without Latin letters or digits, are left out of the count: nothing tells whether the recording says them.
+
+    Measured on 29 December with 451 pairs of six books of LibriVox and four other recordings: of 198 good ones, also cut to a quarter, in noise, faster or
+    slower, by another reader, it refuses only the six with 5 of 20 words; of 245 wrong ones, other chapters, books and an Italian one, it takes none. The other good
+    ones have at least 0.83, the wrong ones at most 0.44, in 247 pairs with the model of Android too. The share of words that are found
+    does not tell them apart: 24% in a quarter of the right recording, 100% of a short text in the Italian one. Without the limit of the time
+    43 wrong ones pass.
+
+    What it lets through: a part of a chapter, an abridged edition, another translation. Of 120 recordings that were cut, 51 give the 1 to 4 words after the cut a
+    time at the very end of the sound; that is left so. In all 22 whole recordings the last word was found.
 23. **A new entry with a recording** is there at once, with its text and a job. In koro-swift it came only after the alignment, and a
     failure left the user with nothing but the open window.
 
@@ -255,7 +274,7 @@ Each step ends with something to try on both systems, and with a commit once it 
    screen of a book. *Check:* a book on each system, with Play in the middle of the work, and the time until the Redmi's
    engine is free; the app killed during a job leaves no
    half-made audio, and the job starts again.
-3. **4c. Recordings.** First the share of words found in recordings of another chapter, reader or book. Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
+3. **4c. Recordings.** First the share of words found in recordings of another chapter, reader or book (22). Then conversion, directives, aligning, chosen files, entries with a recording. *Check:* a book aligned on each system; a
    whole chapter on the Redmi with its time and memory; the lock screen's slider, which waits for this since 3c.
 4. **4d. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
    hours a day, and MIUI has rules of its own), and long runs on both phones.

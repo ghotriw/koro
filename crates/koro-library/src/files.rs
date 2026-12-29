@@ -20,6 +20,8 @@ pub struct Files {
     pub covers: PathBuf,
     /// A folder for each book, named by its ID, with its images and its source.
     pub books: PathBuf,
+    /// The recordings the user chose, until they are aligned.
+    pub chosen: PathBuf,
     /// What is being made. The store never names anything here.
     pub making: PathBuf,
 }
@@ -29,9 +31,10 @@ impl Files {
         let id: Uuid = store.query_row("SELECT id FROM library", [], |row| row.get(0))?;
         let own = root.join(FOLDER).join(id.to_string());
         let folder = |name| own.join(name);
-        let (audio, covers, books, making) = (folder("Audio"), folder("Covers"), folder("Books"), folder("Making"));
-        let files = Self { audio, covers, books, making };
-        for folder in [&files.audio, &files.covers, &files.books, &files.making] {
+        let (audio, covers, books) = (folder("Audio"), folder("Covers"), folder("Books"));
+        let (chosen, making) = (folder("Chosen"), folder("Making"));
+        let files = Self { audio, covers, books, chosen, making };
+        for folder in [&files.audio, &files.covers, &files.books, &files.chosen, &files.making] {
             fs::create_dir_all(folder)?;
         }
         Ok(files)
@@ -50,11 +53,18 @@ impl Files {
         };
         let audio = named("SELECT audio_file FROM entries WHERE audio_file IS NOT NULL")?;
         let covers = named("SELECT cover_file FROM folders WHERE cover_file IS NOT NULL")?;
+        let chosen = named("SELECT file FROM chosen_files")?;
         let books: Vec<Uuid> =
             store.prepare("SELECT folder_id FROM books")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
         let books = books.iter().map(Uuid::to_string).collect();
         let nothing = HashSet::new();
-        let kinds = [(&self.audio, audio), (&self.covers, covers), (&self.books, books), (&self.making, nothing)];
+        let kinds = [
+            (&self.audio, audio),
+            (&self.covers, covers),
+            (&self.books, books),
+            (&self.chosen, chosen),
+            (&self.making, nothing),
+        ];
         for (folder, names) in kinds {
             for item in fs::read_dir(folder)? {
                 let item = item?;

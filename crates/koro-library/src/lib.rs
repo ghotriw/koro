@@ -5,6 +5,7 @@
 
 mod audio;
 mod change;
+mod chosen;
 mod commands;
 mod delete;
 mod error;
@@ -29,13 +30,16 @@ mod tests;
 mod time;
 mod timings;
 
-pub use audio::{AudioOrigin, AudioSource, NewAudio};
+pub use audio::{AudioOrigin, NewAudio};
 pub use change::Observer;
+pub use chosen::{ChosenFile, RecordingFormat, Script};
 pub use commands::{CoverChange, FolderProperties, NewNote, TextChange};
 pub use error::{Error, Result};
 pub use hierarchy::Contents;
 pub use import::{ImportObserver, ImportOutcome, ImportRequest, ImportStep};
-pub use jobs::{BookAudio, ChapterAudio, EntryAudio, Job, JobFailure, JobInput, JobKind, Made, Versions};
+pub use jobs::{
+    BookAudio, ChapterAudio, EntryAudio, Job, JobFailure, JobInput, JobKind, JobTask, Made, Recording, Versions,
+};
 pub use koro_book::TimedWord;
 pub use library::{AudioState, Entry, Folder, Library, Note, ReadingPlace, TextTarget};
 pub use merge::{Manifest, Merged, Need, Object, Objects};

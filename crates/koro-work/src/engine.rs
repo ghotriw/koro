@@ -1,24 +1,30 @@
 //! The engine that speaks, for the player and for the jobs.
 
-use std::path::PathBuf;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, TryLockError};
 
 use koro_library::Speech as Voiced;
 use koro_playback::Spoken;
-use koro_speech::{Error, Flow, Phonon, Speaker, Speech, UNITS, Unit};
+use koro_speech::{Align, Aligner, Error, Flow, Phonon, Speaker, Speech, UNITS, Unit, WordInRecording};
 
 // The buffer counts the samples of the engine.
 const _: () = assert!(koro_playback::SAMPLE_RATE == koro_speech::SAMPLE_RATE as usize);
 
 /// The engines there are, by the names their voices begin with. The model of each is in a folder of that name.
 pub(crate) const ENGINES: [&str; 1] = ["phonon"];
+/// The model that finds the words of a text in a recording.
+pub(crate) const ALIGNER: &str = "aligner";
+const ALIGNER_FILE: &str = if cfg!(target_vendor = "apple") { "conformer.mlmodelc" } else { "conformer.onnx" };
 
 type Load = Box<dyn Fn(&str, Unit) -> Result<Box<dyn Speaker>, Error> + Send + Sync>;
+type LoadAligner = Box<dyn Fn() -> Result<Box<dyn Align>, Error> + Send + Sync>;
 
-/// One engine at a time, which is loaded when it is needed first.
+/// One model at a time, an engine that speaks or the aligner, which is loaded when it is needed first.
 pub struct SpeechEngine {
     load: Load,
+    load_aligner: LoadAligner,
     /// What it can compute on, the best one first.
     units: &'static [Unit],
     /// The one it uses. One that failed where the next one did not is not tried again until the app starts anew.
@@ -29,10 +35,9 @@ pub struct SpeechEngine {
     is_wanted: AtomicBool,
 }
 
-struct Loaded {
-    name: String,
-    unit: Unit,
-    speaker: Box<dyn Speaker>,
+enum Loaded {
+    Speaker { name: String, unit: Unit, speaker: Box<dyn Speaker> },
+    Aligner(Box<dyn Align>),
 }
 
 impl SpeechEngine {
@@ -41,15 +46,23 @@ impl SpeechEngine {
         load: impl Fn(&str, Unit) -> Result<Box<dyn Speaker>, Error> + Send + Sync + 'static,
     ) -> Self {
         let (loaded, is_wanted) = (Mutex::default(), AtomicBool::new(false));
-        Self { load: Box::new(load), units, unit: AtomicUsize::new(0), loaded, is_wanted }
+        let load_aligner: LoadAligner = Box::new(|| Err(Error::Voice(ALIGNER.into())));
+        Self { load: Box::new(load), load_aligner, units, unit: AtomicUsize::new(0), loaded, is_wanted }
+    }
+
+    pub fn with_aligner(mut self, load: impl Fn() -> Result<Box<dyn Align>, Error> + Send + Sync + 'static) -> Self {
+        self.load_aligner = Box::new(load);
+        self
     }
 
     /// With the models in the folder `models`.
     pub fn of(models: PathBuf) -> Self {
-        Self::new(UNITS, move |name, unit| match name {
+        let aligner = models.join(ALIGNER).join(ALIGNER_FILE);
+        let speakers = Self::new(UNITS, move |name, unit| match name {
             "phonon" => Ok(Box::new(Phonon::load(&models.join(name), unit)?)),
             _ => Err(Error::Voice(name.into())),
-        })
+        });
+        speakers.with_aligner(move || Ok(Box::new(Aligner::load(&aligner)?)))
     }
 
     /// Speaks what the command `number` is for into its buffer, until enough is there, the text is over or the command has
@@ -88,7 +101,7 @@ impl SpeechEngine {
         }
         let name = engine_of(&speech.voice);
         let mut speaker = match loaded.take() {
-            Some(there) if there.name == name && there.unit == unit => there.speaker,
+            Some(Loaded::Speaker { name: there, unit: on, speaker }) if there == name && on == unit => speaker,
             other => {
                 // Never two in memory.
                 drop(other);
@@ -103,8 +116,40 @@ impl SpeechEngine {
                 listener.give(given)
             })?;
         }
-        *loaded = Some(Loaded { name: name.into(), unit, speaker });
+        *loaded = Some(Loaded::Speaker { name: name.into(), unit, speaker });
         Ok(has_spoken)
+    }
+
+    /// Finds the words of a text in a recording, as `Align::align` says. `progress` is asked before the model is loaded and after it too,
+    /// with 0 seconds.
+    pub(crate) fn align(
+        &self,
+        recording: &Path,
+        text: &str,
+        ignored: &[Range<f64>],
+        progress: &mut dyn FnMut(f64) -> Flow,
+    ) -> Result<Vec<WordInRecording>, Error> {
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        if progress(0.0).is_break() {
+            return Err(Error::Cancelled);
+        }
+        let mut aligner = match loaded.take() {
+            Some(Loaded::Aligner(aligner)) => aligner,
+            other => {
+                // Never two in memory.
+                drop(other);
+                (self.load_aligner)()?
+            }
+        };
+        let result = if progress(0.0).is_break() {
+            Err(Error::Cancelled)
+        } else {
+            aligner.align(recording, text, ignored, progress)
+        };
+        if matches!(result, Ok(_) | Err(Error::Cancelled)) {
+            *loaded = Some(Loaded::Aligner(aligner));
+        }
+        result
     }
 
     /// Lets the model go. False while it speaks or somebody wants to listen.

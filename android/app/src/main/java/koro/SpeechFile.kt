@@ -16,7 +16,9 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import uniffi.koro.Conversion
 import uniffi.koro.EncoderException
+import uniffi.koro.RecordingConverter
 import uniffi.koro.SpeechEncoder
 import uniffi.koro.WorkTools
 
@@ -184,5 +186,8 @@ private fun sayRoll(file: File, packets: Int) = RandomAccessFile(file, "rw").use
 class SystemTools(private val free: () -> ULong, private val show: (String, Int) -> Unit) : WorkTools {
     override fun freeSpace(): ULong? = free()
     override fun encoder(file: String): SpeechEncoder = told { SpeechFile(File(file)) }
+    /** Nothing in the app chooses a recording yet, so no job asks for this. */
+    override fun converter(from: String, to: String, conversion: Conversion): RecordingConverter =
+        throw EncoderException.Failed("Recordings cannot be converted yet.")
     override fun progress(entry: String, percent: UByte) = show(entry, percent.toInt())
 }

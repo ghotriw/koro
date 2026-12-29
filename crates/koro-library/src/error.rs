@@ -40,6 +40,12 @@ pub enum Error {
     UnusableTimings,
     #[error("audio from a file of the user's may exist in one copy only, so it cannot be freed")]
     NotGenerated,
+    /// It would be spoken in place of the recording that was chosen for it.
+    #[error("a recording was chosen for the entry")]
+    FileIsChosen,
+    /// Bytes that have to be free.
+    #[error("not enough free space: {needed} bytes")]
+    NoSpace { needed: u64 },
     #[error("the entry has no audio file on this device")]
     NoAudioFile,
     #[error("the text is missing")]
@@ -55,6 +61,9 @@ pub enum Error {
     OtherFormat { found: i64 },
     #[error(transparent)]
     UnreadableText(#[from] TranscriptError),
+    /// Asked before a recording is aligned with the text of an entry, by its title.
+    #[error("“{entry}”, {reason}")]
+    Directives { entry: String, reason: TranscriptError },
     /// Another `Library` has this folder open, here or in another process.
     #[error("the library is open already")]
     InUse,
@@ -74,6 +83,7 @@ impl Error {
     /// No room is left on the device.
     pub fn is_out_of_space(&self) -> bool {
         match self {
+            Self::NoSpace { .. } => true,
             Self::Database(error) => error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
             Self::Io(error) | Self::Import(ImportError::Io(error)) => {
                 matches!(error.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded)

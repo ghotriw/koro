@@ -49,19 +49,16 @@ impl Test {
         number
     }
 
-    /// On another device: here nothing can yet.
-    fn set_audio_source(&self, index: usize, source: &str, later: i64) {
-        let mut json = serde_json::to_value(self.library().manifest().unwrap()).unwrap();
-        let id = self.entries[index].to_string();
-        let entries = json["entries"].as_array_mut().unwrap();
-        let entry = entries.iter_mut().find(|entry| entry["id"] == id.as_str()).unwrap();
-        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + later;
-        entry["audio_source"] = serde_json::json!({ "value": source, "at": at });
-        self.library().merge(&serde_json::from_value(json).unwrap(), &Nothing).unwrap();
-        assert_eq!(
-            serde_json::to_value(self.library().track(self.entries[index]).unwrap().unwrap().audio_source).unwrap(),
-            source
-        );
+    /// The user chooses a recording, or takes it back.
+    fn choose_file(&self, index: usize, is_chosen: bool) {
+        let entry = self.entries[index];
+        if is_chosen {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let format = RecordingFormat { tempo: 1.0, bit_rate: 64_000, is_stereo: false };
+            self.library().choose_file(entry, file.path(), "mine.mp3", format, None).unwrap();
+        } else {
+            self.library().forget_file(entry).unwrap();
+        }
     }
 }
 
@@ -228,23 +225,31 @@ fn the_word_is_the_place_also_before_the_player_has_its_sound() {
 }
 
 #[test]
-fn only_what_has_no_file_and_no_other_source_is_spoken() {
+fn only_what_has_no_file_and_no_chosen_one_is_spoken() {
     // The file of a chapter that was freed is made up for, the user's own is waited for.
     let mut test = spoken(&[Audio, Silent]);
     test.library().free_audio(test.entries[0]).unwrap();
-    test.set_audio_source(1, "file", 1_000);
+    test.choose_file(1, true);
     test.tell();
     test.play(0);
     assert_eq!((&test.shown.state, test.player.sound.as_ref().unwrap().file.is_none()), (&State::Playing, true));
     test.press(Button::Pause);
     test.start_from(1, 0);
     assert_eq!(test.shown.state, State::Waiting(Waiting::File));
-    test.set_audio_source(1, "speech", 60_000);
+    test.choose_file(1, false);
     test.tell();
     test.settle();
     assert_eq!(test.shown.state, State::Playing);
 
-    // Outside a book audio that is somewhere else is no reason to speak.
+    // Outside a book it waits too.
+    let mut test = collection(&[Silent]);
+    test.speaks();
+    test.choose_file(0, true);
+    test.tell();
+    test.start(0);
+    assert_eq!(test.shown.state, State::Waiting(Waiting::File));
+
+    // Audio that is somewhere else is no reason to speak there.
     let mut test = collection(&[Audio]);
     test.speaks();
     test.library().free_audio(test.entries[0]).unwrap();

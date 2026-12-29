@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use koro_library::*;
-use koro_speech::Aligner;
+use koro_speech::{Align, Aligner};
 
 use crate::Result;
 
@@ -90,7 +90,7 @@ pub fn align(folder: &Path, entry: &str, recording: &Path, model: &Path) -> Resu
     // On its own, an entry is one chapter that starts at 0.
     let text = library.open_entry(entry.id, OpeningPlace::Saved)?.text.text;
     let started = Instant::now();
-    let found = Aligner::load(model)?.align(recording, &text, |_| ControlFlow::Continue(()))?;
+    let found = Aligner::load(model)?.align(recording, &text, &[], &mut |_| ControlFlow::Continue(()))?;
     let count = found.len();
     let words: Vec<TimedWord> = found.into_iter().filter(|found| found.spoken).map(|found| found.word).collect();
     println!("{}: {} of {count} words in {:.1} s", entry.title, words.len(), started.elapsed().as_secs_f64());

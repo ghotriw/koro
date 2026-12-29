@@ -2,6 +2,7 @@
 //! what a killed app leaves.
 
 mod audio;
+mod chosen;
 mod convergence;
 mod crash;
 mod edits;
@@ -155,7 +156,7 @@ impl Library {
 
     /// Every file of the library, by its path in it.
     fn file_names(&self) -> Vec<String> {
-        [&self.files.audio, &self.files.covers, &self.files.books, &self.files.making]
+        [&self.files.audio, &self.files.covers, &self.files.books, &self.files.chosen, &self.files.making]
             .into_iter()
             .flat_map(|folder| files_in(folder))
             .collect()

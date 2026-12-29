@@ -2175,7 +2175,7 @@ checksum = "e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100"
 [[package]]
 name = "speech-align"
 version = "0.1.0"
-source = "git+https://github.com/ghotriw/speech-align?rev=23d9c7ccb9d69256dbefa847bfeefcb2e2d963fc#23d9c7ccb9d69256dbefa847bfeefcb2e2d963fc"
+source = "git+https://github.com/ghotriw/speech-align?rev=c04ec2c4db267806ed7501650479daa86b58ac4d#c04ec2c4db267806ed7501650479daa86b58ac4d"
 dependencies = [
  "block2",
  "objc2",

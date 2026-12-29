@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use koro_book::TextIdentity;
-use koro_library::{AudioSource, Error, Progress, Result, Speech, Time, Track, TrackAudio, Uuid, Whereabouts};
+use koro_library::{Error, Progress, Result, Speech, Time, Track, TrackAudio, Uuid, Whereabouts};
 
 use crate::next::Direction;
 use crate::shown::{Failure, Go, Question, Shown, ShownReader, SpokenWord, State, Waiting};
@@ -410,10 +410,10 @@ impl Held {
     }
 }
 
-/// An entry without a file is spoken, or is a chapter that a book waits for. Only a file that is gone, or one that the user
-/// has to choose, is a failure.
+/// An entry without a file is spoken, waits for its recording to be aligned, or is a chapter that a book waits for. Only a file that is
+/// gone is a failure.
 fn waits(track: &Track) -> bool {
-    track.in_book || track.audio != TrackAudio::Lost && track.audio_source == AudioSource::Speech
+    track.in_book || track.has_chosen_file || track.audio != TrackAudio::Lost
 }
 
 impl Turn<'_> {
@@ -1082,9 +1082,9 @@ impl Turn<'_> {
                 }
             }
             Phase::Waiting => State::Waiting(match held.track.audio {
+                _ if held.track.has_chosen_file => Waiting::File,
                 TrackAudio::Freed => Waiting::Freed,
                 TrackAudio::Missing | TrackAudio::Lost => Waiting::Missing,
-                _ if held.track.audio_source != AudioSource::Speech => Waiting::File,
                 _ if held.track.text_length == 0 => Waiting::NoText,
                 _ => Waiting::Model,
             }),

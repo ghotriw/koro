@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use koro_book::TimedWord;
-use koro_speech::Flow;
+use koro_speech::{Align as _, Flow};
 
 uniffi::setup_scaffolding!();
 
@@ -115,7 +115,7 @@ impl Aligner {
         listener: Arc<dyn AlignmentListener>,
     ) -> Result<Vec<WordInRecording>, CoreError> {
         let mut aligner = self.0.take()?;
-        let words = aligner.align(Path::new(&recording), &text, |seconds| flow(listener.heard(seconds)))?;
+        let words = aligner.align(Path::new(&recording), &text, &[], &mut |seconds| flow(listener.heard(seconds)))?;
         Ok(words.into_iter().map(|found| WordInRecording { word: found.word, spoken: found.spoken }).collect())
     }
 }

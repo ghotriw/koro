@@ -36,7 +36,7 @@ struct BookAudioScreen: View {
                         voice: page.speech, voices: models.facts.voices, speeds: models.facts.speeds[page.speech.voice] ?? [page.speech.speed],
                         footer: page.voiceNote
                     ) { speech in library.change(in: window) { [id] in try $0.setSpeech(id: id, speech: speech) } }
-                    MissingModelOfJobs(isNeeded: page.chapters.contains { $0.job == .noModel }, voice: page.speech.voice, models: models)
+                    MissingModelsOfJobs(jobs: page.chapters.compactMap(\.job), models: models)
                 }
                 Section {
                     ForEach(page.chapters, id: \.entry.id) { chapter in
@@ -204,15 +204,13 @@ struct JobLine: View {
 }
 
 /// The model that jobs wait for, with its download.
-private struct MissingModelOfJobs: View {
-    let isNeeded: Bool
-    let voice: String
+private struct MissingModelsOfJobs: View {
+    let jobs: [JobState]
     let models: ModelsModel
 
     var body: some View {
-        let name = voice.prefix { $0 != ":" }
-        if isNeeded, models.facts.names.contains(String(name)) {
-            Section { ModelRow(name: String(name), models: models) } footer: { Text("The chapters wait for it.") }
+        ForEach(models.facts.names.filter { jobs.contains(.noModel(model: $0)) }, id: \.self) { name in
+            Section { ModelRow(name: name, models: models) } footer: { Text("The chapters wait for it.") }
         }
     }
 }
@@ -250,7 +248,7 @@ struct EntryAudioSheet: View {
                             ) { chosen = $0 }
                             .disabled(hasJob)
                         }
-                        MissingModelOfJobs(isNeeded: shown.audio.job == .noModel, voice: shown.speech.voice, models: models)
+                        MissingModelsOfJobs(jobs: [shown.audio.job].compactMap(\.self), models: models)
                     }
                     audio(shown.audio)
                 }
@@ -351,8 +349,10 @@ extension JobState {
     var text: String {
         switch self {
         case .waiting, .working: String(localized: "Waiting for its turn")
-        case .noModel: String(localized: "The voice is not on this device yet")
+        case .noModel: String(localized: "Its model is not on this device yet")
         case .failed(.nothingToSay): String(localized: "There is nothing to say in this text")
+        case .failed(.otherRecording): String(localized: "The recording does not say this text")
+        case .failed(.directives(let reason)): String(localized: "The directives of the text have a mistake: \(reason)")
         case .failed(.noSpace(let needed)):
             String(localized: "Not enough space: \(Int64(clamping: needed).formatted(.byteCount(style: .file))) are needed")
         case .failed(.other(let reason)): String(localized: "It failed: \(reason)")

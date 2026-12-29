@@ -45,7 +45,9 @@ impl Transcript {
     pub fn parse(source: &str) -> Result<Self, TranscriptError> {
         let source = source.replace("\r\n", "\n").replace('\r', "\n");
         let (header, body) = parse_header(&source)?;
-        let (markdown, unspoken_parts) = take_out_markers(body)?;
+        // The body is the end of the source.
+        let before = source[..source.len() - body.len()].matches('\n').count();
+        let (markdown, unspoken_parts) = take_out_markers(body, before)?;
         let markdown::Parsed { document, marked_runs } = markdown::parse(&markdown, &unspoken_parts);
 
         let projection = document.projection();
@@ -160,17 +162,20 @@ fn parse_header(source: &str) -> Result<(Header, &str), TranscriptError> {
     let mut header = Header::default();
     let mut rest = source;
     let mut in_header = true;
+    let mut number = 0;
     while !rest.is_empty() {
         let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
         let line = line.trim();
+        number += 1;
         if in_header && let Some(value) = directive(line, "title") {
             header.title = Some(value.into());
         } else if in_header && let Some(value) = directive(line, "skip") {
-            header.skip_seconds = parse_time(value)?;
+            header.skip_seconds = parse_time(value).map_err(|error| in_line(number, error))?;
         } else if in_header && let Some(value) = directive(line, "ignore") {
-            header.ignore_ranges = value.split(',').map(parse_range).collect::<Result<_, _>>()?;
+            let ranges = value.split(',').map(parse_range).collect::<Result<_, _>>();
+            header.ignore_ranges = ranges.map_err(|error| in_line(number, error))?;
         } else if in_header && ["{title:", "{skip:", "{ignore:"].iter().any(|start| line.starts_with(start)) {
-            return invalid(format!("Malformed header directive: {line}"));
+            return invalid(format!("line {number}: Malformed header directive: {line}"));
         } else if line.is_empty() {
             in_header = false;
         } else {
@@ -179,6 +184,10 @@ fn parse_header(source: &str) -> Result<(Header, &str), TranscriptError> {
         rest = after;
     }
     Ok((header, rest))
+}
+
+fn in_line(number: usize, error: TranscriptError) -> TranscriptError {
+    TranscriptError(format!("line {number}: {error}"))
 }
 
 /// The value of `{key: "value"}`.
@@ -227,13 +236,17 @@ struct Stripped {
     text: String,
     /// The parts of the text that are not spoken.
     unspoken: Vec<Range<usize>>,
-    /// Something that began was not ended.
-    is_open: bool,
+    /// The line, counted from 0, of what began and was not ended.
+    open: Option<usize>,
 }
 
-fn take_out_markers(body: &str) -> Result<(String, Vec<Range<usize>>), TranscriptError> {
-    let Stripped { text, unspoken, is_open } = strip_markers(body);
-    if is_open { invalid("Found an unmatched static/unspoken block marker") } else { Ok((text, unspoken)) }
+/// `before` is the number of lines before the body, for an error.
+fn take_out_markers(body: &str, before: usize) -> Result<(String, Vec<Range<usize>>), TranscriptError> {
+    let Stripped { text, unspoken, open } = strip_markers(body);
+    match open {
+        Some(line) => invalid(format!("line {}: What begins here as not spoken has no end", before + line + 1)),
+        None => Ok((text, unspoken)),
+    }
 }
 
 /// Takes out the lines that only mark what is not spoken.
@@ -241,12 +254,18 @@ fn strip_markers(body: &str) -> Stripped {
     let mut text = String::with_capacity(body.len());
     let mut unspoken: Vec<Range<usize>> = vec![];
     let mut block = None;
+    let mut opened = 0;
+    let mut number = 0;
     let mut rest = body;
     while !rest.is_empty() {
         let (line, after) = rest.split_at(rest.find('\n').map_or(rest.len(), |end| end + 1));
         let from_here = std::mem::replace(&mut rest, after);
         let trimmed = line.trim();
         let mut line_is_spoken = block.is_none();
+        if block.is_none() {
+            opened = number;
+        }
+        number += 1;
         match trimmed.to_lowercase().as_str() {
             "{unspoken}" | "[unspoken]" | "{static}" | "[static]" | "{vocabulary}" => {
                 block = Some(Unspoken::Marked);
@@ -279,7 +298,7 @@ fn strip_markers(body: &str) -> Stripped {
             }
         }
     }
-    Stripped { text, unspoken, is_open: block.is_some() }
+    Stripped { text, unspoken, open: block.map(|_| opened) }
 }
 
 /// Whether a line has nothing but parts in brackets, such as `[Music] [Applause]`. `[page][1]` is a link, and so are two

@@ -56,7 +56,8 @@ impl Library {
             let noted = self.recent().clone();
             noted.store(&change)?;
             let result = work(&mut change)?;
-            let Change { store, added, replaced, edits, .. } = change;
+            let Change { store, added, mut replaced, edits, files, .. } = change;
+            notices::gone_files(&store)?.iter().for_each(|file| replaced.add(files.chosen.join(file)));
             let changes = notices::take(&store)?;
             checkpoint("before the commit");
             // An edit is known together with the new text, and before anybody is told of it.

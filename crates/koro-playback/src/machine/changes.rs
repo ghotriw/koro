@@ -1,6 +1,6 @@
 //! What changed in the library, here or by another device.
 
-use koro_library::{AudioSource, Changes, Progress, Result, Track, TrackAudio, Uuid};
+use koro_library::{Changes, Progress, Result, Track, TrackAudio, Uuid};
 
 use super::sound::is_end;
 use super::{Held, Phase, ROUNDING, SAVED, Start, Turn};
@@ -61,7 +61,7 @@ impl Turn<'_> {
         held.keep_start(&new);
         let known_book = held.known.book;
         let has_file = new.file().is_some();
-        if held.speech().is_some() && !has_file && new.audio_source == AudioSource::Speech {
+        if held.speech().is_some() && !has_file && !new.has_chosen_file {
             // Also when it is known that another device has audio: what is spoken goes on.
             self.speech_changed(new)?;
         } else if held.speech().is_some()

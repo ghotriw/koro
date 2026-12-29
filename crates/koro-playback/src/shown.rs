@@ -60,7 +60,7 @@ pub enum Waiting {
     NoText,
     /// The model that speaks its voice.
     Model,
-    /// The user's own file, which was not chosen yet.
+    /// The recording the user chose for it was not aligned yet.
     File,
     /// Another device has it.
     Missing,

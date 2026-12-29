@@ -5,7 +5,7 @@ use koro_book::TextIdentity;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::audio::{Audio, AudioSource};
+use crate::audio::Audio;
 use crate::error::Result;
 use crate::position::{Listened, Place};
 use crate::store::{Json, record, words};
@@ -110,7 +110,6 @@ record! {
         /// The user freed the space of the file. It is fetched again only when they ask.
         #[serde(skip)]
         audio_is_freed: bool,
-        audio_source: Json<Dated<AudioSource>>,
         /// The recordings the user deleted or replaced, by hash, once for each time. Another device gives up its recording,
         /// which may be the only one, only to a copy that deleted it once more than it knows of.
         deleted_recordings: Json<Vec<String>>,

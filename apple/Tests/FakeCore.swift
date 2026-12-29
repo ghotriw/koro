@@ -202,7 +202,7 @@ extension Entry {
         Entry(
             id: id, folder: "book", title: id, kind: .markdown, isPrimary: true, readsInBook: false, createdAt: 0, finishedAt: nil, sourceHash: source,
             text: TextIdentity(version: 1, hash: id), textLength: 10, place: nil, audio: .none, audioHash: nil, audioOrigin: nil,
-            audioSize: nil, audioSource: .file)
+            audioSize: nil)
     }
 }
 

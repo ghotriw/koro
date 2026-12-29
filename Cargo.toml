@@ -17,7 +17,7 @@ koro-speech = { path = "crates/koro-speech" }
 koro-work = { path = "crates/koro-work" }
 # Phonon, from the branch koro-integration of the fork.
 ptts-ffi = { git = "https://github.com/ghotriw/xn-ptts", rev = "90a02e52c8cc7effd0adefa81569207dbdfdf7e7" }
-speech-align = { git = "https://github.com/ghotriw/speech-align", rev = "23d9c7ccb9d69256dbefa847bfeefcb2e2d963fc", default-features = false }
+speech-align = { git = "https://github.com/ghotriw/speech-align", rev = "c04ec2c4db267806ed7501650479daa86b58ac4d", default-features = false }
 thiserror = "2"
 uniffi = "0.33"
 

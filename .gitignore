@@ -1,5 +1,6 @@
 /target
 /.tmp
+/.tmp_data
 /.ref
 .DS_Store
 /android/generated

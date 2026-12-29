@@ -6,7 +6,7 @@ mod words;
 
 use std::ops::ControlFlow;
 
-pub use align::{Aligner, WordInRecording};
+pub use align::{Align, Aligner, WordInRecording};
 pub use koro_book::TimedWord;
 pub use phonon::{Phonon, SAMPLE_RATE, UNITS, Unit, speeds};
 

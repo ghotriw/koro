@@ -197,3 +197,18 @@ fn a_text_is_shown_without_its_directives_even_when_something_is_wrong() {
     let source = "# One\n\n[Music]\ntwo";
     assert_eq!(crate::text_document(source), Transcript::parse(source).unwrap().document);
 }
+
+#[test]
+fn a_mistake_is_told_with_its_line() {
+    for (source, line) in [
+        ("{title: \"A\"}\r\n{ignore: \"0:20-0:10\"}\r\nText.", 2),
+        ("{skip: five}\nText.", 1),
+        ("{skip: \"x\"}\nText.", 1),
+        ("{title: \"A\"}\n\nOne.\n\n{unspoken}\nTwo.\n", 5),
+        ("One.\n[Two\nthree.\n", 2),
+        ("{unspoken}\nOne.\n{endunspoken}\nTwo.\n{static}\nThree.", 5),
+    ] {
+        let error = Transcript::parse(source).unwrap_err().to_string();
+        assert!(error.starts_with(&format!("line {line}: ")), "{source}: {error}");
+    }
+}

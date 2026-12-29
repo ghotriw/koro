@@ -17,6 +17,7 @@ import uniffi.koro.EntryAudio
 import uniffi.koro.KoroWorkInterface
 import uniffi.koro.PlayerAnswer
 import uniffi.koro.PlayerEvent
+import uniffi.koro.RecordingFormat
 import uniffi.koro.Speech
 import uniffi.koro.WorkTools
 
@@ -33,6 +34,9 @@ class FakeWork : KoroWorkInterface {
     val cancelled = mutableListOf<List<String>>()
     override fun generate(entries: List<String>, app: Speech): UInt = error("not expected")
     override fun generateAgain(entry: String, speech: Speech, agreed: String?) = error("not expected")
+    override fun chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: ULong?) = error("not expected")
+    override fun forgetFile(entry: String) = error("not expected")
+    override fun align(entries: List<String>, agreed: List<String>): UInt = error("not expected")
     override fun cancel(entries: List<String>) { cancelled += entries }
     override fun retry(entry: String) = error("not expected")
 }

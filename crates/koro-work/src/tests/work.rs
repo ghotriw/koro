@@ -3,17 +3,20 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use koro_library::{
-    AudioOrigin, AudioState, FolderProperties, JobFailure, Library, NewAudio, Speech as Voiced, TextChange, TimedWord,
-    Uuid,
+    AudioOrigin, AudioState, FolderProperties, JobFailure, JobKind, Library, NewAudio, RecordingFormat,
+    Speech as Voiced, TextChange, TimedWord, Uuid,
 };
-use koro_speech::{Error, Flow, Speaker, Speech, Unit};
+use koro_speech::{Align, Error, Flow, Speaker, Speech, Unit, WordInRecording};
 use tempfile::TempDir;
 
-use crate::{Encoder, JobState, Models, Pack, SpeechEngine, Tools, Work};
+use crate::{Conversion, Converter, Encoder, JobState, Models, Pack, SpeechEngine, Tools, Work};
+
+mod aligning;
 
 /// Samples of a word.
 const WORD: usize = 2400;
@@ -45,6 +48,9 @@ struct Encoders {
     is_full: bool,
     is_broken: bool,
     fails_to_finish: bool,
+    conversions: Vec<Conversion>,
+    /// What the aligner was given to pass over.
+    ignored: Vec<Range<f64>>,
     percents: Vec<u8>,
 }
 
@@ -128,6 +134,77 @@ impl Encoder for FakeEncoder {
     }
 }
 
+/// The recordings here are texts. Converting one takes two steps, and keeps the text.
+struct FakeConverter {
+    from: std::path::PathBuf,
+    to: std::path::PathBuf,
+    steps: u32,
+    app: usize,
+}
+
+impl Converter for FakeConverter {
+    fn seconds(&self) -> f64 {
+        30.0
+    }
+    fn step(&mut self) -> Result<Option<f64>, String> {
+        let app = unsafe { &*(self.app as *const App) };
+        self.steps += 1;
+        happens_at("the conversion goes on", &app.happens, app);
+        if app.encoders.lock().unwrap().answers.pop().is_some() {
+            return Err("it cannot be converted".into());
+        }
+        if self.steps < 2 {
+            return Ok(Some(0.5));
+        }
+        fs::copy(&self.from, &self.to).map_err(|error| error.to_string())?;
+        app.encoders.lock().unwrap().counts[1] += 1;
+        Ok(None)
+    }
+    fn cancel(&mut self) {
+        let app = unsafe { &*(self.app as *const App) };
+        app.encoders.lock().unwrap().counts[2] += 1;
+    }
+}
+
+/// Hears the words that the recording has, wherever they are in it, a word in half a second. It reports three times.
+struct FakeAligner(Arc<Mutex<Option<usize>>>);
+
+impl Align for FakeAligner {
+    fn align(
+        &mut self,
+        recording: &Path,
+        text: &str,
+        ignored: &[Range<f64>],
+        progress: &mut dyn FnMut(f64) -> Flow,
+    ) -> Result<Vec<WordInRecording>, Error> {
+        let app = unsafe { &*(self.0.lock().unwrap().unwrap() as *const App) };
+        app.encoders.lock().unwrap().ignored = ignored.to_vec();
+        for seconds in [10.0, 20.0, 30.0] {
+            happens_at("the aligner listens", &app.happens, app);
+            if progress(seconds).is_break() {
+                return Err(Error::Cancelled);
+            }
+        }
+        let recorded = fs::read_to_string(recording).unwrap();
+        let recorded: Vec<_> = recorded.split_whitespace().map(name).collect();
+        let (mut words, mut offset, mut time) = (vec![], 0, 0.0);
+        for word in text.split_inclusive(char::is_whitespace) {
+            let (start_offset, said) = (offset, name(word.trim_end()));
+            offset += word.encode_utf16().count() as u32;
+            if said.is_empty() {
+                continue;
+            }
+            let spoken = recorded.contains(&said);
+            let end_offset = start_offset + said.encode_utf16().count() as u32;
+            let end = if spoken { time + 0.4 } else { time };
+            let word = TimedWord { start_offset, end_offset, start: time, end };
+            words.push(WordInRecording { word, spoken, score: Some(if spoken { 0.9 } else { 0.0 }) });
+            time += if spoken { 0.5 } else { 0.0 };
+        }
+        Ok(words)
+    }
+}
+
 /// Does what happens at this moment, once.
 fn happens_at(moment: &str, happens: &Happens, app: &App) {
     let mut all = happens.lock().unwrap();
@@ -154,7 +231,17 @@ impl Tools for FakeTools<'_> {
         state.lock().unwrap().counts[0] += 1;
         Ok(Box::new(FakeEncoder { samples: vec![], file: file.into(), state, app: &raw const *self.0 as usize }))
     }
+    fn converter(&self, from: &Path, to: &Path, conversion: &Conversion) -> Result<Box<dyn Converter>, String> {
+        happens_at("the converter opens", &self.0.happens, self.0);
+        let mut state = self.0.encoders.lock().unwrap();
+        state.counts[0] += 1;
+        state.conversions.push(*conversion);
+        Ok(Box::new(FakeConverter { from: from.into(), to: to.into(), steps: 0, app: &raw const *self.0 as usize }))
+    }
     fn progress(&self, _: Uuid, percent: u8) {
+        if percent == 0 {
+            happens_at("the job begins", &self.0.happens, self.0);
+        }
         self.0.encoders.lock().unwrap().percents.push(percent);
     }
 }
@@ -183,8 +270,11 @@ fn app_on(units: &'static [Unit]) -> Box<App> {
         let (calls, happens) = (for_calls.clone(), for_happens.clone());
         Ok(Box::new(Fake { app: for_app.clone(), calls, happens, fails_at: for_fails.clone() }))
     });
+    let for_aligner = address.clone();
+    let engine = engine.with_aligner(move || Ok(Box::new(FakeAligner(for_aligner.clone()))));
     let models = root.path().join("Models");
     fs::create_dir_all(models.join("phonon")).unwrap();
+    fs::create_dir_all(models.join("aligner")).unwrap();
     let models = Models::open(models, Pack::all(), Arc::new(engine));
     let (work, encoders) = (Work::default(), Arc::default());
     let app = Box::new(App { library, models, work, folder, calls, happens, fails_at, encoders, root });
@@ -587,7 +677,7 @@ fn a_job_without_its_model_waits_and_the_others_go_on() {
     app.generate(&[two]);
     app.run();
     app.assert_whole(two);
-    assert_eq!(app.state(one), Some(JobState::NoModel));
+    assert_eq!(app.state(one), Some(JobState::NoModel { model: "other".into() }));
 
     // The model is deleted while a job rests: what was made of it goes too.
     app.again(two, "Clara");
@@ -596,7 +686,7 @@ fn a_job_without_its_model_waits_and_the_others_go_on() {
     app.listens(false);
     app.models.delete("phonon").unwrap();
     assert!(!app.step());
-    assert_eq!((app.state(two), app.counts()), (Some(JobState::NoModel), [2, 1, 1]));
+    assert_eq!((app.state(two), app.counts()), (Some(JobState::NoModel { model: "phonon".into() }), [2, 1, 1]));
     fs::create_dir_all(app.root.path().join("Models/phonon")).unwrap();
     app.run();
     app.assert_whole(two);
@@ -687,13 +777,38 @@ type Wanted = Shared<HashMap<Uuid, &'static str>>;
 
 const TEXTS: [&str; 4] = [ONE, TWO, "Last.", "Ein zwei. Drei vier. Alpha — beta 😀 gamma. — …"];
 
+/// In the place of a voice.
+const RECORDING: &str = "a recording";
+
 fn happen(app: &App, wanted: &Wanted, entries: &[Uuid], random: u64) {
     let entry = entries[(random / 16) as usize % entries.len()];
     let name = ["Anna", "Clara"][(random / 64) as usize % 2];
     let mut wanted = wanted.lock().unwrap();
     let is_there = app.library.entry(entry).is_ok();
-    match random % 16 {
+    let is_recorded = is_there
+        && app.library.entry(entry).unwrap().audio_origin.is_some_and(|it| matches!(it, AudioOrigin::UserFile { .. }));
+    match random % 19 {
+        16 | 17 if is_there => {
+            // It has the words of every text.
+            let file = app.root.path().join("all.mp3");
+            fs::write(&file, TEXTS.join(" ")).unwrap();
+            let format = RecordingFormat { tempo: 1.0, bit_rate: 64_000, is_stereo: false };
+            app.library.choose_file(entry, &file, "all.mp3", format, None).unwrap();
+            let agreed: Vec<_> = app.library.entry(entry).unwrap().audio_hash.into_iter().collect();
+            assert_eq!(app.library.align(&[entry], &agreed, &app.versions()).unwrap(), 1);
+            wanted.insert(entry, RECORDING);
+        }
+        18 => {
+            app.library.forget_file(entry).unwrap();
+            if app.library.job(entry).is_ok_and(|job| job.is_none())
+                && !is_recorded
+                && wanted.get(&entry) == Some(&RECORDING)
+            {
+                wanted.remove(&entry);
+            }
+        }
         0..=3 if is_there => {
+            app.library.forget_file(entry).unwrap();
             app.again(entry, name);
             wanted.insert(entry, name);
         }
@@ -701,7 +816,7 @@ fn happen(app: &App, wanted: &Wanted, entries: &[Uuid], random: u64) {
             app.cancel(entry);
             wanted.remove(&entry);
         }
-        5 if is_there => {
+        5 if is_there && !is_recorded => {
             // A job goes on with the new text, and audio that was made of the old one goes.
             app.edit(entry, TEXTS[(random / 128) as usize % 4]);
             if app.library.job(entry).unwrap().is_none() && !app.has_audio(entry) {
@@ -710,7 +825,10 @@ fn happen(app: &App, wanted: &Wanted, entries: &[Uuid], random: u64) {
         }
         6 if is_there => {
             app.install(entry, "sync");
-            wanted.remove(&entry);
+            // It does not take the place of a recording that is to come.
+            if app.library.job(entry).unwrap().is_none_or(|job| job.kind != JobKind::Align) {
+                wanted.remove(&entry);
+            }
         }
         7 if random.is_multiple_of(5) && is_there => {
             app.library.delete_entry(entry).unwrap();
@@ -771,8 +889,16 @@ fn whatever_happens_what_was_asked_for_is_made() {
         app.run();
         assert!(app.library.jobs().unwrap().is_empty());
         for (&entry, name) in wanted.lock().unwrap().iter() {
-            assert_eq!(app.voice_of(entry), format!("phonon:{name}"));
-            app.assert_whole(entry);
+            if *name == RECORDING {
+                assert_eq!(
+                    app.library.words(entry).unwrap().len(),
+                    app.library.text(entry).unwrap().unwrap().1.split_whitespace().count()
+                );
+                assert!(matches!(app.library.entry(entry).unwrap().audio_origin, Some(AudioOrigin::UserFile { .. })));
+            } else {
+                assert_eq!(app.voice_of(entry), format!("phonon:{name}"));
+                app.assert_whole(entry);
+            }
         }
     }
 }

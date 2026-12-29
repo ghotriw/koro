@@ -139,7 +139,6 @@ impl Merge<'_, '_> {
             mine.keep_place(self.change, false)?;
         }
         mine.finished.merge(&theirs.finished);
-        mine.audio_source.merge(&theirs.audio_source);
         self.find_missing_audio(&mut mine, theirs)?;
         if mine != before {
             mine.save(self.change)?;

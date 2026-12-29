@@ -6,7 +6,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Runnable
-import uniffi.koro.AudioSource
 import uniffi.koro.AudioState
 import uniffi.koro.Changes
 import uniffi.koro.ContentKind
@@ -140,7 +139,7 @@ fun unreadable(book: ReadingText, chapter: Int): ReadingText {
 /** A chapter of the book. An auxiliary one is not in its flow. */
 fun chapter(id: String, isPrimary: Boolean = true) = Entry(
     id, "book", "Chapter $id", ContentKind.DOCUMENT, isPrimary, isPrimary, 0, null, "", TextIdentity(1u, id), 10u, null,
-    AudioState.None, null, null, null, AudioSource.FILE,
+    AudioState.None, null, null, null,
 )
 
 fun note(id: String, entry: String, range: TextRange?, comment: String = "") =

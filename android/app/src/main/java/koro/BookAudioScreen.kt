@@ -168,15 +168,16 @@ private fun VoiceOfBook(page: BookAudio, choose: (Speech) -> Unit) {
             if (page.chapters.any { it.isOutdated }) "Some chapters have audio with another voice, speed or model. It plays until you generate it again."
             else "Another voice or speed makes the generated audio outdated. Nothing is made until you ask.",
         )
-        if (page.chapters.any { it.job == JobState.NoModel }) MissingModel(page.speech.voice, models)
+        MissingModels(page.chapters.map { it.job }, models)
     }
 }
 
-/** The model that jobs wait for, with its download. */
+/** The models that jobs wait for, with their downloads. */
 @Composable
-private fun MissingModel(voice: String, models: ModelsModel) {
-    val name = voice.substringBefore(':')
-    if (models.facts?.names.orEmpty().contains(name)) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+private fun MissingModels(jobs: List<JobState?>, models: ModelsModel) {
+    for (name in models.facts?.names.orEmpty()) {
+        if (JobState.NoModel(name) in jobs) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    }
 }
 
 /** How far a job is. `percent` is that of what is made at this moment. */
@@ -218,7 +219,7 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
                 VoiceRows(voice, facts, isEnabled = job == null) { chosen = it }
                 Footer("For the audio of this text alone.")
             }
-            if (job == JobState.NoModel && models != null) MissingModel(speech.voice, models)
+            if (models != null) MissingModels(listOf(job), models)
             ListItem(
                 headlineContent = { Text("Audio") },
                 supportingContent = {
@@ -287,9 +288,11 @@ fun Entry.audioText(isOutdated: Boolean, facts: ModelsModel.Facts?): String {
 /** What it waits for, or why it failed. */
 private fun JobState.text(context: Context) = when (this) {
     JobState.Waiting, is JobState.Working -> "Waiting for its turn"
-    JobState.NoModel -> "The voice is not on this phone yet"
+    is JobState.NoModel -> "Its model is not on this phone yet"
     is JobState.Failed -> when (val reason = v1) {
         JobFailure.NothingToSay -> "There is nothing to say in this text"
+        JobFailure.OtherRecording -> "The recording does not say this text"
+        is JobFailure.Directives -> "The directives of the text have a mistake: ${reason.v1}"
         is JobFailure.NoSpace -> "Not enough space: ${Formatter.formatFileSize(context, reason.needed.toLong())} are needed"
         is JobFailure.Other -> "It failed: ${reason.v1}"
     }

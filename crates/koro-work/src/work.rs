@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
-use koro_library::{Error, Job, JobFailure, JobInput, Library, Made, Result, TimedWord, Uuid};
+use koro_library::{
+    Error, Job, JobFailure, JobInput, JobKind, JobTask, Library, Made, Recording, RecordingFormat, Result,
+    Speech as Voiced, TimedWord, Uuid,
+};
 use koro_playback::{SAMPLE_RATE, text_from};
 use koro_speech::{Flow, Speech};
 
-use crate::engine::Listener;
+use crate::engine::{ALIGNER, Listener, engine_of};
+use crate::fit;
 use crate::models::Models;
 
 /// What the work needs of the system. It is called on the thread of `Work::work`. The engine is busy meanwhile, so nothing here waits for a model
@@ -20,6 +24,8 @@ pub trait Tools {
     fn free_space(&self) -> Option<u64>;
     /// Begins a file of mono speech, 24 kHz, encoded with 48 kbit/s.
     fn encoder(&self, file: &Path) -> Result<Box<dyn Encoder>, String>;
+    /// Begins the final file of a recording, `to`. One that already is what it is to be can be copied.
+    fn converter(&self, from: &Path, to: &Path, conversion: &Conversion) -> Result<Box<dyn Converter>, String>;
     /// For the screen, once for each percent.
     fn progress(&self, entry: Uuid, percent: u8);
 }
@@ -33,6 +39,24 @@ pub trait Encoder: Send {
     fn cancel(&mut self);
 }
 
+/// How the audio of an entry is made of a recording.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Conversion {
+    /// Seconds of its start to leave out.
+    pub skip: f64,
+    pub format: RecordingFormat,
+}
+
+/// A recording that is being converted, a piece with each call, so that the work can stop between two of them.
+pub trait Converter {
+    /// The length of the final file in seconds, as far as it is known.
+    fn seconds(&self) -> f64;
+    /// Converts some seconds more and says how much is done, 0 to 1. None once the file is whole.
+    fn step(&mut self) -> Result<Option<f64>, String>;
+    /// Nobody wants it any more. Its file is removed after this.
+    fn cancel(&mut self);
+}
+
 /// How far a job is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobState {
@@ -41,8 +65,10 @@ pub enum JobState {
     Working {
         percent: u8,
     },
-    /// The model of its voice is not here. The others go on.
-    NoModel,
+    /// The model it needs is not here. The others go on.
+    NoModel {
+        model: String,
+    },
     Failed(JobFailure),
 }
 
@@ -52,6 +78,8 @@ const LONGEST_GROUP: usize = 120;
 const BYTES_PER_HOUR: f64 = 22_000_000.0;
 /// What the estimate may be off by.
 const MARGIN: f64 = 1.5;
+/// The part of the work on a recording that is its conversion. The rest listens to it.
+const CONVERSION: f64 = 0.4;
 /// Until something was made here.
 const CHARACTERS_PER_SECOND: f64 = 15.0;
 
@@ -118,8 +146,16 @@ impl Work {
         }
         match *lock(&self.running) {
             Some((id, percent)) if id == job.id => JobState::Working { percent },
-            _ if job.voice.as_ref().is_some_and(|voice| !models.can_speak(voice)) => JobState::NoModel,
-            _ => JobState::Waiting,
+            _ => {
+                let model = match &job.voice {
+                    Some(voice) => Some(engine_of(voice)),
+                    None => (job.kind == JobKind::Align).then_some(ALIGNER),
+                };
+                match model.filter(|model| !models.is_installed(model)) {
+                    Some(model) => JobState::NoModel { model: model.into() },
+                    None => JobState::Waiting,
+                }
+            }
         }
     }
 }
@@ -147,9 +183,11 @@ impl Failed {
     }
 }
 
-/// Audio that is being made.
+/// Speech that is being made.
 struct Making {
     input: JobInput,
+    speech: Voiced,
+    model_version: String,
     text: String,
     /// Of the text, in UTF-16 units.
     length: u32,
@@ -198,8 +236,16 @@ impl Turn<'_> {
     /// Whether the job would still begin with this, and can be done.
     fn fits(&self, input: &JobInput) -> bool {
         // What cannot be read now is asked again before anything is installed.
-        self.models.can_speak(&input.speech.voice)
+        self.can_do(&input.task)
             && self.library.job_input(input.job, &self.versions()).map_or(true, |now| now.as_ref() == Some(input))
+    }
+
+    /// Its model is here.
+    fn can_do(&self, task: &JobTask) -> bool {
+        match task {
+            JobTask::Speak { speech, .. } => self.models.can_speak(&speech.voice),
+            JobTask::Align(_) => self.models.is_installed(ALIGNER),
+        }
     }
 
     /// The first job that can be done. One that is no longer needed goes. The one that was `interrupted` still fits, and goes on unless one that
@@ -213,7 +259,7 @@ impl Turn<'_> {
                 break;
             }
             match self.library.job_input(job.id, &self.versions()) {
-                Ok(Some(input)) if !self.models.can_speak(&input.speech.voice) => {}
+                Ok(Some(input)) if !self.can_do(&input.task) => {}
                 // One that cannot be read is told by the job itself.
                 Ok(Some(_)) | Err(_) => return Ok(Some(job)),
                 Ok(None) => self.library.drop_job(job.id, &self.versions())?,
@@ -228,20 +274,47 @@ impl Turn<'_> {
         !jobs.iter().any(|job| job.id == running && job.is_single)
             && jobs.iter().filter(|job| job.is_single && job.failure.is_none()).any(|job| {
                 let input = self.library.job_input(job.id, &self.versions());
-                input.is_ok_and(|input| input.is_some_and(|input| self.models.can_speak(&input.speech.voice)))
+                input.is_ok_and(|input| input.is_some_and(|input| self.can_do(&input.task)))
             })
+    }
+
+    /// Asked all the time: whoever wants to listen has the engine soon.
+    fn has_to_stop(&self, input: &JobInput, is_single: bool) -> bool {
+        let stored = self.library.stored_changes();
+        let is_other = self.stored.replace(stored) != stored;
+        self.has_to_rest() || is_other && (!self.fits(input) || !is_single && self.comes_first(input.job))
+    }
+
+    /// `share` is 0 to 1, and `told` the percent that was told last.
+    fn tell(&self, input: &JobInput, share: f64, told: &mut Option<u8>) {
+        let percent = (share.clamp(0.0, 1.0) * 100.0) as u8;
+        if told.replace(percent) != Some(percent) {
+            *lock(&self.work.running) = Some((input.job, percent));
+            self.tools.progress(input.entry, percent);
+        }
     }
 
     /// Makes the audio of the job. Gives back what was interrupted, and nothing when the job is done or has to be looked at anew.
     fn run(&self, job: &Job, going_on: Option<Making>) -> Result<Option<Making>, Failed> {
         let making = match going_on {
             Some(making) => making,
-            None => match self.begin(job)? {
-                Some(making) => making,
-                None => return Ok(None),
-            },
+            None => {
+                let failed = |error: Error| Failed { tried: None, failure: JobFailure::Other(error.to_string()) };
+                let input = self.library.job_input(job.id, &self.versions()).map_err(failed)?;
+                let making = match input {
+                    Some(input) => match input.task.clone() {
+                        JobTask::Align(recording) => {
+                            return self.align(&input, &recording, job.is_single).map(|()| None);
+                        }
+                        JobTask::Speak { speech, model_version } => self.begin(input, speech, model_version)?,
+                    },
+                    None => None,
+                };
+                let Some(making) = making else { return Ok(None) };
+                making
+            }
         };
-        let needed = self.space_for(&making.input, making.length - making.next);
+        let needed = self.space_for(&making.speech, making.length - making.next);
         let fails = |making: Making, failure| {
             let failed = Failed::with(&making.input, failure);
             making.cancel();
@@ -279,7 +352,7 @@ impl Turn<'_> {
             failed => failed,
         };
         match failed {
-            None => self.install(making, needed),
+            None => self.install(&making.input, making.file, making.words, needed).map(|()| None),
             // It may be the interruption that it did not bear.
             Some(_) if making.goes_on && !self.lacks(needed) => {
                 making.cancel();
@@ -290,10 +363,9 @@ impl Turn<'_> {
     }
 
     /// None when the text has changed meanwhile.
-    fn begin(&self, job: &Job) -> Result<Option<Making>, Failed> {
+    fn begin(&self, input: JobInput, speech: Voiced, model_version: String) -> Result<Option<Making>, Failed> {
         let failed = |error: Error| Failed { tried: None, failure: JobFailure::Other(error.to_string()) };
-        let Some(input) = self.library.job_input(job.id, &self.versions()).map_err(failed)? else { return Ok(None) };
-        let Some((_, text)) = self.library.text(job.entry).map_err(failed)?.filter(|(text, _)| *text == input.text)
+        let Some((_, text)) = self.library.text(input.entry).map_err(failed)?.filter(|(text, _)| *text == input.text)
         else {
             return Ok(None);
         };
@@ -301,38 +373,132 @@ impl Turn<'_> {
             return Err(Failed::with(&input, JobFailure::NothingToSay));
         }
         let length = text.encode_utf16().count() as u32;
-        let needed = self.space_for(&input, length);
+        let needed = self.space_for(&speech, length);
         if self.lacks(needed) {
             return Err(Failed::with(&input, JobFailure::NoSpace { needed }));
         }
-        let file = self.library.place_to_make(&format!("{}.m4a", job.id));
-        // One of a run before that could not be removed.
-        let _ = fs::remove_file(&file);
+        let file = self.place_for(&input);
         let encoder = self.tools.encoder(&file).map_err(|reason| {
             let _ = fs::remove_file(&file);
             Failed::with(&input, self.failure(reason, needed))
         })?;
         let (next, written, words, goes_on, is_ended) = (0, 0, vec![], false, false);
-        Ok(Some(Making { input, text, length, next, written, words, encoder, file, goes_on, is_ended }))
+        let making = Making {
+            input,
+            speech,
+            model_version,
+            text,
+            length,
+            next,
+            written,
+            words,
+            encoder,
+            file,
+            goes_on,
+            is_ended,
+        };
+        Ok(Some(making))
     }
 
-    fn install(&self, making: Making, needed: u64) -> Result<Option<Making>, Failed> {
-        let Making { input, words, file, .. } = making;
-        let new = Made { file: file.clone(), words };
-        // When it does not fit any more, the job is looked at anew.
-        let result = self.library.finish_job(&input, new, &self.versions());
+    fn place_for(&self, input: &JobInput) -> PathBuf {
+        let file = self.library.place_to_make(&format!("{}.m4a", input.job));
+        // One of a run before that could not be removed.
+        let _ = fs::remove_file(&file);
+        file
+    }
+
+    /// Makes the audio of a recording: first the final file, then the words in it. When something else comes first it begins anew later.
+    fn align(&self, input: &JobInput, recording: &Recording, is_single: bool) -> Result<(), Failed> {
+        let file = self.place_for(input);
+        let result = self.convert_and_align(input, recording, is_single, &file);
         let _ = fs::remove_file(&file);
         match result {
-            Ok(_) => Ok(None),
-            Err(error) if error.is_out_of_space() => Err(Failed::with(&input, JobFailure::NoSpace { needed })),
-            Err(error) => Err(Failed::with(&input, JobFailure::Other(error.to_string()))),
+            // The error can come of a change, such as another file that was chosen.
+            Err(failed) if self.fits(input) => Err(failed),
+            _ => Ok(()),
+        }
+    }
+
+    fn convert_and_align(
+        &self,
+        input: &JobInput,
+        recording: &Recording,
+        is_single: bool,
+        file: &Path,
+    ) -> Result<(), Failed> {
+        let fails = |failure| Err(Failed::with(input, failure));
+        let mut told = None;
+        self.tell(input, 0.0, &mut told);
+        let script = match self.library.script(input.entry) {
+            // The job and the text were read one after the other, and the directives can have changed between.
+            Ok(Some(script)) if script.source_hash == recording.source_hash => script,
+            Ok(_) => return Ok(()),
+            Err(Error::UnreadableText(error)) => return fails(JobFailure::Directives(error.to_string())),
+            Err(error) => return fails(JobFailure::Other(error.to_string())),
+        };
+        if !script.text.contains(char::is_alphanumeric) {
+            return fails(JobFailure::NothingToSay);
+        }
+        let conversion = Conversion { skip: script.skip, format: recording.format };
+        let mut converter = match self.tools.converter(&self.library.chosen_file(recording), file, &conversion) {
+            Ok(converter) => converter,
+            Err(reason) => return fails(self.failure(reason, 0)),
+        };
+        let seconds = converter.seconds().max(0.0);
+        let needed = (seconds * f64::from(recording.format.bit_rate) / 8.0 * MARGIN).ceil() as u64;
+        if self.lacks(needed) {
+            converter.cancel();
+            return fails(JobFailure::NoSpace { needed });
+        }
+        loop {
+            if self.has_to_stop(input, is_single) {
+                converter.cancel();
+                return Ok(());
+            }
+            match converter.step() {
+                Ok(Some(share)) => self.tell(input, share * CONVERSION, &mut told),
+                Ok(None) => break,
+                Err(reason) => return fails(self.failure(reason, needed)),
+            }
+        }
+        let ignored: Vec<_> = script
+            .ignored
+            .iter()
+            .map(|range| range.start / recording.format.tempo..range.end / recording.format.tempo)
+            .collect();
+        let found = self.models.engine().align(file, &script.text, &ignored, &mut |heard| {
+            let share = if seconds > 0.0 { (heard / seconds).min(1.0) } else { 0.0 };
+            self.tell(input, CONVERSION + share * (1.0 - CONVERSION), &mut told);
+            if self.has_to_stop(input, is_single) { Flow::Break(()) } else { Flow::Continue(()) }
+        });
+        let found = match found {
+            Ok(found) => found,
+            Err(koro_speech::Error::Cancelled) => return Ok(()),
+            Err(error) => return fails(JobFailure::Other(error.to_string())),
+        };
+        if !fit::fits(&found) {
+            return fails(JobFailure::OtherRecording);
+        }
+        let words = found.into_iter().filter(|found| found.spoken).map(|found| found.word).collect();
+        self.install(input, file.into(), words, needed)
+    }
+
+    /// When it does not fit any more, the job is looked at anew.
+    fn install(&self, input: &JobInput, file: PathBuf, words: Vec<TimedWord>, needed: u64) -> Result<(), Failed> {
+        let new = Made { file: file.clone(), words };
+        let result = self.library.finish_job(input, new, &self.versions());
+        let _ = fs::remove_file(&file);
+        match result {
+            Ok(_) => Ok(()),
+            Err(error) if error.is_out_of_space() => Err(Failed::with(input, JobFailure::NoSpace { needed })),
+            Err(error) => Err(Failed::with(input, JobFailure::Other(error.to_string()))),
         }
     }
 
     /// Bytes for so much of the text.
-    fn space_for(&self, input: &JobInput, units: u32) -> u64 {
+    fn space_for(&self, speech: &Voiced, units: u32) -> u64 {
         let pace = self.library.speech_pace().ok().flatten().unwrap_or(CHARACTERS_PER_SECOND);
-        let hours = f64::from(units) / (pace * input.speech.speed) / 3600.0;
+        let hours = f64::from(units) / (pace * speech.speed) / 3600.0;
         (hours * BYTES_PER_HOUR * MARGIN).ceil() as u64
     }
 
@@ -367,7 +533,7 @@ impl Maker<'_> {
         self.tell();
         while !self.making.is_made() {
             let from = self.making.next;
-            let speech = self.making.input.speech.clone();
+            let speech = self.making.speech.clone();
             self.turn.models.engine().speak(&speech, self).map_err(|error| error.to_string())?;
             self.group.clear();
             if self.is_stopped.get() || self.encoder_failed.is_some() {
@@ -380,16 +546,10 @@ impl Maker<'_> {
         Ok(())
     }
 
-    /// Asked at every block of sound: whoever wants to listen has the engine soon.
+    /// Asked at every block of sound.
     fn has_to_stop(&self) -> bool {
         if !self.is_stopped.get() {
-            let turn = self.turn;
-            let stored = turn.library.stored_changes();
-            let is_other = turn.stored.replace(stored) != stored;
-            let has_to_stop = turn.has_to_rest()
-                || is_other
-                    && (!turn.fits(&self.making.input) || !self.is_single && turn.comes_first(self.making.input.job));
-            self.is_stopped.set(has_to_stop);
+            self.is_stopped.set(self.turn.has_to_stop(&self.making.input, self.is_single));
         }
         self.is_stopped.get()
     }
@@ -420,13 +580,8 @@ impl Maker<'_> {
     }
 
     fn tell(&mut self) {
-        let making = &self.making;
-        let percent = (u64::from(making.next) * 100 / u64::from(making.length.max(1))) as u8;
-        if self.told != Some(percent) {
-            self.told = Some(percent);
-            *lock(&self.turn.work.running) = Some((making.input.job, percent));
-            self.turn.tools.progress(making.input.entry, percent);
-        }
+        let share = f64::from(self.making.next) / f64::from(self.making.length.max(1));
+        self.turn.tell(&self.making.input, share, &mut self.told);
     }
 }
 
@@ -434,8 +589,7 @@ impl Listener for Maker<'_> {
     fn text(&self) -> Option<String> {
         self.call.set((self.making.next, self.making.written));
         // The engine is ours from here on. Before that another model can have taken the place of this one, which the library does not tell.
-        let input = &self.making.input;
-        if self.turn.models.version_for(&input.speech.voice) != input.model_version {
+        if self.turn.models.version_for(&self.making.speech.voice) != self.making.model_version {
             self.is_stopped.set(true);
         }
         let is_wanted = !self.making.is_made() && !self.has_to_stop();

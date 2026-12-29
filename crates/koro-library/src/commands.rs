@@ -8,7 +8,7 @@ use koro_book::{TextEdit, TextIdentity, decode_text, header_title, sha256_hex};
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use crate::audio::{AudioSource, is_in_book, project};
+use crate::audio::{is_in_book, project};
 use crate::change::Change;
 use crate::error::{Error, Result};
 use crate::hierarchy::Hierarchy;
@@ -496,7 +496,6 @@ impl EntryRecord {
             audio: None,
             audio_file: None,
             audio_is_freed: false,
-            audio_source: Json(Dated::new(AudioSource::Speech)),
             deleted_recordings: Json(vec![]),
         }
     }

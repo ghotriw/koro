@@ -11,7 +11,7 @@ use koro_book::{ChapterDocument, Inline, InlineKind, LinkTarget, NoteTarget, Tex
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use crate::audio::{AudioOrigin, AudioSource, document};
+use crate::audio::{AudioOrigin, document};
 use crate::change::Observer;
 use crate::error::{Error, Result};
 use crate::files::{Files, remove_all};
@@ -122,7 +122,6 @@ pub struct Entry {
     pub audio_hash: Option<String>,
     pub audio_origin: Option<AudioOrigin>,
     pub audio_size: Option<u64>,
-    pub audio_source: AudioSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,7 +277,6 @@ impl Library {
             audio_hash: record.audio.as_ref().map(|audio| audio.hash.clone()),
             audio_size: record.audio.as_ref().map(|audio| audio.size),
             audio_origin: record.audio.map(|audio| audio.0.origin),
-            audio_source: record.audio_source.value,
             id: record.id,
             folder: record.folder_id,
             title: record.title,

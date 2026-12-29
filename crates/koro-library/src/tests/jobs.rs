@@ -60,6 +60,11 @@ impl Test {
         Made { file, words: vec![word(0, 3, 0.0, 1.0)] }
     }
 
+    fn speech(&self, entry: Uuid) -> Speech {
+        let JobTask::Speak { speech, .. } = self.input(entry).unwrap().task else { panic!("it is no speech") };
+        speech
+    }
+
     fn finish(&self, input: &JobInput) -> bool {
         self.library.finish_job(input, self.made(), &one).unwrap()
     }
@@ -87,7 +92,7 @@ fn a_finished_job_leaves_its_audio_and_goes() {
     assert_eq!(test.generate(&[chapter]), 1);
     assert_eq!(test.jobs(), [(chapter, JobKind::Create)]);
     let input = test.input(chapter).unwrap();
-    assert_eq!((&input.audio, &input.speech), (&None, &voice("Anna")));
+    assert_eq!((&input.audio, test.speech(chapter)), (&None, voice("Anna")));
     assert!(test.finish(&input));
     assert!(test.jobs().is_empty());
     let entry = test.library.entry(chapter).unwrap();
@@ -105,7 +110,7 @@ fn a_book_without_a_voice_keeps_that_of_the_app_with_its_first_job() {
     assert_eq!(test.voice_of_book(), Some(voice("Anna")));
     test.library.generate(&test.chapters[1..2], voice("Teddy"), &one).unwrap();
     assert_eq!(test.voice_of_book(), Some(voice("Anna")));
-    assert_eq!(test.input(test.chapters[1]).unwrap().speech, voice("Anna"));
+    assert_eq!(test.speech(test.chapters[1]), voice("Anna"));
 }
 
 #[test]
@@ -226,7 +231,7 @@ fn a_replacement_is_not_needed_once_the_audio_is_current() {
     test.library.cancel_jobs(&[chapter]).unwrap();
     test.library.generate_again(chapter, voice("Anna"), None, &one).unwrap();
     assert_eq!(test.jobs(), [(chapter, JobKind::Regenerate)]);
-    assert_eq!(test.input(chapter).unwrap().speech, voice("Teddy"));
+    assert_eq!(test.speech(chapter), voice("Teddy"));
 }
 
 #[test]
@@ -269,7 +274,7 @@ fn an_entry_outside_a_book_is_spoken_as_it_was_asked_for() {
     let entry = test.library.new_entry(test.library.new_folder("Mine", None), "one two three");
     let slow = Speech { speed: 0.9, ..voice("Clara") };
     test.library.generate_again(entry, slow.clone(), None, &one).unwrap();
-    assert_eq!(test.input(entry).unwrap().speech, slow);
+    assert_eq!(test.speech(entry), slow);
     // Asked for with another voice it is another job.
     let first = test.job(entry).id;
     test.library.generate_again(entry, voice("Clara"), None, &one).unwrap();
@@ -386,7 +391,7 @@ fn an_edit_that_costs_the_audio_leaves_the_job() {
     test.library.generate_again(entry, voice("Clara"), None, &one).unwrap();
     test.library.edit_now(entry, None, Some("another text"), false).unwrap();
     assert_eq!(test.jobs(), [(entry, JobKind::Create)]);
-    assert_eq!(test.input(entry).unwrap().speech, voice("Clara"));
+    assert_eq!(test.speech(entry), voice("Clara"));
 }
 
 /// It may be the only copy, and the user has agreed to lose another one.

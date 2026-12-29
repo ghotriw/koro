@@ -16,18 +16,8 @@ use crate::library::Library;
 use crate::notes;
 use crate::position::Position;
 use crate::records::{ContentKind, EntryRecord, FolderKind, FolderRecord};
-use crate::store::{Json, Record, value, words};
+use crate::store::{Json, Record, value};
 use crate::timings;
-
-words! {
-    /// Where an entry's audio is meant to come from, apart from the audio it has.
-    AudioSource {
-        /// Speech, with the voice of the book.
-        Speech = "speech",
-        /// A file the user chose.
-        File = "file",
-    }
-}
 
 /// What the audio was made with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

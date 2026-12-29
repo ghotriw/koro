@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use koro_library::{Entry, JobFailure, Speech, Uuid};
-use koro_work::{JobState, Work};
+use koro_library::{ChosenFile, Entry, JobFailure, RecordingFormat, Speech, Uuid};
+use koro_work::{Conversion, JobState, Work};
 
 use crate::library::{KoroLibrary, LibraryError};
 use crate::speech::KoroModels;
@@ -32,8 +32,54 @@ pub trait WorkTools: Send + Sync {
     fn free_space(&self) -> Option<u64>;
     /// Begins an MP4 file of mono speech, 24 kHz, in AAC with 48 kbit/s.
     fn encoder(&self, file: PathBuf) -> std::result::Result<Arc<dyn SpeechEncoder>, EncoderError>;
+    /// Begins `to`, the final file of the recording `from`: an MP4 file in AAC-LC, whatever the recording is. One that already is as it is to be is
+    /// copied. HE-AAC never is: the aligner cannot read it.
+    fn converter(
+        &self,
+        from: PathBuf,
+        to: PathBuf,
+        conversion: Conversion,
+    ) -> std::result::Result<Arc<dyn RecordingConverter>, EncoderError>;
     /// For the screen, once for each percent.
     fn progress(&self, entry: Uuid, percent: u8);
+}
+
+/// A recording that is being converted, a piece with each call: whoever wants to listen waits for one piece at most. After the last `step`, an error or
+/// `cancel` nothing follows.
+#[uniffi::export(with_foreign)]
+pub trait RecordingConverter: Send + Sync {
+    /// The length of the final file in seconds, as far as it is known.
+    fn seconds(&self) -> f64;
+    /// Converts some seconds more, for less than a second, and says how much is done, 0 to 1. None once the file is whole.
+    fn step(&self) -> std::result::Result<Option<f64>, EncoderError>;
+    /// Its file is removed after this.
+    fn cancel(&self);
+}
+
+/// How the audio of an entry is made of a recording.
+#[uniffi::remote(Record)]
+pub struct Conversion {
+    /// Seconds of its start to leave out.
+    pub skip: f64,
+    pub format: RecordingFormat,
+}
+
+/// The app keeps the last two in its settings.
+#[uniffi::remote(Record)]
+pub struct RecordingFormat {
+    /// How much faster than the recording, 0.5 to 2, at the same pitch.
+    pub tempo: f64,
+    /// Bits a second.
+    pub bit_rate: u32,
+    /// Two channels stay two. Otherwise they become one.
+    pub is_stereo: bool,
+}
+
+/// A recording that waits to be aligned.
+#[uniffi::remote(Record)]
+pub struct ChosenFile {
+    pub name: String,
+    pub format: RecordingFormat,
 }
 
 /// A file that is being encoded. It can rest for hours between two calls. After `finish` or `cancel` nothing follows.
@@ -59,8 +105,33 @@ impl koro_work::Tools for Tools {
             Err(error) => Err(error.to_string()),
         }
     }
+    fn converter(
+        &self,
+        from: &Path,
+        to: &Path,
+        conversion: &Conversion,
+    ) -> std::result::Result<Box<dyn koro_work::Converter>, String> {
+        match self.0.converter(from.into(), to.into(), *conversion) {
+            Ok(converter) => Ok(Box::new(Converter(converter))),
+            Err(error) => Err(error.to_string()),
+        }
+    }
     fn progress(&self, entry: Uuid, percent: u8) {
         self.0.progress(entry, percent);
+    }
+}
+
+struct Converter(Arc<dyn RecordingConverter>);
+
+impl koro_work::Converter for Converter {
+    fn seconds(&self) -> f64 {
+        self.0.seconds()
+    }
+    fn step(&mut self) -> std::result::Result<Option<f64>, String> {
+        self.0.step().map_err(|error| error.to_string())
+    }
+    fn cancel(&mut self) {
+        self.0.cancel();
     }
 }
 
@@ -86,8 +157,10 @@ pub enum JobState {
     Working {
         percent: u8,
     },
-    /// The model of its voice is not here.
-    NoModel,
+    /// The model it needs is not here: `phonon` or `aligner`.
+    NoModel {
+        model: String,
+    },
     Failed(JobFailure),
 }
 
@@ -95,6 +168,10 @@ pub enum JobState {
 pub enum JobFailure {
     /// The text has no words.
     NothingToSay,
+    /// The recording does not say this text.
+    OtherRecording,
+    /// The directives of the text make no sense, for this reason.
+    Directives(String),
     /// Bytes that have to be free.
     NoSpace {
         needed: u64,
@@ -128,6 +205,8 @@ pub struct ChapterAudio {
     pub is_outdated: bool,
     /// "Generate" takes it.
     pub is_needed: bool,
+    /// "Align" takes it, and nothing speaks it.
+    pub chosen: Option<ChosenFile>,
     pub job: Option<JobState>,
 }
 
@@ -193,6 +272,31 @@ impl KoroWork {
         Ok(self.library.0.generate_again(entry, speech, agreed.as_deref(), &self.versions())?)
     }
 
+    /// Copies a recording of the user's for this entry, which takes as long as the file is large. It is not aligned yet. What was chosen
+    /// before goes, and so does a job of the entry. `name` is what the user knows the file by, and `free` the space on the device.
+    pub fn choose_file(
+        &self,
+        entry: Uuid,
+        file: PathBuf,
+        name: String,
+        format: RecordingFormat,
+        free: Option<u64>,
+    ) -> Result<()> {
+        Ok(self.library.0.choose_file(entry, &file, &name, format, free)?)
+    }
+
+    /// "Use the Book's Voice": the chosen file goes, and the audio of the entry stays.
+    pub fn forget_file(&self, entry: Uuid) -> Result<()> {
+        Ok(self.library.0.forget_file(entry)?)
+    }
+
+    /// "Align", and Play where the player waits for a `File`: for each of the entries that has a chosen file. The others are passed over. A
+    /// recording an entry has may be the only copy: ask first, and give its `audio_hash` in `agreed`. Any other one is `OtherAudio`. A mistake in the
+    /// directives of a text is an error that names it, and nothing is begun. Says how many recordings it is.
+    pub fn align(&self, entries: Vec<Uuid>, agreed: Vec<String>) -> Result<u32> {
+        Ok(self.library.0.align(&entries, &agreed, &self.versions())?)
+    }
+
     pub fn cancel(&self, entries: Vec<Uuid>) -> Result<()> {
         Ok(self.library.0.cancel_jobs(&entries)?)
     }
@@ -210,6 +314,7 @@ impl KoroWork {
             entry: chapter.entry,
             is_outdated: chapter.is_outdated,
             is_needed: chapter.is_needed,
+            chosen: chapter.chosen,
         }
     }
 
@@ -278,6 +383,15 @@ mod tests {
             *self.0.file.lock().unwrap() = file;
             Ok(self.0.clone())
         }
+        fn converter(
+            &self,
+            from: PathBuf,
+            to: PathBuf,
+            _: Conversion,
+        ) -> std::result::Result<Arc<dyn RecordingConverter>, EncoderError> {
+            fs::copy(from, to).unwrap();
+            Ok(self.0.clone())
+        }
         fn progress(&self, _: Uuid, _: u8) {}
     }
 
@@ -289,6 +403,16 @@ mod tests {
         fn finish(&self) -> std::result::Result<(), EncoderError> {
             fs::write(&*self.file.lock().unwrap(), &*self.bytes.lock().unwrap()).unwrap();
             Ok(())
+        }
+        fn cancel(&self) {}
+    }
+
+    impl RecordingConverter for System {
+        fn seconds(&self) -> f64 {
+            1.0
+        }
+        fn step(&self) -> std::result::Result<Option<f64>, EncoderError> {
+            Ok(None)
         }
         fn cancel(&self) {}
     }

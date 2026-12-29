@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use koro_book::TextIdentity;
 use koro_library::{
-    AudioOrigin, AudioSource, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit,
-    Entry, Folder, FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText, OpeningPlace,
-    ReadingBlock, ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech,
-    TextChange, TextTarget, Time, TimedWord, Uuid,
+    AudioOrigin, AudioState, BookPage, BookRow, Changes, ContentKind, Contents, CoverChange, Credit, Entry, Folder,
+    FolderKind, FolderProperties, ImportStep, Marker, NewNote, Note, NotesScope, OpenText, OpeningPlace, ReadingBlock,
+    ReadingBlockKind, ReadingChapter, ReadingPlace, ReadingSpan, ReadingText, SpanKind, Speech, TextChange, TextTarget,
+    Time, TimedWord, Uuid,
 };
 
 uniffi::custom_type!(Uuid, String, {
@@ -100,12 +100,6 @@ pub enum ContentKind {
 }
 
 #[uniffi::remote(Enum)]
-pub enum AudioSource {
-    Speech,
-    File,
-}
-
-#[uniffi::remote(Enum)]
 pub enum AudioOrigin {
     Generated { voice: String, speed: f64, model_version: String },
     UserFile { name: String },
@@ -145,7 +139,6 @@ pub struct Entry {
     pub audio_hash: Option<String>,
     pub audio_origin: Option<AudioOrigin>,
     pub audio_size: Option<u64>,
-    pub audio_source: AudioSource,
 }
 
 #[derive(uniffi::Record)]
@@ -382,6 +375,9 @@ pub enum LibraryError {
     /// Ask whether to start over.
     #[error("the library was made by another version of Koro")]
     OtherFormat,
+    /// Bytes that have to be free.
+    #[error("not enough free space: {needed} bytes")]
+    NoSpace { needed: u64 },
     #[error("no space is left on this device")]
     OutOfSpace,
     #[error("cancelled")]
@@ -395,6 +391,7 @@ impl From<koro_library::Error> for LibraryError {
         use koro_library::Error;
         match error {
             _ if error.is_cancelled() => Self::Cancelled,
+            Error::NoSpace { needed } => Self::NoSpace { needed },
             _ if error.is_out_of_space() => Self::OutOfSpace,
             Error::FolderDeleted => Self::FolderDeleted,
             Error::EntryDeleted => Self::EntryDeleted,

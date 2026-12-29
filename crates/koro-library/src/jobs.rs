@@ -9,8 +9,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::audio::{AudioOrigin, AudioSource, NewAudio, is_in_book};
+use crate::audio::{AudioOrigin, NewAudio, is_in_book};
 use crate::change::Change;
+use crate::chosen::{ChosenFile, ChosenRecord, RecordingFormat};
 use crate::commands::{entry, folder};
 use crate::error::{Error, Result};
 use crate::library::{Entry, Library};
@@ -27,6 +28,8 @@ words! {
         Replace = "replace",
         /// Whatever it is, the user wants it anew.
         Regenerate = "regenerate",
+        /// There is a recording, whose words are to be found.
+        Align = "align",
     }
 }
 
@@ -36,6 +39,10 @@ words! {
 pub enum JobFailure {
     /// The text has no words.
     NothingToSay,
+    /// The recording does not say this text.
+    OtherRecording,
+    /// The directives of the text make no sense, for this reason.
+    Directives(String),
     /// Bytes that have to be free.
     NoSpace {
         needed: u64,
@@ -57,6 +64,8 @@ record! {
         audio: Option<String>,
         /// The user agreed to lose the recording it is.
         loses_recording: bool,
+        /// The recording to align.
+        chosen: Option<Uuid>,
         /// What an entry outside a book is spoken with. A chapter has the voice of its book.
         speech: Option<Json<Speech>>,
         failure: Option<Json<JobFailure>>,
@@ -69,7 +78,7 @@ pub struct Job {
     pub entry: Uuid,
     pub kind: JobKind,
     pub is_single: bool,
-    /// The one it is spoken with now.
+    /// The one it is spoken with now; none for a recording.
     pub voice: Option<String>,
     pub failure: Option<JobFailure>,
 }
@@ -80,11 +89,31 @@ pub struct JobInput {
     pub job: Uuid,
     pub entry: Uuid,
     pub text: TextIdentity,
-    /// The hash of the audio it replaces.
+    /// The hash of the audio it replaces. A recording takes the place of whatever speech there is.
     pub audio: Option<String>,
-    pub speech: Speech,
-    /// Of the model that speaks the voice.
-    pub model_version: String,
+    pub task: JobTask,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobTask {
+    Speak {
+        speech: Speech,
+        /// Of the model that speaks the voice.
+        model_version: String,
+    },
+    Align(Recording),
+}
+
+/// A chosen file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub id: Uuid,
+    pub name: String,
+    pub format: RecordingFormat,
+    /// For `Library::chosen_file`.
+    pub(crate) file: String,
+    /// Of the source of the text, which has the directives.
+    pub source_hash: String,
 }
 
 /// What was made of a `JobInput`.
@@ -123,12 +152,18 @@ pub struct ChapterAudio {
     pub is_outdated: bool,
     /// "Generate" takes it.
     pub is_needed: bool,
+    /// "Align" takes it, and nothing speaks it.
+    pub chosen: Option<ChosenFile>,
     pub job: Option<Job>,
 }
 
 fn show(job: JobRecord, voice: Option<String>) -> Job {
     let failure = job.failure.map(|failure| failure.0);
     Job { id: job.id, entry: job.entry_id, kind: job.kind, is_single: job.is_single, voice, failure }
+}
+
+fn show_file(chosen: ChosenRecord) -> ChosenFile {
+    ChosenFile { name: chosen.name, format: chosen.format.0 }
 }
 
 /// Bound to its entry, which takes it along when it is deleted.
@@ -140,6 +175,7 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS jobs (
     asked INTEGER NOT NULL,
     audio TEXT,
     loses_recording INTEGER NOT NULL,
+    chosen BLOB,
     speech TEXT,
     failure TEXT
 ) STRICT;
@@ -163,10 +199,15 @@ fn hash_of_audio(entry: &EntryRecord) -> Option<String> {
     entry.audio.as_ref().map(|audio| audio.hash.clone())
 }
 
-/// What "Generate" for many chapters does with one: nothing where there is a recording or audio that is current, freed or on
+/// Of the recording the entry has: speech is no reason to keep another one out.
+fn hash_of_recording(entry: &EntryRecord) -> Option<String> {
+    hash_of_audio(entry).filter(|_| entry.has_recording())
+}
+
+/// What "Generate" for many chapters does with one: nothing where there is a recording, chosen or aligned, or audio that is current, freed or on
 /// another device.
-fn kind_for(entry: &EntryRecord, speech: &Speech, versions: Versions) -> Option<JobKind> {
-    if entry.text_length == 0 || entry.audio_source.value != AudioSource::Speech {
+fn kind_for(entry: &EntryRecord, is_chosen: bool, speech: &Speech, versions: Versions) -> Option<JobKind> {
+    if entry.text_length == 0 || is_chosen {
         None
     } else if entry.audio.is_none() {
         Some(JobKind::Create)
@@ -178,9 +219,21 @@ fn kind_for(entry: &EntryRecord, speech: &Speech, versions: Versions) -> Option<
 /// What the job would begin with now; none when it is no longer needed.
 fn input(store: &Connection, job: &JobRecord, versions: Versions) -> Result<Option<JobInput>> {
     let Some(entry) = EntryRecord::find(store, job.entry_id)? else { return Ok(None) };
+    let chosen = ChosenRecord::find(store, entry.id)?;
+    if job.kind == JobKind::Align {
+        let chosen = chosen.filter(|chosen| Some(chosen.id) == job.chosen);
+        let is_needed = job.failure.is_none() && hash_of_recording(&entry) == job.audio;
+        return Ok(chosen.filter(|_| is_needed).map(|ChosenRecord { id, name, file, format, .. }| JobInput {
+            job: job.id,
+            entry: entry.id,
+            text: entry.text.0,
+            audio: job.audio.clone(),
+            task: JobTask::Align(Recording { id, name, file, format: format.0, source_hash: entry.source_hash }),
+        }));
+    }
     let Some(speech) = speech_for(store, &entry, job)? else { return Ok(None) };
     let is_needed = job.failure.is_none()
-        && entry.audio_source.value == AudioSource::Speech
+        && chosen.is_none()
         && hash_of_audio(&entry) == job.audio
         // The same file can have come back as a recording.
         && (job.loses_recording || !entry.has_recording())
@@ -190,13 +243,15 @@ fn input(store: &Connection, job: &JobRecord, versions: Versions) -> Result<Opti
         entry: entry.id,
         text: entry.text.0,
         audio: job.audio.clone(),
-        model_version: versions(&speech.voice),
-        speech,
+        task: JobTask::Speak { model_version: versions(&speech.voice), speech },
     }))
 }
 
-/// None for an entry that was moved out of its book, or a book that lost its voice.
+/// None for a recording, an entry that was moved out of its book, or a book that lost its voice.
 fn speech_for(store: &Connection, entry: &EntryRecord, job: &JobRecord) -> Result<Option<Speech>> {
+    if job.kind == JobKind::Align {
+        return Ok(None);
+    }
     let folder = FolderRecord::find(store, entry.folder_id)?;
     Ok(match folder.filter(|_| job.speech.is_none()) {
         Some(book) => book.speech.map(|speech| speech.0.value),
@@ -212,7 +267,7 @@ impl Change<'_> {
     /// Gives the entry a job, or raises the one it has. One that failed or that is for something else makes room.
     fn ask(&self, entry: &EntryRecord, new: JobRecord, versions: Versions) -> Result<()> {
         if let Some(mut there) = JobRecord::find(self, entry.id)?
-            && there.speech == new.speech
+            && (&there.speech, there.chosen) == (&new.speech, new.chosen)
             && input(self, &there, versions)?.is_some()
         {
             if new.is_single && !there.is_single {
@@ -227,7 +282,7 @@ impl Change<'_> {
     pub(crate) fn forget_audio_in_job(&self, entry: &EntryRecord) -> Result<()> {
         let hash = hash_of_audio(entry);
         self.execute(
-            "UPDATE jobs SET audio = NULL, kind = 'create' WHERE entry_id = ? AND audio = ?",
+            "UPDATE jobs SET audio = NULL, kind = iif(kind = 'align', kind, 'create') WHERE entry_id = ? AND audio = ?",
             (entry.id, hash),
         )?;
         Ok(())
@@ -262,7 +317,8 @@ impl Library {
                 // One can have been deleted while they were on the screen.
                 let Some(entry) = EntryRecord::find(change, id)? else { continue };
                 let voicing = Voicing::of(change, &entry, &app)?;
-                let Some(kind) = kind_for(&entry, &voicing.speech, versions) else { continue };
+                let is_chosen = ChosenRecord::find(change, id)?.is_some();
+                let Some(kind) = kind_for(&entry, is_chosen, &voicing.speech, versions) else { continue };
                 let own = voicing.keep(change)?;
                 let is_single = entries.len() == 1;
                 let asked = if is_single { None } else { change.number_of(entry.folder_id)? };
@@ -284,10 +340,41 @@ impl Library {
             if entry.has_recording() && hash_of_audio(&entry).as_deref() != agreed {
                 return Err(Error::OtherAudio);
             }
+            if ChosenRecord::find(change, id)?.is_some() {
+                return Err(Error::FileIsChosen);
+            }
             let own = Voicing::of(change, &entry, &speech)?.keep(change)?;
             let kind = if entry.audio.is_some() { JobKind::Regenerate } else { JobKind::Create };
             let asked = change.next_number()?;
             change.ask(&entry, new_job(&entry, kind, true, asked, own), versions)
+        })
+    }
+
+    /// "Align", and Play on an entry with a chosen file: a job for each of the entries that has one. The others are passed over. `agreed`
+    /// are the hashes of the recordings the user agreed to lose: any other one is `OtherAudio`. Directives that make no sense are an error,
+    /// and then there is no job for any. Says how many jobs there are now of these entries.
+    pub fn align(&self, entries: &[Uuid], agreed: &[String], versions: Versions) -> Result<u32> {
+        self.change(|change| {
+            let number = change.next_number()?;
+            let mut count = 0;
+            for &id in entries {
+                let Some(entry) = EntryRecord::find(change, id)? else { continue };
+                let Some(chosen) = ChosenRecord::find(change, id)? else { continue };
+                let recording = hash_of_recording(&entry);
+                if recording.as_ref().is_some_and(|hash| !agreed.contains(hash)) {
+                    return Err(Error::OtherAudio);
+                }
+                entry.script(change).map_err(|error| match error {
+                    Error::UnreadableText(reason) => Error::Directives { entry: entry.title.clone(), reason },
+                    other => other,
+                })?;
+                let is_single = entries.len() == 1;
+                let asked = if is_single { None } else { change.number_of(entry.folder_id)? };
+                let job = new_job(&entry, JobKind::Align, is_single, asked.unwrap_or(number), None);
+                change.ask(&entry, JobRecord { audio: recording, chosen: Some(chosen.id), ..job }, versions)?;
+                count += 1;
+            }
+            Ok(count)
         })
     }
 
@@ -367,13 +454,16 @@ impl Library {
         })
     }
 
-    /// Installs what was made and ends the job with it. False, and nothing is changed, when it was made of something else than the
+    /// Installs what was made and ends the job with it. The file it was made of goes too. False, and nothing is changed, when it was made of something else than the
     /// job would begin with now.
     pub fn finish_job(&self, made_with: &JobInput, made: Made, versions: Versions) -> Result<bool> {
-        let origin = AudioOrigin::Generated {
-            voice: made_with.speech.voice.clone(),
-            speed: made_with.speech.speed,
-            model_version: made_with.model_version.clone(),
+        let origin = match &made_with.task {
+            JobTask::Speak { speech, model_version } => AudioOrigin::Generated {
+                voice: speech.voice.clone(),
+                speed: speech.speed,
+                model_version: model_version.clone(),
+            },
+            JobTask::Align(recording) => AudioOrigin::UserFile { name: recording.name.clone() },
         };
         let new = NewAudio { file: made.file, origin, text: made_with.text.clone(), words: made.words };
         let new = self.bring_in(new)?;
@@ -385,6 +475,9 @@ impl Library {
                 return Err(Error::OtherText);
             }
             change.install(made_with.entry, new)?;
+            if let JobTask::Align(recording) = &made_with.task {
+                change.execute("DELETE FROM chosen_files WHERE id = ?", [recording.id])?;
+            }
             change.drop_job(made_with.job)
         });
         match result {
@@ -427,11 +520,15 @@ impl Library {
             let own = job.as_ref().and_then(|job| job.speech.as_ref()).map(|speech| speech.0.clone());
             let speech = own.unwrap_or(speech);
             let kind = store.folder(record.folder_id)?.kind;
+            let chosen = ChosenRecord::find(store, id)?;
+            // A recording has no voice.
+            let voice = job.as_ref().filter(|job| job.kind != JobKind::Align).map(|_| speech.voice.clone());
             let audio = ChapterAudio {
                 // Outside a book the voice was chosen for this text alone, and no other one makes it outdated.
                 is_outdated: book.is_some() && is_outdated(&record, &speech, versions),
-                is_needed: kind_for(&record, &speech, versions).is_some(),
-                job: job.map(|job| show(job, Some(speech.voice.clone()))),
+                is_needed: kind_for(&record, chosen.is_some(), &speech, versions).is_some(),
+                chosen: chosen.map(show_file),
+                job: job.map(|job| show(job, voice)),
                 entry: self.show_entry(record, kind),
             };
             Ok(EntryAudio { audio, speech, is_in_book: book.is_some() })
@@ -446,14 +543,20 @@ impl Library {
             let folder = store.folder(book)?;
             let speech = folder.speech.as_ref().map_or(app, |speech| speech.value.clone());
             let mut jobs: HashMap<_, _> = JobRecord::all(store)?.into_iter().map(|job| (job.entry_id, job)).collect();
-            let chapter = |record: EntryRecord| ChapterAudio {
-                is_outdated: is_outdated(&record, &speech, versions),
-                is_needed: kind_for(&record, &speech, versions).is_some(),
-                job: jobs.remove(&record.id).map(|job| {
-                    let own = job.speech.as_ref().map(|speech| speech.voice.clone());
-                    show(job, Some(own.unwrap_or_else(|| speech.voice.clone())))
-                }),
-                entry: self.show_entry(record, folder.kind),
+            let mut files: HashMap<_, _> = ChosenRecord::all(store)?.into_iter().map(|it| (it.entry_id, it)).collect();
+            let chapter = |record: EntryRecord| {
+                let chosen = files.remove(&record.id);
+                ChapterAudio {
+                    is_outdated: is_outdated(&record, &speech, versions),
+                    is_needed: kind_for(&record, chosen.is_some(), &speech, versions).is_some(),
+                    chosen: chosen.map(show_file),
+                    job: jobs.remove(&record.id).map(|job| {
+                        let own = job.speech.as_ref().map(|speech| speech.voice.clone());
+                        let voice = (job.kind != JobKind::Align).then(|| own.unwrap_or_else(|| speech.voice.clone()));
+                        show(job, voice)
+                    }),
+                    entry: self.show_entry(record, folder.kind),
+                }
             };
             let chapters = store.entries_of(book)?.into_iter().filter(|entry| entry.is_primary).map(chapter).collect();
             Ok(BookAudio { title: folder.name.clone(), chapters, speech: speech.clone() })
@@ -491,6 +594,6 @@ fn new_job(entry: &EntryRecord, kind: JobKind, is_single: bool, asked: i64, spee
     let audio = hash_of_audio(entry);
     // `generate_again` has asked, and "Generate" passes over it.
     let loses_recording = entry.has_recording();
-    let (entry_id, id, failure) = (entry.id, Uuid::new_v4(), None);
-    JobRecord { entry_id, id, kind, is_single, asked, audio, loses_recording, speech, failure }
+    let (entry_id, id) = (entry.id, Uuid::new_v4());
+    JobRecord { entry_id, id, kind, is_single, asked, audio, loses_recording, chosen: None, speech, failure: None }
 }

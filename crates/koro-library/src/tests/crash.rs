@@ -37,6 +37,25 @@ fn child() {
             unsafe { std::env::set_var("KORO_DIE_AT", std::env::var("KORO_THEN_DIE_AT").unwrap()) };
             library.finish_job(&input, new, &|_| "1".into()).map(drop)
         }
+        "choose" | "align" => {
+            let entry = library.entries(folder.unwrap()).unwrap().remove(0);
+            let format = RecordingFormat { tempo: 1.0, bit_rate: 64_000, is_stereo: false };
+            let choose = || library.choose_file(entry.id, &root.join("new.m4a"), "new.m4a", format, None);
+            let die = || unsafe { std::env::set_var("KORO_DIE_AT", std::env::var("KORO_THEN_DIE_AT").unwrap()) };
+            if work == "choose" {
+                die();
+                choose()
+            } else {
+                choose().unwrap();
+                library.align(&[entry.id], &[], &|_| "1".into()).unwrap();
+                let job = library.job(entry.id).unwrap().unwrap().id;
+                let input = library.job_input(job, &|_| "1".into()).unwrap().unwrap();
+                let file = library.place_to_make("made.m4a");
+                std::fs::write(&file, "new").unwrap();
+                die();
+                library.finish_job(&input, Made { file, words: timings(2.0) }, &|_| "1".into()).map(drop)
+            }
+        }
         "hold" => {
             println!("result: held");
             std::io::stdin().read_line(&mut String::new()).unwrap();
@@ -148,6 +167,26 @@ fn a_job_ends_with_its_audio_or_not_at_all() {
         let AudioState::Here(file) = library.entry(entry).unwrap().audio else { panic!("{place}") };
         assert_eq!(std::fs::read_to_string(file).unwrap(), expected);
         assert_eq!((library.jobs().unwrap().len(), library.file_names().len()), (jobs, 2), "{place}");
+    }
+}
+
+#[test]
+fn a_chosen_file_is_there_with_its_choice_and_goes_with_its_audio() {
+    // The audio, the cover and the copy.
+    for (work, place, expected, files) in [
+        ("choose", BEFORE, "old", 2),
+        ("choose", AFTER, "old", 3),
+        ("align", BEFORE, "old", 3),
+        ("align", AFTER, "new", 2),
+    ] {
+        let (root, _, entry) = prepare();
+        let library = killed_with(root.path(), work, ("KORO_THEN_DIE_AT", place));
+        let AudioState::Here(file) = library.entry(entry).unwrap().audio else { panic!("{place}") };
+        assert_eq!(std::fs::read_to_string(file).unwrap(), expected);
+        assert_eq!(library.track(entry).unwrap().unwrap().has_chosen_file, files == 3, "{work} {place}");
+        assert_eq!(library.file_names().len(), files, "{work} {place}");
+        // The file of the user is never touched.
+        assert!(root.path().join("new.m4a").exists());
     }
 }
 

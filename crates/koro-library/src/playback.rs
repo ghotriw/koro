@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use koro_book::{TextIdentity, TimedWord};
 use uuid::Uuid;
 
-use crate::audio::AudioSource;
+use crate::chosen::ChosenRecord;
 use crate::commands::entries_of;
 use crate::error::Result;
 use crate::library::{Library, ReadingPlace, reading_place};
 use crate::position::{self, heard_place, reach_end, resume_time};
 use crate::recent::Reading;
 use crate::records::*;
+use crate::store::Record;
 use crate::time::Time;
 
 /// An entry as it is played.
@@ -29,7 +30,8 @@ pub struct Track {
     pub text: TextIdentity,
     pub text_length: u32,
     pub audio: TrackAudio,
-    pub audio_source: AudioSource,
+    /// The user chose a recording for it, which is not aligned yet.
+    pub has_chosen_file: bool,
     /// The voice of the book, when it has one.
     pub speech: Option<Speech>,
     /// Names the audio, for `Progress::Listened`.
@@ -98,10 +100,10 @@ impl Track {
     }
 
     /// Whether it is spoken when it is played: a chapter whenever its file is not here, and another text only when it never
-    /// had audio.
+    /// had audio. One with a recording that waits to be aligned is not.
     pub fn is_spoken(&self) -> bool {
         let is_missed = self.in_book || self.audio == TrackAudio::None;
-        self.file().is_none() && self.audio_source == AudioSource::Speech && self.text_length > 0 && is_missed
+        self.file().is_none() && !self.has_chosen_file && self.text_length > 0 && is_missed
     }
 
     /// When the word at `offset` is spoken, or the nearest one.
@@ -145,7 +147,7 @@ impl Library {
                 is_primary: record.is_primary,
                 plays_on: folder.continuous_playback.value,
                 audio,
-                audio_source: record.audio_source.value,
+                has_chosen_file: ChosenRecord::find(store, id)?.is_some(),
                 speech: folder.speech.as_ref().filter(|_| in_book).map(|speech| speech.value.clone()),
                 audio_hash,
                 words,

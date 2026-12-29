@@ -2,6 +2,7 @@
 //! It starts no thread, and every call blocks the one it is made on.
 
 mod engine;
+mod fit;
 mod models;
 mod pack;
 #[cfg(test)]
@@ -13,4 +14,4 @@ pub use engine::SpeechEngine;
 pub use models::{Download, ModelError, ModelState, Models};
 pub use pack::{Pack, PackFile};
 pub use voices::{Voice, voices};
-pub use work::{Encoder, JobState, Tools, Work};
+pub use work::{Conversion, Converter, Encoder, JobState, Tools, Work};

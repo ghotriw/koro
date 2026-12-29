@@ -238,7 +238,7 @@ extension PlayerModel.Held {
         switch state {
         case .waiting(.model): ("The voice is not on this device yet", false)
         case .waiting(.noText): ("There is no text to speak here", false)
-        case .waiting(.file): ("Its audio file was not chosen yet", false)
+        case .waiting(.file): ("Its recording was not aligned yet", false)
         case .waiting(.missing): ("Its audio is not on this device", false)
         case .waiting(.freed): ("Its audio was removed from this device", false)
         case .failed(.noAudio): ("The audio file is missing", true)

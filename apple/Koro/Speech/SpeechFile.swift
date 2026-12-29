@@ -68,5 +68,10 @@ nonisolated final class SystemTools: WorkTools {
         do { return try SpeechFile(file) } catch { throw EncoderError.Failed(reason: error.localizedDescription) }
     }
 
+    /// Nothing in the app chooses a recording yet, so no job asks for this.
+    func converter(from: String, to: String, conversion: Conversion) throws -> any RecordingConverter {
+        throw EncoderError.Failed(reason: "Recordings cannot be converted yet.")
+    }
+
     func progress(entry: String, percent: UInt8) { show(entry, percent) }
 }

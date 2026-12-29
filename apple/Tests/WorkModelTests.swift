@@ -21,6 +21,9 @@ final class FakeWork: KoroWorkProtocol {
     let cancelled = Calls<[String], Void> { _ in }
     func generate(entries: [String], app: Speech) throws -> UInt32 { throw Broken() }
     func generateAgain(entry: String, speech: Speech, agreed: String?) throws { throw Broken() }
+    func chooseFile(entry: String, file: String, name: String, format: RecordingFormat, free: UInt64?) throws { throw Broken() }
+    func forgetFile(entry: String) throws { throw Broken() }
+    func align(entries: [String], agreed: [String]) throws -> UInt32 { throw Broken() }
     func cancel(entries: [String]) throws { try cancelled.call(entries) }
     func retry(entry: String) throws { throw Broken() }
 }

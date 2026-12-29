@@ -50,8 +50,25 @@ pub fn open(root: &Path) -> Result<Connection> {
         change.pragma_update(None, "user_version", FORMAT)?;
         change.commit()?;
     }
+    remove_old(&store)?;
     crate::jobs::prepare(&store)?;
+    crate::chosen::prepare(&store)?;
     Ok(store)
+}
+
+/// What a store made during the development still has. It goes before the release: then no store has any of it.
+fn remove_old(store: &Connection) -> Result<()> {
+    let has = |table: &str, column: &str| {
+        store.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?")?.exists([table, column])
+    };
+    if has("entries", "audio_source")? {
+        store.execute_batch("ALTER TABLE entries DROP COLUMN audio_source")?;
+    }
+    // The jobs are asked for again.
+    if has("jobs", "id")? && !has("jobs", "chosen")? {
+        store.execute_batch("DROP TABLE jobs")?;
+    }
+    Ok(())
 }
 
 /// A second connection for reading, which a long change does not hold up.

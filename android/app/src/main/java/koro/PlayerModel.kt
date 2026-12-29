@@ -110,7 +110,7 @@ data class HeldEntry(
                 when (state.v1) {
                     WaitingFor.MODEL -> "The voice is not on this device yet"
                     WaitingFor.NO_TEXT -> "There is no text to speak here"
-                    WaitingFor.FILE -> "Its audio file was not chosen yet"
+                    WaitingFor.FILE -> "Its recording was not aligned yet"
                     WaitingFor.MISSING -> "Its audio is not on this device"
                     WaitingFor.FREED -> "Its audio was removed from this device"
                 },
