@@ -208,9 +208,8 @@ private struct NotOpened: View {
             Text(error.text)
         } actions: {
             Button("Try Again") { Task { await launcher.open() } }.buttonStyle(.borderedProminent)
-                #if os(iOS)
-                    .tint(Color(uiColor: KoroTheme.buttonFill))
-                #endif
+                .tint(Color(KoroTheme.buttonFill))
+                .foregroundStyle(.white)
             if case .OtherFormat = error { Button("Start Over…") { asks = true } }
         }
         .koroActionText()

@@ -123,10 +123,10 @@ fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (Reader
                     Spacer(Modifier.height(16.dp))
                     Text("Font size: ${draft.size}")
                     Slider(draft.size.toFloat(), { draft = draft.copy(size = it.roundToInt()) },
-                        valueRange = 12f..40f, steps = 27)
+                        valueRange = 12f..40f, steps = 27, colors = koroSliderColors())
                     Text("Line spacing: ${draft.spacing}%")
                     Slider(draft.spacing.toFloat(), { draft = draft.copy(spacing = it.roundToInt()) },
-                        valueRange = 100f..200f, steps = 19)
+                        valueRange = 100f..200f, steps = 19, colors = koroSliderColors())
                 }
             }
         }

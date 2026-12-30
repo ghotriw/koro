@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -38,7 +35,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import uniffi.koro.LibraryException
@@ -90,7 +86,7 @@ internal fun NotOpened(failure: LibraryException) {
     Column(modifier, Arrangement.Center, Alignment.CenterHorizontally) {
         Text("The library cannot be opened", style = MaterialTheme.typography.titleLarge)
         Text(failure.toString(), Modifier.padding(vertical = 16.dp))
-        Button({ library.open() }) { Text("Try again") }
+        Button({ library.open() }, colors = koroButtonColors()) { Text("Try again") }
         if (failure is LibraryException.OtherFormat) TextButton({ asksToDelete = true }) { Text("Start over…") }
     }
     if (asksToDelete) AlertDialog(
@@ -106,9 +102,7 @@ internal fun NotOpened(failure: LibraryException) {
 @Composable
 private fun Koro() {
     val library = LocalLibrary.current
-    val context = LocalContext.current
-    val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    MaterialTheme(colors) {
+    KoroTheme {
         Surface {
             library.failure?.let {
                 NotOpened(it)

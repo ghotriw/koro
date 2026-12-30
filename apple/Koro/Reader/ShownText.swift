@@ -233,14 +233,12 @@ private nonisolated struct Looks {
     private var fonts: [FontKey: PlatformFont] = [:]
     private var em: CGFloat { style.size }
 
+    private static let ink = KoroTheme.ink
+    private static let link = KoroTheme.link
     #if os(macOS)
-        private static let ink = NSColor.labelColor
         private static let quiet = NSColor.secondaryLabelColor
-        private static let link = NSColor.linkColor
     #else
-        private static let ink = KoroTheme.ink
         private static let quiet = UIColor.secondaryLabel
-        private static let link = KoroTheme.link
     #endif
 
     init(style: ReaderStyle) {

@@ -119,7 +119,7 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
                 // Keep the actions in place while the keyboard changes the space for the fields.
                 Row {
                     TextButton(::leave, enabled = !busy) { Text("Cancel") }
-                    Button({ save() }, enabled = !busy && draft.title.isNotBlank() && draft.text.isNotBlank()) { Text("Save") }
+                    Button({ save() }, colors = koroButtonColors(), enabled = !busy && draft.title.isNotBlank() && draft.text.isNotBlank()) { Text("Save") }
                 }
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val bodyHeight = (maxHeight - 128.dp).coerceAtLeast(120.dp)

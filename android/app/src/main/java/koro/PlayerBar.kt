@@ -119,7 +119,7 @@ private fun Rate(rate: Double, choose: (Double) -> Unit) {
             contentDescription = "Playback speed"
             stateDescription = named(rate)
         }
-        TextButton({ isOpen = true }, spoken) { Text(named(rate), style = MaterialTheme.typography.labelMedium) }
+        TextButton({ isOpen = true }, spoken) { Text(named(rate), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         DropdownMenu(isOpen, { isOpen = false }) {
             for (one in rates) DropdownMenuItem(
                 text = { Text(named(one)) },
@@ -143,13 +143,14 @@ private fun PlayerProgress(progress: ReaderPlayback.Progress, hasAudio: Boolean,
     var dragged by remember { mutableStateOf<Float?>(null) }
     val share = dragged ?: progress.share.toFloat()
     val seconds = progress.duration?.let { duration -> dragged?.let { it * duration } } ?: progress.seconds
-    val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant, fontFeatureSettings = "tnum")
     Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (hasAudio) Text(time(seconds), style = style)
         Slider(
             share.coerceIn(0f, 1f),
             { dragged = it },
             Modifier.weight(1f).semantics { contentDescription = "Chapter progress" },
+            colors = koroSliderColors(),
             onValueChangeFinished = {
                 dragged?.let { seek(it.toDouble()) }
                 dragged = null
@@ -196,7 +197,7 @@ fun PreparingSpeech(isShown: Boolean) {
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        CircularProgressIndicator(Modifier.size(16.dp), color = koroAccent, strokeWidth = 2.dp)
         Text("Preparing speech…", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -265,7 +266,7 @@ fun MiniPlayer(open: (Opening) -> Unit) {
                 }
                 when (held.state) {
                     is PlayerState.Failed, PlayerState.Finished, PlayerState.Idle -> {}
-                    PlayerState.Preparing -> Box(Modifier.size(56.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
+                    PlayerState.Preparing -> Box(Modifier.size(56.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), color = koroAccent) }
                     PlayerState.Playing, PlayerState.Paused, is PlayerState.Waiting ->
                         if (held.isWanted) Button("Pause", R.drawable.pause, 32.dp) { press(PlayerButton.Pause) }
                         else Button("Play", R.drawable.play, 32.dp) { press(PlayerButton.Play) }

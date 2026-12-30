@@ -133,7 +133,7 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
             importer.progress?.let { progress ->
                 ListItem(
                     headlineContent = { Text(progress.step) },
-                    supportingContent = { LinearProgressIndicator({ progress.share }, Modifier.fillMaxWidth()) },
+                    supportingContent = { LinearProgressIndicator({ progress.share }, Modifier.fillMaxWidth(), color = koroAccent) },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp),
                 )
             }

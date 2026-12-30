@@ -135,6 +135,7 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                         Checkbox(
                             entry.id in selection, { selection = if (it) selection + entry.id else selection - entry.id },
                             Modifier.semantics { contentDescription = "Select ${entry.title}" },
+                            colors = koroCheckboxColors(),
                         )
                     },
                     trailingContent = {
@@ -209,7 +210,7 @@ fun MissingModels(jobs: List<JobState?>, models: ModelsModel) {
 fun JobLine(job: JobState, percent: Int?, isAlignment: Boolean = false) {
     if (percent != null && job !is JobState.Failed) {
         Text(if (isAlignment) "Aligning, $percent%" else "Generating, $percent%")
-        LinearProgressIndicator({ percent / 100f }, Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        LinearProgressIndicator({ percent / 100f }, Modifier.fillMaxWidth().padding(vertical = 4.dp), color = koroAccent)
     } else {
         Text(job.text(LocalContext.current), color = if (job is JobState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }

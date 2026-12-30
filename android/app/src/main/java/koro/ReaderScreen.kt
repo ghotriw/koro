@@ -125,7 +125,7 @@ fun ReaderScreen(opening: Opening, playback: ReaderPlayback, open: (Opening) -> 
     val shown = (opened as? Opened.Shown)?.text
     if (shown == null || shown.text.blocks.isEmpty()) {
         Box(Modifier.fillMaxSize(), Alignment.Center) {
-            if (shown == null) CircularProgressIndicator() else Text("There is no text here")
+            if (shown == null) CircularProgressIndicator(color = koroAccent) else Text("There is no text here")
         }
         return
     }
@@ -142,7 +142,7 @@ private fun CannotOpen(reason: String, close: () -> Unit, retry: () -> Unit) {
         Column(modifier, Arrangement.Center, Alignment.CenterHorizontally) {
             Text("This cannot be opened", style = MaterialTheme.typography.titleLarge)
             Text(reason, Modifier.padding(vertical = 16.dp))
-            Button(retry) { Text("Try again") }
+            Button(retry, colors = koroButtonColors()) { Text("Try again") }
         }
     }
 }
@@ -503,7 +503,8 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
             val level = (kind as? ReadingBlockKind.Heading)?.level?.toInt()
             val size = LocalStyle.current.size(level)
             val color = if (block.quotes > 0u) quiet else MaterialTheme.colorScheme.onSurface
-            val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+            val spoken = MaterialTheme.colorScheme.secondaryContainer
+            val highlight = koroAccent.copy(alpha = 0.3f)
             // A screen reader has no finger to put on a link.
             val links = remember(block) { text.linkNames(index) }
             var showsLinks by remember { mutableStateOf(false) }
@@ -523,7 +524,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                 Text(
                     styled,
                     Modifier.onPlaced { text.shown[index]?.coordinates = it }.drawBehind {
-                        drawSpokenWord(text, index)
+                        drawSpokenWord(text, index, spoken)
                         drawRange(text.selection, text, index, highlight)
                         drawNotes(text, index)
                     }
@@ -569,7 +570,7 @@ private fun FastScroller(text: ReaderText, list: LazyListState, height: Int) {
         derivedStateOf { text.blocks[list.firstVisibleItemIndex].start.toFloat() / text.text.length.coerceAtLeast(1) }
     }
     var dragged by remember { mutableStateOf<Float?>(null) }
-    val color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+    val color = koroAccent.copy(alpha = 0.5f)
     Box(Modifier.fillMaxSize()) {
         Canvas(
             Modifier.align(Alignment.TopEnd).offset { IntOffset(0, ((dragged ?: share) * track).roundToInt()) }

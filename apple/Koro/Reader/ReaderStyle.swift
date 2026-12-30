@@ -376,9 +376,6 @@ struct ReaderStylePicker: View {
                     .accessibilityHidden(true)
                 let slider = Slider(value: value, in: range, step: step) { Text(title) }
                     .labelsHidden()
-                    #if os(macOS)
-                        .tint(.primary)
-                    #endif
                     .accessibilityValue(display)
                 let reading = Text(display)
                     .monospacedDigit()

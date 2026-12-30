@@ -74,10 +74,8 @@ struct BookScreen: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                #if os(iOS)
-                    .tint(Color(uiColor: KoroTheme.buttonFill))
-                    .foregroundStyle(.white)
-                #endif
+                .tint(Color(KoroTheme.buttonFill))
+                .foregroundStyle(.white)
             }
         }
         .frame(maxWidth: .infinity)

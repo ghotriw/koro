@@ -142,7 +142,7 @@ fun FolderEditor(folder: Folder?, parent: String?, original: FolderStart? = null
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, enabled = !busy)
             Row {
-                Checkbox(continuous, { continuous = it }, enabled = !busy)
+                Checkbox(continuous, { continuous = it }, enabled = !busy, colors = koroCheckboxColors())
                 Text("Continuous playback")
             }
             Text("When an entry ends, the next one in the folder starts.")

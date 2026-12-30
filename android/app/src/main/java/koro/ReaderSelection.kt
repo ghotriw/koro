@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -225,7 +224,6 @@ fun Handles(text: ReaderText, list: LazyListState, selector: Selector) {
 
 @Composable
 private fun Handle(text: ReaderText, selector: Selector, isStart: Boolean) {
-    val color = MaterialTheme.colorScheme.primary
     fun place() = text.selection?.let { selector.handleAt(if (isStart) it.min else it.max, isStart) }
     Canvas(
         Modifier
@@ -246,7 +244,7 @@ private fun Handle(text: ReaderText, selector: Selector, isStart: Boolean) {
                     selector.move(amount)
                 }
             }
-    ) { drawCircle(color, 9.dp.toPx(), Offset(size.width / 2, 9.dp.toPx())) }
+    ) { drawCircle(koroAccent, 9.dp.toPx(), Offset(size.width / 2, 9.dp.toPx())) }
 }
 
 private val SIZE = 40.dp
@@ -258,10 +256,7 @@ fun DrawScope.drawRange(range: TextRange?, text: ReaderText, index: Int, color: 
     drawPath(layout.getPathForRange(part.min, part.max), color)
 }
 
-private val underline = Color(0xFFFFCC00)
-private val spokenColor = underline.copy(alpha = 0.4f)
-
-fun DrawScope.drawSpokenWord(text: ReaderText, index: Int) {
+fun DrawScope.drawSpokenWord(text: ReaderText, index: Int, spokenColor: Color) {
     val range = text.spoken ?: return
     val layout = text.shown[index]?.layout ?: return
     val local = part(range, text, index, layout) ?: return
@@ -295,7 +290,7 @@ fun DrawScope.drawNotes(text: ReaderText, index: Int) {
     val height = 2.dp.toPx()
     for (note in text.noted) {
         val part = part(note, text, index, layout) ?: continue
-        for (line in underlines(layout, part)) drawRect(underline, line.topLeft.copy(y = line.top + 1.5f * height), Size(line.width, height))
+        for (line in underlines(layout, part)) drawRect(koroAccent, line.topLeft.copy(y = line.top + 1.5f * height), Size(line.width, height))
     }
 }
 

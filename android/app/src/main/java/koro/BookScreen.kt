@@ -92,10 +92,10 @@ private fun Header(book: BookPage, resume: () -> Unit) {
         Text(book.folder.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         val authors = book.folder.authors
         if (authors.isNotEmpty()) Text(authors, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        LinearProgressIndicator({ book.progress.toFloat() }, Modifier.fillMaxWidth())
+        LinearProgressIndicator({ book.progress.toFloat() }, Modifier.fillMaxWidth(), color = koroAccent)
         Text("${(book.progress * 100).roundToInt()}% read", style = MaterialTheme.typography.bodySmall)
         val resumed = book.resumed?.let { book.chapters[it.toInt()] }
-        if (resumed != null) Button(resume, Modifier.fillMaxWidth()) {
+        if (resumed != null) Button(resume, Modifier.fillMaxWidth(), colors = koroButtonColors()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (book.folder.readingPlace == null) "Read" else "Resume")
                 Text(resumed.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

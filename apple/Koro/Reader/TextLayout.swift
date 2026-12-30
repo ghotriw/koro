@@ -235,11 +235,7 @@ struct ReaderTextView {
         }
 
         func underline(_ notes: some Sequence<NSRange>, in storage: NSTextStorage) {
-            #if os(iOS)
-                let color = UIColor(.koroAccent)
-            #else
-                let color = NSColor.systemYellow
-            #endif
+            let color = PlatformColor(.koroAccent)
             for range in notes.map(parent.text.shown).compactMap(window.stored) {
                 storage.addAttributes(
                     [.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: color], range: range)

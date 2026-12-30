@@ -176,7 +176,7 @@ fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, d
                 is ModelsModel.Status.Installed -> if (status.isOld) TextButton({ models.load(name) }) { Text("Update") }
                 is ModelsModel.Status.Failed -> TextButton({ models.load(name) }) { Text("Try again") }
                 ModelsModel.Status.Checking, null ->
-                    CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp).semantics { contentDescription = "Checking" }, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp).semantics { contentDescription = "Checking" }, color = koroAccent, strokeWidth = 2.dp)
             }
             val canBeDeleted = status is ModelsModel.Status.Cancelled || status is ModelsModel.Status.Installed || status is ModelsModel.Status.Failed
             if (deletes && canBeDeleted) TextButton({ asks = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
@@ -184,6 +184,7 @@ fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, d
         if (status is ModelsModel.Status.Loading) LinearProgressIndicator(
             { (status.loaded.toDouble() / maxOf(status.size, 1uL).toDouble()).toFloat() },
             Modifier.fillMaxWidth().semantics { contentDescription = "Loaded" },
+            color = koroAccent,
         )
     }
     if (asks) AlertDialog(

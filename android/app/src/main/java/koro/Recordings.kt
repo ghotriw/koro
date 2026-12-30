@@ -100,7 +100,7 @@ fun RecordingRows() {
         }
     }
     ListItem(
-        headlineContent = { Text("Stereo") }, trailingContent = { Switch(isStereo, ::turn, Modifier.semantics { contentDescription = "Stereo" }) },
+        headlineContent = { Text("Stereo") }, trailingContent = { Switch(isStereo, ::turn, Modifier.semantics { contentDescription = "Stereo" }, colors = koroSwitchColors()) },
         modifier = Modifier.clickable { turn(!isStereo) },
     )
     Footer("About ${(bitRate * 0.45).roundToInt()} MB an hour, for files you choose from now on.")
@@ -224,7 +224,7 @@ fun RecordingDialog(asked: Picking, uri: Uri, close: () -> Unit, choose: (Double
             Column {
                 Text(name)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Slider(share, { share = it }, Modifier.weight(1f).semantics { contentDescription = "Speed" }, valueRange = 0.5f..2f, steps = 29)
+                    Slider(share, { share = it }, Modifier.weight(1f).semantics { contentDescription = "Speed" }, valueRange = 0.5f..2f, steps = 29, colors = koroSliderColors())
                     Text(String.format(Locale.ROOT, "%.2f×", tempo))
                 }
                 Text("The audio is kept with this speed, at the same pitch.", style = MaterialTheme.typography.bodySmall)
