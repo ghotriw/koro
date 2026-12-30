@@ -178,6 +178,29 @@ private struct RateMenu: View, Equatable {
     }
 }
 
+struct ScrubPosition {
+    private let initial: Double
+    private let travel: CGFloat
+    private let grabbedThumb: Bool
+    private(set) var preview: Double
+
+    init(start: CGFloat, progress: Double, width: CGFloat, thumb: CGFloat) {
+        travel = max(1, width - thumb)
+        grabbedThumb = abs(start - (thumb / 2 + progress * travel)) <= thumb / 2
+        initial = grabbedThumb ? progress : (start - thumb / 2) / travel
+        preview = min(1, max(0, initial))
+    }
+
+    mutating func update(translation: CGFloat) {
+        preview = target(translation: translation) ?? initial
+    }
+
+    func target(translation: CGFloat) -> Double? {
+        guard !grabbedThumb || translation != 0 else { return nil }
+        return min(1, max(0, initial + translation / travel))
+    }
+}
+
 /// The only part that reads the time, which goes on 20 times a second. The bar around it must not be made anew each time.
 private struct PlayerProgress: View {
     let playback: ReaderPlayback
@@ -185,39 +208,84 @@ private struct PlayerProgress: View {
     let seek: (Double) -> Void
     @AppStorage("showsRemainingTime") private var showsRemaining = false
     /// Where the user holds the slider.
-    @State private var dragged: Double?
+    @GestureState private var scrub: ScrubPosition?
 
     var body: some View {
         let progress = playback.progress
+        let dragged = scrub?.preview
         let share = dragged ?? progress.share
         HStack(spacing: 10) {
             if let duration = progress.duration {
                 let seconds = dragged.map { $0 * duration } ?? progress.seconds
                 Text(Self.time(seconds))
-                slider(share)
+                track(value: share)
                 Button(showsRemaining ? "−" + Self.time((duration - seconds).rounded(.up)) : Self.time(duration)) {
                     showsRemaining.toggle()
                 }
                 .accessibilityLabel(showsRemaining ? "Remaining time" : "Total time")
             } else if hasAudio {
                 Text(Self.time(progress.seconds))
-                slider(share)
+                track(value: share)
                 Text("–:––")
             } else {
-                slider(share)
-                Text(share, format: .percent.precision(.fractionLength(0)))
+                track(value: share)
+                ZStack(alignment: .trailing) {
+                    Text(1.0, format: .percent).hidden()
+                    Text(share, format: .percent.precision(.fractionLength(0)))
+                }
             }
         }
     }
 
-    private func slider(_ share: Double) -> some View {
-        Slider(value: Binding { share } set: { dragged = $0 }, in: 0...1) { isEditing in
-            guard !isEditing, let target = dragged else { return }
-            dragged = nil
-            seek(target)
+    // The gesture owns the preview. A cancellation discards it, and release uses the
+    // final pointer location even when there was no intervening SwiftUI update.
+    private func track(value: Double) -> some View {
+        #if os(iOS)
+            let grabWidth: CGFloat = 24
+        #else
+            let grabWidth: CGFloat = 14
+        #endif
+        let thickness: CGFloat = 4
+        let diameter = thickness + 2
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            let travel = max(0, width - grabWidth)
+            let x = travel * value
+            ZStack(alignment: .leading) {
+                Capsule().fill(.primary.opacity(0.18))
+                    .frame(width: travel + thickness, height: thickness)
+                Capsule().fill(Color.accentColor)
+                    .frame(width: x + thickness, height: thickness)
+                Circle().fill(Color.accentColor)
+                    .frame(width: diameter, height: diameter)
+                    .offset(x: x - (diameter - thickness) / 2)
+            }
+            .frame(width: width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($scrub) { event, state, _ in
+                        if state == nil {
+                            state = ScrubPosition(
+                                start: event.startLocation.x, progress: value, width: width, thumb: grabWidth)
+                        }
+                        state?.update(translation: event.translation.width)
+                    }
+                    .onEnded { event in
+                        let drag =
+                            scrub
+                            ?? ScrubPosition(
+                                start: event.startLocation.x, progress: value, width: width, thumb: grabWidth)
+                        if let target = drag.target(translation: event.translation.width) {
+                            seek(target)
+                        }
+                    }
+            )
         }
-        .controlSize(.mini)
-        .accessibilityLabel("Chapter progress")
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: seek))
+                .accessibilityLabel("Chapter progress")
+        }
     }
 
     static func time(_ seconds: Double) -> String {

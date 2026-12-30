@@ -338,3 +338,24 @@ extension LibraryModel {
     /// Lets the reads that were just asked for go through.
     fileprivate func refreshed() async { try? await Task.sleep(for: .milliseconds(50)) }
 }
+
+@MainActor struct ScrubPositionTests {
+    @Test(arguments: [88.0, 100.0, 112.0])
+    func grabbingTheThumbPreservesTheOffsetAndOnlySeeksAfterMoving(start: Double) {
+        var drag = ScrubPosition(start: start, progress: 0.5, width: 200, thumb: 24)
+        #expect(drag.target(translation: 0) == nil)
+        drag.update(translation: 44)
+        #expect(drag.preview == 0.75)
+        #expect(drag.target(translation: -44) == 0.25)
+        drag.update(translation: 0)
+        #expect(drag.preview == 0.5)
+        #expect(drag.target(translation: 0) == nil)
+    }
+
+    @Test func pressingTheTrackSeeksToThePointerAndClampsAtBothEnds() {
+        let drag = ScrubPosition(start: 56, progress: 0.5, width: 200, thumb: 24)
+        #expect(drag.target(translation: 0) == 0.25)
+        #expect(drag.target(translation: -66) == 0)
+        #expect(drag.target(translation: 154) == 1)
+    }
+}
