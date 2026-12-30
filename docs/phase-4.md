@@ -2,6 +2,11 @@
 
 **Agreed before code** (28 December 2026).
 
+**Release preparation.** [Release rehearsals](releases.md) cover the three local packages, the parallel checks
+and manual GitHub Actions builds. Android signing runs separately from the build.
+The permanent Android key, runner and device checks, notices and publication
+are still ahead.
+
 **State:** of 4a the core is there (`koro-work`), and on Apple the download with pause, the end of the app in the middle, the settings with the
 voice, and the offer of the model where a text waits for it. Android has the same, with "Cancel" in the place of the pause. Both were tried
 with the published pack of Phonon, which then spoke, in a simulator and in an emulator, and by the developer on the Redmi and on the iPhone. On the

@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.ghotriw.koro"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "0"
+        versionCode = System.getenv("KORO_BUILD")?.toInt() ?: 1
+        versionName = System.getenv("KORO_VERSION") ?: "0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -22,7 +22,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildTypes {
-        release { signingConfig = signingConfigs.getByName("debug") }
+        release {
+            // Distribution APKs are signed separately, on a machine without build plugins.
+            if (System.getenv("KORO_UNSIGNED_APK") != "1") signingConfig = signingConfigs.getByName("debug")
+        }
         // For the tests on a device. They uninstall their app at the end, which must not be the one with the books.
         debug { applicationIdSuffix = ".test" }
     }

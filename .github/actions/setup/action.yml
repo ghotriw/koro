@@ -1,0 +1,38 @@
+name: Koro build tools
+description: Install the tools for one check or release build.
+inputs:
+  platform:
+    description: core, apple, macos, ios or android
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode 27 and install XcodeGen
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        xcode=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)
+        echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+        brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+    - name: Install Android tools
+      if: inputs.platform == 'android'
+      shell: bash
+      run: |
+        ndk=30.0.16248370
+        if [[ ! -d "$ANDROID_HOME/ndk/$ndk" || ! -d "$ANDROID_HOME/platforms/android-37.1" ||
+              ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" "platforms;android-37.1" "build-tools;36.0.0"
+        fi
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+        echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+    - name: Install Rust targets
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        rustc --version
+        case $PLATFORM in
+          apple) rustup target add aarch64-apple-ios aarch64-apple-ios-sim ;;
+          ios) rustup target add aarch64-apple-ios ;;
+          android) rustup target add aarch64-linux-android ;;
+        esac

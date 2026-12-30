@@ -34,8 +34,8 @@ targets:
       properties:
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: EPUB
@@ -52,6 +52,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ghotriw.Koro
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         OTHER_LDFLAGS: -lc++
         TARGETED_DEVICE_FAMILY: "1,2"

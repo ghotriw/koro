@@ -10,8 +10,11 @@ case ${1:-macos} in
     ios) destination='generic/platform=iOS' ;;
     simulator) destination='generic/platform=iOS Simulator' ;;
 esac
-if [ -n "$TEAM" ]; then sign="DEVELOPMENT_TEAM=$TEAM -allowProvisioningUpdates"
+if [ "$KORO_UNSIGNED_IOS" = 1 ] && [ "$1" = ios ]; then sign=CODE_SIGNING_ALLOWED=NO
+elif [ -n "$TEAM" ]; then sign="DEVELOPMENT_TEAM=$TEAM -allowProvisioningUpdates"
 else sign='CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-'; fi
 xcodebuild -project Koro.xcodeproj -scheme Koro -configuration Release -destination "$destination" \
     -derivedDataPath ../target/xcode \
+    ${KORO_VERSION:+CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO} \
+    ${KORO_VERSION:+MARKETING_VERSION=$KORO_VERSION} ${KORO_BUILD:+CURRENT_PROJECT_VERSION=$KORO_BUILD} \
     $sign ${ID:+PRODUCT_BUNDLE_IDENTIFIER=$ID} -quiet build

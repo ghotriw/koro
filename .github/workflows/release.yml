@@ -1,0 +1,70 @@
+name: Rehearse release
+# Dispatch on a v* tag. No publishing permissions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios, android]
+    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-latest' || 'xcode-27' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Package app
+        run: scripts/release.sh ${{ matrix.platform }} "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Koro-${{ github.ref_name }}-${{ matrix.platform }}${{ matrix.platform == 'android' && '-unsigned' || '' }}
+          path: target/release-apps/
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/sign-android.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Koro-${{ github.ref_name }}-android-unsigned
+          path: input
+      - name: Sign APK on a fresh runner
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KORO_KEYSTORE_BASE64 }}
+          KORO_STORE_PASSWORD: ${{ secrets.KORO_STORE_PASSWORD }}
+          KORO_KEY_ALIAS: ${{ secrets.KORO_KEY_ALIAS }}
+          KORO_KEY_PASSWORD: ${{ secrets.KORO_KEY_PASSWORD }}
+        run: |
+          umask 077
+          export KORO_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KORO_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KORO_KEYSTORE"
+          unset KEYSTORE_BASE64
+          scripts/sign-android.sh input/*/*-unsigned.apk
+          mkdir signed
+          mv input/*/*-android.apk input/*/*-android.apk.sha256 input/*/*.so signed/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Koro-${{ github.ref_name }}-android
+          path: signed/
+          if-no-files-found: error
