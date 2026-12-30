@@ -1,20 +1,35 @@
 import XCTest
 
-/// KORO_BOOK is the path of an EPUB on this Mac, which a simulator can read. scripts/test-apple.sh sets it.
 final class ReadingTests: XCTestCase {
     @MainActor
     func testABookOpensWhereItWasLeft() throws {
         continueAfterFailure = false
-        let book = try XCTUnwrap(ProcessInfo.processInfo.environment["KORO_BOOK"])
+        let custom = ProcessInfo.processInfo.environment["KORO_BOOK"]
+        let book = try custom.map { URL(filePath: $0) }
+            ?? XCTUnwrap(Bundle(for: Self.self).url(forResource: "Long", withExtension: "epub"))
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let app = XCUIApplication()
-        app.launchArguments = ["-hidesTextFromTests", "YES"]
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = [
+            "-libraryFolder", root.appending(path: "Library").path(percentEncoded: false),
+            "-displayMode", "grid", "-hidesTextFromTests", "YES",
+        ]
         app.launch()
-        app.open(URL(filePath: book))
+        app.open(book)
         let alert = app.alerts.firstMatch
         if alert.waitForExistence(timeout: 20) { alert.buttons.firstMatch.tap() }
+        // A custom EPUB can have any title. It must be the only book in this library.
+        let books = app.scrollViews.buttons
+        let tile = custom == nil ? books["A Hundred Days on Foot"] : books.element
+        XCTAssert(tile.waitForExistence(timeout: 20))
+        let title = tile.label
         keep(app, "library")
 
-        app.scrollViews.buttons.firstMatch.tap()
+        tile.tap()
         let read = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read'")).firstMatch
         XCTAssert(read.waitForExistence(timeout: 5))
         keep(app, "book")
@@ -46,7 +61,8 @@ final class ReadingTests: XCTestCase {
 
         app.terminate()
         app.launch()
-        app.scrollViews.buttons.firstMatch.tap()
+        XCTAssert(books[title].waitForExistence(timeout: 10))
+        books[title].tap()
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume'")).firstMatch
         XCTAssert(resume.waitForExistence(timeout: 5))
         keep(app, "book again")

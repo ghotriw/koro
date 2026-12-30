@@ -33,7 +33,7 @@ scripts/apple-app.sh [macos|ios|simulator]         # the app; TEAM=... signs it 
 scripts/test-apple.sh macos                        # unit tests
 scripts/test-apple.sh ios                          # unit tests in a simulator, with those of the iPhone's reader
 scripts/test-apple.sh compile                      # builds the iOS-only code and the UI tests, runs nothing
-scripts/test-apple.sh simulator BOOK.epub          # UI tests; ONLY=testName, DEVICE=id; MODELS=folder also speaks
+scripts/test-apple.sh simulator [BOOK.epub]        # UI tests with Long.epub by default; ONLY=testName, DEVICE=id; MODELS=folder also speaks
 xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platform=macOS' -derivedDataPath target/xcode \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:KoroTests/ReaderModelTests   # one suite
 

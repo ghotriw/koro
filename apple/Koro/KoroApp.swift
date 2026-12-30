@@ -94,11 +94,14 @@ final class Launcher {
     /// Files another app opened in Koro before the library was there.
     private var waiting: [URL] = []
 
-    /// The unit tests run in the app, and must not touch the user's library.
-    static let folder =
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-        ? URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
-        : URL.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
+    /// Unit tests never touch the user's library. UI tests can reopen the same private library after a relaunch.
+    static let folder: URL = {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return URL.temporaryDirectory.appending(path: "Library-\(UUID().uuidString)", directoryHint: .isDirectory)
+        }
+        return UserDefaults.standard.string(forKey: "libraryFolder").map { URL(filePath: $0, directoryHint: .isDirectory) }
+            ?? URL.applicationSupportDirectory.appending(path: "Library", directoryHint: .isDirectory)
+    }()
 
     /// The models that speak, each in a folder of its name. They do not go with the library: starting over keeps them. The
     /// interface tests have theirs elsewhere: `-modelsFolder PATH`.
