@@ -396,21 +396,6 @@ struct ReaderScreen: View {
     @Environment(LibraryModel.self) private var library
     @Environment(WindowModel.self) private var window
     @State private var model: ReaderModel?
-
-    var body: some View {
-        Group {
-            if let model { Reader(opening: opening, model: model, open: open) } else { Color.clear }
-        }
-        .onAppear { if model == nil { model = ReaderModel(opening, library: library, window: window) } }
-    }
-}
-
-private struct Reader: View {
-    let opening: Opening
-    @Bindable var model: ReaderModel
-    let open: (Opening) -> Void
-    @Environment(LibraryModel.self) private var library
-    @Environment(WindowModel.self) private var window
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("readerStyle") private var style = ReaderStyle()
@@ -440,7 +425,38 @@ private struct Reader: View {
     @State private var showsAudio = false
 
     var body: some View {
-        Group {
+        ZStack {
+            if let model {
+                reader(model)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle(model?.chapter?.title ?? opening.initialTitle)
+        .inlineTitle()
+        .toolbar { toolbar }
+        .onAppear {
+            if model == nil { model = ReaderModel(opening, library: library, window: window) }
+        }
+        .task(id: style) {
+            var requested = style
+            if !(await requested.family.prepare()) {
+                // The picker may have finished preparing this font while the reader was waiting.
+                guard resolvedStyle != requested else { return }
+                requested.family = .standard
+            }
+            guard !Task.isCancelled else { return }
+            resolvedStyle = requested
+        }
+        .sheet(item: $edited) { EntryEditor(subject: $0) }
+        .sheet(isPresented: $showsAudio) {
+            if let entry = model?.entry, let work = library.work { EntryAudioSheet(id: entry.id, work: work) }
+        }
+    }
+
+    private func reader(_ model: ReaderModel) -> some View {
+        @Bindable var model = model
+        return Group {
             if let shown = model.shown {
                 if shown.attributed.length == 0 {
                     ContentUnavailableView("There Is No Text Here", systemImage: "text.page")
@@ -466,9 +482,6 @@ private struct Reader: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle(model.chapter?.title ?? "")
-        .inlineTitle()
-        .toolbar { toolbar }
         // Not a `task`: another screen on top would cancel it, and the text would stay without its notes.
         .onAppear {
             if model.shown == nil { Task { await model.open(style: activeStyle) } } else { model.playback.send(.shown) }
@@ -495,33 +508,19 @@ private struct Reader: View {
                 Text(probe).font(.system(size: 1)).opacity(0.02).accessibilityIdentifier("probe")
             }
         }
-        .task(id: style) {
-            var requested = style
-            if !(await requested.family.prepare()) {
-                // The picker may have finished preparing this font while the reader was waiting.
-                guard resolvedStyle != requested else { return }
-                requested.family = .standard
-            }
-            guard !Task.isCancelled else { return }
-            resolvedStyle = requested
-        }
         .onChange(of: activeStyle) { Task { await model.restyle(activeStyle) } }
         .onChange(of: model.isGone && !window.isWriting) { _, leaves in if leaves { dismiss() } }
         .sheet(item: $model.note) { NoteTextSheet(note: $0) }
-        .sheet(isPresented: $showsChapters) { chapters }
-        .sheet(isPresented: $showsNotes) { notes }
-        .sheet(item: $edited) { EntryEditor(subject: $0) }
-        .sheet(isPresented: $showsAudio) {
-            if let entry = model.entry, let work = library.work { EntryAudioSheet(id: entry.id, work: work) }
-        }
+        .sheet(isPresented: $showsChapters) { chapters(model) }
+        .sheet(isPresented: $showsNotes) { notes(model) }
     }
 
     @ViewBuilder private var entryActions: some View {
         // The chapters of a whole book have theirs on its own screen.
-        if model.entry != nil, library.work != nil {
+        if model?.entry != nil, library.work != nil {
             Button("Audio", systemImage: "waveform") { showsAudio = true }
         }
-        if let entry = model.entry, !entry.isReadOnly {
+        if let entry = model?.entry, !entry.isReadOnly {
             Button("Edit", systemImage: "pencil") {
                 Task {
                     await library.attempt(in: window) {
@@ -536,6 +535,7 @@ private struct Reader: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Notes", systemImage: "note.text") { showsNotes = true }
+                .disabled(model?.shown == nil)
             #if os(macOS)
             entryActions
             #endif
@@ -543,7 +543,10 @@ private struct Reader: View {
                 #if os(iOS)
                 entryActions
                 #endif
-                if opening.isBook { Button("Chapters", systemImage: "list.bullet") { showsChapters = true } }
+                if opening.isBook {
+                    Button("Chapters", systemImage: "list.bullet") { showsChapters = true }
+                        .disabled(model?.shown == nil)
+                }
                 Button("Text Style", systemImage: "textformat.size") {
                     draft = ReaderStyleDraft(style)
                     preview = StylePreview(sample: scroll.styleSample())
@@ -563,7 +566,7 @@ private struct Reader: View {
         }
     }
 
-    private var chapters: some View {
+    private func chapters(_ model: ReaderModel) -> some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List(model.shown?.source.chapters ?? [], id: \.entry) { chapter in
@@ -590,13 +593,13 @@ private struct Reader: View {
     }
 
     /// Those of the whole book, also in a chapter that is read on its own.
-    private var notesScope: NotesScreen.Scope {
+    private func notesScope(_ model: ReaderModel) -> NotesScreen.Scope {
         model.book.map { .book($0, current: model.chapter?.entry) } ?? .entry(opening.id)
     }
 
-    private var notes: some View {
+    private func notes(_ model: ReaderModel) -> some View {
         NavigationStack {
-            NotesScreen(scope: notesScope) {
+            NotesScreen(scope: notesScope(model)) {
                 // One without a place leads to its chapter. A chapter outside the flow of the book is another text.
                 let isHere =
                     switch $0.place {

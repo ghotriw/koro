@@ -63,7 +63,7 @@ struct BookScreen: View {
                 .font(.caption).foregroundStyle(.secondary)
             if let resumed = page.resumed.map({ page.chapters[Int($0)] }) {
                 Button {
-                    open(.reader(Opening(id: id, isBook: true)))
+                    open(.reader(Opening(id: id, isBook: true, initialTitle: resumed.title)))
                 } label: {
                     VStack(spacing: 2) {
                         Text(folder.readingPlace == nil ? "Read" : "Resume").font(.headline)

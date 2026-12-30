@@ -19,9 +19,11 @@ final class ReadingTests: XCTestCase {
         XCTAssert(read.waitForExistence(timeout: 5))
         keep(app, "book")
         read.tap()
-        // It is there once the text is.
+        // More is available during loading. Notes needs the text.
+        let ready = app.navigationBars.buttons.matching(NSPredicate(format: "label == 'Notes' AND enabled == YES")).firstMatch
         let text = app.navigationBars.buttons["More"]
         XCTAssert(text.waitForExistence(timeout: 10))
+        XCTAssert(ready.waitForExistence(timeout: 10))
         sleep(3)
         keep(app, "start")
 
@@ -50,6 +52,7 @@ final class ReadingTests: XCTestCase {
         keep(app, "book again")
         resume.tap()
         XCTAssert(text.waitForExistence(timeout: 10))
+        XCTAssert(ready.waitForExistence(timeout: 10))
         sleep(4)
         keep(app, "again")
         // The very line.

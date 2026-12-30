@@ -31,10 +31,14 @@ struct Opening: Hashable {
     var id: String
     var isBook: Bool
     var place = Place.saved
+    var initialTitle = ""
 
     /// The reader of an entry: of its whole book, when it is a part of it.
     static func entry(_ entry: Entry, at place: Place = .saved) -> Opening {
-        Opening(id: entry.readsInBook ? entry.folder : entry.id, isBook: entry.readsInBook, place: place)
+        Opening(
+            id: entry.readsInBook ? entry.folder : entry.id, isBook: entry.readsInBook,
+            place: place, initialTitle: entry.title
+        )
     }
 
     /// What the core is asked for. A place that is known already is not looked up.
