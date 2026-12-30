@@ -511,12 +511,7 @@ private struct Reader: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if opening.isBook { Button("Chapters", systemImage: "list.bullet") { showsChapters = true } }
             Button("Notes", systemImage: "note.text") { showsNotes = true }
-            Button("Text Style", systemImage: "textformat.size") { showsStyle = true }
-                .popover(isPresented: $showsStyle) {
-                    ReaderStylePicker(style: $style, unavailable: unavailable).presentationCompactAdaptation(.popover)
-                }
             // The chapters of a whole book have theirs on its own screen.
             if model.entry != nil, library.work != nil {
                 Button("Audio", systemImage: "waveform") { showsAudio = true }
@@ -530,6 +525,13 @@ private struct Reader: View {
                         }
                     }
                 }
+            }
+            Menu("More", systemImage: "ellipsis") {
+                if opening.isBook { Button("Chapters", systemImage: "list.bullet") { showsChapters = true } }
+                Button("Text Style", systemImage: "textformat.size") { showsStyle = true }
+            }
+            .popover(isPresented: $showsStyle) {
+                ReaderStylePicker(style: $style, unavailable: unavailable).presentationCompactAdaptation(.popover)
             }
         }
     }

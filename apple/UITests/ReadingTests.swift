@@ -20,12 +20,13 @@ final class ReadingTests: XCTestCase {
         keep(app, "book")
         read.tap()
         // It is there once the text is.
-        let text = app.navigationBars.buttons["Chapters"]
+        let text = app.navigationBars.buttons["More"]
         XCTAssert(text.waitForExistence(timeout: 10))
         sleep(3)
         keep(app, "start")
 
         // Deep into the book, by its chapters, and on from there.
+        text.tap()
         app.buttons["Chapters"].tap()
         for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp(velocity: .fast) }
         let cells = app.collectionViews.firstMatch.cells
@@ -55,6 +56,7 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["probe"].label, left)
 
         // Another size breaks the lines elsewhere: the same words are in the line that is there now.
+        text.tap()
         app.buttons["Text Style"].tap()
         app.steppers.firstMatch.buttons.element(boundBy: 1).tap()
         sleep(4)
