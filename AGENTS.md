@@ -134,6 +134,9 @@ read it, or an open menu beside it closes.
 ## Conventions
 
 - Everything in the repository is in English. Other scripts are test data only.
+- Use Conventional Commits for every commit. Write `type(scope): description` or `type: description` when no scope fits.
+  Use `feat` for new features and `fix` for bug fixes. Write a short imperative description that makes sense in release
+  notes, e.g. `fix(reader): keep the reading position when the font changes`. Mark breaking changes with `!` before the colon.
 - Before the first release there are no users and no migrations: formats may change wherever that is simpler.
 - Behaviour is ported from koro-swift, its tests before the code they test. A difference is written down in the phase's
   document with its reason.
