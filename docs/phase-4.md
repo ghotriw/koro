@@ -2,10 +2,10 @@
 
 **Agreed before code** (28 December 2026).
 
-**Release preparation.** [Release rehearsals](releases.md) cover the three local packages, the parallel checks
-and manual GitHub Actions builds. Android signing runs separately from the build.
-The permanent Android key, runner and device checks, notices and publication
-are still ahead.
+**Release preparation.** [Releases](releases.md) cover the three local packages and the manual GitHub Actions
+workflow. A version entered on main starts a tag build with separate Android signing, followed by a draft
+with checksums and notes from commit messages. The draft step has been tested offline. The full workflow
+still needs a GitHub run. Check the permanent Android key, devices, notices and attestations before publishing.
 
 **State:** of 4a the core is there (`koro-work`), and on Apple the download with pause, the end of the app in the middle, the settings with the
 voice, and the offer of the model where a text waits for it. Android has the same, with "Cancel" in the place of the pause. Both were tried

@@ -1,4 +1,4 @@
-# Release rehearsals
+# Releases
 
 Rust is pinned in `rust-toolchain.toml`. Install the extra targets on each build host with
 `rustup target add` (the lists are in `.github/actions/setup/action.yml`). Use an Apple silicon Mac with
@@ -49,15 +49,36 @@ An existing debug installation uses a different certificate. Do not uninstall a 
 Branch pushes and pull requests from forks run the three parts of `scripts/check.sh` in parallel. A new push cancels the previous run.
 Only those checks cache downloads. Release jobs start fresh. The Apple jobs use the same `xcode-27` runner label as koro-swift.
 
-Before the first rehearsal, configure the GitHub environment `android-release` to allow only tags matching
+Before the first release, configure the GitHub environment `android-release` to allow only tags matching
 `v*` and restrict who can create those tags. Store the three credentials above as environment secrets
 and the base64-encoded keystore as `KORO_KEYSTORE_BASE64`. Keep these out of repository-wide secrets.
 Only the signing job uses this environment. It downloads the unsigned artifact on a fresh runner
 and runs apksigner without invoking Gradle or Cargo.
 
-Once the workflow is on the default branch and a tag containing it exists, dispatch it on that tag, e.g.
-`gh workflow run release.yml --ref v0.1.0-beta.1`. A branch dispatch skips the jobs.
-After the checks pass, the three builds upload Actions artifacts. Nothing is published to GitHub Releases.
+## Prepare a draft
 
-Before enabling publication, verify the builds on devices, include third-party notices, attest the final archives
-and generate notes from the commits since the previous release. Keep publishing rights in a separate job.
+In GitHub Actions choose **Prepare release → Run workflow**, select `main` and enter the full version,
+e.g. `v0.1.0-beta.2` or `v0.1.0`. The equivalent command is
+`gh workflow run release.yml --ref main -f version=v0.1.0-beta.2`.
+
+There are two runs for one request. **Tag** creates a lightweight tag at the selected commit of main
+and dispatches **Build** on that tag so that only tag runs have access to Android signing.
+The first run needs permission to create tags and dispatch workflows. Check the second run for the result.
+It runs CI, builds all three packages and signs Android. A separate job checks the SHA-256 sums and
+creates a draft with the Mac ZIP, unsigned IPA, signed APK and their checksums. Symbols stay in Actions.
+Beta drafts have the pre-release box checked. Publication is always manual.
+
+The draft groups non-merge commit subjects since the nearest earlier version tag, including beta tags.
+When several versions share a commit, the highest version below the requested one wins. Promoting an
+unchanged beta to stable therefore reports no new changes. The first release includes the full history.
+Breaking changes come first, then features, fixes and other changes. Review the notes before publishing,
+especially if a previous tag was never released.
+Run `python3 scripts/release-notes.py v0.1.0` to preview that version at HEAD and `scripts/test-release.sh` to test
+draft preparation offline.
+
+For a transient failure, rerun failed jobs in **Build**. If dispatch failed, rerun **Tag** at the same
+commit. The workflow never moves an existing tag. Use a new version for a corrected commit. An existing
+draft or release stops draft creation. If an upload was interrupted, inspect the draft and its assets
+before retrying.
+
+Before publishing, verify the builds on devices, include third-party notices and attest the final archives.

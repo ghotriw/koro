@@ -37,4 +37,7 @@ jobs:
             ~/.gradle/wrapper/dists
             ~/.gradle/caches/modules-2
           key: deps-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Test release preparation offline
+        if: matrix.part == 'core'
+        run: scripts/test-release.sh
       - run: scripts/check.sh ${{ matrix.part }}
