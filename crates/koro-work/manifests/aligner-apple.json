@@ -1,7 +1,7 @@
 {
   "id": "aligner",
   "version": "conformer-ctc-small-en",
-  "repository": "ghotriw/koro-aligner-en",
+  "repository": "ghotriw/speech-align-conformer-ctc-small-en",
   "revision": "028abbb67d77b0aba0fd5d4948d0609e2d9ec7fc",
   "unpacked": 0,
   "files": [

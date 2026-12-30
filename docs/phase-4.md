@@ -11,7 +11,7 @@ still needs a GitHub run. Check the permanent Android key, devices, notices and 
 voice, and the offer of the model where a text waits for it. Android has the same, with "Cancel" in the place of the pause. Both were tried
 with the published pack of Phonon, which then spoke, in a simulator and in an emulator, and by the developer on the Redmi and on the iPhone. On the
 iPhone the download goes on while the app is in the background. Who throws the app out ends it, as iOS does with all background downloads, and "Resume" goes on. All packs are published;
-`scripts/model-packs` makes them and has all of koro-swift's tools for Phonon. A book gets its own voice (13) together with
+`scripts/model-packs` builds the Phonon packs and pins the aligner published by speech-align. A book gets its own voice (13) together with
 its screen in 4b, since it could not be changed before.
 
 Of 4c the rule for a recording that does not fit is measured (22), and the core is there: `chosen.rs` in `koro-library` keeps the chosen files, `work.rs` converts
@@ -298,9 +298,9 @@ The core still starts no thread. The app has one thread for this work, beside th
     | | Apple | Android |
     |---|---|---|
     | `phonon` | On Hugging Face, from koro-swift, 135 MB | [The q8 weights and 25 voices](https://huggingface.co/ghotriw/koro-phonon-40m-en-cpu), 81 MB |
-    | `aligner` | [Compiled by us](https://huggingface.co/ghotriw/koro-aligner-en), 28 MB | In the same repository, 46 MB |
+    | `aligner` | [Compiled by speech-align](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en), 28 MB | In the same repository, 46 MB |
 
-    Both files of the aligner are in one repository, and each system loads its own.
+    speech-align publishes both formats in one repository. Koro pins one commit and downloads only the files for its platform.
 
 25. **The core says which files are missing, checks them and installs the pack with one rename.** The app only downloads, and gives each
     file to the core from wherever the system has put it.
