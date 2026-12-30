@@ -110,6 +110,8 @@ dismissal when it still matches the shared preference.
 
 ## The reader on Apple systems
 
+On iOS, the toolbar for a single entry shows Notes and More. The More menu contains Audio, Edit when the entry is editable, and Text Style.
+
 Measured on an iPhone 14 Pro with the largest book, 4.8 million characters, on 27 December 2026. Before, all text before a
 place was laid out; now only the text around it is:
 

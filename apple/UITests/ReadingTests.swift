@@ -156,6 +156,7 @@ final class ReadingTests: XCTestCase {
         XCTAssert(note.waitForExistence(timeout: 5))
         app.buttons["Done"].tap()
 
+        app.navigationBars.buttons["More"].tap()
         app.buttons["Edit"].tap()
         // The text of the reader is under it.
         let editor = app.textViews.element(boundBy: 1)
@@ -172,6 +173,7 @@ final class ReadingTests: XCTestCase {
         app.buttons["Done"].tap()
 
         // Marks alone are shown at once too.
+        app.navigationBars.buttons["More"].tap()
         app.buttons["Edit"].tap()
         XCTAssert(editor.waitForExistence(timeout: 5))
         type("**bold** ", into: editor)
@@ -356,6 +358,7 @@ final class ReadingTests: XCTestCase {
         app.buttons["Pause"].tap()
 
         // Another file over it: the user is asked, and the old one stays until then.
+        app.navigationBars.buttons["More"].tap()
         app.buttons["Audio"].tap()
         app.swipeUp()
         pick(name, with: "Align with Audio File…", in: app)

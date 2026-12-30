@@ -518,24 +518,33 @@ private struct Reader: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Notes", systemImage: "note.text") { showsNotes = true }
-            // The chapters of a whole book have theirs on its own screen.
-            if model.entry != nil, library.work != nil {
-                Button("Audio", systemImage: "waveform") { showsAudio = true }
-            }
-            if let entry = model.entry, !entry.isReadOnly {
-                Button("Edit", systemImage: "pencil") {
-                    Task {
-                        await library.attempt(in: window) {
-                            let now = try await library.ask { try $0.entryForEditing(id: entry.id) }
-                            edited = .entry(entry, now)
-                        }
+    @ViewBuilder private var entryActions: some View {
+        // The chapters of a whole book have theirs on its own screen.
+        if model.entry != nil, library.work != nil {
+            Button("Audio", systemImage: "waveform") { showsAudio = true }
+        }
+        if let entry = model.entry, !entry.isReadOnly {
+            Button("Edit", systemImage: "pencil") {
+                Task {
+                    await library.attempt(in: window) {
+                        let now = try await library.ask { try $0.entryForEditing(id: entry.id) }
+                        edited = .entry(entry, now)
                     }
                 }
             }
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Notes", systemImage: "note.text") { showsNotes = true }
+            #if os(macOS)
+            entryActions
+            #endif
             Menu("More", systemImage: "ellipsis") {
+                #if os(iOS)
+                entryActions
+                #endif
                 if opening.isBook { Button("Chapters", systemImage: "list.bullet") { showsChapters = true } }
                 Button("Text Style", systemImage: "textformat.size") {
                     draft = ReaderStyleDraft(style)
