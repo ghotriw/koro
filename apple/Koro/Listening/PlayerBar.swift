@@ -205,7 +205,7 @@ struct ScrubPosition {
 private struct PlayerProgress: View {
     let playback: ReaderPlayback
     let hasAudio: Bool
-    let seek: (Double) -> Void
+    let seek: @MainActor @Sendable (Double) -> Void
     @AppStorage("showsRemainingTime") private var showsRemaining = false
     /// Where the user holds the slider.
     @GestureState private var scrub: ScrubPosition?
@@ -226,7 +226,7 @@ private struct PlayerProgress: View {
             } else if hasAudio {
                 Text(Self.time(progress.seconds))
                 track(value: share)
-                Text("–:––")
+                Text("––:––")
             } else {
                 track(value: share)
                 ZStack(alignment: .trailing) {
@@ -289,10 +289,10 @@ private struct PlayerProgress: View {
     }
 
     static func time(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "0:00" }
+        guard seconds.isFinite, seconds > 0 else { return "00:00" }
         let all = Int(seconds)
         let (hours, minutes, rest) = (all / 3600, all % 3600 / 60, all % 60)
-        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%02d:%02d", minutes, rest)
     }
 }
 
