@@ -147,6 +147,19 @@ private struct Page: View {
     #expect(abs(try shown.y(place) - shown.view.readingLine) < 1)
 }
 
+@MainActor @Test func stylePreviewStaysWithTheHeldTextAsSoundMoves() async throws {
+    let shown = Shown(long(80))
+    let place = Int(shown.text.source.blocks[20].start)
+    try await shown.open(place)
+    let state = try #require(shown.textView.state)
+    state.touched()
+    let spoken = Int(shown.text.source.blocks[60].start)
+    try await shown.follow(NSRange(location: spoken, length: 2))
+    #expect(shown.scroll.styleSample().hasPrefix("20 "))
+    #expect(shown.read == nil)
+    try await shown.follow(nil)
+}
+
 /// A chapter that waits for its audio can be read meanwhile.
 @MainActor @Test func theTextGoesOnlyOnceToAPlaceWithoutAWord() async throws {
     let shown = Shown()

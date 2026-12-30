@@ -58,14 +58,20 @@ final class ReadingTests: XCTestCase {
         // Another size breaks the lines elsewhere: the same words are in the line that is there now.
         text.tap()
         app.buttons["Text Style"].tap()
-        app.steppers.firstMatch.buttons.element(boundBy: 1).tap()
+        let size = app.staticTexts["readerFontSize"]
+        XCTAssert(size.waitForExistence(timeout: 5))
+        let previous = size.label
+        let points = try XCTUnwrap(Int(previous.filter(\.isNumber)))
+        let target = points < 24 ? 28 : 20
+        app.sliders["readerFontSizeSlider"].adjust(toNormalizedSliderPosition: CGFloat(target - 12) / 28)
+        XCTAssertNotEqual(size.label, previous)
+        app.buttons["Done"].tap()
         sleep(4)
         let place = try line(left)
         let restyled = try line(app.staticTexts["probe"].label)
         XCTAssert((place - 60...place).contains(restyled), "\(restyled) is not at \(place)")
 
         // Lines of another width: still the same words.
-        app.tap()
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(4)
         keep(app, "landscape")
@@ -126,6 +132,15 @@ final class ReadingTests: XCTestCase {
         // The only word, at the top on the left.
         XCTAssert(app.navigationBars["My Entry"].waitForExistence(timeout: 5))
         sleep(1)
+        // The first presentation must have the sample even if the reader has never scrolled.
+        app.navigationBars.buttons["More"].tap()
+        app.buttons["Text Style"].tap()
+        let preview = app.staticTexts["styleSample"]
+        XCTAssert(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(preview.label, "wonderful")
+        app.buttons["Done"].tap()
+        XCTAssert(preview.waitForNonExistence(timeout: 5))
+
         let bar = app.navigationBars["My Entry"].frame
         let word = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: bar.maxY + 24))
         word.press(forDuration: 1)

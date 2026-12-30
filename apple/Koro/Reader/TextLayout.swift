@@ -321,7 +321,13 @@ struct ReaderTextView {
         /// The word on the screen, as far as it is in the storage.
         var storedWord: NSRange? { parent.word.map(parent.text.shown).flatMap(window.stored) }
 
-        init(_ parent: ReaderTextView) { self.parent = parent }
+        init(_ parent: ReaderTextView) {
+            self.parent = parent
+            parent.scroll.displayedSample = { [weak self] in
+                guard let self else { return nil }
+                return ReaderStyle.sample(self.parent.text.source.text, at: self.place)
+            }
+        }
     }
 
     /// Brings the storage up to date, and says where to scroll, if anywhere: a range of the whole text on the screen.

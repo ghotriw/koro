@@ -17,6 +17,22 @@ nonisolated struct ReaderStyle: Hashable, Sendable {
     var weight = ReaderFontWeight.regular
     var size = 19.0
     var lineSpacing = 1.25
+
+    static func sample(_ text: String, at offset: Int) -> String {
+        let units = text.utf16
+        var start = units.index(units.startIndex, offsetBy: offset, limitedBy: units.endIndex) ?? units.endIndex
+        if start < units.endIndex, UTF16.isTrailSurrogate(units[start]) {
+            start = units.index(before: start)
+        }
+        var excerpt = units[start...].prefix(1024)
+        if let last = excerpt.last, UTF16.isLeadSurrogate(last) { excerpt = excerpt.dropLast() }
+        let sample = String(decoding: excerpt, as: UTF16.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sample.isEmpty { return sample }
+        var tail = units.suffix(1024)
+        if let first = tail.first, UTF16.isTrailSurrogate(first) { tail = tail.dropFirst() }
+        let fallback = String(decoding: tail, as: UTF16.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallback.isEmpty ? "Aa" : fallback
+    }
 }
 
 nonisolated enum ReaderFontWeight: String, CaseIterable, Sendable {
@@ -142,17 +158,90 @@ nonisolated enum ReaderFamily: String, CaseIterable, Sendable {
     }
 }
 
+struct ReaderStyleDraft {
+    private let initial: ReaderStyle
+    var value: ReaderStyle
+    var prepared: ReaderFamily?
+
+    init(_ style: ReaderStyle) {
+        initial = style
+        value = style
+    }
+
+    var preference: ReaderStyle? { value == initial ? nil : value }
+
+    func preparedStyle(for current: ReaderStyle) -> ReaderStyle? {
+        let requested = preference ?? current
+        return prepared == requested.family ? requested : nil
+    }
+}
+
 struct ReaderStylePicker: View {
     @Binding var style: ReaderStyle
-    let unavailable: ReaderFamily?
+    let sample: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var unavailable: ReaderFamily?
+    @Binding var prepared: ReaderFamily?
+
+    private func previewLineHeight(for font: PlatformFont) -> CGFloat {
+        // SwiftUI's .multiple uses the point size. TextKit scales the natural line height.
+        #if os(macOS)
+            let natural = NSLayoutManager().defaultLineHeight(for: font)
+        #else
+            let natural = font.lineHeight
+        #endif
+        return natural * style.lineSpacing
+    }
 
     var body: some View {
+        NavigationStack {
+            GeometryReader { bounds in
+                VStack(spacing: 0) {
+                    let family = prepared == style.family ? style.family : ReaderFamily.standard
+                    let font = family.font(size: style.size, weight: style.weight)
+                    Text(verbatim: sample)
+                        .font(Font(font as CTFont))
+                        .lineHeight(.exact(points: previewLineHeight(for: font)))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .frame(height: min(210, bounds.size.height * 0.34), alignment: .top)
+                        .clipped()
+                        .mask(LinearGradient(colors: [.black, .black, .black, .clear],
+                                             startPoint: .top, endPoint: .bottom))
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("styleSample")
+                    Divider()
+                    settings
+                }
+            }
+            .navigationTitle("Text Style")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .task(id: style.family) {
+            let family = style.family
+            unavailable = nil
+            let available = await family.prepare()
+            guard !Task.isCancelled else { return }
+            prepared = available ? family : nil
+            unavailable = available ? nil : family
+        }
+    }
+
+    private var settings: some View {
         Form {
             Picker("Font", selection: Binding(get: { style.family }, set: { family in
                 style.family = family
                 if !family.weights.contains(style.weight) { style.weight = .regular }
             })) {
-                ForEach(ReaderFamily.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(ReaderFamily.allCases, id: \.self) { family in
+                    Text(family.rawValue).font(Font(family.font(size: 17, weight: .regular) as CTFont)).tag(family)
+                }
             }
             if unavailable == style.family {
                 Text("This font is unavailable. Using San Francisco.").foregroundStyle(.secondary)
@@ -162,13 +251,20 @@ struct ReaderStylePicker: View {
                     ForEach(style.family.weights, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
-            Stepper("Size: \(Int(style.size))", value: $style.size, in: 12...40)
-            Stepper(
-                "Line spacing: \(style.lineSpacing, format: .number.precision(.fractionLength(2)))",
-                value: $style.lineSpacing, in: 1...2, step: 0.05)
+            VStack(alignment: .leading) {
+                Text("Font size: \(Int(style.size))")
+                    .accessibilityIdentifier("readerFontSize")
+                Slider(value: $style.size, in: 12...40, step: 1) { Text("Font size") }
+                    .labelsHidden()
+                    .accessibilityIdentifier("readerFontSizeSlider")
+            }
+            VStack(alignment: .leading) {
+                Text("Line spacing: \(style.lineSpacing, format: .number.precision(.fractionLength(2)))")
+                Slider(value: $style.lineSpacing, in: 1...2, step: 0.05) { Text("Line spacing") }
+                    .labelsHidden()
+            }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 300, minHeight: 220)
     }
 }
 

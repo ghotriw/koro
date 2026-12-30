@@ -346,7 +346,10 @@ class ReaderTest {
             val anchor = place()!!
             waitFor("Aa")
             compose.onNodeWithText("Aa").performClick()
+            compose.onNodeWithText(before!!).performClick()
             compose.onNodeWithText(after).performClick()
+            compose.waitForIdle()
+            assertEquals(before, prefs.getString("font", "Serif"))
             compose.onNodeWithText("Done").performClick()
             assertEquals(after, prefs.getString("font", null))
             rest()

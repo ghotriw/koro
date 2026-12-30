@@ -140,6 +140,28 @@ import Testing
 
     // MARK: - Style
 
+    @Test func preparedPreviewCanReplaceFallbackWithoutWritingPreferences() {
+        let requested = ReaderStyle(family: .charter)
+        var draft = ReaderStyleDraft(requested)
+        #expect(draft.preparedStyle(for: requested) == nil)
+        draft.prepared = .charter
+        #expect(draft.preference == nil)
+        #expect(draft.preparedStyle(for: requested) == requested)
+
+        // Another window may have selected a different font while the sheet was open.
+        #expect(draft.preparedStyle(for: ReaderStyle(family: .avenir)) == nil)
+        draft.value.size = 24
+        #expect(draft.preference == draft.value)
+        #expect(draft.preparedStyle(for: requested) == draft.value)
+    }
+
+    @Test func styleSampleUsesWholeCharactersAtBothEnds() {
+        #expect(ReaderStyle.sample("A 📖 book", at: 3) == "📖 book")
+        #expect(ReaderStyle.sample("Last line", at: 9) == "Last line")
+        let long = String(repeating: "a", count: 1023)
+        #expect(ReaderStyle.sample(long + "📖", at: 0) == long)
+    }
+
     @Test func oneTextIsMadeAtATimeAndTheLastStyleIsShown() async {
         let model = await opened()
         let jumps = model.jump.number

@@ -416,16 +416,23 @@ private struct Reader: View {
     @Environment(\.openURL) private var openURL
     @AppStorage("readerStyle") private var style = ReaderStyle()
     @State private var scroll = ReaderScroll()
-    @State private var activeFamily = ReaderFamily.standard
-    @State private var unavailable: ReaderFamily?
+    @State private var resolvedStyle: ReaderStyle?
+    @State private var draft = ReaderStyleDraft(ReaderStyle())
+
+    private struct StylePreview: Identifiable {
+        let id = UUID()
+        let sample: String
+    }
+
+    @State private var preview: StylePreview?
 
     private var activeStyle: ReaderStyle {
+        if let resolvedStyle { return resolvedStyle }
         var result = style
-        result.family = activeFamily
+        result.family = .standard
         return result
     }
 
-    @State private var showsStyle = false
     /// What the text view shows, for the tests.
     @State private var probe = ""
     @State private var showsChapters = false
@@ -490,13 +497,15 @@ private struct Reader: View {
                 Text(probe).font(.system(size: 1)).opacity(0.02).accessibilityIdentifier("probe")
             }
         }
-        .task(id: style.family) {
-            let requested = style.family
-            unavailable = nil
-            let available = await requested.prepare()
+        .task(id: style) {
+            var requested = style
+            if !(await requested.family.prepare()) {
+                // The picker may have finished preparing this font while the reader was waiting.
+                guard resolvedStyle != requested else { return }
+                requested.family = .standard
+            }
             guard !Task.isCancelled else { return }
-            activeFamily = available ? requested : .standard
-            unavailable = available ? nil : requested
+            resolvedStyle = requested
         }
         .onChange(of: activeStyle) { Task { await model.restyle(activeStyle) } }
         .onChange(of: model.isGone && !window.isWriting) { _, leaves in if leaves { dismiss() } }
@@ -528,10 +537,21 @@ private struct Reader: View {
             }
             Menu("More", systemImage: "ellipsis") {
                 if opening.isBook { Button("Chapters", systemImage: "list.bullet") { showsChapters = true } }
-                Button("Text Style", systemImage: "textformat.size") { showsStyle = true }
+                Button("Text Style", systemImage: "textformat.size") {
+                    draft = ReaderStyleDraft(style)
+                    preview = StylePreview(sample: scroll.styleSample())
+                }
             }
-            .popover(isPresented: $showsStyle) {
-                ReaderStylePicker(style: $style, unavailable: unavailable).presentationCompactAdaptation(.popover)
+            .sheet(item: $preview, onDismiss: {
+                if let ready = draft.preparedStyle(for: style) { resolvedStyle = ready }
+                if let changed = draft.preference { style = changed }
+            }) { preview in
+                ReaderStylePicker(style: $draft.value, sample: preview.sample, prepared: $draft.prepared)
+                    #if os(macOS)
+                    .frame(width: 460, height: 540)
+                    #else
+                    .presentationDetents([.large])
+                    #endif
             }
         }
     }

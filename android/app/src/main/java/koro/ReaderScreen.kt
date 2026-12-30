@@ -205,7 +205,7 @@ private fun Reader(
                 title = { Text(chapter?.title ?: shown.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton(close) },
                 actions = {
-                    StylePicker(style) {
+                    StylePicker(style, text.text, { model.place }) {
                         if (style == it) return@StylePicker
                         if (reflow == null) model.beforeStyleChange()
                         reflow = Reflow()

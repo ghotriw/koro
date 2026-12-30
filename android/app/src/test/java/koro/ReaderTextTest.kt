@@ -9,6 +9,13 @@ import uniffi.koro.TextIdentity
 import uniffi.koro.TextRange as NoteRange
 
 class ReaderTextTest {
+    @Test fun stylePreviewKeepsWholeCharactersAndHasTextAtTheEnd() {
+        assertEquals("📖 book", styleSample("A 📖 book", 3))
+        assertEquals("Last line", styleSample("Last line", 9))
+        val long = "a".repeat(1023)
+        assertEquals(long, styleSample(long + "📖", 0))
+    }
+
     @Test fun aLongParagraphIsShownInPiecesThatEndWithSentences() {
         val long = "A sentence of some words. ".repeat(1000) + "[link]"
         val text = ReaderText(book(listOf("Before.", long)))

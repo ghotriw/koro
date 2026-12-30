@@ -93,6 +93,21 @@ audio, covers and books, some of them late, damaged or missing.
 The backup test of that suite, the manifest as a file, publication, iCloud and the screen belong to phase 5. So do the
 fetching of objects, and the questions what is news to another device and what to keep of a lost library.
 
+## Reader appearance
+
+Android and Apple keep a fixed sample from the reading line above scrolling controls. The sheet opens at full
+height on iOS. Changes to the font, size and spacing affect only the sample until the sheet closes. Done and
+dismissal both apply the draft in one step, so dragging a slider never lays out the book.
+
+Android saves the open sheet, draft and sample in instance state. Restoring the sheet keeps the same passage
+even if playback has moved on.
+
+Apple reports any pending scroll and takes the sample from the text view, which can stay in place while the
+sound goes on. The sample travels in the sheet item so it is available on first opening. The preview uses
+the selected weight and scales the natural line height as the reader does. An unchanged draft leaves other
+windows’ preferences intact. If the preview loads a previously unavailable font, the reader uses it on
+dismissal when it still matches the shared preference.
+
 ## The reader on Apple systems
 
 Measured on an iPhone 14 Pro with the largest book, 4.8 million characters, on 27 December 2026. Before, all text before a

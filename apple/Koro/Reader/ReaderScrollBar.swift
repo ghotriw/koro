@@ -18,6 +18,14 @@ final class ReaderScroll {
     @ObservationIgnored var go: ((Double) -> Void)?
     /// Set by the text view: tells the place the user has scrolled to, without waiting for the text to be still.
     @ObservationIgnored var tell: (() -> Void)?
+    /// The text view can stay at a different place while the sound goes on.
+    @ObservationIgnored var displayedSample: (() -> String?)?
+
+    func styleSample() -> String {
+        tell?()
+        return displayedSample?() ?? "Aa"
+    }
+
     /// Set by the text view: the user let the bar go.
     @ObservationIgnored var stop: (() -> Void)?
 
