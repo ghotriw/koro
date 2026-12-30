@@ -165,16 +165,36 @@ private struct RateMenu: View, Equatable {
     nonisolated static func == (one: Self, other: Self) -> Bool { one.rate == other.rate }
 
     var body: some View {
-        Menu("\(rate.formatted())×") {
-            Picker("Playback Speed", selection: Binding { rate } set: { choose($0) }) {
-                ForEach([0.7, 0.8, 0.9, 1, 1.25, 1.5, 1.75], id: \.self) { Text("\($0.formatted())×").tag($0) }
-            }
-            .pickerStyle(.inline)
+        #if os(iOS)
+        // Keep the value visible while the system animates the menu label away.
+        ZStack {
+            Text("\(1.25.formatted())×").hidden()
+            Text("\(rate.formatted())×")
         }
-        .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("Playback Speed")
-        .accessibilityValue("\(rate.formatted())×")
+        .frame(minWidth: 44, minHeight: 32)
+        .accessibilityHidden(true)
+        .overlay {
+            Menu { choices } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .accessibilityLabel("Playback Speed")
+            .accessibilityValue("\(rate.formatted())×")
+        }
+        #else
+        Menu("\(rate.formatted())×") { choices }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Playback Speed")
+            .accessibilityValue("\(rate.formatted())×")
+        #endif
+    }
+
+    private var choices: some View {
+        Picker("Playback Speed", selection: Binding { rate } set: { choose($0) }) {
+            ForEach([0.7, 0.8, 0.9, 1, 1.25, 1.5, 1.75], id: \.self) { Text("\($0.formatted())×").tag($0) }
+        }
+        .pickerStyle(.inline)
     }
 }
 
