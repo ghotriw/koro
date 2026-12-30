@@ -154,7 +154,7 @@ final class NowPlayingPublisher {
 
     /// The cover, or what the library draws where there is none. The system makes the corners round.
     static func image(title: String, cover: String?, symbol: String, side: CGFloat) async -> CGImage? {
-        if let cover, let image = try? await blocking({ Images.load(URL(filePath: cover), side: side) }) { return image }
+        if let cover, let image = await blocking({ Images.load(URL(filePath: cover), side: side) }) { return image }
         let renderer = ImageRenderer(content: DrawnCover(title: title, symbol: symbol, size: side))
         renderer.scale = 1
         return renderer.cgImage

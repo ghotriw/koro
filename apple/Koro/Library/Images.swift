@@ -100,9 +100,9 @@ struct Cover: View {
             image = known
             return
         }
-        let loaded = try? await blocking { Images.load(URL(filePath: path), side: side) }
+        let loaded = await blocking { Images.load(URL(filePath: path), side: side) }
         guard !Task.isCancelled else { return }
-        image = loaded ?? nil
+        image = loaded
         if let image { Self.decoded.setObject(image, forKey: key) }
     }
 }

@@ -279,7 +279,8 @@ final class ModelsModel {
     }
 
     private func tellEngines() async {
-        if let engines = try? await blocking({ [core] in core.engines() }) { enginesChanged(engines) }
+        let engines = await blocking { [core] in core.engines() }
+        enginesChanged(engines)
     }
 }
 

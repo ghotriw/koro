@@ -123,8 +123,7 @@ final class ReaderModel {
     private func make(_ text: ReadingText) async -> ShownText {
         while true {
             let (images, style, build) = (images, style, build)
-            // It cannot fail.
-            let made = try! await blocking { build(text, images, style) }
+            let made = await blocking { build(text, images, style) }
             if style == self.style { return made }
         }
     }

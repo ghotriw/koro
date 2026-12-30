@@ -135,17 +135,19 @@ nonisolated final class ModelLoader: NSObject, URLSessionDownloadDelegate {
     /// Returns once it is noted how far the task was. One that ended at the same moment never gets an answer, so not later than
     /// after a second.
     private func cancel(_ task: URLSessionDownloadTask, of url: String, _ model: String) async {
-        let (answers, answer) = AsyncStream.makeStream(of: Void.self)
-        task.cancel { [self] data in
-            keep(data, of: url, model)
-            answer.finish()
-        }
-        let limit = Task {
-            try await Task.sleep(for: .seconds(1))
-            answer.finish()
+        // Use the callback so a missing reply cannot strand an async cancellation.
+        let answers = AsyncStream<Void> { answer in
+            task.cancel { [self] data in
+                keep(data, of: url, model)
+                answer.finish()
+            }
+            let limit = Task {
+                try await Task.sleep(for: .seconds(1))
+                answer.finish()
+            }
+            answer.onTermination = { _ in limit.cancel() }
         }
         for await _ in answers {}
-        limit.cancel()
     }
 
     /// Returns when the system has told all it had for an app that it started for that.
