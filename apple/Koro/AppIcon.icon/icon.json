@@ -1,0 +1,12 @@
+{
+  "fill": { "solid": "extended-srgb:0.16863,0.16863,0.16863,1.00000" },
+  "groups": [
+    {
+      "layers": [
+        { "image-name": "K.svg", "name": "K" }
+      ],
+      "name": "Letter"
+    }
+  ],
+  "supported-platforms": { "circles": [], "squares": "shared" }
+}
