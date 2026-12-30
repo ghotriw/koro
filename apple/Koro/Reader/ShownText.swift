@@ -87,6 +87,7 @@ nonisolated final class ShownText: @unchecked Sendable {
         append(to: text.length, attributes)
         self.insertions = insertions
         Self.style(result, spans: source.spans, blocks: source.blocks, looks: &looks) { Self.shown($0, in: insertions) }
+        style.applySpacing(to: result)
         result.endEditing()
         attributed = result
     }
@@ -245,14 +246,20 @@ private nonisolated struct Looks {
     init(style: ReaderStyle) {
         self.style = style
         let font = style.family.font(size: style.size, weight: style.weight)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = style.lineSpacing
+        let paragraph = Self.paragraph(height: style.lineHeight(for: font))
         plain = [.font: font, .foregroundColor: Self.ink, .paragraphStyle: paragraph.copy()]
         let middle = NSMutableParagraphStyle()
         middle.alignment = .center
         middle.paragraphSpacing = style.size * 0.8
         middle.paragraphSpacingBefore = style.size * 0.8
         centered = [.font: font, .foregroundColor: Self.quiet, .paragraphStyle: middle.copy()]
+    }
+
+    private static func paragraph(height: CGFloat) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = height
+        paragraph.maximumLineHeight = height
+        return paragraph
     }
 
     /// What stands for a block without text.
@@ -279,9 +286,9 @@ private nonisolated struct Looks {
             number: number, isBullet: isBullet)
         if let known = blocks[key] { return known }
 
+        let font = font(for: key, bold: key.level > 0, italic: block.quotes > 0)
         let indent = CGFloat(block.quotes + block.lists) * em * 1.5
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = style.lineSpacing
+        let paragraph = Self.paragraph(height: style.lineHeight(for: font, isHeading: key.level > 0))
         paragraph.headIndent = indent
         paragraph.firstLineHeadIndent = indent
         paragraph.paragraphSpacing = em * (isTight ? 0.3 : 0.6)
@@ -289,17 +296,20 @@ private nonisolated struct Looks {
             paragraph.paragraphSpacingBefore = key.isFirst ? 0 : em * 0.9
             paragraph.paragraphSpacing = em * 0.4
         }
-        let continued = paragraph.mutableCopy() as! NSMutableParagraphStyle
-        continued.paragraphSpacingBefore = 0
         // The marker hangs, so that the text after it lines up.
-        let font = font(for: key, bold: key.level > 0, italic: block.quotes > 0)
         if let number {
-            let width = (number as NSString).size(withAttributes: [.font: font]).width
-            paragraph.firstLineHeadIndent = max(0, indent - width)
+            let marker = NSMutableAttributedString(string: number, attributes: [.font: font])
+            style.applySpacing(to: marker)
+            let width = marker.size().width
+            paragraph.headIndent = max(indent, width)
+            paragraph.firstLineHeadIndent = paragraph.headIndent - width
         } else if isBullet {
             paragraph.firstLineHeadIndent = indent - em
             paragraph.tabStops = [NSTextTab(textAlignment: .natural, location: indent)]
         }
+        let continued = paragraph.mutableCopy() as! NSMutableParagraphStyle
+        continued.firstLineHeadIndent = paragraph.headIndent
+        continued.paragraphSpacingBefore = 0
         func attributes(_ paragraph: NSMutableParagraphStyle, spaced: Bool) -> Attributes {
             let copy = paragraph.mutableCopy() as! NSMutableParagraphStyle
             if !spaced { copy.paragraphSpacing = 0 }

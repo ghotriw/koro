@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import KoroBindings
 import Testing
 
@@ -123,5 +124,68 @@ private func sample() -> ReadingText {
 @Test func readerWeightSurvivesReopening() {
     let style = ReaderStyle(family: .avenir, weight: .medium)
     #expect(ReaderStyle(rawValue: style.rawValue) == style)
-    #expect(ReaderStyle(rawValue: "New York|19.0|1.25") == ReaderStyle())
+    #expect(ReaderStyle(rawValue: "New York|19.0|1.25") == ReaderStyle(size: 19, lineSpacing: 1.25))
+}
+
+@Test func readerSpacing() {
+    let style = ReaderStyle(size: 20, lineSpacing: 0.8, characterSpacing: -5, wordSpacing: 20, margins: -10)
+    #expect(ReaderStyle(rawValue: style.rawValue) == style)
+    #expect(ReaderStyle(rawValue: "New York|19.0|1.25|Regular") == ReaderStyle(size: 19, lineSpacing: 1.25))
+    #expect(style.margin(width: 400) == 0)
+    #expect(ReaderStyle(margins: 10).margin(width: 400) == 60)
+    let source = ReadingText(text: "a 📖", blocks: [], spans: [], chapters: [])
+    let shown = ShownText(source, images: [:], style: style)
+    #expect(shown.attributed.string == source.text)
+    #expect(shown.attributed.attribute(.kern, at: 0, effectiveRange: nil) as? Double == -1)
+    #expect(shown.attributed.attribute(.kern, at: 1, effectiveRange: nil) as? Double == 3)
+}
+
+@Test func lineHeightUsesPointSize() throws {
+    let style = ReaderStyle(size: 22, lineSpacing: 1.4)
+    for kind: ReadingBlockKind? in [nil, .paragraph] {
+        let blocks = kind.map {
+            [ReadingBlock(start: 0, end: 4, kind: $0, quotes: 0, lists: 0, marker: .none)]
+        } ?? []
+        let source = ReadingText(text: "Text", blocks: blocks, spans: [], chapters: [])
+        let text = ShownText(source, images: [:], style: style).attributed
+        let paragraph = try #require(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let font = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont)
+        #expect(paragraph.minimumLineHeight == font.pointSize * 1.4)
+        #expect(paragraph.maximumLineHeight == paragraph.minimumLineHeight)
+    }
+}
+
+@Test func largerHeadingsUseTighterLineSpacing() throws {
+    let heights = [42.7625, 39.4429, 36.4833, 35.2, 34.1, 34.1]
+    for (index, height) in heights.enumerated() {
+        let block = ReadingBlock(
+            start: 0, end: 4, kind: .heading(level: UInt8(index + 1)), quotes: 0, lists: 0, marker: .none)
+        let source = ReadingText(text: "Text", blocks: [block], spans: [], chapters: [])
+        for spacing in [1.55, 0.8] {
+            let style = ReaderStyle(size: 22, lineSpacing: spacing)
+            let text = ShownText(source, images: [:], style: style).attributed
+            let paragraph = try #require(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+            let font = try #require(text.attribute(.font, at: 0, effectiveRange: nil) as? PlatformFont)
+            let expected = spacing == 0.8 ? font.pointSize * 1.1 : height
+            #expect(abs(paragraph.minimumLineHeight - expected) < 0.001)
+            #expect(paragraph.maximumLineHeight == paragraph.minimumLineHeight)
+        }
+    }
+}
+
+@Test func numberedListSpacing() throws {
+    for marker in ["1. ", "123. "] {
+        let text = marker + "Item"
+        let block = ReadingBlock(
+            start: 0, end: UInt32(text.utf16.count), kind: .paragraph, quotes: 0, lists: 1,
+            marker: .number(length: UInt32(marker.utf16.count)))
+        let source = ReadingText(text: text, blocks: [block], spans: [], chapters: [])
+        let style = ReaderStyle(size: 20, characterSpacing: 5, wordSpacing: 10)
+        let shown = ShownText(source, images: [:], style: style).attributed
+        let paragraph = try #require(shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let label = NSMutableAttributedString(
+            attributedString: shown.attributedSubstring(from: NSRange(location: 0, length: marker.utf16.count)))
+        label.removeAttribute(.paragraphStyle, range: NSRange(location: 0, length: label.length))
+        #expect(abs(paragraph.firstLineHeadIndent + label.size().width - paragraph.headIndent) < 0.01)
+    }
 }

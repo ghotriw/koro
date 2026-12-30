@@ -153,6 +153,10 @@ import Testing
         draft.value.size = 24
         #expect(draft.preference == draft.value)
         #expect(draft.preparedStyle(for: requested) == draft.value)
+
+        draft.cancel()
+        #expect(draft.preference == nil)
+        #expect(draft.preparedStyle(for: requested) == nil)
     }
 
     @Test func styleSampleUsesWholeCharactersAtBothEnds() {
@@ -175,7 +179,7 @@ import Testing
         await first.value
         for other in others { await other.value }
 
-        #expect(builds.asked.map(\.size) == [19, 20, 23])
+        #expect(builds.asked.map(\.size) == [ReaderStyle().size, 20, 23])
         #expect(model.shown?.style.size == 23)
         #expect(model.jump.number == jumps + 1)
     }
@@ -201,12 +205,12 @@ import Testing
         let build = await builds.next()
         builds.answer { _ in }
         let restyle = Task.immediate { await model.restyle(style(30)) }
-        #expect(builds.asked.map(\.size) == [19, 19])
+        #expect(builds.asked.map(\.size) == [ReaderStyle().size, ReaderStyle().size])
         build.answer(())
         await refresh.value
         await restyle.value
         // The old text was not made in the new style.
-        #expect(builds.asked.map(\.size) == [19, 19, 30])
+        #expect(builds.asked.map(\.size) == [ReaderStyle().size, ReaderStyle().size, 30])
         #expect(model.shown?.source == .changed)
         #expect(model.shown?.style.size == 30)
         #expect(model.entry?.sourceHash == "2")
@@ -224,7 +228,7 @@ import Testing
         build.answer(())
         await restyle.value
         await refresh.value
-        #expect(builds.asked.map(\.size) == [19, 30, 30])
+        #expect(builds.asked.map(\.size) == [ReaderStyle().size, 30, 30])
         #expect(model.shown?.source == .changed)
         #expect(model.shown?.style.size == 30)
     }

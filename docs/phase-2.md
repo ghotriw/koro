@@ -108,7 +108,7 @@ even if playback has moved on.
 
 Apple reports any pending scroll and takes the sample from the text view, which can stay in place while the
 sound goes on. The sample travels in the sheet item so it is available on first opening. The preview uses
-the selected weight and scales the natural line height as the reader does. An unchanged draft leaves other
+the selected weight and multiplies the font’s point size by the line spacing, as the reader does. An unchanged draft leaves other
 windows’ preferences intact. If the preview loads a previously unavailable font, the reader uses it on
 dismissal when it still matches the shared preference.
 

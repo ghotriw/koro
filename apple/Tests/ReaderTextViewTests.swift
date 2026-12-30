@@ -271,17 +271,17 @@ private struct Page: View {
 }
 
 /// A text with a bullet before it, so that places on the screen are others, and two notes side by side.
-private func linked() -> ShownText {
+private func linked(wordSpacing: Double = 0) -> ShownText {
     let text = "Read here12 and there."
     func span(_ start: UInt32, _ end: UInt32, _ kind: SpanKind) -> ReadingSpan { ReadingSpan(start: start, end: end, kind: kind) }
     return ShownText(
         ReadingText(
             text: text, blocks: [ReadingBlock(start: 0, end: 22, kind: .paragraph, quotes: 0, lists: 1, marker: .bullet)],
-            spans: [span(5, 9, .link), span(9, 10, .noteReference), span(10, 11, .noteReference), span(16, 21, .link)],
+            spans: [span(5, 9, .link), span(9, 10, .noteReference), span(10, 11, .noteReference), span(12, 21, .link)],
             chapters: [
                 ReadingChapter(entry: "a", title: "a", start: 0, end: 22, firstBlock: 0, text: TextIdentity(version: 1, hash: "a"))
             ]),
-        images: [:], style: ReaderStyle())
+        images: [:], style: ReaderStyle(wordSpacing: wordSpacing))
 }
 
 @MainActor @Test func linksAreLinksToTheSystem() async throws {
@@ -294,14 +294,14 @@ private func linked() -> ShownText {
     text.enumerateAttribute(.accessibilityLink, in: whole) { value, range, _ in
         if let value { links.append(((text.string as NSString).substring(with: range), value)) }
     }
-    #expect(links.map(\.0) == ["here", "1", "2", "there"])
+    #expect(links.map(\.0) == ["here", "1", "2", "and there"])
     // As VoiceOver presses it.
     #expect(AXUIElementPerformAction(links[2].1 as! AXUIElement, kAXPressAction as CFString) == .success)
     #expect(shown.tapped == [10])
 }
 
 @MainActor @Test func linksAreReachedWithTheKeyboard() async throws {
-    let shown = Shown(linked())
+    let shown = Shown(linked(wordSpacing: 10))
     try await shown.open(0)
     let view = shown.textView
     let string = view.string as NSString
@@ -319,18 +319,23 @@ private func linked() -> ShownText {
         press("\t", 48)
         found.append(selected)
     }
-    #expect(found == ["here", "1", "2", "there"])
+    #expect(found == ["here", "1", "2", "and there"])
     press("\u{19}", 48, shift: true)
     #expect(selected == "2")
     #expect(shown.tapped.isEmpty)
     press("\r", 36)
     #expect(shown.tapped == [10])
     #expect(shown.window.firstResponder === view)
-    // Without another link the focus goes on.
-    view.setSelectedRange(string.range(of: "there"))
+    view.setSelectedRange(string.range(of: "2"))
     press("\t", 48)
-    #expect(shown.tapped == [10])
-    #expect(selected == "there")
+    #expect(selected == "and there")
+    press("\r", 36)
+    #expect(shown.tapped == [10, 12])
+    // Without another link the focus goes on.
+    view.setSelectedRange(string.range(of: "and there"))
+    press("\t", 48)
+    #expect(shown.tapped == [10, 12])
+    #expect(selected == "and there")
 }
 
 @MainActor @Test func theAddressesOfLinksAreNotCopied() async throws {

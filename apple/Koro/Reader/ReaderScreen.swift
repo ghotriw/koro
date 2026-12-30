@@ -549,7 +549,9 @@ struct ReaderScreen: View {
                 if let ready = draft.preparedStyle(for: style) { resolvedStyle = ready }
                 if let changed = draft.preference { style = changed }
             }) { preview in
-                ReaderStylePicker(style: $draft.value, sample: preview.sample, prepared: $draft.prepared)
+                ReaderStylePicker(style: $draft.value, sample: preview.sample, prepared: $draft.prepared) {
+                    draft.cancel()
+                }
                     #if os(macOS)
                     .frame(width: 460, height: 540)
                     #else

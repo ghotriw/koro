@@ -104,7 +104,15 @@
                     (documentView as? TextView)?.showPlace()
                 }
                 // Once, and not for every step while the user drags the edge.
-                if !inLiveResize { keepPlace() }
+                if !inLiveResize {
+                    keepPlace()
+                    if let view = documentView as? TextView, let style = view.state?.parent.text.style {
+                        let margin = style.margin(width: view.bounds.width)
+                        if view.textContainerInset.width != margin {
+                            view.textContainerInset = NSSize(width: margin, height: 12)
+                        }
+                    }
+                }
                 guard let target = pending, window != nil, !contentView.bounds.isEmpty,
                     let view = documentView as? TextView, view.bounds.width > 0
                 else { return }
@@ -405,8 +413,9 @@
             private func followSelectedLink() -> Bool {
                 let selected = selectedRange()
                 var range = NSRange()
-                guard selected.length > 0, let link = textStorage?.attribute(.link, at: selected.location, effectiveRange: &range),
-                    NSMaxRange(selected) <= NSMaxRange(range)
+                guard selected.length > 0,
+                    let link = textStorage?.attribute(.link, at: selected.location, longestEffectiveRange: &range, in: selected),
+                    range == selected
                 else { return false }
                 setSelectedRange(NSRange(location: selected.location, length: 0))
                 clicked(onLink: link, at: selected.location)

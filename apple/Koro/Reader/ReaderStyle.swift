@@ -15,8 +15,42 @@ import SwiftUI
 nonisolated struct ReaderStyle: Hashable, Sendable {
     var family = ReaderFamily.serif
     var weight = ReaderFontWeight.regular
-    var size = 19.0
-    var lineSpacing = 1.25
+    var size = 22.0
+    var lineSpacing = 1.55
+
+    var characterSpacing = 0.0
+    var wordSpacing = 0.0
+    var margins = 0.0
+
+    func lineHeight(for font: PlatformFont, isHeading: Bool = false) -> CGFloat {
+        guard isHeading else { return font.pointSize * lineSpacing }
+        let scale = font.pointSize / size
+        return font.pointSize * max(1.1, 1 + (lineSpacing - 1) / (scale * scale))
+    }
+
+    func margin(width: CGFloat) -> CGFloat {
+        // Use the full negative half of the slider to remove the existing inset.
+        margins < 0 ? 20 * (1 + margins / 10) : 20 + width * margins / 100
+    }
+
+    // Both adjustments are percentages of the type size. Spaces get both.
+    func applySpacing(to text: NSMutableAttributedString) {
+        let whole = NSRange(location: 0, length: text.length)
+        if characterSpacing != 0 {
+            text.addAttribute(.kern, value: size * characterSpacing / 100, range: whole)
+        }
+        guard wordSpacing != 0 else { return }
+        let string = text.string as NSString
+        let spaces = CharacterSet(charactersIn: " \u{a0}")
+        let kern = size * (characterSpacing + wordSpacing) / 100
+        var remaining = whole
+        while remaining.length > 0 {
+            let space = string.rangeOfCharacter(from: spaces, range: remaining)
+            guard space.location != NSNotFound else { break }
+            text.addAttribute(.kern, value: kern, range: space)
+            remaining = NSRange(location: NSMaxRange(space), length: whole.length - NSMaxRange(space))
+        }
+    }
 
     static func sample(_ text: String, at offset: Int) -> String {
         let units = text.utf16
@@ -170,6 +204,10 @@ struct ReaderStyleDraft {
 
     var preference: ReaderStyle? { value == initial ? nil : value }
 
+    mutating func cancel() {
+        self = ReaderStyleDraft(initial)
+    }
+
     func preparedStyle(for current: ReaderStyle) -> ReaderStyle? {
         let requested = preference ?? current
         return prepared == requested.family ? requested : nil
@@ -181,16 +219,20 @@ struct ReaderStylePicker: View {
     let sample: String
     @Environment(\.dismiss) private var dismiss
     @State private var unavailable: ReaderFamily?
+    @State private var confirmsReset = false
     @Binding var prepared: ReaderFamily?
+    let cancel: () -> Void
 
-    private func previewLineHeight(for font: PlatformFont) -> CGFloat {
-        // SwiftUI's .multiple uses the point size. TextKit scales the natural line height.
-        #if os(macOS)
-            let natural = NSLayoutManager().defaultLineHeight(for: font)
-        #else
-            let natural = font.lineHeight
-        #endif
-        return natural * style.lineSpacing
+    private var preview: Text {
+        let text = NSMutableAttributedString(string: sample)
+        style.applySpacing(to: text)
+        var preview = AttributedString(sample)
+        text.enumerateAttribute(.kern, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let kern = value as? Double, let range = Range(range, in: preview) {
+                preview[range].kern = kern
+            }
+        }
+        return Text(preview)
     }
 
     var body: some View {
@@ -199,12 +241,12 @@ struct ReaderStylePicker: View {
                 VStack(spacing: 0) {
                     let family = prepared == style.family ? style.family : ReaderFamily.standard
                     let font = family.font(size: style.size, weight: style.weight)
-                    Text(verbatim: sample)
+                    preview
                         .font(Font(font as CTFont))
-                        .lineHeight(.exact(points: previewLineHeight(for: font)))
+                        .lineHeight(.exact(points: style.lineHeight(for: font)))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, style.margin(width: bounds.size.width))
                         .frame(height: min(210, bounds.size.height * 0.34), alignment: .top)
                         .clipped()
                         .mask(LinearGradient(colors: [.black, .black, .black, .clear],
@@ -220,7 +262,17 @@ struct ReaderStylePicker: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark", role: .cancel) {
+                        cancel()
+                        dismiss()
+                    }
+                    .labelStyle(.iconOnly)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
             }
         }
         .task(id: style.family) {
@@ -233,38 +285,114 @@ struct ReaderStylePicker: View {
         }
     }
 
+    private func pickerLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.primary)
+                .frame(width: 34)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+    }
+
     private var settings: some View {
         Form {
-            Picker("Font", selection: Binding(get: { style.family }, set: { family in
+            Picker(selection: Binding(get: { style.family }, set: { family in
                 style.family = family
                 if !family.weights.contains(style.weight) { style.weight = .regular }
             })) {
                 ForEach(ReaderFamily.allCases, id: \.self) { family in
                     Text(family.rawValue).font(Font(family.font(size: 17, weight: .regular) as CTFont)).tag(family)
                 }
+            } label: {
+                pickerLabel("Font", systemImage: "textformat")
             }
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             if unavailable == style.family {
                 Text("This font is unavailable. Using San Francisco.").foregroundStyle(.secondary)
             }
             if style.family.weights.count > 1 {
-                Picker("Weight", selection: $style.weight) {
+                Picker(selection: $style.weight) {
                     ForEach(style.family.weights, id: \.self) { Text($0.rawValue).tag($0) }
+                } label: {
+                    pickerLabel("Weight", systemImage: "bold")
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
             }
-            VStack(alignment: .leading) {
-                Text("Font size: \(Int(style.size))")
-                    .accessibilityIdentifier("readerFontSize")
-                Slider(value: $style.size, in: 12...40, step: 1) { Text("Font size") }
-                    .labelsHidden()
-                    .accessibilityIdentifier("readerFontSizeSlider")
+            adjustment("Font size", $style.size, in: 12...40, display: Int(style.size).formatted(),
+                       identifier: "readerFontSize") {
+                Image(systemName: "textformat.size")
             }
-            VStack(alignment: .leading) {
-                Text("Line spacing: \(style.lineSpacing, format: .number.precision(.fractionLength(2)))")
-                Slider(value: $style.lineSpacing, in: 1...2, step: 0.05) { Text("Line spacing") }
-                    .labelsHidden()
+            adjustment("Line spacing", $style.lineSpacing, in: 0.8...2.5, step: 0.05,
+                       display: style.lineSpacing.formatted(.number.precision(.fractionLength(2)))) {
+                Image(systemName: "arrow.up.and.down.text.horizontal")
+                    .font(.subheadline)
+            }
+            percentage("Character spacing", $style.characterSpacing, limit: 10) {
+                Image(systemName: "textformat.characters.arrow.left.and.right")
+                    .font(.footnote)
+            }
+            percentage("Word spacing", $style.wordSpacing, limit: 20) {
+                Image(systemName: "text.word.spacing")
+            }
+            percentage("Margins", $style.margins, limit: 10) {
+                Image(systemName: "inset.filled.rectangle.portrait")
+                    .font(.subheadline)
+            }
+            Section {
+                Button(role: .destructive) {
+                    confirmsReset = true
+                } label: {
+                    Text("Reset Style").frame(maxWidth: .infinity)
+                }
+                .disabled(style == ReaderStyle())
+                .alert("Reset style options", isPresented: $confirmsReset) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Reset", role: .destructive) { style = ReaderStyle() }
+                }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func percentage(_ title: String, _ value: Binding<Double>, limit: Double,
+                            @ViewBuilder icon: () -> some View) -> some View {
+        adjustment(title, value, in: -limit...limit,
+                   display: (value.wrappedValue / 100).formatted(.percent.precision(.fractionLength(0))), icon: icon)
+    }
+
+    private func adjustment(_ title: String, _ value: Binding<Double>, in range: ClosedRange<Double>,
+                            step: Double = 1, display: String, identifier: String? = nil,
+                            @ViewBuilder icon: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            HStack(spacing: 14) {
+                icon()
+                    .frame(width: 34)
+                    .accessibilityHidden(true)
+                let slider = Slider(value: value, in: range, step: step) { Text(title) }
+                    .labelsHidden()
+                    .tint(.primary)
+                    .accessibilityValue(display)
+                let reading = Text(display)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 54, alignment: .trailing)
+                    .fixedSize()
+                if let identifier {
+                    slider.accessibilityIdentifier(identifier + "Slider")
+                    reading.accessibilityIdentifier(identifier)
+                } else {
+                    slider
+                    reading
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowInsets(.trailing, 12)
     }
 }
 
@@ -272,13 +400,24 @@ struct ReaderStylePicker: View {
 nonisolated extension ReaderStyle: RawRepresentable {
     init?(rawValue: String) {
         let parts = rawValue.split(separator: "|").map(String.init)
-        guard (3...4).contains(parts.count), let family = ReaderFamily(rawValue: parts[0]), let size = Double(parts[1]),
+        guard [3, 4, 7].contains(parts.count), let family = ReaderFamily(rawValue: parts[0]), let size = Double(parts[1]),
             let spacing = Double(parts[2])
         else { return nil }
-        let weight = parts.count == 4 ? ReaderFontWeight(rawValue: parts[3]) : .regular
+        let weight = parts.count >= 4 ? ReaderFontWeight(rawValue: parts[3]) : .regular
         guard let weight, family.weights.contains(weight) else { return nil }
         self.init(family: family, weight: weight, size: size, lineSpacing: spacing)
+        if parts.count == 7 {
+            guard let characters = Double(parts[4]), (-10...10).contains(characters),
+                let words = Double(parts[5]), (-20...20).contains(words),
+                let margin = Double(parts[6]), (-10...10).contains(margin)
+            else { return nil }
+            characterSpacing = characters
+            wordSpacing = words
+            margins = margin
+        }
     }
 
-    var rawValue: String { "\(family.rawValue)|\(size)|\(lineSpacing)|\(weight.rawValue)" }
+    var rawValue: String {
+        "\(family.rawValue)|\(size)|\(lineSpacing)|\(weight.rawValue)|\(characterSpacing)|\(wordSpacing)|\(margins)"
+    }
 }

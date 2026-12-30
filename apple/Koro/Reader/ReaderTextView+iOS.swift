@@ -137,6 +137,12 @@
                     if abs(contentInset.top - top) > 0.5 { contentInset.top = top }
                     if abs(contentInset.bottom - bottom) > 0.5 { contentInset.bottom = bottom }
                 }
+                if let style = (delegate as? Coordinator)?.state.parent.text.style {
+                    let margin = style.margin(width: bounds.width)
+                    if textContainerInset.left != margin {
+                        textContainerInset = UIEdgeInsets(top: 10, left: margin, bottom: 10, right: margin)
+                    }
+                }
                 super.layoutSubviews()
                 if previousTopInset != adjustedContentInset.top {
                     previousTopInset = adjustedContentInset.top
