@@ -416,6 +416,15 @@ private struct Reader: View {
     @Environment(\.openURL) private var openURL
     @AppStorage("readerStyle") private var style = ReaderStyle()
     @State private var scroll = ReaderScroll()
+    @State private var activeFamily = ReaderFamily.standard
+    @State private var unavailable: ReaderFamily?
+
+    private var activeStyle: ReaderStyle {
+        var result = style
+        result.family = activeFamily
+        return result
+    }
+
     @State private var showsStyle = false
     /// What the text view shows, for the tests.
     @State private var probe = ""
@@ -446,7 +455,7 @@ private struct Reader: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Try Again") { Task { await model.open(style: style) } }
+                    Button("Try Again") { Task { await model.open(style: activeStyle) } }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -457,7 +466,7 @@ private struct Reader: View {
         .toolbar { toolbar }
         // Not a `task`: another screen on top would cancel it, and the text would stay without its notes.
         .onAppear {
-            if model.shown == nil { Task { await model.open(style: style) } } else { model.playback.send(.shown) }
+            if model.shown == nil { Task { await model.open(style: activeStyle) } } else { model.playback.send(.shown) }
             window.reader = model.playback
             model.playback.tellPlace = { [scroll] in scroll.tell?() }
         }
@@ -481,7 +490,15 @@ private struct Reader: View {
                 Text(probe).font(.system(size: 1)).opacity(0.02).accessibilityIdentifier("probe")
             }
         }
-        .onChange(of: style) { Task { await model.restyle(style) } }
+        .task(id: style.family) {
+            let requested = style.family
+            unavailable = nil
+            let available = await requested.prepare()
+            guard !Task.isCancelled else { return }
+            activeFamily = available ? requested : .standard
+            unavailable = available ? nil : requested
+        }
+        .onChange(of: activeStyle) { Task { await model.restyle(activeStyle) } }
         .onChange(of: model.isGone && !window.isWriting) { _, leaves in if leaves { dismiss() } }
         .sheet(item: $model.note) { NoteTextSheet(note: $0) }
         .sheet(isPresented: $showsChapters) { chapters }
@@ -498,7 +515,7 @@ private struct Reader: View {
             Button("Notes", systemImage: "note.text") { showsNotes = true }
             Button("Text Style", systemImage: "textformat.size") { showsStyle = true }
                 .popover(isPresented: $showsStyle) {
-                    ReaderStylePicker(style: $style).presentationCompactAdaptation(.popover)
+                    ReaderStylePicker(style: $style, unavailable: unavailable).presentationCompactAdaptation(.popover)
                 }
             // The chapters of a whole book have theirs on its own screen.
             if model.entry != nil, library.work != nil {

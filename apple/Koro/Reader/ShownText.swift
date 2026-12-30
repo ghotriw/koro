@@ -244,7 +244,7 @@ private nonisolated struct Looks {
 
     init(style: ReaderStyle) {
         self.style = style
-        let font = style.family.font(size: style.size)
+        let font = style.family.font(size: style.size, weight: style.weight)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = style.lineSpacing
         plain = [.font: font, .foregroundColor: Self.ink, .paragraphStyle: paragraph.copy()]
@@ -338,7 +338,7 @@ private nonisolated struct Looks {
         let fontKey = FontKey(level: key.level, bold: bold, italic: italic, small: small)
         if let known = fonts[fontKey] { return known }
         let scale = [1, 1.6, 1.4, 1.2, 1.1, 1, 1][Int(key.level)] * (small ? 0.7 : 1)
-        let font = style.family.font(size: em * scale, bold: bold, italic: italic)
+        let font = style.family.font(size: em * scale, weight: style.weight, bold: bold, italic: italic)
         fonts[fontKey] = font
         return font
     }

@@ -82,3 +82,46 @@ private func sample() -> ReadingText {
     #expect(LibraryError.OtherFormat.text == "The library was made by another version of Koro")
     #expect(LibraryError.Failed(reason: "no luck").text == "No luck")
 }
+
+@Test func namedReaderFontsUseAvailableWeights() {
+    #expect(!ReaderFamily.seravek.weights.contains(.light))
+    #expect(ReaderFamily.georgia.weights == [.regular])
+    #expect(ReaderFamily.georgia.font(size: 20, weight: .light, bold: true).fontName == "Georgia-Bold")
+    #expect(
+        ReaderFamily.avenir.font(size: 20, weight: .light, bold: true, italic: true).fontName
+            == "AvenirNext-DemiBoldItalic")
+    #expect(ReaderFamily.avenir.font(size: 20, weight: .medium).fontName == "AvenirNext-Medium")
+}
+
+@Test func missingMarkdownFaceIsRecheckedAfterCoreTextMatching() async {
+    // Exercise the real Core Text callback with a locally installed family.
+    var checks = 0
+    let available = await ReaderFamily.georgia.prepare { name in
+        guard name == "Georgia-BoldItalic" else { return true }
+        checks += 1
+        return false
+    }
+    #expect(!available)
+    #expect(checks == 2)
+}
+
+@Test func everyNamedReaderFontChecksAvailability() async {
+    for design in ReaderFamily.allCases {
+        var names = Set<String>()
+        let available = await design.prepare { name in
+            names.insert(name)
+            return true
+        }
+        #expect(available)
+        switch design {
+        case .standard, .serif, .rounded, .monospaced: #expect(names.isEmpty)
+        default: #expect(names.count >= 4)
+        }
+    }
+}
+
+@Test func readerWeightSurvivesReopening() {
+    let style = ReaderStyle(family: .avenir, weight: .medium)
+    #expect(ReaderStyle(rawValue: style.rawValue) == style)
+    #expect(ReaderStyle(rawValue: "New York|19.0|1.25") == ReaderStyle())
+}
