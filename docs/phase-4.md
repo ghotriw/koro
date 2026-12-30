@@ -300,7 +300,7 @@ The core still starts no thread. The app has one thread for this work, beside th
     | `phonon` | On Hugging Face, from koro-swift, 135 MB | [The q8 weights and 25 voices](https://huggingface.co/ghotriw/koro-phonon-40m-en-cpu), 81 MB |
     | `aligner` | [Compiled by speech-align](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en), 28 MB | In the same repository, 46 MB |
 
-    speech-align publishes both formats in one repository. Koro pins one commit and downloads only the files for its platform.
+    speech-align publishes all formats in one repository. Koro pins one commit and downloads only the files for its platform.
 
 25. **The core says which files are missing, checks them and installs the pack with one rename.** The app only downloads, and gives each
     file to the core from wherever the system has put it.

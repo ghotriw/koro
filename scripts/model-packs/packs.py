@@ -217,12 +217,10 @@ def check(pack):
 
 
 def pin_aligner(commit, remote):
-    names = remote.keys() - {"README.md", "LICENSE", ".gitattributes"}
-    expected = {"conformer.onnx", *(f"conformer.mlmodelc/{name}" for name in COMPILED)}
-    if missing := expected - names:
+    # The repository also has formats that the apps do not load.
+    names = {"conformer.onnx", *(f"conformer.mlmodelc/{name}" for name in COMPILED)}
+    if missing := names - remote.keys():
         sys.exit(f"Missing model files: {', '.join(sorted(missing))}")
-    if extra := names - expected:
-        sys.exit(f"Unexpected model files: {', '.join(sorted(extra))}")
     apple, cpu = [], []
     for name in sorted(names):
         if lfs := remote[name].get("lfs"):
