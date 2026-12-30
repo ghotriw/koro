@@ -99,6 +99,10 @@ Android and Apple keep a fixed sample from the reading line above scrolling cont
 height on iOS. Changes to the font, size and spacing affect only the sample until the sheet closes. Done and
 dismissal both apply the draft in one step, so dragging a slider never lays out the book.
 
+Android keeps the style on the device. Before applying a change, the reader takes the current place. Once the new
+layout is ready, it restores that place or follows the word playback has reached in the meantime, and reports
+neither as a user scroll.
+
 Android saves the open sheet, draft and sample in instance state. Restoring the sheet keeps the same passage
 even if playback has moved on.
 
@@ -109,8 +113,6 @@ windows’ preferences intact. If the preview loads a previously unavailable fon
 dismissal when it still matches the shared preference.
 
 ## The reader on Apple systems
-
-On iOS, the toolbar for a single entry shows Notes and More. The More menu contains Audio, Edit when the entry is editable, and Text Style.
 
 Measured on an iPhone 14 Pro with the largest book, 4.8 million characters, on 27 December 2026. Before, all text before a
 place was laid out; now only the text around it is:

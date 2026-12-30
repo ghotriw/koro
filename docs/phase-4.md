@@ -68,10 +68,7 @@ If the directory cannot be listed or any new-entry draft cannot be read, it rele
 A new-entry draft without a UUID is damaged.
 
 Android uses a list with menus and Move up/down, the system document picker for covers and audio, and a sheet for all
-notes. Its reader uses Android font families, 12–40 sp and line spacing from 100 to 200 percent. The defaults stay at
-18 sp serif and 140 percent to keep the previous layout. Before a style change the reader takes the current
-place. Once the new layout is ready it restores that place or the word playback has reached in the meantime,
-without reporting a scroll. These choices are local to the device. Visual polish is in phase 6.
+notes. Visual polish is in phase 6.
 
 **4d checks.** The JVM tests restore a long entry and comment in fresh models, check the original values and remove the
 draft. On the API 35 emulator the tests create a folder and entry, edit through a conflict and a deletion, discard a draft,
@@ -370,10 +367,7 @@ Each step ends with something to try on both systems, and with a commit once it 
    - Folders: make, change, move and delete them, books too.
    - Entries: write, edit, move, order and delete them, add text files, and begin one with a recording (23).
    - The notes of the whole library.
-   - The font and the size of the text in the reader. Android now marks the spoken word in rounded yellow
-     (#FFCC00 at 40% opacity), using the height of a capital H and the font descent to follow the Apple reader
-     at any line spacing. Each part of a wrapped word has its own background. During playback, Android
-     scrolls to the next visible line over 350 ms with EaseInOut to soften the start of the movement.
+   - The font and the size of the text in the reader.
    - "Mark as Finished" and "Mark as Unfinished".
 
    *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
