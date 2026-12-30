@@ -453,7 +453,6 @@ private struct Reader: View {
                             PlayerBar(playback: model.playback, chapter: model.playedChapter, press: model.playback.press)
                         }
                     }
-                    .asksToLeaveChapter(model.playback, player: library.player)
                 }
             } else if let failure = model.failure {
                 ContentUnavailableView {

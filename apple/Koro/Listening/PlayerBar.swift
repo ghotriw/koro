@@ -41,7 +41,7 @@ struct PlayerBar: View {
             .foregroundStyle(.secondary)
             .frame(height: 32)
             HStack(spacing: 0) {
-                button("Previous", "backward.end.fill", 14) { press(.previous) }
+                chapterButton(.backward)
                     .disabled(playback.status?.canGoPrevious != true)
                 button("Skip back 10 seconds", "gobackward.10", 21) { press(.skip(-Self.skip)) }
                     .disabled(playback.status?.canSkip != true)
@@ -53,7 +53,7 @@ struct PlayerBar: View {
                 button("Skip forward 10 seconds", "goforward.10", 21) { press(.skip(Self.skip)) }
                     .disabled(playback.status?.canSkip != true)
                     .playerKey(.rightArrow)
-                button("Next", "forward.end.fill", 14) { press(.next) }
+                chapterButton(.forward)
                     .disabled(playback.status?.canGoNext != true)
             }
         }
@@ -67,6 +67,23 @@ struct PlayerBar: View {
             // Above the bar and not in it, or the text would move at every tapped word.
             PreparingSpeech(isShown: controlsSound && player.held.preparesSpeech)
                 .alignmentGuide(.top) { $0[.bottom] + 12 }
+        }
+    }
+
+    private func chapterButton(_ direction: PlayDirection) -> some View {
+        let isBack = direction == .backward
+        let question = player.held.question
+        let asks = question?.from == .reader(playback.id) && question?.direction == direction
+        return button(isBack ? "Previous" : "Next", isBack ? "backward.end.fill" : "forward.end.fill", 14) {
+            press(isBack ? .previous : .next)
+        }
+        .confirmationDialog(
+            isBack ? "Go to the start of the previous chapter?" : "Go to the start of the next chapter?",
+            isPresented: Binding { asks } set: { if !$0 { playback.press(.decline) } },
+            titleVisibility: .visible
+        ) {
+            Button(isBack ? "Previous Chapter" : "Next Chapter") { playback.press(.confirm) }
+            Button("Stay Here", role: .cancel) {}
         }
     }
 
@@ -88,22 +105,6 @@ extension View {
         #else
             self
         #endif
-    }
-
-    /// Asks before Next or Previous leaves a chapter the user is in, in the window where the button is.
-    func asksToLeaveChapter(_ playback: ReaderPlayback, player: PlayerModel) -> some View {
-        let question = player.held.question.flatMap { $0.from == .reader(playback.id) ? $0 : nil }
-        let isBack = question?.direction == .backward
-        return confirmationDialog(
-            isBack ? "Go to the previous chapter?" : "Go to the next chapter?",
-            isPresented: Binding { question != nil } set: { if !$0 { playback.press(.decline) } },
-            titleVisibility: .visible
-        ) {
-            Button(isBack ? "Go to the Previous Chapter" : "Go to the Next Chapter") { playback.press(.confirm) }
-            Button("Stay Here", role: .cancel) {}
-        } message: {
-            Text("It starts from the beginning. You have already gone through part of this chapter.")
-        }
     }
 }
 
