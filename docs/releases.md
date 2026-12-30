@@ -17,7 +17,7 @@ scripts/release.sh android
 
 For a rehearsal without a tag, pass the version explicitly, e.g. `scripts/release.sh macos v0.1.0-beta.1`.
 The Apple commands replace the same generated framework. Run them in sequence and run
-`scripts/apple-core.sh` afterwards to restore all destinations for development.
+`scripts/apple-core.sh` (or `scripts/build-apple.sh macos` to build the app too) afterwards to restore all destinations for development.
 
 The tag is `vX.Y.Z` or `vX.Y.Z-beta.N`. The file name and Android version include the prerelease suffix.
 Apple's short version has only the three numbers. Both build numbers come from `git rev-list --count HEAD`.

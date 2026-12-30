@@ -1,6 +1,12 @@
 #!/bin/sh
-# Builds the app alone, with the core that scripts/build-android.sh built last.
-set -e
-cd "$(dirname "$0")/../android"
-export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk} ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
-./gradlew --quiet :app:assembleRelease
+# Builds the app with the core from scripts/android-core.sh.
+set -eu
+[ "$#" -eq 0 ] || { echo "Usage: $0" >&2; exit 2; }
+cd "$(dirname "$0")/.."
+. scripts/android-env.sh
+(cd android && ./gradlew --quiet :app:assembleRelease)
+suffix=
+if [ "${KORO_UNSIGNED_APK:-}" = 1 ]; then suffix=-unsigned; fi
+apk=$PWD/android/app/build/outputs/apk/release/app-release$suffix.apk
+[ -f "$apk" ] || { echo "Missing APK: $apk" >&2; exit 1; }
+echo "$apk"

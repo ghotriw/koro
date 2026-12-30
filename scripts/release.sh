@@ -21,8 +21,7 @@ echo "$name (build $KORO_BUILD)"
 if [[ $platform = android ]]; then
     unset KORO_KEYSTORE KORO_KEY_ALIAS KORO_STORE_PASSWORD KORO_KEY_PASSWORD KEYSTORE_BASE64
     export KORO_UNSIGNED_APK=1
-    export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk}
-    export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+    . scripts/android-env.sh
     tools=$ANDROID_HOME/build-tools/36.0.0
     export KORO_VERSION=${tag#v}
     scripts/build-android.sh

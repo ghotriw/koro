@@ -26,7 +26,7 @@ import uniffi.koro.Speech
 import uniffi.koro.SpeechSound
 import uniffi.koro.TextPlace
 
-/** Runs the core once and writes what it measures on the screen and to the log. scripts/run-android.sh starts it. */
+/** Runs the core once and writes what it measures on the screen and to the log. scripts/probe/run-android.sh starts it. */
 class MainActivity : Activity() {
     private lateinit var report: TextView
 

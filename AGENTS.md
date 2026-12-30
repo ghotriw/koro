@@ -28,7 +28,8 @@ cargo run -p koro-cli -- library FOLDER align ENTRY RECORDING MODEL   # give an 
 
 # Apple (needs xcodegen)
 scripts/apple-core.sh                              # core and Swift bindings into apple/generated
-scripts/apple-app.sh macos|ios|simulator           # the app; TEAM=... signs it for an iPhone
+scripts/build-apple.sh [macos|ios|simulator]       # core for all systems and the app
+scripts/apple-app.sh [macos|ios|simulator]         # the app; TEAM=... signs it for an iPhone
 scripts/test-apple.sh macos                        # unit tests
 scripts/test-apple.sh ios                          # unit tests in a simulator, with those of the iPhone's reader
 scripts/test-apple.sh compile                      # builds the iOS-only code and the UI tests, runs nothing
@@ -37,16 +38,17 @@ xcodebuild test -project apple/Koro.xcodeproj -scheme Koro -destination 'platfor
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:KoroTests/ReaderModelTests   # one suite
 
 # Android (NDK and JDK from Homebrew; see scripts/android-env.sh)
+scripts/android-core.sh                            # core and Kotlin bindings into android/generated
 scripts/build-android.sh                           # core, Kotlin bindings and the app
 scripts/android-app.sh                             # the app alone
-scripts/test-android.sh                            # JVM unit tests, and compiles the device tests
-scripts/test-android.sh emulator                   # with the real core, in a running emulator; MODELS=folder also speaks
-cd android && JAVA_HOME=/opt/homebrew/opt/openjdk ANDROID_HOME=~/Library/Android/sdk \
+scripts/test-android.sh                            # JVM tests, Debug APK and device test compilation
+scripts/test-android.sh emulator                   # with the real core, in an emulator; DEVICE=id; MODELS=folder also speaks
+. scripts/android-env.sh && cd android && \
     ./gradlew :app:testDebugUnitTest --tests 'koro.ReaderModelTest'                        # one class
 ```
 
 - The app and test scripts use the core that was built last. After a change in `crates/`, run `apple-core.sh` or
-  `build-android.sh` again, or the apps are tested with the old one.
+  `android-core.sh` again, or the apps are tested with the old one.
 - `apple-core.sh macos` builds for the Mac alone and deletes the builds for the other systems from `apple/generated`.
 - Generated, never edited: `apple/generated`, `android/generated`, `apple/Koro.xcodeproj` (from `apple/project.yml`).
 - `Probe` (Apple) and `:probe` (Android) are test apps that measure speech and alignment on a phone, not the product.

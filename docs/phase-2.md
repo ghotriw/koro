@@ -10,12 +10,12 @@ differs, and what was measured.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
 - Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
-  the book screen, the reader, notes, and an editor for entries. `scripts/apple-core.sh` builds the core, then
-  `scripts/apple-app.sh` the app; `scripts/test-apple.sh` tests it.
+  the book screen, the reader, notes, and an editor for entries. `scripts/build-apple.sh macos` builds the core and the app.
+  `scripts/test-apple.sh` tests it.
 - The check of the phase on an iPhone simulator, as a test: the largest book is imported, read, closed after the app was
   ended, and opened again on the very same line; and an edit moves the line under a note with its word.
 - Android: the list, the import, the book screen with its contents, and the reader with selection, links, footnotes, its
-  chapters and the notes of the book. The test app of phase 0 is the module `probe`.
+  chapters and the notes of the book. `scripts/build-android.sh` builds the core and the app. The phase 0 app is `probe`.
 
 ## Still to do
 

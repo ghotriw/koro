@@ -5,8 +5,8 @@
 #     core       format, clippy and the tests of the crates
 #     apple      builds the core and its bindings, tests the app on the Mac, builds it and its
 #                interface tests for the simulator
-#     android    builds the core, its bindings and the app, and runs the tests that need no device
-set -e
+#     android    builds the core, its bindings and the Debug app, and runs the tests that need no device
+set -eu
 cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- core apple android
 for part; do
@@ -33,7 +33,7 @@ for part; do
             step scripts/test-apple.sh compile
             ;;
         android)
-            step scripts/build-android.sh
+            step scripts/android-core.sh
             step scripts/test-android.sh
             ;;
     esac

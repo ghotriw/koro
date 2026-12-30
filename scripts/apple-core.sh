@@ -1,7 +1,13 @@
 #!/bin/sh
 # Builds the core for Apple systems with its Swift bindings: scripts/apple-core.sh [macos] [ios] [simulator]
 # Without a system it builds for all of them. The result is in apple/generated.
-set -e
+set -eu
+for system; do
+    case $system in
+        macos|ios|simulator) ;;
+        *) echo "Unknown system: $system" >&2; exit 2 ;;
+    esac
+done
 cd "$(dirname "$0")/.."
 out=apple/generated
 [ $# -gt 0 ] || set -- macos ios simulator
@@ -14,7 +20,7 @@ for system; do
         ios) target=aarch64-apple-ios ;;
         simulator) target=aarch64-apple-ios-sim ;;
     esac
-    cargo build --quiet --release -p koro-ffi --target $target
+    cargo build --release -p koro-ffi --target $target
     library=target/$target/release/libkoro.a
     libraries="$libraries -library $library"
 done

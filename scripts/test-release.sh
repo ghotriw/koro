@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exercise the release scripts with local tags, stub packages and no GitHub access.
 set -euo pipefail
+[ "$#" -eq 0 ] || { echo "Usage: $0" >&2; exit 2; }
 scripts=$(cd "$(dirname "$0")" && pwd)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT

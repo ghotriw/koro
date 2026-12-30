@@ -3,6 +3,7 @@
 set -euo pipefail
 : "${KORO_KEYSTORE:?}" "${KORO_KEY_ALIAS:?}" "${KORO_STORE_PASSWORD:?}" "${KORO_KEY_PASSWORD:?}"
 [[ $# = 1 && $1 = *-unsigned.apk && -f $1 ]] || { echo "Expected one unsigned APK" >&2; exit 2; }
+# release.yml checks out only this file for signing, so android-env.sh is unavailable.
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk}
 tools=${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/36.0.0
 apk=${1%-unsigned.apk}.apk

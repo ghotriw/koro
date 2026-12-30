@@ -19,7 +19,7 @@ android {
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
     lint { checkReleaseBuilds = false }
-    // scripts/build-android.sh writes both.
+    // scripts/android-core.sh writes both.
     sourceSets.getByName("main") {
         kotlin.srcDir("../generated/kotlin")
         jniLibs.srcDir("../generated/jniLibs")

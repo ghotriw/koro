@@ -3,7 +3,7 @@ import SwiftUI
 import Synchronization
 import UIKit
 
-/// Runs the core once and shows what it measures, on the console too. scripts/run-apple.sh starts it.
+/// Runs the core once and shows what it measures, on the console too. scripts/probe/run-apple.sh starts it.
 @main
 struct ProbeApp: App {
     @State private var report = Report()

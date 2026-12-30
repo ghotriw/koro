@@ -428,7 +428,7 @@ measured.
 
 ### Order
 
-All five steps are done. `scripts/run-android.sh` and `scripts/run-apple.sh` run the test apps, which tell the numbers of step 5 but
+All five steps are done. `scripts/probe/run-android.sh` and `scripts/probe/run-apple.sh` run the test apps, which tell the numbers of step 5 but
 for those that need a sound.
 
 1. The trait, the buffer and its tests (`SpeechBufferTests`, `SpeechStreamTests`).
