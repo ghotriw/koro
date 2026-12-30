@@ -14,6 +14,7 @@ fn an_import_makes_the_book_its_chapters_and_its_files() {
     let book = library.folder(outcome.folder).unwrap();
     assert_eq!((book.name.as_str(), book.kind, book.is_imported_book), ("Test Book", FolderKind::Book, true));
     assert_eq!((book.language.as_deref(), book.credits[0].name.as_str()), (Some("en"), "Ann Author"));
+    assert_eq!(book.description.as_deref(), Some("About it."));
     assert_eq!(book.speech.unwrap().voice, "aoede");
     assert_eq!(std::fs::read(book.cover.unwrap()).unwrap(), [1, 2, 3, 4, 5]);
 

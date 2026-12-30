@@ -31,6 +31,8 @@ pub struct BookMetadata {
     pub credits: Vec<Credit>,
     /// The default language of the book, as the source declares it (a BCP 47 tag).
     pub language: Option<String>,
+    /// What the source says of the book, as plain text: lines, with an empty one between paragraphs.
+    pub description: Option<String>,
 }
 
 /// A name with a role: `author`, `editor`, `translator`, `illustrator`, `narrator`, `publisher` or `contributor`. A role

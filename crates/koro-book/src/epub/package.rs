@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::archive::{EpubArchive, normalize, resolve};
+use super::description::description;
 use super::xml::{self, EPUB, Element};
 use crate::book::Credit;
 use crate::report::*;
@@ -35,6 +36,7 @@ pub struct Package {
     pub title: Option<String>,
     pub credits: Vec<Credit>,
     pub language: Option<String>,
+    pub description: Option<String>,
     pub manifest: BTreeMap<String, ManifestItem>,
     pub spine: Vec<SpineItem>,
     ncx: Option<String>,
@@ -110,6 +112,7 @@ impl Package {
             title,
             credits,
             language,
+            description: metadata.and_then(|m| m.children_named("description").find_map(description)),
             cover: cover.cloned(),
             ncx: spine_element.and_then(|spine| spine.attribute("toc")).map(Into::into),
             path,

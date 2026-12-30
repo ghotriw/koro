@@ -2,6 +2,7 @@
 
 mod archive;
 mod converter;
+mod description;
 mod entities;
 mod links;
 mod package;
@@ -221,7 +222,12 @@ fn import(
     }
 
     let book = BookDocument {
-        metadata: BookMetadata { title, credits: package.credits, language: package.language },
+        metadata: BookMetadata {
+            title,
+            credits: package.credits,
+            language: package.language,
+            description: package.description,
+        },
         cover,
         contents,
         chapters,

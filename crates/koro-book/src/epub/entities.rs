@@ -96,6 +96,42 @@ pub fn expand(source: &str) -> Result<Cow<'_, str>, EntityError> {
     Ok(output.into())
 }
 
+/// Puts the character for every reference to one. For text outside XML: what is no reference stays as it is.
+pub fn decode(text: &str) -> String {
+    let mut output = String::new();
+    let mut rest = text;
+    while let Some(found) = rest.find('&') {
+        output.push_str(&rest[..found]);
+        rest = &rest[found..];
+        let name = &rest[1..];
+        let (name, after) =
+            name.split_at(name.find(|c: char| !c.is_ascii_alphanumeric() && c != '#').unwrap_or(name.len()));
+        let reference = after.strip_prefix(';').and_then(|after| Some((character(name)?, after)));
+        let (c, after) = reference.unwrap_or(('&', &rest[1..]));
+        output.push(c);
+        rest = after;
+    }
+    output + rest
+}
+
+fn character(name: &str) -> Option<char> {
+    let codepoint = match name {
+        "amp" => return Some('&'),
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        _ => match name.strip_prefix('#') {
+            Some(number) => match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            },
+            None => CODEPOINTS.get(name)?.parse().ok()?,
+        },
+    };
+    char::from_u32(codepoint).filter(|c| *c != '\0')
+}
+
 fn is_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '.') || !c.is_ascii()
 }

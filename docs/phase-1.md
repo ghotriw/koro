@@ -23,6 +23,8 @@ The largest book, 4.8 million characters, takes 0.07 s and 24 MB on the Mac.
 - **Unicode forms.** Swift takes `é` as one letter and as a letter with an accent for equal, Rust does not. Paths and
   fragments are brought to one form (NFC) when they are read. Text is never changed.
 - **Titles.** A line break in a heading is a space in the chapter's title: koro-swift joins the words.
+- **Description.** `dc:description` is kept as plain text with its paragraphs. Many files have HTML in it, often not well
+  formed. koro-swift does not read it.
 - **Notes.** An id inside a detached note leads to the note. koro-swift gives an anchor that the main flow does not have.
 - **Pictures.** Text beside an image in SVG stays. An image in a note reference is reported as lost, and so is an encrypted
   image in the reading order.

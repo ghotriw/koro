@@ -49,6 +49,60 @@ fn refinements_of_epub_3_name_the_title_and_the_roles() {
 }
 
 #[test]
+fn the_description_is_plain_text() {
+    for (source, expected) in [
+        ("", None),
+        ("  \n ", None),
+        ("&lt;p&gt;&amp;nbsp;&lt;/p&gt;", None),
+        ("One  line,\nanother.\n\n\n  A paragraph.", Some("One line,\nanother.\n\nA paragraph.")),
+        (
+            "&lt;div&gt;&lt;p class=\"a\"&gt;&lt;b&gt;Bo&lt;/b&gt;ld\ntext&lt;BR/&gt;next&lt;/p&gt;\n&lt;P&gt;Tom &amp;amp; Jo&amp;#8217;s",
+            Some("Bold text\nnext\n\nTom & Jo’s"),
+        ),
+        // Not escaped, and in CDATA.
+        ("<p>One</p><p>Two</p>", Some("One\n\nTwo")),
+        ("<![CDATA[<ul><li>One</li><li>Two</li></ul><!-- no -->]]>", Some("One\n\nTwo")),
+        ("One<br/>Two", Some("One\nTwo")),
+        ("<![CDATA[<span title=\"A > B\" lang = 'e>n'>Text</span> it's]]>", Some("Text it's")),
+        ("<![CDATA[<p class=\"a>One</p><p>Two</p>]]>", Some("One\n\nTwo")),
+        ("<![CDATA[<!-- One <b>two</b>]]>", Some("<!-- One two")),
+        (
+            "<![CDATA[<table><tr><th>Volume</th><td>One</td></tr><tr><td>Two</td></tr></table>]]>",
+            Some("Volume One\n\nTwo"),
+        ),
+        ("&lt;b&gt;Contact&lt;/b&gt; &lt;a@example.com&gt;, &lt;b-c&gt;", Some("Contact <a@example.com>, <b-c>")),
+        (
+            "<![CDATA[<!DOCTYPE html>\n<html><HEAD><title>T</title><style>p > b { color: red }</style></head><body><p>One</p>\
+             <script>if (1 < 2) {}</script>Two</body></html>]]>",
+            Some("One\n\nTwo"),
+        ),
+        ("<style>p {}</style><p>One</p>", Some("One")),
+        ("<![CDATA[</style>One<style>p {}</style>]]>", Some("</style>One")),
+        ("The &lt;head&gt; of &lt;header&gt;\nand &lt;/style&gt;", Some("The <head> of <header>\nand </style>")),
+        // No markup and no references.
+        ("I &lt;3 R&amp;D; press &lt;Enter&gt; if 1 &lt; 2", Some("I <3 R&D; press <Enter> if 1 < 2")),
+        ("&amp;lt;p&amp;gt;", Some("<p>")),
+    ] {
+        let mut epub = Epub::one("<p>Text.</p>");
+        epub.metadata = format!("<dc:description>{source}</dc:description>");
+        assert_eq!(epub.import().book.metadata.description.as_deref(), expected, "{source}");
+    }
+    let mut epub = Epub::one("<p>Text.</p>");
+    epub.metadata = "<dc:description/><dc:description>Second</dc:description>".into();
+    assert_eq!(epub.import().book.metadata.description.as_deref(), Some("Second"));
+}
+
+/// Were the rest of the text read again at each of them, this would take minutes.
+#[test]
+fn a_damaged_description_takes_no_longer() {
+    for part in ["&amp;", "&lt;", "&lt;b ", "&lt;!--", "&lt;style&gt;", "&lt;!doctype ", "&lt;a t=\"&gt;\""] {
+        let mut epub = Epub::one("<p>Text.</p>");
+        epub.metadata = format!("<dc:description>{}</dc:description>", part.repeat(500_000));
+        assert!(epub.import().book.metadata.description.is_some(), "{part}");
+    }
+}
+
+#[test]
 fn a_book_needs_no_contents() {
     let epub = Epub::of(&[("a.xhtml", "<h1>Alpha</h1><p>Text.</p>"), ("b.xhtml", "<p>No heading here.</p>")]);
     let book = epub.import().book;

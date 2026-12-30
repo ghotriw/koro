@@ -150,6 +150,7 @@ impl Library {
                 book.metadata.credits.iter().map(|c| Credit { name: c.name.clone(), role: c.role.clone() }).collect(),
             );
             folder.language = book.metadata.language.clone();
+            folder.description = book.metadata.description.clone();
             folder.speech = speech.map(|speech| Json(Dated { value: speech, at: Some(now) }));
             folder.book_data_hash = Some(data.hash()?);
             if let Some(cover) = cover {
