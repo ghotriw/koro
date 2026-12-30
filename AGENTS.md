@@ -5,7 +5,12 @@ and Jetpack Compose for Android 13+ (`android/`). It rewrites `../koro-swift`, w
 
 `docs/plan.md` has the architecture, the decisions and the phases. `docs/phase-*.md` have the state, the rules learned and
 the measurements. Read the newest phase first: it says what is done, what is left and what differs from koro-swift on
-purpose. When work changes that state, update it there.
+purpose.
+
+Most changes need no documentation. Write down only what the code and its tests cannot tell: a decision and its reason, a
+rule that is easy to break, a measurement, a difference from koro-swift, or a step of the plan that is done. Leave out
+colours, sizes, durations, defaults and what is in which menu. Put it in the section about that subject, in whichever phase
+it is, and correct what is there instead of adding a paragraph.
 
 ## Commands
 
