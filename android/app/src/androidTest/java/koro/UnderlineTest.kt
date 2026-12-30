@@ -4,6 +4,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -51,6 +53,25 @@ class UnderlineTest {
         assertEquals(1, layout.lineCount)
         check(layout, TextRange(0, 9))
         assertEquals(2, underlines(layout, TextRange(0, 9)).size)
+    }
+
+    @Test fun aWrappedWordKeepsItsHeightWithMoreLineSpacing() {
+        val word = "extraordinary"
+        fun boxes(spacing: Int): List<androidx.compose.ui.geometry.Rect> {
+            val layout = measurer.measure(word, style = TextStyle(fontSize = 16.sp, lineHeight = spacing.sp),
+                constraints = Constraints(maxWidth = 120))
+            val boxes = spokenBoxes(layout, TextRange(0, word.length), 32f)
+            assertTrue(layout.lineCount > 1)
+            assertEquals(layout.lineCount, boxes.size)
+            boxes.forEachIndexed { line, box ->
+                assertEquals(layout.getLineLeft(line) - 3.2f, box.left, 0.01f)
+                assertEquals(layout.getLineRight(line) + 3.2f, box.right, 0.01f)
+                assertTrue(layout.getLineBaseline(line) in box.top..box.bottom)
+            }
+            return boxes
+        }
+        val normal = boxes(22)
+        boxes(36).forEachIndexed { i, box -> assertEquals(normal[i].height, box.height, 0.01f) }
     }
 
     @Test fun aPlainPhraseHasOneLineInEachRow() {

@@ -1,5 +1,6 @@
 package koro
 
+import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -18,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -32,6 +34,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -256,6 +259,35 @@ fun DrawScope.drawRange(range: TextRange?, text: ReaderText, index: Int, color: 
 }
 
 private val underline = Color(0xFFFFCC00)
+private val spokenColor = underline.copy(alpha = 0.4f)
+
+fun DrawScope.drawSpokenWord(text: ReaderText, index: Int) {
+    val range = text.spoken ?: return
+    val layout = text.shown[index]?.layout ?: return
+    val local = part(range, text, index, layout) ?: return
+    val em = layout.layoutInput.style.fontSize.toPx()
+    val radius = CornerRadius(em * 0.16f)
+    for (box in spokenBoxes(layout, local, em)) {
+        drawRoundRect(spokenColor, box.topLeft, box.size, radius)
+    }
+}
+
+/** Match the Apple reader's padding relative to the baseline, independent of line spacing. */
+fun spokenBoxes(layout: TextLayoutResult, range: TextRange, em: Float): List<Rect> {
+    val input = layout.layoutInput
+    val paint = Paint().apply {
+        typeface = input.fontFamilyResolver.resolve(
+            input.style.fontFamily, input.style.fontWeight ?: FontWeight.Normal,
+        ).value as android.graphics.Typeface
+        textSize = em
+    }
+    val bounds = android.graphics.Rect()
+    paint.getTextBounds("H", 0, 1, bounds)
+    val above = -bounds.top + em * 0.13f
+    val below = maxOf(paint.descent(), em * 0.2f) + em * 0.04f
+    val pad = em * 0.1f
+    return underlines(layout, range).map { Rect(it.left - pad, it.top - above, it.right + pad, it.top + below) }
+}
 
 /** A line under the words of each note. */
 fun DrawScope.drawNotes(text: ReaderText, index: Int) {

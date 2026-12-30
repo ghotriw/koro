@@ -3,6 +3,8 @@ package koro
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -388,7 +390,9 @@ class ListReadingLine(
         val way = item.offset - height + if (line > 0) text.shown.getValue(index).top + layout.getLineTop(line) else 0f
         // At the start and the end of a text there is nothing to scroll.
         val canMove = if (way < 0) list.canScrollBackward else list.canScrollForward
-        if (abs(way) > 2 && canMove) list.animateScrollBy(way)
+        if (abs(way) > 2 && canMove) {
+            list.animateScrollBy(way, tween(durationMillis = 350, easing = EaseInOut))
+        }
     }
 }
 
@@ -500,7 +504,6 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
             val size = LocalStyle.current.size(level)
             val color = if (block.quotes > 0u) quiet else MaterialTheme.colorScheme.onSurface
             val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-            val spoken = MaterialTheme.colorScheme.tertiaryContainer
             // A screen reader has no finger to put on a link.
             val links = remember(block) { text.linkNames(index) }
             var showsLinks by remember { mutableStateOf(false) }
@@ -520,7 +523,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                 Text(
                     styled,
                     Modifier.onPlaced { text.shown[index]?.coordinates = it }.drawBehind {
-                        drawRange(text.spoken, text, index, spoken)
+                        drawSpokenWord(text, index)
                         drawRange(text.selection, text, index, highlight)
                         drawNotes(text, index)
                     }

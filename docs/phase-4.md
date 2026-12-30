@@ -370,7 +370,10 @@ Each step ends with something to try on both systems, and with a commit once it 
    - Folders: make, change, move and delete them, books too.
    - Entries: write, edit, move, order and delete them, add text files, and begin one with a recording (23).
    - The notes of the whole library.
-   - The font and the size of the text in the reader.
+   - The font and the size of the text in the reader. Android now marks the spoken word in rounded yellow
+     (#FFCC00 at 40% opacity), using the height of a capital H and the font descent to follow the Apple reader
+     at any line spacing. Each part of a wrapped word has its own background. During playback, Android
+     scrolls to the next visible line over 350 ms with EaseInOut to soften the start of the movement.
    - "Mark as Finished" and "Mark as Unfinished".
 
    *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
