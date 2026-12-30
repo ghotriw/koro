@@ -87,14 +87,15 @@ func long(_ paragraphs: Int = 6000) -> ShownText {
 #if os(iOS)
     /// A reader in a window of the simulator, scrolled as a key or VoiceOver does: without a finger.
     @MainActor private final class Shown {
-        let text = long()
+        let text: ShownText
         let scroll = ReaderScroll()
         let window: UIWindow
         private let host: UIHostingController<ReaderTextView>
         private var jump = ReaderTextView.Jump()
         var read: Int?
 
-        init() throws {
+        init(_ text: ShownText = long()) throws {
+            self.text = text
             let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
             host = UIHostingController(
@@ -228,6 +229,34 @@ func long(_ paragraphs: Int = 6000) -> ShownText {
             #expect((place - 60...place).contains(line), "\(line) is not at \(place)")
             #expect(shown.read == nil && shown.state.isLaidOut)
             try shown.checkTheWayBack("another width")
+        }
+
+        @Test func theFirstLineStaysBelowTheToolbar() async throws {
+            let shown = try Shown()
+            try await shown.open(0)
+            for top in [120.0, 80] {
+                shown.view.readerInsets = EdgeInsets(top: top, leading: 0, bottom: 100, trailing: 0)
+                shown.view.layoutIfNeeded()
+                #expect(try shown.y(0) >= top - 0.5)
+                #expect(abs(shown.view.contentOffset.y + shown.view.adjustedContentInset.top) < 0.5)
+            }
+            #expect(shown.read == nil)
+        }
+
+        @Test func theScrollBarFollowsTheHeightOfThePlayer() async throws {
+            let shown = try Shown(long(4))
+            try await shown.open(0)
+            let view = shown.view
+            let bounds = view.bounds
+            #expect(!shown.scroll.isNeeded)
+            for (bottom, needed) in [(bounds.height - 120, true), (80, false)] {
+                view.readerInsets = EdgeInsets(top: 0, leading: 0, bottom: bottom, trailing: 0)
+                view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(400))
+                #expect(view.bounds == bounds)
+                #expect(shown.scroll.isNeeded == needed)
+                #expect(shown.read == nil)
+            }
         }
 
         @Test func theBarsDoNotHideAScroll() async throws {

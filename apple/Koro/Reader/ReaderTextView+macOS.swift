@@ -1,12 +1,45 @@
 #if os(macOS)
     import SwiftUI
 
-    extension ReaderTextView: NSViewRepresentable {
-        func makeCoordinator() -> State { State(self) }
+    extension ReaderTextView {
+        func withPlayer<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+            Controller(reader: self, bar: bar())
+        }
 
-        func makeNSView(context: Context) -> ScrollView {
+        // AppKit tracks the scroll edge when the scroll view is the item's content view.
+        private struct Controller<Bar: View>: NSViewControllerRepresentable {
+            let reader: ReaderTextView
+            let bar: Bar
+
+            func makeCoordinator() -> ReaderTextView.State { ReaderTextView.State(reader) }
+
+            func makeNSViewController(context: Context) -> NSSplitViewController {
+                let controller = NSSplitViewController()
+                let page = NSViewController()
+                page.view = reader.makeScrollView(context.coordinator)
+                let item = NSSplitViewItem(viewController: page)
+                item.automaticallyAdjustsSafeAreaInsets = true
+                controller.addSplitViewItem(item)
+                let accessory = NSSplitViewItemAccessoryViewController()
+                accessory.automaticallyAppliesContentInsets = false
+                accessory.view = NSHostingView(rootView: bar)
+                item.bottomAlignedAccessoryViewControllers = [accessory]
+                return controller
+            }
+
+            func updateNSViewController(_ controller: NSSplitViewController, context: Context) {
+                guard let item = controller.splitViewItems.first,
+                    let scroll = item.viewController.view as? ReaderTextView.ScrollView
+                else { return }
+                let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Bar>
+                host?.rootView = bar
+                reader.updateScrollView(scroll, context.coordinator)
+            }
+        }
+
+        private func makeScrollView(_ state: State) -> ScrollView {
             let view = TextView(usingTextLayoutManager: true)
-            view.state = context.coordinator
+            view.state = state
             view.isEditable = false
             view.isSelectable = true
             view.drawsBackground = false
@@ -21,20 +54,20 @@
             self.scroll.go = { [weak scroll] in scroll?.go(to: $0) }
             self.scroll.stop = { [weak view] in view?.scrollBarStopped() }
             self.scroll.tell = { [weak view] in view?.tellPlace() }
-            context.coordinator.reveal = { [weak scroll] in scroll?.follow($0) }
-            context.coordinator.isBusy = { [weak view] in view?.isBusy ?? false }
+            state.reveal = { [weak scroll] in scroll?.follow($0) }
+            state.isBusy = { [weak view] in view?.isBusy ?? false }
             scroll.drawsBackground = false
             scroll.documentView = view
             return scroll
         }
 
-        func updateNSView(_ scroll: ScrollView, context: Context) {
+        private func updateScrollView(_ scroll: ScrollView, _ state: State) {
             guard let view = scroll.documentView as? TextView, let storage = view.textStorage else { return }
-            let target = update(storage, context.coordinator)
+            let target = update(storage, state)
             view.showWord()
             guard let target else { return }
             scroll.stopFollowing()
-            context.coordinator.correction?.cancel()
+            state.correction?.cancel()
             scroll.pending = target
             scroll.needsLayout = true
         }
@@ -64,8 +97,10 @@
 
             override func layout() {
                 super.layout()
-                if contentView.bounds.size != visible {
-                    visible = contentView.bounds.size
+                // A taller player changes the inset without resizing the clip view.
+                let size = CGSize(width: contentView.bounds.width, height: visibleHeight)
+                if size != visible {
+                    visible = size
                     (documentView as? TextView)?.showPlace()
                 }
                 // Once, and not for every step while the user drags the edge.
@@ -157,9 +192,13 @@
                 approach(range, in: view, line: 0)
             }
 
+            var visibleHeight: CGFloat {
+                max(0, contentView.bounds.height - contentInsets.top - contentInsets.bottom)
+            }
+
             /// From the top of what the bars leave free.
             var readingLine: CGFloat {
-                max(0, contentView.bounds.height - contentInsets.top - contentInsets.bottom) * ReaderTextView.line
+                visibleHeight * ReaderTextView.line
             }
         }
 
@@ -284,9 +323,9 @@
 
             /// The characters on the screen.
             private var visible: Range<Int>? {
-                guard let scroll = enclosingScrollView else { return nil }
+                guard let scroll = enclosingScrollView as? ScrollView else { return nil }
                 let top = scroll.contentView.bounds.minY + scroll.contentInsets.top - textContainerOrigin.y
-                let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+                let height = scroll.visibleHeight
                 return textLayoutManager?.offsets(from: top, to: top + height)
             }
 
@@ -376,10 +415,10 @@
 
             /// Where an event is in what the bars leave free, from the top left, and the size of that.
             private func screen(_ event: NSEvent) -> (CGPoint, CGSize)? {
-                guard let scroll = enclosingScrollView else { return nil }
+                guard let scroll = enclosingScrollView as? ScrollView else { return nil }
                 let (clip, insets) = (scroll.contentView, scroll.contentInsets)
                 let point = clip.convert(event.locationInWindow, from: nil)
-                let height = clip.bounds.height - insets.top - insets.bottom
+                let height = scroll.visibleHeight
                 return (
                     CGPoint(x: point.x - clip.bounds.minX, y: point.y - clip.bounds.minY - insets.top),
                     CGSize(width: clip.bounds.width, height: height)

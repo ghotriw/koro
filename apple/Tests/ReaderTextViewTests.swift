@@ -8,7 +8,13 @@ import Testing
 /// As in `ReaderScreen`.
 private struct Page: View {
     let reader: ReaderTextView
-    var body: some View { reader.overlay { if reader.scroll.isNeeded { ReaderScrollBar(scroll: reader.scroll) } } }
+    var barHeight: CGFloat
+    var body: some View {
+        reader.withPlayer { Color.clear.frame(height: barHeight) }
+            .overlay {
+                if reader.scroll.isNeeded { ReaderScrollBar(scroll: reader.scroll).padding(.bottom, barHeight) }
+            }
+    }
 }
 
 @MainActor private final class Shown {
@@ -16,6 +22,7 @@ private struct Page: View {
     let scroll = ReaderScroll()
     let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    var barHeight: CGFloat = 0
     var read: Int?
     var tapped: [Int] = []
     private var jumps = 0
@@ -41,8 +48,8 @@ private struct Page: View {
         let reader = ReaderTextView(
             text: text, notes: [], word: isSpoken ? word : nil, follow: word, jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { self.tapped.append($0) },
             onRead: { self.read = $0 }, onAddNote: { _ in }, onProbe: { _ in })
-        if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader) }
-        else { window.contentView = NSHostingView(rootView: Page(reader: reader)) }
+        if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader, barHeight: barHeight) }
+        else { window.contentView = NSHostingView(rootView: Page(reader: reader, barHeight: barHeight)) }
         try await settle()
     }
 
@@ -59,6 +66,14 @@ private struct Page: View {
         let line = try #require(manager.firstLine(of: range))
         return line.minY + textView.textContainerOrigin.y - view.contentView.bounds.minY - view.contentInsets.top
     }
+}
+
+@MainActor @Test func theTextScrollsBehindThePlayer() async throws {
+    let shown = Shown()
+    shown.barHeight = 80
+    try await shown.open(0)
+    #expect(shown.view.contentView.bounds.height == shown.window.contentView!.bounds.height)
+    #expect(shown.view.contentInsets.bottom >= shown.barHeight)
 }
 
 @MainActor @Test func aFarPlaceComesToTheReadingLine() async throws {
@@ -223,6 +238,25 @@ private struct Page: View {
     try await shown.settle()
     #expect(shown.scroll.held == nil && abs(shown.scroll.share - 0.5) < 0.002)
     #expect(shown.read != nil)
+}
+
+@MainActor @Test func theScrollBarFollowsTheHeightOfThePlayer() async throws {
+    let shown = Shown(long(4))
+    shown.window.setContentSize(NSSize(width: 600, height: 400))
+    shown.barHeight = 60
+    try await shown.open(0)
+    #expect(!shown.scroll.isNeeded)
+    let size = shown.view.contentView.bounds.size
+    for (height, isNeeded) in [(250.0, true), (60, false)] {
+        shown.barHeight = height
+        try await shown.follow(nil)
+        try await shown.settle()
+        #expect(shown.view.contentView.bounds.size == size)
+        let inset = shown.view.contentInsets.bottom
+        #expect(abs(inset - height) < 1)
+        #expect(shown.scroll.isNeeded == isNeeded)
+    }
+    #expect(shown.read == nil)
 }
 
 @MainActor @Test func theScrollBarFollowsTheHeightOfTheWindow() async throws {

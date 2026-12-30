@@ -2,6 +2,10 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
+    extension EnvironmentValues {
+        @Entry var readerInsets: EdgeInsets?
+    }
+
     extension ReaderTextView: UIViewRepresentable {
         func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -44,6 +48,7 @@
         }
 
         func updateUIView(_ view: TextView, context: Context) {
+            view.readerInsets = context.environment.readerInsets
             let coordinator = context.coordinator
             let line = coordinator.state.isLaidOut ? coordinator.line(in: view) : nil
             let target = update(view.textStorage, coordinator.state)
@@ -61,6 +66,9 @@
         final class TextView: UITextView {
             /// A place to show once the view has a size, in the whole text.
             var pending: NSRange?
+            var readerInsets: EdgeInsets? {
+                didSet { if oldValue != readerInsets { setNeedsLayout() } }
+            }
             private var size = CGSize.zero
             /// The place stays where it was put for a moment: the bars still change what is free of the screen, and the
             /// animation of a rotation moves the text after its layout.
@@ -118,8 +126,24 @@
                 if window != nil { (delegate as? Coordinator)?.renew(after: .milliseconds(100)) }
             }
 
+            private var previousTopInset: CGFloat = 0
+
             override func layoutSubviews() {
+                let atStart = contentOffset.y <= -previousTopInset + 0.5
+                // UIKit may already account for part or all of each SwiftUI bar.
+                if let readerInsets {
+                    let top = max(0, readerInsets.top - (adjustedContentInset.top - contentInset.top))
+                    let bottom = max(0, readerInsets.bottom - (adjustedContentInset.bottom - contentInset.bottom))
+                    if abs(contentInset.top - top) > 0.5 { contentInset.top = top }
+                    if abs(contentInset.bottom - bottom) > 0.5 { contentInset.bottom = bottom }
+                }
                 super.layoutSubviews()
+                if previousTopInset != adjustedContentInset.top {
+                    previousTopInset = adjustedContentInset.top
+                    if atStart && !isTracking && !isDecelerating {
+                        contentOffset.y = -previousTopInset
+                    }
+                }
                 defer { showWord() }
                 guard !isPlacing else { return }
                 let coordinator = delegate as? Coordinator
@@ -323,8 +347,8 @@
             func keepPassing() { if let passing = state.passing { state.read(passing) } }
 
             /// What the bars leave free, from the top left of the screen.
-            private func area(_ view: UIView) -> CGRect {
-                CGRect(origin: .zero, size: view.bounds.size).inset(by: view.safeAreaInsets)
+            private func area(_ view: UIScrollView) -> CGRect {
+                CGRect(origin: .zero, size: view.bounds.size).inset(by: view.adjustedContentInset)
             }
 
             private func isOnThumb(_ point: CGPoint) -> Bool {
@@ -362,6 +386,7 @@
 
             func scrollViewDidChangeAdjustedContentInset(_ scroll: UIScrollView) {
                 insets = scroll.adjustedContentInset
+                showPlace()
                 insetsChange?.cancel()
                 insetsChange = Task { [weak self] in
                     await Task.yield()

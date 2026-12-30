@@ -461,14 +461,7 @@ struct ReaderScreen: View {
                 if shown.attributed.length == 0 {
                     ContentUnavailableView("There Is No Text Here", systemImage: "text.page")
                 } else {
-                    VStack(spacing: 0) {
-                        SpokenText(model: model, text: shown, scroll: scroll) { probe = $0 }
-                            .ignoresSafeArea(edges: [.top, .horizontal])
-                            .overlay { if scroll.isNeeded { ReaderScrollBar(scroll: scroll) } }
-                        if model.playback.status != nil {
-                            PlayerBar(playback: model.playback, chapter: model.playedChapter, press: model.playback.press)
-                        }
-                    }
+                    SpokenText(model: model, text: shown, scroll: scroll) { probe = $0 }
                 }
             } else if let failure = model.failure {
                 ContentUnavailableView {
@@ -626,12 +619,48 @@ private struct SpokenText: View {
     let onProbe: (String) -> Void
     @Environment(\.openURL) private var openURL
 
+    @Environment(LibraryModel.self) private var library
+    @Environment(WindowModel.self) private var window
+    @State private var barHeight: CGFloat = 0
+
+    @ViewBuilder private var bar: some View {
+        if model.playback.status != nil {
+            PlayerBar(playback: model.playback, chapter: model.playedChapter, press: model.playback.press)
+        }
+    }
+
+    private var overlays: some View {
+        ZStack(alignment: .bottom) {
+            if scroll.isNeeded { ReaderScrollBar(scroll: scroll) }
+            PreparingSpeech(isShown: model.playback.status?.controlsSound == true && library.player.held.preparesSpeech)
+                .padding(.bottom, 12)
+        }
+    }
+
     var body: some View {
-        ReaderTextView(
+        let reader = ReaderTextView(
             text: text, notes: model.notes, word: model.word, follow: model.follow, jump: model.jump, scroll: scroll,
             onTap: { offset in Task { await model.tap(offset, openURL: openURL) } },
             onRead: model.read, onAddNote: model.addNote, onProbe: onProbe
         )
+        #if os(iOS)
+            GeometryReader { geometry in
+                reader.environment(\.readerInsets, geometry.safeAreaInsets)
+                    .ignoresSafeArea()
+            }
+            .overlay(alignment: .bottom) { overlays }
+            .safeAreaBar(edge: .bottom, spacing: 0) { bar }
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
+        #else
+            reader.withPlayer {
+                bar.frame(maxWidth: .infinity)
+                    .environment(library).environment(window)
+                    .environment(library.player).environment(library.models)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
+            .ignoresSafeArea(edges: [.top, .horizontal])
+            .overlay(alignment: .bottom) { overlays.padding(.bottom, barHeight) }
+        #endif
     }
 }
 

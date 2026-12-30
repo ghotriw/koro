@@ -62,12 +62,6 @@ struct PlayerBar: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) {
-            // Above the bar and not in it, or the text would move at every tapped word.
-            PreparingSpeech(isShown: controlsSound && player.held.preparesSpeech)
-                .alignmentGuide(.top) { $0[.bottom] + 12 }
-        }
     }
 
     private func chapterButton(_ direction: PlayDirection) -> some View {
@@ -132,7 +126,7 @@ struct MissingModel: View {
 }
 
 /// Only when it takes long enough to be asked about.
-private struct PreparingSpeech: View {
+struct PreparingSpeech: View {
     let isShown: Bool
     @State private var isLate = false
 
