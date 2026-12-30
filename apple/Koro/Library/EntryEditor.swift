@@ -72,6 +72,7 @@ struct EntryEditor: View {
                     if recording != nil { TempoSection(tempo: $tempo) }
                 }
             }
+            .koroControls()
             // What is written now would not be saved, and lost when the editor closes.
             .disabled(isSaving)
             .editorSize(width: 620, height: 560)

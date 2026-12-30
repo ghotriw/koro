@@ -102,6 +102,7 @@ private struct RecordingSheet: View {
                 TempoSection(tempo: $tempo)
                 if isCopying { Section { ProgressView("Copying…") } }
             }
+            .koroControls()
             .disabled(isCopying)
             .editorSize(height: 320)
             .navigationTitle("Audio File")

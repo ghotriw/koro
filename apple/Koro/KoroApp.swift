@@ -208,8 +208,12 @@ private struct NotOpened: View {
             Text(error.text)
         } actions: {
             Button("Try Again") { Task { await launcher.open() } }.buttonStyle(.borderedProminent)
+                #if os(iOS)
+                    .tint(Color(uiColor: KoroTheme.buttonFill))
+                #endif
             if case .OtherFormat = error { Button("Start Over…") { asks = true } }
         }
+        .koroActionText()
         .confirmationDialog("Delete the library and start over?", isPresented: $asks, titleVisibility: .visible) {
             Button("Delete Everything", role: .destructive) { Task { await launcher.open(startingOver: true) } }
         } message: {

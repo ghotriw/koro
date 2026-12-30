@@ -19,17 +19,24 @@ struct NotesScreen: View {
     @State private var sections: [NoteSection]?
     @State private var edited: EntryNote?
 
+    private var isFullScreen: Bool {
+        if case .all = scope { return true }
+        return false
+    }
+
     var body: some View {
         ScrollViewReader { scroll in
             List {
                 ForEach(sections ?? [], id: \.id) { section in
                     Section {
-                        ForEach(section.notes) { row($0, of: section) }
+                        ForEach(section.notes) { row($0, of: section) }.koroRow(isFullScreen)
                     } header: {
                         if let title = title(of: section) { Text(title) }
                     }
                 }
             }
+            .koroControls()
+            .koroPage(isFullScreen)
             .onChange(of: sections == nil) {
                 guard case .book(_, let current?) = scope else { return }
                 scroll.scrollTo(sections?.first { $0.id == current }?.notes.first?.id, anchor: .top)
@@ -105,7 +112,7 @@ struct NotesScreen: View {
             Button("Comment", systemImage: "square.and.pencil") { edited = note }.tint(.orange)
         }
         .swipeActions(edge: .leading) {
-            Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(note.copied) }.tint(.blue)
+            Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(note.copied) }.tint(.koroAccent)
         }
     }
 
@@ -163,6 +170,7 @@ private struct CommentEditor: View {
                 Section("Quote") { Text(note.quote).foregroundStyle(.secondary).lineLimit(6) }
                 Section("Comment") { TextEditor(text: $text).frame(minHeight: 120) }
             }
+            .koroControls()
             .disabled(isSaving)
             .editorSize(height: 340)
             .navigationTitle("Comment")

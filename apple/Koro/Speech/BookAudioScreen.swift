@@ -37,7 +37,9 @@ struct BookAudioScreen: View {
                         voice: page.speech, voices: models.facts.voices, speeds: models.facts.speeds[page.speech.voice] ?? [page.speech.speed],
                         footer: page.voiceNote
                     ) { speech in library.change(in: window) { [id] in try $0.setSpeech(id: id, speech: speech) } }
+                    .koroRow()
                     MissingModelsOfJobs(jobs: page.chapters.compactMap(\.job), models: models)
+                        .koroRow()
                 }
                 Section {
                     ForEach(page.chapters, id: \.entry.id) { chapter in
@@ -54,8 +56,11 @@ struct BookAudioScreen: View {
                 } footer: {
                     Text(page.summary)
                 }
+                .koroRow()
             }
         }
+        .koroControls()
+        .koroPage()
         .navigationTitle("Audio")
         .inlineTitle()
         .toolbar { if let page { ToolbarItem(placement: .primaryAction) { menu(page) } } }
@@ -284,6 +289,7 @@ struct EntryAudioSheet: View {
                     recording(shown)
                 }
             }
+            .koroControls()
             .editorSize(height: 460)
             .navigationTitle("Audio")
             .inlineTitle()

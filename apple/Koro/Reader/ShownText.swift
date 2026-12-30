@@ -238,9 +238,9 @@ private nonisolated struct Looks {
         private static let quiet = NSColor.secondaryLabelColor
         private static let link = NSColor.linkColor
     #else
-        private static let ink = UIColor.label
+        private static let ink = KoroTheme.ink
         private static let quiet = UIColor.secondaryLabel
-        private static let link = UIColor.link
+        private static let link = KoroTheme.link
     #endif
 
     init(style: ReaderStyle) {

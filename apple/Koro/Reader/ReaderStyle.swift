@@ -271,7 +271,7 @@ struct ReaderStylePicker: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", systemImage: "checkmark", role: .confirm) { dismiss() }
-                        .labelStyle(.iconOnly)
+                        .labelStyle(.iconOnly).koroControls()
                 }
             }
         }
@@ -352,6 +352,7 @@ struct ReaderStylePicker: View {
                 }
             }
         }
+        .koroControls()
         .formStyle(.grouped)
     }
 
@@ -375,7 +376,9 @@ struct ReaderStylePicker: View {
                     .accessibilityHidden(true)
                 let slider = Slider(value: value, in: range, step: step) { Text(title) }
                     .labelsHidden()
-                    .tint(.primary)
+                    #if os(macOS)
+                        .tint(.primary)
+                    #endif
                     .accessibilityValue(display)
                 let reading = Text(display)
                     .monospacedDigit()

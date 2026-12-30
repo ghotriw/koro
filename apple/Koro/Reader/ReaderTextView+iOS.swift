@@ -13,6 +13,9 @@
             let view = TextView(usingTextLayoutManager: true)
             view.isEditable = false
             view.backgroundColor = .clear
+            view.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: TextView, _) in
+                view.showWord()
+            }
             view.textContainerInset = UIEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
             // A tap on the status bar must not lose the place.
             view.scrollsToTop = false
@@ -88,10 +91,11 @@
                 let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
                 let stored = (delegate as? Coordinator)?.state.storedWord
                 let path = stored.flatMap { textLayoutManager?.background(of: $0, origin: origin) }
-                guard path != word.path else { return }
+                let fill = KoroTheme.spoken.resolvedColor(with: traitCollection).cgColor
+                guard path != word.path || word.fillColor != fill else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                word.fillColor = UIColor.systemYellow.withAlphaComponent(0.4).cgColor
+                word.fillColor = fill
                 word.path = path
                 CATransaction.commit()
             }

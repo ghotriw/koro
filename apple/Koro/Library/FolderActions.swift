@@ -122,6 +122,7 @@ struct FolderEditor: View {
                     }
                 }
             }
+            .koroControls()
             .disabled(isSaving)
             .editorSize()
             .navigationTitle(folder == nil ? "New Folder" : folder?.kind == .book ? "Edit Book" : "Edit Folder")
@@ -173,8 +174,8 @@ struct FolderEditor: View {
         }
         .frame(maxWidth: .infinity)
         .overlay { if isLoadingPhoto { ProgressView() } }
-        PhotosPicker("Choose from Photos…", selection: $photo, matching: .images)
-        Button("Choose from Files…") { isChoosingFile = true }
+        PhotosPicker("Choose from Photos…", selection: $photo, matching: .images).koroActionText()
+        Button("Choose from Files…") { isChoosingFile = true }.koroActionText()
         if cover == .unchanged ? folder?.cover != nil : cover != .none {
             Button("Remove Cover", role: .destructive) {
                 forgetPhoto()
@@ -241,6 +242,7 @@ struct MoveSheet: View {
                 if case .folder = item { row(nil, depth: 0) }
                 ForEach(places, id: \.folder.id) { row($0.folder, depth: $0.depth) }
             }
+            .koroControls()
             .overlay {
                 if places.isEmpty, case .entry = item { ContentUnavailableView("No Other Folder", systemImage: "folder") }
             }

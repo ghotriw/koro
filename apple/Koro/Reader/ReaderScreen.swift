@@ -432,6 +432,7 @@ struct ReaderScreen: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .koroPage()
         .navigationTitle(model?.chapter?.title ?? opening.initialTitle)
         .inlineTitle()
         .toolbar { toolbar }
@@ -469,7 +470,7 @@ struct ReaderScreen: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Try Again") { Task { await model.open(style: activeStyle) } }
+                    Button("Try Again") { Task { await model.open(style: activeStyle) } }.koroActionText()
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -578,6 +579,7 @@ struct ReaderScreen: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .koroControls()
                 .onAppear { scroll.scrollTo(model.chapter?.entry, anchor: .center) }
             }
             .editorSize()

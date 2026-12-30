@@ -269,9 +269,9 @@ private struct PlayerProgress: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(0.18))
                     .frame(width: travel + thickness, height: thickness)
-                Capsule().fill(Color.accentColor)
+                Capsule().fill(Color.koroAccent)
                     .frame(width: x + thickness, height: thickness)
-                Circle().fill(Color.accentColor)
+                Circle().fill(Color.koroAccent)
                     .frame(width: diameter, height: diameter)
                     .offset(x: x - (diameter - thickness) / 2)
             }

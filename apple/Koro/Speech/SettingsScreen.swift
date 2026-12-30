@@ -23,6 +23,7 @@ struct SettingsScreen: View {
                 Text("They work on this device, without a network. Audio that was made stays when they are deleted.")
             }
         }
+        .koroControls()
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .inlineTitle()
@@ -98,7 +99,7 @@ struct ModelRow: View {
                     if let detail { Text(detail).font(.footnote).foregroundStyle(isFailed ? .red : .secondary) }
                 }
                 Spacer()
-                buttons
+                buttons.koroActionText()
             }
             if case .loading(let loaded, let size, _) = status {
                 ProgressView(value: Double(loaded), total: Double(max(size, 1))).accessibilityLabel("Loaded")

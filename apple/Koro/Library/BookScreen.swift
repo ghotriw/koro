@@ -20,11 +20,13 @@ struct BookScreen: View {
     var body: some View {
         List {
             if let page {
-                Section { header(page) }
+                Section { header(page) }.koroRow()
                 // Labels repeat, so a row is known by its place.
-                Section { ForEach(Array(page.rows.enumerated()), id: \.offset) { row($0.element, chapters: page.chapters) } }
+                Section { ForEach(Array(page.rows.enumerated()), id: \.offset) { row($0.element, chapters: page.chapters) } }.koroRow()
             }
         }
+        .koroControls()
+        .koroPage()
         .navigationTitle(folder?.name ?? "")
         .inlineTitle()
         .toolbar {
@@ -72,6 +74,10 @@ struct BookScreen: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                #if os(iOS)
+                    .tint(Color(uiColor: KoroTheme.buttonFill))
+                    .foregroundStyle(.white)
+                #endif
             }
         }
         .frame(maxWidth: .infinity)

@@ -38,7 +38,7 @@ struct FolderScreen: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Try Again") { Task { await library.refresh() } }
+                    Button("Try Again") { Task { await library.refresh() } }.koroActionText()
                 }
             } else if library.isLoaded, inside.isEmpty, entries.isEmpty {
                 ContentUnavailableView(
@@ -111,6 +111,8 @@ struct FolderScreen: View {
             }
             .padding()
         }
+        .koroControls()
+        .koroPage()
     }
 
     private var list: some View {
@@ -128,6 +130,7 @@ struct FolderScreen: View {
                             }
                     }
                 }
+                .koroRow()
             }
             Section {
                 ForEach(entries) { entry in
@@ -141,8 +144,11 @@ struct FolderScreen: View {
                         }
                 }
                 .onMove(perform: reorder)
+                .koroRow()
             }
         }
+        .koroControls()
+        .koroPage()
     }
 
     private func row(for entry: Entry) -> some View {

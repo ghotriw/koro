@@ -130,9 +130,9 @@ private struct ImportBanner: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(importing.step).font(.subheadline)
-                ProgressView(value: importing.share)
+                ProgressView(value: importing.share).koroControls()
             }
-            Button("Cancel", action: cancel)
+            Button("Cancel", action: cancel).koroActionText()
         }
         .padding()
         .glassEffect(in: .rect(cornerRadius: 20))
