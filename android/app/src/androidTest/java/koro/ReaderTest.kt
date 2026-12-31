@@ -52,6 +52,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -337,8 +338,11 @@ class ReaderTest {
 
     @Test fun readerFontIsRemembered() {
         val prefs = compose.activity.getSharedPreferences("reader", 0)
-        val before = prefs.getString("font", "Serif")
-        val after = if (before == "Sans") "Monospace" else "Sans"
+        val savedFont = prefs.getString("font", null)
+        val savedWeight = prefs.getString("weight", null)
+        val before = ReaderStyle.from(prefs.all).family
+        assumeTrue(ReaderFont.available.size > 1)
+        val after = ReaderFont.available.first { it != before }
         try {
             open(Opening.Place.Chapter(chapter(0), null))
             compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 900f), 1000) }
@@ -347,17 +351,17 @@ class ReaderTest {
             compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Reader options")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Reader options").performClick()
             compose.onNodeWithText("Reading style").performClick()
-            compose.onNodeWithText(before!!).performClick()
-            compose.onNodeWithText(after).performClick()
+            compose.onNodeWithText(before.name).performClick()
+            compose.onNodeWithText(after.name).performClick()
             compose.waitForIdle()
-            assertEquals(before, prefs.getString("font", "Serif"))
+            assertEquals(savedFont, prefs.getString("font", null))
             compose.onNodeWithText("Done").performClick()
-            assertEquals(after, prefs.getString("font", null))
+            assertEquals(after.name, prefs.getString("font", null))
             rest()
             leave()
             assertEquals(anchor, place())
         } finally {
-            prefs.edit().putString("font", before).apply()
+            prefs.edit().putString("font", savedFont).putString("weight", savedWeight).apply()
         }
     }
 

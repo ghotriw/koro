@@ -5,22 +5,20 @@ import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class Typeface(val font: FontFamily) {
-    Serif(FontFamily.Serif), Sans(FontFamily.SansSerif), Monospace(FontFamily.Monospace), Cursive(FontFamily.Cursive)
-}
+enum class Weight(val font: FontWeight, private val title: String? = null) {
+    Thin(FontWeight.Thin), ExtraLight(FontWeight.ExtraLight, "Extra Light"), Light(FontWeight.Light),
+    Regular(FontWeight.Normal), Medium(FontWeight.Medium);
 
-enum class Weight(val font: FontWeight) {
-    Light(FontWeight.Light), Regular(FontWeight.Normal), Medium(FontWeight.Medium)
+    val label get() = title ?: name
 }
 
 data class ReaderStyle(
-    val family: Typeface = Typeface.Serif,
+    val family: ReaderFont = ReaderFont.default,
     val size: Int = 18,
     val spacing: Int = 140,
     val weight: Weight = Weight.Regular,
@@ -88,10 +86,11 @@ data class ReaderStyle(
                 number("$key.brightness", defaults.brightness, 0..100),
                 number("$key.warmth", defaults.warmth, -100..100),
             )
+            val family = ReaderFont.available.find { it.name == values["font"] } ?: ReaderFont.default
             return ReaderStyle(
-                Typeface.entries.find { it.name == values["font"] } ?: Typeface.Serif,
+                family,
                 number("size", 18, 12..40), number("spacing", 140, 80..250),
-                Weight.entries.find { it.name == values["weight"] } ?: Weight.Regular,
+                family.weights.find { it.name == values["weight"] } ?: Weight.Regular,
                 number("characters", 0, -10..10), number("words", 0, -20..20), number("margins", 0, -10..10),
                 colors("light", ReaderColors.Light), colors("dark", ReaderColors.Dark),
             )

@@ -98,6 +98,7 @@ import androidx.core.net.toUri
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -119,7 +120,10 @@ fun ReaderScreen(opening: Opening, playback: ReaderPlayback, open: (Opening) -> 
     val library = LocalLibrary.current
     LaunchedEffect(opening, attempts) {
         opened = null
-        opened = library.open(opening, left.value)
+        val fonts = async(Dispatchers.IO) { ReaderFont.available }
+        val result = library.open(opening, left.value)
+        fonts.await()
+        opened = result
         if (opened == Opened.Gone) close()
     }
     (opened as? Opened.Failed)?.let {

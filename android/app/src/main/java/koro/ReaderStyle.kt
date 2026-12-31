@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -61,7 +61,10 @@ internal fun styleSample(text: String, place: Int): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (ReaderStyle) -> Unit) {
+fun StylePicker(
+    style: ReaderStyle, text: String, place: () -> Int, fonts: List<ReaderFont> = ReaderFont.available,
+    set: (ReaderStyle) -> Unit,
+) {
     val sample = rememberSaveable { styleSample(text, place()) }
     var draft by rememberSaveable(stateSaver = styleSaver) { mutableStateOf(style) }
     val dark = LocalDark.current
@@ -75,7 +78,7 @@ fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (Reader
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
             val previewHeight = minOf(maxHeight * 0.33f, 220.dp)
             val margin = draft.margin(maxWidth)
             Column {
@@ -95,8 +98,10 @@ fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (Reader
                 )
                 HorizontalDivider()
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)) {
-                    Choice("Font", draft.family, Typeface.entries, { it.font }) { draft = draft.copy(family = it) }
-                    Choice("Weight", draft.weight, Weight.entries) { draft = draft.copy(weight = it) }
+                    Choice("Font", draft.family, fonts, { it.name }, { it.font }) {
+                        draft = draft.copy(family = it, weight = draft.weight.takeIf(it.weights::contains) ?: Weight.Regular)
+                    }
+                    Choice("Weight", draft.weight, draft.family.weights, { it.label }) { draft = draft.copy(weight = it) }
                     Adjustment("Font size", draft.size, 12..40, display = draft.size.toString()) { draft = draft.copy(size = it) }
                     Adjustment("Line spacing", draft.spacing, 80..250, 5, "%.2f".format(draft.spacing / 100.0)) {
                         draft = draft.copy(spacing = it)
@@ -119,20 +124,22 @@ fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (Reader
 }
 
 @Composable
-private fun <T : Enum<T>> Choice(
-    label: String, current: T, options: List<T>, font: (T) -> FontFamily? = { null }, choose: (T) -> Unit,
+private fun <T> Choice(
+    label: String, current: T, options: List<T>, name: (T) -> String,
+    font: (T) -> FontFamily? = { null }, choose: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Box {
-            OutlinedButton({ expanded = true }) {
-                Text(current.name, fontFamily = font(current))
+            OutlinedButton({ expanded = true }, enabled = options.size > 1) {
+                Text(name(current), Modifier.weight(1f, fill = false), fontFamily = font(current),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
             }
             DropdownMenu(expanded, { expanded = false }) {
                 for (option in options) DropdownMenuItem(
-                    text = { Text(option.name, fontFamily = font(option)) },
+                    text = { Text(name(option), fontFamily = font(option)) },
                     onClick = { choose(option); expanded = false },
                 )
             }
