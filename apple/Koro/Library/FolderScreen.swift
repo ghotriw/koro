@@ -71,10 +71,11 @@ struct FolderScreen: View {
         }
         .sheet(item: $edited) { EntryEditor(subject: $0) }
         .sheet(item: $moved) { MoveSheet(item: .entry($0)) }
-        .confirmationDialog(
-            "Delete “\(deleted?.title ?? "")”?", isPresented: .isSet($deleted), titleVisibility: .visible,
+        .alert(
+            "Delete “\(deleted?.title ?? "")”?", isPresented: .isSet($deleted),
             presenting: deleted
         ) { entry in
+            Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { library.change(in: window) { try $0.deleteEntry(id: entry.id) } }
         } message: { _ in
             Text("Its notes go with it. This cannot be undone.")
@@ -123,8 +124,9 @@ struct FolderScreen: View {
                         Button { open(.folder(folder.id)) } label: { FolderRow(folder: folder, detail: folder.summary) }
                             .buttonStyle(.plain)
                             .contextMenu { FolderMenu(folder: folder, actions: actions) }
+                            // A destructive swipe removes the row before the user confirms.
                             .swipeActions {
-                                Button("Delete", systemImage: "trash", role: .destructive) { actions.deleted = folder }
+                                Button("Delete", systemImage: "trash") { actions.deleted = folder }.tint(.red)
                                 Button("Edit", systemImage: "pencil") { actions.edited = folder }.tint(.orange)
                                 Button("Move", systemImage: "folder") { actions.moved = folder }.tint(.indigo)
                             }
@@ -138,7 +140,7 @@ struct FolderScreen: View {
                         .buttonStyle(.plain)
                         .contextMenu { menu(for: entry) }
                         .swipeActions {
-                            Button("Delete", systemImage: "trash", role: .destructive) { deleted = entry }
+                            Button("Delete", systemImage: "trash") { deleted = entry }.tint(.red)
                             Button("Edit", systemImage: "pencil") { edit(entry) }.tint(.orange)
                             Button("Move", systemImage: "folder") { moved = entry }.tint(.indigo)
                         }

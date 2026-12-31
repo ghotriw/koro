@@ -42,10 +42,11 @@ private struct FolderActionsModifier: ViewModifier {
             .sheet(isPresented: $actions.isAdding) { FolderEditor(folder: nil, parent: parent) }
             .sheet(item: $actions.edited) { FolderEditor(folder: $0, parent: nil) }
             .sheet(item: $actions.moved) { MoveSheet(item: .folder($0)) }
-            .confirmationDialog(
+            .alert(
                 "Delete “\(actions.deleted?.name ?? "")”?", isPresented: .isSet($actions.deleted),
-                titleVisibility: .visible, presenting: actions.deleted
+                presenting: actions.deleted
             ) { folder in
+                Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) {
                     library.change(in: window) { try $0.deleteFolder(id: folder.id, agreed: folder.members) }
                 }

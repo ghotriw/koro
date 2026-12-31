@@ -2,6 +2,38 @@ import XCTest
 
 final class ReadingTests: XCTestCase {
     @MainActor
+    func testDeletingABookRequiresConfirmation() throws {
+        continueAfterFailure = false
+        let book = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Long", withExtension: "epub"))
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path(), "-displayMode", "list"]
+        app.launch()
+        app.open(book)
+        let alert = app.alerts.firstMatch
+        if alert.waitForExistence(timeout: 5) { alert.buttons.firstMatch.tap() }
+        let row = app.collectionViews.cells.firstMatch
+        XCTAssert(row.waitForExistence(timeout: 20))
+        row.swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssert(alert.waitForExistence(timeout: 5))
+        alert.buttons["Cancel"].tap()
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssert(app.navigationBars.buttons["More"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["More"].tap()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssert(alert.waitForExistence(timeout: 5))
+        alert.buttons["Delete"].tap()
+        XCTAssert(app.staticTexts["Nothing Here Yet"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testABookOpensWhereItWasLeft() throws {
         continueAfterFailure = false
         let custom = ProcessInfo.processInfo.environment["KORO_BOOK"]
