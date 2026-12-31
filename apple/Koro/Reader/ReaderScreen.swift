@@ -538,7 +538,7 @@ struct ReaderScreen: View {
                 entryActions
                 #endif
                 if opening.isBook {
-                    Button("Chapters", systemImage: "list.bullet") { showsChapters = true }
+                    Button("Contents", systemImage: "list.bullet") { showsChapters = true }
                         .disabled(model?.shown == nil)
                 }
                 Button("Text Style", systemImage: "textformat.size") {
@@ -583,7 +583,7 @@ struct ReaderScreen: View {
                 .onAppear { scroll.scrollTo(model.chapter?.entry, anchor: .center) }
             }
             .editorSize()
-            .navigationTitle("Chapters")
+            .navigationTitle("Contents")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showsChapters = false } } }
         }

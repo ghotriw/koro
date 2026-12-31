@@ -344,8 +344,9 @@ class ReaderTest {
             compose.onNode(hasScrollToIndexAction()).performTouchInput { swipe(center, center - Offset(0f, 900f), 1000) }
             rest()
             val anchor = place()!!
-            waitFor("Aa")
-            compose.onNodeWithText("Aa").performClick()
+            compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Reader options")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Reader options").performClick()
+            compose.onNodeWithText("Text style").performClick()
             compose.onNodeWithText(before!!).performClick()
             compose.onNodeWithText(after).performClick()
             compose.waitForIdle()
@@ -596,7 +597,8 @@ class ReaderTest {
     @Test fun anEmptyChapterOpensTheNextOne() {
         open(Opening.Place.Chapter(chapter(2), null))
         compose.onNodeWithText("FOUR").assertExists()
-        compose.onNodeWithContentDescription("Chapters").performClick()
+        compose.onNodeWithContentDescription("Reader options").performClick()
+        compose.onNodeWithText("Contents").performClick()
         waitFor("one")
     }
 

@@ -38,6 +38,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FabPosition
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -207,17 +209,16 @@ private fun Reader(
                 title = { Text(chapter?.title ?: shown.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton(close) },
                 actions = {
-                    StylePicker(style, text.text, { model.place }) {
-                        if (style == it) return@StylePicker
+                    // The chapters of a whole book have theirs on its own screen.
+                    if (!opening.isBook) IconButton({ showsAudio = true }) { Icon(painterResource(R.drawable.audio), "Audio") }
+                    IconButton({ showsNotes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
+                    ReaderMenu(style, text.text, { model.place }, chapters = if (opening.isBook) ({ showsChapters = true }) else null) {
+                        if (style == it) return@ReaderMenu
                         if (reflow == null) model.beforeStyleChange()
                         reflow = Reflow()
                         style = it
                         prefs.edit().putString("font", it.family.name).putInt("size", it.size).putInt("spacing", it.spacing).apply()
                     }
-                    if (opening.isBook) IconButton({ showsChapters = true }) { Icon(painterResource(R.drawable.contents), "Chapters") }
-                    // The chapters of a whole book have theirs on its own screen.
-                    if (!opening.isBook) IconButton({ showsAudio = true }) { Icon(painterResource(R.drawable.audio), "Audio") }
-                    IconButton({ showsNotes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
                 },
             )
         },
@@ -588,5 +589,42 @@ private fun FastScroller(text: ReaderText, list: LazyListState, height: Int) {
                     }
                 }
         ) { drawRect(color, Offset(size.width - 6.dp.toPx(), 0f), size.copy(width = 4.dp.toPx())) }
+    }
+}
+
+@Composable
+internal fun ReaderMenu(
+    style: ReaderStyle,
+    text: String,
+    place: () -> Int,
+    chapters: (() -> Unit)?,
+    set: (ReaderStyle) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var showsStyle by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IconButton({ expanded = true }) { Icon(painterResource(R.drawable.more), "Reader options") }
+        DropdownMenu(expanded, { expanded = false }) {
+            if (chapters != null) DropdownMenuItem(
+                text = { Text("Contents") },
+                leadingIcon = { Icon(painterResource(R.drawable.contents), null) },
+                onClick = {
+                    expanded = false
+                    chapters()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Text style") },
+                leadingIcon = { Text("Aa") },
+                onClick = {
+                    expanded = false
+                    showsStyle = true
+                },
+            )
+        }
+    }
+    if (showsStyle) StylePicker(style, text, place) {
+        showsStyle = false
+        set(it)
     }
 }

@@ -76,7 +76,7 @@ final class ReadingTests: XCTestCase {
 
         // Deep into the book, by its chapters, and on from there.
         text.tap()
-        app.buttons["Chapters"].tap()
+        app.buttons["Contents"].tap()
         for _ in 0..<3 { app.collectionViews.firstMatch.swipeUp(velocity: .fast) }
         let cells = app.collectionViews.firstMatch.cells
         let chapter = cells.element(boundBy: cells.count / 2)

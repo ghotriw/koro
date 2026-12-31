@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -21,9 +22,10 @@ class ReaderStyleTest {
         var place = 0
         val text = "First line. Next line."
         restoration.setContent {
-            StylePicker(initial, text, { place }) { saved = it }
+            ReaderMenu(initial, text, { place }, chapters = null) { saved = it }
         }
-        compose.onNodeWithText("Aa").performClick()
+        compose.onNodeWithContentDescription("Reader options").performClick()
+        compose.onNodeWithText("Text style").performClick()
         compose.onNodeWithText("Serif").performClick()
         compose.onNodeWithText("Sans").performClick()
         compose.onNodeWithText(text).assertIsDisplayed()
@@ -34,7 +36,8 @@ class ReaderStyleTest {
         compose.runOnIdle { assertNull(saved) }
         compose.onNodeWithText("Done").performClick()
         compose.runOnIdle { assertEquals(initial.copy(family = Typeface.Sans), saved) }
-        compose.onNodeWithText("Aa").performClick()
+        compose.onNodeWithContentDescription("Reader options").performClick()
+        compose.onNodeWithText("Text style").performClick()
         compose.onNodeWithText("Next line.").assertIsDisplayed()
     }
 }

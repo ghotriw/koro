@@ -71,14 +71,10 @@ internal fun styleSample(text: String, place: Int): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (ReaderStyle) -> Unit) {
-    var shown by rememberSaveable { mutableStateOf(false) }
-    TextButton({ shown = true }) { Text("Aa") }
-    if (!shown) return
-
     val sample = rememberSaveable { styleSample(text, place()) }
     var draft by rememberSaveable(stateSaver = styleSaver) { mutableStateOf(style) }
     var fonts by remember { mutableStateOf(false) }
-    val close = { shown = false; set(draft) }
+    val close = { set(draft) }
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
     ModalBottomSheet(
         onDismissRequest = close,
