@@ -59,7 +59,7 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
             },
         ) }) { padding ->
         val shown = book ?: return@Scaffold
-        LazyColumn(contentPadding = padding) {
+        LazyColumn(Modifier.padding(padding)) {
             item { Header(shown) { open(Opening(id, isBook = true)) } }
             // Labels repeat, so a row is known by its place.
             items(shown.rows) { row ->
@@ -76,7 +76,7 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
                     ListItem(
                         headlineContent = { Text(text, label) },
                         trailingContent = {
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (entry.finishedAt != null) Icon(painterResource(R.drawable.check), "Finished")
                                 Actions("Actions for $text") { FinishedAction(entry, it) }
                             }
