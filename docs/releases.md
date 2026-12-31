@@ -47,7 +47,8 @@ An existing debug installation uses a different certificate. Do not uninstall a 
 ## GitHub Actions
 
 Branch pushes and pull requests from forks run the three parts of `scripts/check.sh` in parallel. A new push cancels the previous run.
-Only those checks cache downloads. Release jobs start fresh. The Apple jobs use the same `xcode-27` runner label as koro-swift.
+The checks cache dependency downloads. The Apple and Android checks also cache the compiled core and generated bindings
+before running the app tests. Release jobs start fresh. The Apple jobs use the same `xcode-27` runner label as koro-swift.
 
 Before the first release, configure the GitHub environment `android-release` to allow only tags matching
 `v*` and restrict who can create those tags. Store the three credentials above as environment secrets

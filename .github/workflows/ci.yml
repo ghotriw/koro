@@ -28,16 +28,60 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           platform: ${{ matrix.part }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.gradle/wrapper/dists
-            ~/.gradle/caches/modules-2
-          key: deps-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
       - name: Test release preparation offline
         if: matrix.part == 'core'
         run: scripts/test-release.sh
-      - run: scripts/check.sh ${{ matrix.part }}
+      - name: Identify the native toolchain
+        if: matrix.part != 'core'
+        id: toolchain
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            version=$(xcodebuild -version)
+            echo "version=${version##* }" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${ANDROID_NDK_HOME##*/}-${KORO_ARM64_FEATURES:-generic}" >> "$GITHUB_OUTPUT"
+          fi
+      # Only an exact match can replace the build. Save before running the app tests.
+      - name: Restore the compiled core and bindings
+        if: matrix.part != 'core'
+        id: native
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.part }}/generated
+          key: ${{ matrix.part }}-core-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'crates/**', format('scripts/{0}-core.sh', matrix.part), format('scripts/{0}-env.sh', matrix.part)) }}
+      - name: Restore Cargo downloads
+        if: matrix.part == 'core' || steps.native.outputs.cache-hit != 'true'
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &dependencies |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: deps-${{ matrix.part }}-${{ hashFiles('Cargo.lock') }}
+      - if: matrix.part != 'core' && steps.native.outputs.cache-hit != 'true'
+        run: scripts/${{ matrix.part }}-core.sh
+      - name: Save the compiled core and bindings
+        if: matrix.part != 'core' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.part }}/generated
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - if: matrix.part == 'core'
+        run: scripts/check.sh core
+      - name: Save Cargo downloads
+        if: steps.deps.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *dependencies
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Cache Gradle downloads
+        if: matrix.part == 'android'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+      - if: matrix.part != 'core'
+        run: scripts/check.sh ${{ matrix.part }}-app
