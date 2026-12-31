@@ -7,6 +7,7 @@ import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,12 +36,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FabPosition
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -86,7 +87,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -191,8 +191,7 @@ private fun Reader(
     val copy = rememberCopy()
     val prefs = remember { context.getSharedPreferences("reader", 0) }
     var style by remember {
-        mutableStateOf(ReaderStyle(Typeface.valueOf(prefs.getString("font", "Serif")!!),
-            prefs.getInt("size", 18), prefs.getInt("spacing", 140)))
+        mutableStateOf(ReaderStyle.from(prefs.all))
     }
     var reflow by remember(model) { mutableStateOf<Reflow?>(null) }
     LaunchedEffect(reflow) {
@@ -217,10 +216,12 @@ private fun Reader(
                     IconButton({ showsNotes = true }) { Icon(painterResource(R.drawable.note), "Notes") }
                     ReaderMenu(style, text.text, { model.place }, chapters = if (opening.isBook) ({ showsChapters = true }) else null) {
                         if (style == it) return@ReaderMenu
-                        if (reflow == null) model.beforeStyleChange()
-                        reflow = Reflow()
+                        if (style.copy(light = it.light, dark = it.dark) != it) {
+                            if (reflow == null) model.beforeStyleChange()
+                            reflow = Reflow()
+                        }
                         style = it
-                        prefs.edit().putString("font", it.family.name).putInt("size", it.size).putInt("spacing", it.spacing).apply()
+                        it.save(prefs)
                     }
                 },
             )
@@ -471,7 +472,10 @@ private fun TextList(
             }
         }
     }
-    BoxWithConstraints(Modifier.padding(padding).fillMaxSize().then(held)) {
+    val style = LocalStyle.current
+    val paint = style.colors(LocalDark.current).palette(LocalDark.current)
+    BoxWithConstraints(Modifier.padding(padding).fillMaxSize().background(paint.page).then(held)) {
+        val margin = style.margin(maxWidth)
         val height = constraints.maxHeight
         // The viewport can stay the same size even when every line has changed.
         val measured = Modifier.fillMaxSize().layout { child, bounds ->
@@ -483,7 +487,7 @@ private fun TextList(
         }
         LazyColumn(measured.selectable(text, selector, model), list, PaddingValues(bottom = below)) {
             items(text.blocks.size, key = { it }, contentType = { text.blocks[it].kind::class }) { index ->
-                Block(text, index, images, model::follow)
+                Block(text, index, images, margin, paint, model::follow)
             }
         }
         Handles(text, list, selector)
@@ -492,11 +496,13 @@ private fun TextList(
 }
 
 @Composable
-private fun Block(text: ReaderText, index: Int, images: Map<String, String>, follow: (ReadingSpan) -> Unit) {
+private fun Block(
+    text: ReaderText, index: Int, images: Map<String, String>, margin: Dp, paint: ReaderPalette, follow: (ReadingSpan) -> Unit,
+) {
     val block = text.blocks[index]
     val indent = (block.quotes.toInt() + block.lists.toInt()) * 20
-    val inset = Modifier.fillMaxWidth().padding(start = (20 + indent).dp, end = 24.dp)
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val inset = Modifier.fillMaxWidth().padding(start = margin + indent.dp, end = margin)
+    val quiet = paint.ink
     when (val kind = block.kind) {
         is ReadingBlockKind.Image -> {
             var height by remember { mutableIntStateOf(0) }
@@ -508,12 +514,13 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
         is ReadingBlockKind.SceneBreak -> Text("* * *", inset.padding(vertical = 16.dp), quiet, textAlign = TextAlign.Center)
         is ReadingBlockKind.Unreadable -> Text("This chapter cannot be opened", inset.padding(vertical = 16.dp), quiet)
         else -> {
-            val link = MaterialTheme.colorScheme.primary
-            val styled = remember(block, link) { text.styled(index, link) }
+            val style = LocalStyle.current
+            val styled = remember(text, index, paint.link, style.size, style.characters, style.words) {
+                style.spaced(text.styled(index, paint.link))
+            }
             val level = (kind as? ReadingBlockKind.Heading)?.level?.toInt()
-            val size = LocalStyle.current.size(level)
-            val color = if (block.quotes > 0u) quiet else MaterialTheme.colorScheme.onSurface
-            val spoken = MaterialTheme.colorScheme.secondaryContainer
+            val color = paint.ink
+            val spoken = paint.spoken
             val highlight = koroAccent.copy(alpha = 0.3f)
             // A screen reader has no finger to put on a link.
             val links = remember(block) { text.linkNames(index) }
@@ -540,10 +547,7 @@ private fun Block(text: ReaderText, index: Int, images: Map<String, String>, fol
                     }
                         .semantics { if (actions.isNotEmpty()) customActions = actions },
                     color,
-                    fontSize = size.sp,
-                    lineHeight = (size * LocalStyle.current.spacing / 100f).sp,
-                    fontFamily = LocalStyle.current.family.font,
-                    fontWeight = if (level == null) null else FontWeight.Bold,
+                    style = style.textStyle(level),
                     onTextLayout = { layout ->
                         // The same block laid out again stays where it is.
                         text.shown[index] = ShownBlock(layout, top).also { it.coordinates = text.shown[index]?.coordinates }
@@ -623,7 +627,7 @@ internal fun ReaderMenu(
                 },
             )
             DropdownMenuItem(
-                text = { Text("Text style") },
+                text = { Text("Reading style") },
                 leadingIcon = { Text("Aa") },
                 onClick = {
                     expanded = false

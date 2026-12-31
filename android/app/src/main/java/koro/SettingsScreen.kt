@@ -45,15 +45,26 @@ import kotlin.math.abs
 import uniffi.koro.Speech
 import uniffi.koro.Voice
 
-/** The voice of the app, how recordings are kept, and the models. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(close: () -> Unit) {
+fun SettingsScreen(close: () -> Unit, appearance: Appearance, choose: (Appearance) -> Unit) {
     val player = LocalLibrary.current.player
     val models = LocalModels.current
     Scaffold(topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { BackButton(close) }) }) { padding ->
-        val facts = models?.facts ?: return@Scaffold
         Column(Modifier.verticalScroll(rememberScrollState()).padding(padding)) {
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                ListItem(headlineContent = { Text("Appearance") }, supportingContent = { Text(appearance.name) },
+                    modifier = Modifier.clickable { expanded = true })
+                DropdownMenu(expanded, { expanded = false }) {
+                    for (mode in Appearance.entries) DropdownMenuItem(
+                        text = { Text(mode.name) },
+                        trailingIcon = if (mode == appearance) ({ Icon(painterResource(R.drawable.check), "Current") }) else null,
+                        onClick = { expanded = false; choose(mode) },
+                    )
+                }
+            }
+            val facts = models?.facts ?: return@Column
             Heading("Voice")
             VoiceRows(player.voice, facts, choose = player::choose)
             Footer("Reads whatever has no audio and no voice of its own.")

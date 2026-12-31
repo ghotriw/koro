@@ -1,16 +1,17 @@
 package koro
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,31 +29,21 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-
-enum class Typeface(val font: FontFamily) {
-    Serif(FontFamily.Serif), Sans(FontFamily.SansSerif), Monospace(FontFamily.Monospace), Cursive(FontFamily.Cursive)
-}
-
-data class ReaderStyle(val family: Typeface = Typeface.Serif, val size: Int = 18, val spacing: Int = 140) {
-    fun size(level: Int?) = size + if (level == null) 0 else (12 - 2 * level).coerceAtLeast(0)
-}
-
-private val styleSaver = listSaver<ReaderStyle, Any>(
-    save = { listOf(it.family.name, it.size, it.spacing) },
-    restore = { ReaderStyle(Typeface.valueOf(it[0] as String), it[1] as Int, it[2] as Int) },
-)
 
 val LocalStyle = compositionLocalOf { ReaderStyle() }
 
@@ -73,58 +64,106 @@ internal fun styleSample(text: String, place: Int): String {
 fun StylePicker(style: ReaderStyle, text: String, place: () -> Int, set: (ReaderStyle) -> Unit) {
     val sample = rememberSaveable { styleSample(text, place()) }
     var draft by rememberSaveable(stateSaver = styleSaver) { mutableStateOf(style) }
-    var fonts by remember { mutableStateOf(false) }
+    val dark = LocalDark.current
+    val colors = draft.colors(dark)
+    val defaults = ReaderStyle().colors(dark)
+    val paint = colors.palette(dark)
+    fun update(value: ReaderColors) { draft = draft.withColors(dark, value) }
     val close = { set(draft) }
-    val surface = MaterialTheme.colorScheme.surfaceContainerLow
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 24.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
             val previewHeight = minOf(maxHeight * 0.33f, 220.dp)
+            val margin = draft.margin(maxWidth)
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Text style", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ set(style) }) { Text("Cancel") }
+                    Text("Reading style", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center)
                     TextButton(onClick = close) { Text("Done") }
                 }
                 Text(
-                    sample,
-                    Modifier.fillMaxWidth().height(previewHeight).drawWithCache {
-                        val fade = Brush.verticalGradient(listOf(surface.copy(alpha = 0f), surface), size.height * 0.72f)
+                    remember(sample, draft.characters, draft.words, draft.size) { draft.spaced(AnnotatedString(sample)) },
+                    Modifier.fillMaxWidth().height(previewHeight).background(paint.page).drawWithCache {
+                        val fade = Brush.verticalGradient(listOf(paint.page.copy(alpha = 0f), paint.page), size.height * 0.72f)
                         onDrawWithContent { drawContent(); drawRect(fade) }
-                    },
-                    fontFamily = draft.family.font,
-                    fontSize = draft.size.sp,
-                    lineHeight = (draft.size * draft.spacing / 100f).sp,
-                    overflow = TextOverflow.Clip,
+                    }.padding(horizontal = margin).padding(top = 12.dp),
+                    color = paint.ink, style = draft.textStyle(), overflow = TextOverflow.Clip,
                 )
                 HorizontalDivider()
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Font", Modifier.weight(1f))
-                        Box {
-                            OutlinedButton({ fonts = true }) {
-                                Text(draft.family.name, fontFamily = draft.family.font)
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = fonts)
-                            }
-                            DropdownMenu(expanded = fonts, onDismissRequest = { fonts = false }) {
-                                for (face in Typeface.entries) DropdownMenuItem(
-                                    text = { Text(face.name, fontFamily = face.font) },
-                                    onClick = { draft = draft.copy(family = face); fonts = false },
-                                )
-                            }
-                        }
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)) {
+                    Choice("Font", draft.family, Typeface.entries, { it.font }) { draft = draft.copy(family = it) }
+                    Choice("Weight", draft.weight, Weight.entries) { draft = draft.copy(weight = it) }
+                    Adjustment("Font size", draft.size, 12..40, display = draft.size.toString()) { draft = draft.copy(size = it) }
+                    Adjustment("Line spacing", draft.spacing, 80..250, 5, "%.2f".format(draft.spacing / 100.0)) {
+                        draft = draft.copy(spacing = it)
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Text("Font size: ${draft.size}")
-                    Slider(draft.size.toFloat(), { draft = draft.copy(size = it.roundToInt()) },
-                        valueRange = 12f..40f, steps = 27, colors = koroSliderColors())
-                    Text("Line spacing: ${draft.spacing}%")
-                    Slider(draft.spacing.toFloat(), { draft = draft.copy(spacing = it.roundToInt()) },
-                        valueRange = 100f..200f, steps = 19, colors = koroSliderColors())
+                    Adjustment("Character spacing", draft.characters, -10..10) { draft = draft.copy(characters = it) }
+                    Adjustment("Word spacing", draft.words, -20..20) { draft = draft.copy(words = it) }
+                    Adjustment("Margins", draft.margins, -10..10) { draft = draft.copy(margins = it) }
+                    Reset("typography", draft != draft.resetTypography()) { draft = draft.resetTypography() }
+                    HorizontalDivider()
+                    Text("Colors", Modifier.padding(vertical = 16.dp), MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleMedium)
+                    Adjustment("Text contrast", colors.contrast, 0..100) { update(colors.copy(contrast = it)) }
+                    Adjustment("Background brightness", colors.brightness, 0..100) { update(colors.copy(brightness = it)) }
+                    Adjustment("Warmth", colors.warmth, -100..100) { update(colors.copy(warmth = it)) }
+                    Reset("colors", colors != defaults) { update(defaults) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun <T : Enum<T>> Choice(
+    label: String, current: T, options: List<T>, font: (T) -> FontFamily? = { null }, choose: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            OutlinedButton({ expanded = true }) {
+                Text(current.name, fontFamily = font(current))
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            }
+            DropdownMenu(expanded, { expanded = false }) {
+                for (option in options) DropdownMenuItem(
+                    text = { Text(option.name, fontFamily = font(option)) },
+                    onClick = { choose(option); expanded = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Adjustment(
+    label: String, value: Int, range: IntRange, step: Int = 1, display: String = "$value%", change: (Int) -> Unit,
+) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(display, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+    }
+    Slider(value.toFloat(), { change(it.roundToInt()) }, Modifier.semantics { contentDescription = label },
+        valueRange = range.first.toFloat()..range.last.toFloat(), steps = (range.last - range.first) / step - 1,
+        colors = koroSliderColors())
+}
+
+@Composable
+private fun Reset(subject: String, enabled: Boolean, reset: () -> Unit) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val error = MaterialTheme.colorScheme.error
+    TextButton({ confirming = true }, Modifier.fillMaxWidth(), enabled = enabled) {
+        Text("Reset $subject", color = if (enabled) error else Color.Unspecified)
+    }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text("Reset $subject?") },
+        dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } },
+        confirmButton = { TextButton({ confirming = false; reset() }) { Text("Reset", color = error) } },
+    )
 }

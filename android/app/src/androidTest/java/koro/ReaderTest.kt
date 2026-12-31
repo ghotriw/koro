@@ -346,7 +346,7 @@ class ReaderTest {
             val anchor = place()!!
             compose.waitUntil(5000) { compose.onAllNodes(hasContentDescription("Reader options")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Reader options").performClick()
-            compose.onNodeWithText("Text style").performClick()
+            compose.onNodeWithText("Reading style").performClick()
             compose.onNodeWithText(before!!).performClick()
             compose.onNodeWithText(after).performClick()
             compose.waitForIdle()

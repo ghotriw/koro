@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import uniffi.koro.LibraryException
 import uniffi.koro.PlayerEvent
 
@@ -100,9 +102,19 @@ internal fun NotOpened(failure: LibraryException) {
 /** What is on the screen: the last of the places the user went to. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Koro() {
+private fun ComponentActivity.Koro() {
     val library = LocalLibrary.current
-    KoroTheme {
+    val prefs = remember { getSharedPreferences("appearance", 0) }
+    var appearance by remember {
+        mutableStateOf(Appearance.entries.find { it.name == prefs.getString("mode", null) } ?: Appearance.System)
+    }
+    KoroTheme(appearance) {
+        val dark = LocalDark.current
+        SideEffect {
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            bars.isAppearanceLightStatusBars = !dark
+            bars.isAppearanceLightNavigationBars = !dark
+        }
         Surface {
             library.failure?.let {
                 NotOpened(it)
@@ -131,7 +143,10 @@ private fun Koro() {
                     screens.SaveableStateProvider(path.size) {
                         when (val route = path.lastOrNull()) {
                             null -> LibraryScreen(null, ::open, ::close)
-                            SettingsRoute -> SettingsScreen(::close)
+                            SettingsRoute -> SettingsScreen(::close, appearance) {
+                                appearance = it
+                                prefs.edit().putString("mode", it.name).apply()
+                            }
                             is AudioRoute -> BookAudioScreen(route.book, ::close)
                             is Opening -> ReaderScreen(route, playback!!, ::open, ::close)
                             is FolderRoute -> if (route.isBook) {

@@ -10,6 +10,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 val koroAccent = Color(0xFF009D7B)
@@ -43,9 +45,20 @@ private fun palette(dark: Boolean): ColorScheme {
 private val darkPalette = palette(true)
 private val lightPalette = palette(false)
 
+enum class Appearance { System, Light, Dark }
+
+val LocalDark = compositionLocalOf { false }
+
 @Composable
-fun KoroTheme(content: @Composable () -> Unit) {
-    MaterialTheme(if (isSystemInDarkTheme()) darkPalette else lightPalette, content = content)
+fun KoroTheme(appearance: Appearance, content: @Composable () -> Unit) {
+    val dark = when (appearance) {
+        Appearance.System -> isSystemInDarkTheme()
+        Appearance.Dark -> true
+        Appearance.Light -> false
+    }
+    CompositionLocalProvider(LocalDark provides dark) {
+        MaterialTheme(if (dark) darkPalette else lightPalette, content = content)
+    }
 }
 
 @Composable

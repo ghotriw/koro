@@ -81,7 +81,7 @@ class DownloadTest {
             CompositionLocalProvider(LocalLibrary provides library, LocalModels provides models) {
                 Column {
                     Box(Modifier.weight(1f)) { ReaderScreen(Opening(entry, isBook = false), playback, {}, {}) }
-                    Box(Modifier.weight(1f)) { SettingsScreen {} }
+                    Box(Modifier.weight(1f)) { SettingsScreen({}, Appearance.System) {} }
                 }
             }
         }
