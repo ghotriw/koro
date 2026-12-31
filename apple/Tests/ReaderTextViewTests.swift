@@ -149,9 +149,11 @@ private struct Page: View {
     state.hold = .milliseconds(500)
     try await shown.follow(NSRange(location: place, length: 5))
     try await Task.sleep(for: .milliseconds(900))
-    let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -300, wheel2: 0, wheel3: 0)
-    shown.textView.scrollWheel(with: try #require(wheel.flatMap(NSEvent.init)))
+    // Drive one complete gesture. A synthetic wheel event can scroll again after the manual move.
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: shown.view)
     shown.textView.scroll(NSPoint(x: 0, y: shown.view.contentView.bounds.minY + 300))
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: shown.view)
+    #expect(!state.isBusy())
     #expect(shown.read == nil)
     shown.scroll.tell?()
     let read = try #require(shown.read)
@@ -162,7 +164,8 @@ private struct Page: View {
     while try abs(shown.y(place) - shown.view.readingLine) >= 1, ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(30))
     }
-    #expect(abs(try shown.y(place) - shown.view.readingLine) < 1)
+    let distance = abs(try shown.y(place) - shown.view.readingLine)
+    #expect(distance < 1, "busy: \(state.isBusy()), scale: \(shown.window.backingScaleFactor)")
 }
 
 @MainActor @Test func stylePreviewStaysWithTheHeldTextAsSoundMoves() async throws {
