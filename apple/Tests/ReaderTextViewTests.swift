@@ -160,12 +160,14 @@ private struct Page: View {
     #expect(read > place)
     try await Task.sleep(for: .milliseconds(100))
     #expect(abs(try shown.y(place) - shown.view.readingLine) > 200, "it waits")
+    // Allow the same two backing pixels on Retina and on the 1x CI display.
+    let tolerance = 2 / shown.window.backingScaleFactor
     let deadline = ContinuousClock.now + .seconds(5)
-    while try abs(shown.y(place) - shown.view.readingLine) >= 1, ContinuousClock.now < deadline {
+    while try abs(shown.y(place) - shown.view.readingLine) >= tolerance, ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(30))
     }
     let distance = abs(try shown.y(place) - shown.view.readingLine)
-    #expect(distance < 1, "busy: \(state.isBusy()), scale: \(shown.window.backingScaleFactor)")
+    #expect(distance < tolerance, "busy: \(state.isBusy()), scale: \(shown.window.backingScaleFactor)")
 }
 
 @MainActor @Test func stylePreviewStaysWithTheHeldTextAsSoundMoves() async throws {
