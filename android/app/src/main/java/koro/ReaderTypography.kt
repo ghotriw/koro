@@ -17,10 +17,13 @@ enum class Weight(val font: FontWeight, private val title: String? = null) {
     val label get() = title ?: name
 }
 
+private const val DefaultSize = 20
+private const val DefaultSpacing = 155
+
 data class ReaderStyle(
     val family: ReaderFont = ReaderFont.default,
-    val size: Int = 18,
-    val spacing: Int = 140,
+    val size: Int = DefaultSize,
+    val spacing: Int = DefaultSpacing,
     val weight: Weight = Weight.Regular,
     val characters: Int = 0,
     val words: Int = 0,
@@ -32,11 +35,16 @@ data class ReaderStyle(
     fun withColors(isDark: Boolean, colors: ReaderColors) = if (isDark) copy(dark = colors) else copy(light = colors)
     fun resetTypography() = ReaderStyle(light = light, dark = dark)
     fun margin(width: Dp) = if (margins < 0) (20 + 2 * margins).dp else 20.dp + width * (margins / 100f)
-    fun size(level: Int?) = size + if (level == null) 0 else (12 - 2 * level).coerceAtLeast(0)
 
     fun textStyle(level: Int? = null): TextStyle {
-        val points = size(level)
-        val scale = points.toFloat() / size
+        val scale = when (level) {
+            1 -> 1.6f
+            2 -> 1.4f
+            3 -> 1.2f
+            4 -> 1.1f
+            else -> 1f
+        }
+        val points = size * scale
         val lines = if (level == null) spacing / 100f else maxOf(1.1f, 1 + (spacing / 100f - 1) / (scale * scale))
         return TextStyle(
             fontFamily = family.font, fontSize = points.sp, lineHeight = (points * lines).sp,
@@ -89,7 +97,7 @@ data class ReaderStyle(
             val family = ReaderFont.available.find { it.name == values["font"] } ?: ReaderFont.default
             return ReaderStyle(
                 family,
-                number("size", 18, 12..40), number("spacing", 140, 80..250),
+                number("size", DefaultSize, 12..40), number("spacing", DefaultSpacing, 80..250),
                 family.weights.find { it.name == values["weight"] } ?: Weight.Regular,
                 number("characters", 0, -10..10), number("words", 0, -20..20), number("margins", 0, -10..10),
                 colors("light", ReaderColors.Light), colors("dark", ReaderColors.Dark),

@@ -153,13 +153,6 @@ class NotesTest {
         assertNull(section.copy(entry = null).opening(note))
     }
 
-    @Test fun readerSizeAppliesToHeadingsAndBody() {
-        val style = ReaderStyle(size = 24, spacing = 125)
-        assertEquals(24, style.size(null))
-        assertEquals(34, style.size(1))
-        assertEquals(24, style.size(6))
-    }
-
     @Test fun replacingOnlyWritesChangedFields() {
         val current = Draft("Another", "Now")
         val base = Draft("First", "Then")

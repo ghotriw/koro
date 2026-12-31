@@ -8,6 +8,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReadingStyleTest {
+    @Test fun defaultsApplyOnFirstOpenAndReset() {
+        val style = ReaderStyle.from(emptyMap<String, Any>())
+        assertEquals(ReaderStyle(), style)
+        assertEquals(style, style.copy(size = 24, spacing = 125).resetTypography())
+        assertEquals(20f, style.textStyle().fontSize.value, 0.001f)
+        assertEquals(31f, style.textStyle().lineHeight.value, 0.001f)
+        assertEquals(38.875f, style.textStyle(1).lineHeight.value, 0.001f)
+    }
+
+    @Test fun headingsScaleWithTheBodyWithoutRounding() {
+        val style = ReaderStyle(size = 24, spacing = 125)
+        assertEquals(24f, style.textStyle().fontSize.value, 0.001f)
+        listOf(38.4f, 33.6f, 28.8f, 26.4f, 24f, 24f).forEachIndexed { index, expected ->
+            assertEquals(expected, style.textStyle(index + 1).fontSize.value, 0.001f)
+        }
+    }
+
     @Test fun savedStyleKeepsBothPalettesAndFallsBackForMissingFonts() {
         val restored = ReaderStyle.from(mapOf("font" to "Missing font", "weight" to "Unavailable", "size" to 23, "spacing" to 165))
         assertEquals(ReaderStyle(ReaderFont.default, 23, 165), restored)
