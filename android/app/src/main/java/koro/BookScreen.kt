@@ -3,10 +3,13 @@ package koro
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -14,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -22,11 +26,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -49,7 +53,10 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
     }
     Scaffold(topBar = { TopAppBar(
             title = {}, navigationIcon = { BackButton(close) },
-            actions = { book?.let { FolderActions(it.folder) }; IconButton(openAudio) { Icon(painterResource(R.drawable.audio), "Audio") } },
+            actions = {
+                IconButton(openAudio) { Icon(painterResource(R.drawable.audio), "Audio") }
+                book?.let { FolderActions(it.folder) }
+            },
         ) }) { padding ->
         val shown = book ?: return@Scaffold
         LazyColumn(contentPadding = padding) {
@@ -69,7 +76,7 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
                     ListItem(
                         headlineContent = { Text(text, label) },
                         trailingContent = {
-                            androidx.compose.foundation.layout.Row {
+                            Row {
                                 if (entry.finishedAt != null) Icon(painterResource(R.drawable.check), "Finished")
                                 Actions("Actions for $text") { FinishedAction(entry, it) }
                             }
@@ -87,13 +94,28 @@ fun BookScreen(id: String, open: (Opening) -> Unit, openAudio: () -> Unit, close
 
 @Composable
 private fun Header(book: BookPage, resume: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-        Cover(book.folder.cover, 180.dp)
-        Text(book.folder.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        val authors = book.folder.authors
-        if (authors.isNotEmpty()) Text(authors, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        LinearProgressIndicator({ book.progress.toFloat() }, Modifier.fillMaxWidth(), color = koroAccent)
-        Text("${(book.progress * 100).roundToInt()}% read", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(book.folder.cover, 116.dp, 174.dp)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                Text(book.folder.name, style = MaterialTheme.typography.titleLarge)
+                val authors = book.folder.authors
+                if (authors.isNotEmpty()) Text(authors, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                book.folder.description?.takeIf { it.isNotBlank() }?.let { BookDescription(it) }
+                LinearProgressIndicator(
+                    { book.progress.toFloat() },
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    color = koroAccent,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                    drawStopIndicator = {},
+                )
+                Text("${(book.progress * 100).roundToInt()}% read", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         val resumed = book.resumed?.let { book.chapters[it.toInt()] }
         if (resumed != null) Button(resume, Modifier.fillMaxWidth(), colors = koroButtonColors()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -101,6 +123,28 @@ private fun Header(book: BookPage, resume: () -> Unit) {
                 Text(resumed.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BookDescription(text: String) {
+    var truncated by remember(text) { mutableStateOf(false) }
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    Text(
+        text,
+        modifier = if (truncated) Modifier.clickable(onClickLabel = "Show full description") { expanded = true } else Modifier,
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { truncated = it.hasVisualOverflow },
+    )
+    if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false }) {
+        Text(
+            text,
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            style = MaterialTheme.typography.bodyLarge,
+        )
     }
 }
 

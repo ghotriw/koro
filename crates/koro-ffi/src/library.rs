@@ -434,7 +434,7 @@ impl koro_library::Observer for Observer {
 pub trait ImportListener: Send + Sync {
     /// `share` is that of the whole import, 0 to 1. Says whether to go on.
     fn progress(&self, step: ImportStep, share: f64) -> bool;
-    /// The cover of the library for this image, a square JPEG; none when the system cannot read it.
+    /// The cover of the library for this image, a JPEG; none when the system cannot read it.
     fn cover(&self, image: PathBuf) -> Option<Vec<u8>>;
 }
 

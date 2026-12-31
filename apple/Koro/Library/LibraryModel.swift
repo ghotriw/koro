@@ -346,7 +346,7 @@ final class LibraryModel {
             return !isCancelled.isSet
         }
 
-        func cover(image: String) -> Data? { Images.cover(of: URL(filePath: image)) }
+        func cover(image: String) -> Data? { Images.cover(of: URL(filePath: image), book: true) }
     }
 }
 

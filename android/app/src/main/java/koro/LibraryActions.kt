@@ -168,7 +168,8 @@ fun FolderEditor(folder: Folder?, parent: String?, original: FolderStart? = null
                         val file = File.createTempFile("cover", ".tmp", context.cacheDir)
                         try {
                             copyDocument(context, it, file)
-                            makeCover(file.path) ?: throw java.io.IOException("Cannot read cover")
+                            val cover = if (folder?.kind == FolderKind.BOOK) makeBookCover(file.path) else makeCover(file.path)
+                            cover ?: throw java.io.IOException("Cannot read cover")
                         } finally {
                             file.delete()
                         }

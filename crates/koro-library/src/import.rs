@@ -45,7 +45,7 @@ pub enum ImportStep {
 pub trait ImportObserver {
     /// `share` is that of the whole import, 0 to 1. Says whether to go on.
     fn progress(&self, step: ImportStep, share: f64) -> bool;
-    /// The cover of the library for this image of the book, a square JPEG; none when the system cannot read it.
+    /// The cover of the library for this image of the book, a JPEG; none when the system cannot read it.
     fn cover(&self, image: &Path) -> Option<Vec<u8>>;
 }
 

@@ -65,6 +65,17 @@ final class ReadingTests: XCTestCase {
         let read = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read'")).firstMatch
         XCTAssert(read.waitForExistence(timeout: 5))
         keep(app, "book")
+        let description = app.buttons["book-description"]
+        if description.exists {
+            let before = read.frame
+            description.tap()
+            let done = app.navigationBars.buttons["Done"]
+            XCTAssert(done.waitForExistence(timeout: 5))
+            keep(app, "description")
+            done.tap()
+            XCTAssert(done.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(read.frame, before)
+        }
         read.tap()
         // More is available during loading. Notes needs the text.
         let ready = app.navigationBars.buttons.matching(NSPredicate(format: "label == 'Notes' AND enabled == YES")).firstMatch

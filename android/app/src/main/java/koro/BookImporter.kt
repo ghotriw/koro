@@ -60,6 +60,6 @@ class BookImporter(private val context: Context, private val library: LibraryMod
             return true
         }
 
-        override fun cover(image: String): ByteArray? = makeCover(image)
+        override fun cover(image: String): ByteArray? = makeBookCover(image)
     }
 }

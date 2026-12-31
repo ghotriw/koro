@@ -139,13 +139,14 @@ struct FolderEditor: View {
                 forgetPhoto()
                 let scoped = file.startAccessingSecurityScopedResource()
                 defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                use(Images.cover(of: file))
+                use(Images.cover(of: file, book: folder?.kind == .book))
             }
             .onChange(of: photo) { _, photo in
                 guard let photo else { return }
                 isLoadingPhoto = true
                 Task {
-                    let image = (try? await photo.loadTransferable(type: Data.self)).flatMap(Images.cover)
+                    let image = (try? await photo.loadTransferable(type: Data.self))
+                        .flatMap { Images.cover(of: $0, book: folder?.kind == .book) }
                     // Another one was chosen meanwhile.
                     guard photo == self.photo else { return }
                     isLoadingPhoto = false
@@ -166,11 +167,11 @@ struct FolderEditor: View {
             if case .image(let data) = cover, let image = CGImageSourceCreateWithData(data as CFData, nil)
                 .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) })
             {
-                Image(decorative: image, scale: 1).resizable().frame(width: 120, height: 120).clipShape(.rect(cornerRadius: 12))
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 120, height: folder?.kind == .book ? 180 : 120).clipShape(.rect(cornerRadius: 12))
             } else {
                 Cover(
                     title: name, path: cover == .unchanged ? folder?.cover : nil,
-                    symbol: folder?.kind == .book ? "book.fill" : icon, size: 120)
+                    symbol: folder?.kind == .book ? "book.fill" : icon, size: 120, height: folder?.kind == .book ? 180 : nil)
             }
         }
         .frame(maxWidth: .infinity)

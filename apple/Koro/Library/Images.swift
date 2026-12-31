@@ -30,45 +30,46 @@ nonisolated enum Images {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    static func cover(of file: URL) -> Data? {
-        CGImageSourceCreateWithURL(file as CFURL, nil).flatMap(cover)
+    static func cover(of file: URL, book: Bool) -> Data? {
+        CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { cover($0, book: book) }
     }
 
-    static func cover(of data: Data) -> Data? {
-        CGImageSourceCreateWithData(data as CFData, nil).flatMap(cover)
+    static func cover(of data: Data, book: Bool) -> Data? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { cover($0, book: book) }
     }
 
-    /// A cover of the library: a square of 600 pixels from the middle of the image, as a JPEG.
-    private static func cover(_ source: CGImageSource) -> Data? {
-        let side = 600
-        // Enough for a page; a strip is only a little blurred.
-        guard let image = load(source, side: 2400),
-            let context = CGContext(
-                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    /// Keep the whole jacket for a book. The library crops its thumbnail at display time.
+    private static func cover(_ source: CGImageSource, book: Bool) -> Data? {
+        guard let image = load(source, side: book ? 900 : 2400) else { return nil }
+        let width = book ? image.width : 600
+        let height = book ? image.height : 600
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
         else { return nil }
         context.setFillColor(gray: 1, alpha: 1)
-        context.fill([CGRect(x: 0, y: 0, width: side, height: side)])
+        context.fill([CGRect(x: 0, y: 0, width: width, height: height)])
         context.interpolationQuality = .high
-        let scale = Double(side) / Double(min(image.width, image.height))
-        let (width, height) = (Double(image.width) * scale, Double(image.height) * scale)
-        let middle = (x: (Double(side) - width) / 2, y: (Double(side) - height) / 2)
-        context.draw(image, in: CGRect(x: middle.x, y: middle.y, width: width, height: height))
+        let scale = book ? 1.0 : 600.0 / Double(min(image.width, image.height))
+        let w = Double(image.width) * scale
+        let h = Double(image.height) * scale
+        context.draw(image, in: CGRect(x: (Double(width) - w) / 2, y: (Double(height) - h) / 2, width: w, height: h))
         let data = NSMutableData()
-        guard let square = context.makeImage(),
+        guard let cover = context.makeImage(),
             let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
         else { return nil }
-        CGImageDestinationAddImage(destination, square, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+        CGImageDestinationAddImage(destination, cover, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 }
 
-/// The square art of a folder or an entry: its cover, or a colour with the initial of its title.
+/// The art of a folder or an entry: its cover, or a colour with the initial of its title.
 struct Cover: View {
     let title: String
     var path: String?
     let symbol: String
     let size: CGFloat
+    var height: CGFloat? = nil
     @State private var image: CGImage?
     @Environment(\.displayScale) private var scale
 
@@ -78,12 +79,14 @@ struct Cover: View {
     var body: some View {
         ZStack {
             if let image {
-                Image(decorative: image, scale: scale).resizable().scaledToFill()
+                Image(decorative: image, scale: scale).resizable()
+                    .aspectRatio(contentMode: height == nil ? .fill : .fit)
+                    .clipShape(.rect(cornerRadius: 6))
             } else {
-                DrawnCover(title: title, symbol: symbol, size: size)
+                DrawnCover(title: title, symbol: symbol, size: size, height: height)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size, height: height ?? size)
         .clipShape(.rect(cornerRadius: size / 10, style: .continuous))
         .accessibilityHidden(true)
         .task(id: path) { await load() }
@@ -94,7 +97,7 @@ struct Cover: View {
             image = nil
             return
         }
-        let side = size * scale
+        let side = max(size, height ?? size) * scale
         let key = "\(side) \(path)" as NSString
         if let known = Self.decoded.object(forKey: key) {
             image = known
@@ -112,6 +115,7 @@ struct DrawnCover: View {
     let title: String
     let symbol: String
     let size: CGFloat
+    var height: CGFloat? = nil
 
     var body: some View {
         let color = Self.color(for: title)
@@ -130,7 +134,7 @@ struct DrawnCover: View {
                 Image(systemName: symbol).font(.system(size: size * 0.45)).foregroundStyle(.white)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size, height: height ?? size)
     }
 
     /// Always the same for a title.

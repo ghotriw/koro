@@ -6,6 +6,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import kotlin.math.roundToInt
 
 /** The image no larger than a width needs: a book can have one of 100 MB, which Android refuses to draw. */
 fun decodeImage(path: String, width: Int): Bitmap? {
@@ -16,6 +17,17 @@ fun decodeImage(path: String, width: Int): Bitmap? {
     var step = 1
     while (wide / (step * 2) >= width || maxOf(wide, high) / step > 4096 || wide.toLong() * high / step / step > 4_000_000) step *= 2
     return BitmapFactory.decodeFile(path, sampled(step))
+}
+
+/** Keep the whole book jacket. Only thumbnails crop it to a square. */
+fun makeBookCover(path: String): ByteArray? {
+    val image = decodeImage(path, COVER) ?: return null
+    val scale = minOf(1f, COVER.toFloat() / image.width, 900f / image.height)
+    val width = (image.width * scale).roundToInt().coerceAtLeast(1)
+    val height = (image.height * scale).roundToInt().coerceAtLeast(1)
+    val bytes = ByteArrayOutputStream()
+    if (!Bitmap.createScaledBitmap(image, width, height, true).compress(Bitmap.CompressFormat.JPEG, 85, bytes)) return null
+    return bytes.toByteArray()
 }
 
 /** A cover of the library: a square of 600 pixels from the middle of the image, as a JPEG. */

@@ -55,14 +55,22 @@ struct BookScreen: View {
     private func header(_ page: BookPage) -> some View {
         let folder = page.folder
         return VStack(spacing: 12) {
-            Cover(title: folder.name, path: folder.cover, symbol: folder.symbol, size: 160)
-            Text(folder.name).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-            if !folder.authors.isEmpty {
-                Text(folder.authors).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack(spacing: 16) {
+                Cover(title: folder.name, path: folder.cover, symbol: folder.symbol, size: 112, height: 168)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(folder.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    if !folder.authors.isEmpty {
+                        Text(folder.authors).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let description = folder.description, !description.isEmpty {
+                        BookDescription(text: description)
+                    }
+                    ProgressView(value: page.progress).padding(.top, 4)
+                    Text("\(page.progress, format: .percent.precision(.fractionLength(0))) read")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ProgressView(value: page.progress)
-            Text("\(page.progress, format: .percent.precision(.fractionLength(0))) read")
-                .font(.caption).foregroundStyle(.secondary)
             if let resumed = page.resumed.map({ page.chapters[Int($0)] }) {
                 Button {
                     open(.reader(Opening(id: id, isBook: true, initialTitle: resumed.title)))
@@ -101,6 +109,49 @@ struct BookScreen: View {
             .contextMenu { FinishedButton(entry: entry) }
         } else {
             label.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct BookDescription: View {
+    let text: String
+    @State private var showsDescription = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var previewHeight: CGFloat = 0
+
+    var body: some View {
+        let label = Text(text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        let preview = label.lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        Group {
+            if fullHeight > previewHeight {
+                Button { showsDescription = true } label: { preview.contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Show full description")
+                    .accessibilityIdentifier("book-description")
+            } else {
+                preview
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { previewHeight = $0 }
+        .background {
+            label.fixedSize(horizontal: false, vertical: true)
+                .hidden()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+        }
+        .sheet(isPresented: $showsDescription) {
+            NavigationStack {
+                ScrollView {
+                    Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding()
+                }
+                .editorSize(width: 480, height: 360)
+                .navigationTitle("Description")
+                .inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { showsDescription = false } }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

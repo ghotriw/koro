@@ -147,14 +147,14 @@ private fun about(folder: Folder): String =
 val Folder.authors: String get() = credits.filter { it.role == "author" }.joinToString { it.name }
 
 @Composable
-fun Cover(path: String?, size: Dp) {
+fun Cover(path: String?, size: Dp, height: Dp = size) {
     val width = with(LocalDensity.current) { size.roundToPx() }
     val image by produceState<ImageBitmap?>(null, path, width) {
         value = withContext(Dispatchers.IO) { path?.let { decodeImage(it, width) }?.asImageBitmap() }
     }
-    val shape = Modifier.size(size).clip(RoundedCornerShape(6.dp))
+    val shape = Modifier.size(size, height).clip(RoundedCornerShape(6.dp))
     when (val shown = image) {
         null -> Box(shape.background(MaterialTheme.colorScheme.surfaceVariant))
-        else -> Image(shown, null, shape, contentScale = ContentScale.Crop)
+        else -> Image(shown, null, shape, contentScale = if (height == size) ContentScale.Crop else ContentScale.Fit)
     }
 }
