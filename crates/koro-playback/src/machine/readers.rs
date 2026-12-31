@@ -165,6 +165,10 @@ impl Turn<'_> {
                 Ok(())
             }
             ReaderEvent::WentBack(place) => self.read_in(id, place, true, true),
+            ReaderEvent::ReturnedToLink(place) => {
+                let read_on = !self.machine.readers[index].is_away;
+                self.read_in(id, place, true, read_on)
+            }
         }
     }
 

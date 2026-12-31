@@ -57,6 +57,7 @@ class ReaderModelTest {
     private val line = Line()
     private val left = mutableStateOf<Int?>(null)
     private val origin = mutableStateOf<Int?>(null)
+    private val returnTarget = mutableStateOf<Int?>(null)
     private val was = mutableStateOf<Known?>(null)
     private val text = ReaderText(book(listOf("One [link] one", "More"), listOf("Two two two"), listOf("Three")))
     private val second = text.chapters[1].start.toInt()
@@ -71,7 +72,7 @@ class ReaderModelTest {
         library = library(core, main, StandardTestDispatcher(testScheduler), player)
         library.open()
         val shown = OpenedText("", "book", text, emptyMap(), at, isChosen = place != Opening.Place.Saved || at != saved, saved)
-        model = ReaderModel(library, main, text, line, library.player.reader(), "book", left, origin, was, open = { opened += it }, browse = {})
+        model = ReaderModel(library, main, text, line, library.player.reader(), "book", left, origin, returnTarget, was, open = { opened += it }, browse = {})
         model.begin(shown, place)
         advanceUntilIdle()
     }
@@ -273,6 +274,59 @@ class ReaderModelTest {
         reader(at = second, saved = second + 4)
         assertEquals(PlayerEvent.Reader(1u, ReaderEvent.Opened("book", placeIn("1", 4), false)), player.events.last())
         assertEquals(second + 4, line.offset)
+    }
+
+    @Test fun dismissingKeepsTheLinkAcrossRecreationWithoutShowingTheButtonAgain() = runTest {
+        reader()
+        line.offset = 2
+        linkTo("1", 4)
+        follow()
+        show(shown("0", shownReader("0", follows = false, isAway = true)))
+        model.dismissReturn()
+        assertEquals(2, origin.value)
+        assertEquals(second + 4, line.offset)
+        model.end()
+        player.events.clear()
+
+        reader(at = second + 4, saved = 0)
+        assertEquals(listOf(ReaderEvent.LinkFollowed), player.read)
+        assertEquals(second + 4, line.offset)
+        assertEquals(2, origin.value)
+        assertTrue(!model.showsReturn)
+
+        show(shown("0", shownReader("0", follows = false, isAway = true)))
+        linkTo("0", 8)
+        follow()
+        assertTrue(model.showsReturn)
+        assertEquals(2, origin.value)
+        assertEquals(second + 4, returnTarget.value)
+        model.end()
+        player.events.clear()
+
+        reader(at = 8, saved = 0)
+        assertEquals(PlayerEvent.Reader(1u, ReaderEvent.Opened("book", placeIn("0", 2), true)), player.events.first { it is PlayerEvent.Reader })
+        assertEquals(listOf(ReaderEvent.LinkFollowed), player.read)
+        assertEquals(8, line.offset)
+        model.goBack()
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        assertEquals(ReaderEvent.ReturnedToLink(placeIn("1", 4)), player.read.last())
+        assertTrue(!model.showsReturn)
+    }
+
+    @Test fun readingOnIsReportedBeforeReturningToAnIntermediateLink() = runTest {
+        reader()
+        linkTo("1", 4)
+        follow()
+        show(shown("0", shownReader("0", follows = false, isAway = true)))
+        model.dismissReturn()
+        linkTo("0", 8)
+        follow()
+        line.offset = 9
+        model.goBack()
+        advanceUntilIdle()
+        assertEquals(second + 4, line.offset)
+        assertEquals(listOf(readTo("0", 9), ReaderEvent.ReturnedToLink(placeIn("1", 4))), player.read.takeLast(2))
     }
 
     @Test fun aFreeReaderThatFollowedALinkKeepsItsPlaceInANewActivity() = runTest {

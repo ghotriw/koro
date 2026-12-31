@@ -158,7 +158,10 @@ impl History {
             event,
             Event::Button { button: Button::Skip(_), .. }
                 | Event::Reader {
-                    event: ReaderEvent::ReadTo(_) | ReaderEvent::PlaceChosen(_) | ReaderEvent::WentBack(_),
+                    event: ReaderEvent::ReadTo(_)
+                        | ReaderEvent::PlaceChosen(_)
+                        | ReaderEvent::WentBack(_)
+                        | ReaderEvent::ReturnedToLink(_),
                     ..
                 }
         );
@@ -310,10 +313,11 @@ impl History {
             4..=6 if is_within => {
                 let place = self.test.place(within, offset);
                 // The text could be another one by the time it is told.
-                let event = match self.random.below(5) {
+                let event = match self.random.below(6) {
                     0 | 1 => ReaderEvent::ReadTo(place),
                     2 => ReaderEvent::PlaceChosen(place),
                     3 => ReaderEvent::WentBack(place),
+                    4 => ReaderEvent::ReturnedToLink(place),
                     _ => ReaderEvent::WordTapped(place),
                 };
                 self.send(Event::Reader { reader, event }, Notes::Anything);

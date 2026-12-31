@@ -256,6 +256,31 @@ import Testing
         #expect(model.origin == nil && model.jump.offset == 0)
     }
 
+    @Test(arguments: [false, true])
+    func theCoreDecidesWhetherReturningToAnIntermediateLinkCountsAsReading(readOn: Bool) async {
+        core.targetCalls.answer { .place($0 == 3 ? ReadingPlace(entry: "b", offset: 4) : ReadingPlace(entry: "a", offset: 8)) }
+        let model = await opened()
+        await model.tap(3, openURL: .init { _ in .handled })
+        await show(.sample("a", readers: [reader(model, follows: false, isAway: true)], isWanted: false))
+        model.dismissReturn()
+        await model.tap(16, openURL: .init { _ in .handled })
+        if readOn {
+            // The scroll is still pending when the user presses Back.
+            model.playback.tellPlace = {
+                model.playback.tellPlace = {}
+                #expect(model.jump.offset == 8)
+                model.read(to: 9)
+            }
+        }
+        model.goBack()
+        await library.player.settle()
+        #expect(model.jump.offset == 15 && model.origin == nil)
+        var expected: [ReaderEvent] = [.linkFollowed, .linkFollowed]
+        if readOn { expected.append(.readTo(.sample("a", 9))) }
+        expected.append(.returnedToLink(.sample("b", 4)))
+        #expect(player.read == expected)
+    }
+
     /// The place before the first of them is the one the player still has, until the user reads on.
     @Test func linksOneAfterTheOtherLeadBackToTheFirst() async {
         core.targetCalls.answer { .place($0 == 3 ? ReadingPlace(entry: "b", offset: 4) : ReadingPlace(entry: "a", offset: 8)) }

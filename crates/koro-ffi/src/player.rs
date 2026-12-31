@@ -220,6 +220,8 @@ pub enum ReaderEvent {
     /// Back from where a link led, to this place in the text. The user has chosen it if they have read on since; else they
     /// never left it.
     WentBack(Place),
+    /// Back to an intermediate link target after dismissal. Only reading on makes the return a chosen place.
+    ReturnedToLink(Place),
 }
 
 /// What the app says of the sound, the audio session and a chapter that is prepared. Its number is that of the command it

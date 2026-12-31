@@ -233,6 +233,54 @@ fn reading_on_after_a_link_on_a_pause_is_reading() {
     assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
 }
 
+#[test]
+fn returning_to_an_intermediate_link_target_is_not_reading_but_plays_there() {
+    for paused in [false, true] {
+        let mut test = book(&[Audio, Audio, Audio]);
+        if paused {
+            test.play_at(0, 30.0, false);
+        } else {
+            test.open(100, 0);
+            test.read(100, 0, WORDS[1]);
+        }
+        test.in_reader(100, ReaderEvent::LinkFollowed);
+        test.in_reader(100, ReaderEvent::LinkFollowed);
+        test.in_reader(100, ReaderEvent::ReturnedToLink(test.place(1, WORDS[2])));
+        assert_eq!(test.book_place(), Some((0, WORDS[1])));
+        assert_eq!(test.entry(1).place, None);
+        test.press_in(100, Button::Play);
+        assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
+    }
+}
+
+#[test]
+fn returning_to_an_intermediate_link_target_after_reading_on_saves_it() {
+    let mut test = book(&[Audio, Audio, Audio]);
+    test.play_at(0, 30.0, false);
+    test.in_reader(100, ReaderEvent::LinkFollowed);
+    test.in_reader(100, ReaderEvent::LinkFollowed);
+    test.read(100, 2, WORDS[1]);
+    assert_eq!(test.book_place(), Some((2, WORDS[1])));
+    test.in_reader(100, ReaderEvent::ReturnedToLink(test.place(1, WORDS[2])));
+    assert_eq!(test.book_place(), Some((1, WORDS[2])));
+    test.press_in(100, Button::Play);
+    assert_eq!((test.held(), test.shown.seconds), (Some(1), 50.0));
+}
+
+#[test]
+fn returning_to_an_intermediate_link_target_while_playing_keeps_the_sound_and_stays_away() {
+    let mut test = book(&[Audio, Audio, Audio]);
+    test.play_at(0, 30.0, true);
+    test.in_reader(100, ReaderEvent::LinkFollowed);
+    test.in_reader(100, ReaderEvent::LinkFollowed);
+    test.read(100, 2, WORDS[1]);
+    test.in_reader(100, ReaderEvent::ReturnedToLink(test.place(1, WORDS[2])));
+    assert!(test.reader(100).is_away && test.reader(100).follows && test.shown.is_wanted);
+    assert_eq!((test.held(), test.shown.seconds), (Some(0), 30.0));
+    assert_eq!(test.book_place(), Some((0, WORDS[1])));
+    assert_eq!((test.entry(1).place, test.entry(2).place), (None, None));
+}
+
 /// The place where the link was is still the one the user is at.
 #[test]
 fn back_in_a_free_reader_it_plays_from_before_the_link() {

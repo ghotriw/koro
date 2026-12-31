@@ -37,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -111,6 +112,7 @@ import uniffi.koro.TextTarget
 fun ReaderScreen(opening: Opening, playback: ReaderPlayback, open: (Opening) -> Unit, close: () -> Unit) {
     val left = rememberSaveable { mutableStateOf<Int?>(null) }
     val origin = rememberSaveable { mutableStateOf<Int?>(null) }
+    val returnTarget = rememberSaveable { mutableStateOf<Int?>(null) }
     val was = rememberSaveable { mutableStateOf<Known?>(null) }
     var opened by remember { mutableStateOf<Opened?>(null) }
     var attempts by remember { mutableIntStateOf(0) }
@@ -131,7 +133,7 @@ fun ReaderScreen(opening: Opening, playback: ReaderPlayback, open: (Opening) -> 
         }
         return
     }
-    Reader(shown, opening, playback, left, origin, was, open, close)
+    Reader(shown, opening, playback, left, origin, returnTarget, was, open, close)
 }
 
 /** The text could not be read. It is not gone, so the user stays and can try again. */
@@ -157,6 +159,7 @@ private fun Reader(
     playback: ReaderPlayback,
     left: MutableState<Int?>,
     origin: MutableState<Int?>,
+    returnTarget: MutableState<Int?>,
     was: MutableState<Known?>,
     open: (Opening) -> Unit,
     close: () -> Unit,
@@ -173,7 +176,7 @@ private fun Reader(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val model = remember(text) {
-        ReaderModel(library, scope, text, line, playback, opening.id.takeIf { opening.isBook }, left, origin, was, open) { address ->
+        ReaderModel(library, scope, text, line, playback, opening.id.takeIf { opening.isBook }, left, origin, returnTarget, was, open) { address ->
             if (!browse(context, address)) library.problem = "No app here opens $address"
         }
     }
@@ -226,10 +229,15 @@ private fun Reader(
             Column(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
                 // Above the bar and not in it, or the text would move at every tapped word.
                 PreparingSpeech(playback.status?.controlsSound == true && LocalLibrary.current.player.held.preparesSpeech)
-                if (origin.value != null) {
-                    ExtendedFloatingActionButton(model::goBack) {
-                        Icon(painterResource(R.drawable.undo), null)
-                        Text("Back to where you were", Modifier.padding(start = 12.dp))
+                if (model.showsReturn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExtendedFloatingActionButton(model::goBack, Modifier.weight(1f, fill = false)) {
+                            Icon(painterResource(R.drawable.undo), null)
+                            Text("Back to where you were", Modifier.padding(start = 12.dp))
+                        }
+                        FloatingActionButton(model::dismissReturn) {
+                            Icon(painterResource(R.drawable.close), "Dismiss")
+                        }
                     }
                 }
             }
@@ -257,6 +265,7 @@ private fun Reader(
     ) { padding ->
         // The last lines can be scrolled out from under the button.
         androidx.compose.runtime.CompositionLocalProvider(LocalStyle provides style) {
+            // Keep the space after dismissal so the list cannot scroll back at the end.
             TextList(text, list, selector, shown.images, padding, if (origin.value == null) 0.dp else 88.dp, model, reflow)
         }
     }

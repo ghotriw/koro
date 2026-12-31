@@ -95,7 +95,7 @@ the report is made** and not when it is handled.
 | From | Event |
 |---|---|
 | The user, with the place of the button: a reader and its ID, the mini player, or the system | `Play`, `Pause`, `Seek` (the entry its bar showed, and seconds or a place in the text), `Skip(seconds)`, `Next`, `Previous`, `Confirm`, `Decline`, `Close`, `SetRate(rate)` |
-| A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack(place)` |
+| A reader, with its ID | `ReaderOpened(book, place, is chosen)`, `ReaderClosed`, `ReaderShown`, `ReadTo(place)` once the text is still, `PlaceChosen(place)`, `WordTapped(place)`, `ChapterOpened(place)` with the section it leads to, `LinkFollowed`, `WentBack(place)`, `ReturnedToLink(place)` |
 | The sound, with a number | `Loaded(duration)`, `Failed` before or after `Loaded`, `Sought`, `Time(seconds)` about 20 times a second, `RanDry`, `Ended`, `Made`, `MakeFailed`, `Prepared`, `PrepareFailed` |
 | The system | `Activated`, `ActivationFailed`, `InterruptionBegan`, `InterruptionEnded(resumes)`, `OutputLost`, `WentToBackground`, `CameToFront` |
 | The library | `LibraryChanged(changes)` |
@@ -182,9 +182,14 @@ that the app gives it, and names it in its events.
   the sound is paused, reads on or chooses a place. Two readers of one book can differ.
 - **A link is no reading,** also while something plays (decided 27 December 2026; in koro-swift links did nothing). A
   reader that followed a link is **away**. Its text stays, also while the sound plays on, nothing is noted, and its bar
-  still controls the sound, so that Pause is at hand and Play goes on where it was. `WentBack` ends this, and the reader
-  follows again. So does a tapped word, which plays there. Once the user reads on while the sound is paused, the reader is
-  free as after any other reading, and Play starts at the place it shows.
+  still controls the sound, so that Pause is at hand and Play goes on where it was. `WentBack` returns to the original
+  place and clears `is_away`. A tapped word clears it too and plays there. Once the user reads on while the sound is
+  paused, the reader is free as after any other reading, and Play starts at the place it shows.
+  Dismissing the way back leaves the player's place alone. If the user follows a link from A to B, dismisses the way
+  back and follows another link to C, the way back now leads to B. The reader sends `ReturnedToLink(B)`. The core
+  decides in the order of events, since the reader may still be waiting for the answer to `ReadTo`. While the sound
+  plays, it goes on and the reader stays away. Otherwise, if the reader is still away, Play starts at B without
+  changing the saved place at A. If the user has read on at C, the return saves B as a chosen place.
 - **Why there and not in the reader:** following decides what the buttons do. Play in a reader that follows goes on at the
   exact second, and in a free one starts at the place it shows; its bar controls the chapter that sounds, or the one that
   is read. In the apps this would be two copies of a rule of playback.

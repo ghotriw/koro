@@ -26,7 +26,9 @@ final class ReaderModel {
     private(set) var word: NSRange?
     /// Where the text goes with the sound; none when it does not.
     private(set) var follow: NSRange?
-    /// Where the user was before they followed a link.
+    /// Dismissing the way back leaves the player at the start of the link chain.
+    private var playerOrigin: Int?
+    /// Where the return button leads.
     private(set) var origin: Int?
     /// The text of a note reference the user tapped.
     var note: NoteText?
@@ -235,7 +237,9 @@ final class ReaderModel {
         playback.tellPlace()
         await library.player.settle()
         guard let offset = shown?.offset(entry: entry, place) else { return false }
-        let first = playback.status?.isAway == true ? origin : nil
+        let away = playback.status?.isAway == true
+        if !away { playerOrigin = self.offset }
+        let first = away ? origin : nil
         let before = first ?? self.offset
         go(to: offset)
         playback.send(.linkFollowed)
@@ -243,11 +247,16 @@ final class ReaderModel {
         return true
     }
 
+    func dismissReturn() {
+        origin = nil
+    }
+
     func goBack() {
         guard let origin else { return }
+        playback.tellPlace()
         go(to: origin)
         self.origin = nil
-        tell { .wentBack($0) }
+        tell { origin == playerOrigin ? .wentBack($0) : .returnedToLink($0) }
     }
 
     private func go(to offset: Int) {
@@ -490,13 +499,6 @@ struct ReaderScreen: View {
             model.onward = nil
             open(onward)
         }
-        .overlay(alignment: .bottom) {
-            if model.origin != nil {
-                Button("Back to Where You Were", systemImage: "arrow.uturn.backward") { model.goBack() }
-                    .buttonStyle(.glass)
-                    .padding()
-            }
-        }
         .overlay(alignment: .bottomLeading) {
             if ReaderTextView.isTested {
                 Text(probe).font(.system(size: 1)).opacity(0.02).accessibilityIdentifier("probe")
@@ -636,8 +638,20 @@ private struct SpokenText: View {
     private var overlays: some View {
         ZStack(alignment: .bottom) {
             if scroll.isNeeded { ReaderScrollBar(scroll: scroll) }
-            PreparingSpeech(isShown: model.playback.status?.controlsSound == true && library.player.held.preparesSpeech)
-                .padding(.bottom, 12)
+            VStack(spacing: 12) {
+                PreparingSpeech(isShown: model.playback.status?.controlsSound == true && library.player.held.preparesSpeech)
+                if model.origin != nil {
+                    HStack {
+                        Button("Back to Where You Were", systemImage: "arrow.uturn.backward") { model.goBack() }
+                        Button("Dismiss", systemImage: "xmark") { model.dismissReturn() }
+                            .labelStyle(.iconOnly)
+                            .buttonBorderShape(.circle)
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.horizontal)
+                }
+            }
+            .padding(.bottom, 12)
         }
     }
 

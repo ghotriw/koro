@@ -119,6 +119,21 @@ import Testing
         #expect(model.origin == nil)
     }
 
+    @Test func dismissingTheWayBackLeavesTheReaderAtTheLinkTarget() async {
+        let model = await opened()
+        model.read(to: 2)
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "b", offset: 4)) }
+        await model.tap(3, openURL: openURL)
+        #expect(model.origin == 2)
+        model.dismissReturn()
+        #expect(model.origin == nil)
+        #expect(model.jump.offset == 15)
+
+        core.targetCalls.answer { _ in .place(ReadingPlace(entry: "a", offset: 8)) }
+        await model.tap(3, openURL: openURL)
+        #expect(model.origin == 15)
+    }
+
     @Test func aLinkWorksAgainAfterAnError() async {
         let model = await opened()
         core.targetCalls.answer { _ in throw Broken() }

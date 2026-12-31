@@ -100,8 +100,9 @@ data class Known(val follows: Boolean, val isAway: Boolean) : Serializable
  * An open text: where the user is in it, and what they do there. It saves nothing itself: it tells the player, and the core
  * decides what a place means.
  *
- * `left` is where this reader is opened again, and `origin` where the user was before they followed a link. `was` is
- * what the core said of it last. They outlive the process. `open` shows another text, and `browse` an address. `book` is the one this text is, when it is a whole one.
+ * `left` is where this reader opens again. `origin` restores the player's place before the first link, while
+ * `returnTarget` leads back to the first link since dismissal. Both survive the process, as does the last
+ * status from the core (`was`). `open` shows another text, and `browse` an address.
  */
 class ReaderModel(
     private val library: LibraryModel,
@@ -112,6 +113,7 @@ class ReaderModel(
     private val book: String?,
     private val left: MutableState<Int?>,
     private val origin: MutableState<Int?>,
+    private val returnTarget: MutableState<Int?>,
     private val was: MutableState<Known?>,
     private val open: (Opening) -> Unit,
     private val browse: (String) -> Unit,
@@ -333,14 +335,27 @@ class ReaderModel(
         }
     }
 
+    val showsReturn: Boolean get() = origin.value != null && returnTarget.value != null
+
+    fun dismissReturn() {
+        // begin still needs the place the player had before the link.
+        returnTarget.value = null
+    }
+
     /** Back to where they were before they followed a link. */
     fun goBack() {
-        val before = origin.value ?: return
+        val first = origin.value ?: return
+        val before = returnTarget.value ?: return
         move {
-            tellPlace()
-            show(before)
-            origin.value = null
-            tell { ReaderEvent.WentBack(it) }
+            if (before != first) {
+                choose(before) { ReaderEvent.ReturnedToLink(it) }
+            } else {
+                tellPlace()
+                show(before)
+                origin.value = null
+                tell { ReaderEvent.WentBack(it) }
+            }
+            returnTarget.value = null
         }
     }
 
@@ -370,15 +385,17 @@ class ReaderModel(
             open(onward)
             return
         }
-        // The player knows whether the user has read on since the link before. If not, the way back is still that one's.
+        // Reading on ends the chain. Dismissing the button only resets the destination it offers.
         tellPlace()
         library.player.settle()
-        val before = origin.value?.takeIf { playback.status?.isAway == true } ?: this.offset
+        val first = origin.value?.takeIf { playback.status?.isAway == true }
+        val before = first?.let { returnTarget.value } ?: this.offset
         try {
             show(here)
         } finally {
             playback.send(ReaderEvent.LinkFollowed)
-            origin.value = before
+            origin.value = first ?: before
+            returnTarget.value = before
         }
     }
 
