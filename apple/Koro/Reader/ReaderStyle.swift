@@ -21,6 +21,22 @@ nonisolated struct ReaderStyle: Hashable, Sendable {
     var characterSpacing = 0.0
     var wordSpacing = 0.0
     var margins = 0.0
+    var light = ReaderColors.light
+    var dark = ReaderColors.dark
+
+    var typography: ReaderStyle {
+        get {
+            var copy = self
+            copy.light = .light
+            copy.dark = .dark
+            return copy
+        }
+        set {
+            let palettes = (light, dark)
+            self = newValue
+            (light, dark) = palettes
+        }
+    }
 
     func lineHeight(for font: PlatformFont, isHeading: Bool = false) -> CGFloat {
         guard isHeading else { return font.pointSize * lineSpacing }
@@ -219,9 +235,13 @@ struct ReaderStylePicker: View {
     let sample: String
     @Environment(\.dismiss) private var dismiss
     @State private var unavailable: ReaderFamily?
-    @State private var confirmsReset = false
     @Binding var prepared: ReaderFamily?
     let cancel: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var colors: Binding<ReaderColors> { scheme == .dark ? $style.dark : $style.light }
+    private var defaults: ReaderColors { scheme == .dark ? .dark : .light }
 
     private var preview: Text {
         let text = NSMutableAttributedString(string: sample)
@@ -241,7 +261,9 @@ struct ReaderStylePicker: View {
                 VStack(spacing: 0) {
                     let family = prepared == style.family ? style.family : ReaderFamily.standard
                     let font = family.font(size: style.size, weight: style.weight)
+                    let paint = ReaderPaint(style)
                     preview
+                        .foregroundStyle(Color(paint.ink))
                         .font(Font(font as CTFont))
                         .lineHeight(.exact(points: style.lineHeight(for: font)))
                         .fixedSize(horizontal: false, vertical: true)
@@ -252,12 +274,13 @@ struct ReaderStylePicker: View {
                         .mask(LinearGradient(colors: [.black, .black, .black, .clear],
                                              startPoint: .top, endPoint: .bottom))
                         .padding(.top, 12)
+                        .background(Color(paint.page))
                         .accessibilityIdentifier("styleSample")
                     Divider()
                     settings
                 }
             }
-            .navigationTitle("Text Style")
+            .navigationTitle("Reading Style")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -328,37 +351,65 @@ struct ReaderStylePicker: View {
                 Image(systemName: "arrow.up.and.down.text.horizontal")
                     .font(.subheadline)
             }
-            percentage("Character spacing", $style.characterSpacing, limit: 10) {
+            percentage("Character spacing", $style.characterSpacing, in: -10...10) {
                 Image(systemName: "textformat.characters.arrow.left.and.right")
                     .font(.footnote)
             }
-            percentage("Word spacing", $style.wordSpacing, limit: 20) {
+            percentage("Word spacing", $style.wordSpacing, in: -20...20) {
                 Image(systemName: "text.word.spacing")
             }
-            percentage("Margins", $style.margins, limit: 10) {
+            percentage("Margins", $style.margins, in: -10...10) {
                 Image(systemName: "inset.filled.rectangle.portrait")
                     .font(.subheadline)
             }
-            Section {
-                Button(role: .destructive) {
-                    confirmsReset = true
-                } label: {
-                    Text("Reset Style").frame(maxWidth: .infinity)
+            ResetSection(title: "Reset Typography", question: "Reset typography?", isDefault: style.typography == ReaderStyle()) {
+                style.typography = ReaderStyle()
+            }
+            Section("Colors") {
+                percentage("Text contrast", colors.contrast, in: 0...100) {
+                    Image(systemName: "circle.lefthalf.filled")
                 }
-                .disabled(style == ReaderStyle())
-                .alert("Reset style options", isPresented: $confirmsReset) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Reset", role: .destructive) { style = ReaderStyle() }
+                percentage("Background brightness", colors.brightness, in: 0...100) {
+                    Image(systemName: "sun.max")
                 }
+                percentage("Warmth", colors.warmth, in: -100...100) {
+                    Image(systemName: "thermometer.medium")
+                }
+            }
+            ResetSection(title: "Reset Colors", question: "Reset colors?", isDefault: colors.wrappedValue == defaults) {
+                colors.wrappedValue = defaults
             }
         }
         .koroControls()
         .formStyle(.grouped)
     }
 
-    private func percentage(_ title: String, _ value: Binding<Double>, limit: Double,
+    private struct ResetSection: View {
+        let title: LocalizedStringKey
+        let question: LocalizedStringKey
+        let isDefault: Bool
+        let reset: () -> Void
+        @State private var confirmsReset = false
+
+        var body: some View {
+            Section {
+                Button(role: .destructive) {
+                    confirmsReset = true
+                } label: {
+                    Text(title).frame(maxWidth: .infinity)
+                }
+                .disabled(isDefault)
+                .alert(question, isPresented: $confirmsReset) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Reset", role: .destructive, action: reset)
+                }
+            }
+        }
+    }
+
+    private func percentage(_ title: String, _ value: Binding<Double>, in range: ClosedRange<Double>,
                             @ViewBuilder icon: () -> some View) -> some View {
-        adjustment(title, value, in: -limit...limit,
+        adjustment(title, value, in: range,
                    display: (value.wrappedValue / 100).formatted(.percent.precision(.fractionLength(0))), icon: icon)
     }
 
@@ -400,13 +451,13 @@ struct ReaderStylePicker: View {
 nonisolated extension ReaderStyle: RawRepresentable {
     init?(rawValue: String) {
         let parts = rawValue.split(separator: "|").map(String.init)
-        guard [3, 4, 7].contains(parts.count), let family = ReaderFamily(rawValue: parts[0]), let size = Double(parts[1]),
+        guard [3, 4, 7, 13].contains(parts.count), let family = ReaderFamily(rawValue: parts[0]), let size = Double(parts[1]),
             let spacing = Double(parts[2])
         else { return nil }
         let weight = parts.count >= 4 ? ReaderFontWeight(rawValue: parts[3]) : .regular
         guard let weight, family.weights.contains(weight) else { return nil }
         self.init(family: family, weight: weight, size: size, lineSpacing: spacing)
-        if parts.count == 7 {
+        if parts.count >= 7 {
             guard let characters = Double(parts[4]), (-10...10).contains(characters),
                 let words = Double(parts[5]), (-20...20).contains(words),
                 let margin = Double(parts[6]), (-10...10).contains(margin)
@@ -415,9 +466,16 @@ nonisolated extension ReaderStyle: RawRepresentable {
             wordSpacing = words
             margins = margin
         }
+        if parts.count == 13 {
+            guard let light = ReaderColors(values: parts[7...9].compactMap(Double.init)),
+                let dark = ReaderColors(values: parts[10...12].compactMap(Double.init)) else { return nil }
+            self.light = light
+            self.dark = dark
+        }
     }
 
     var rawValue: String {
-        "\(family.rawValue)|\(size)|\(lineSpacing)|\(weight.rawValue)|\(characterSpacing)|\(wordSpacing)|\(margins)"
+        let colors = (light.values + dark.values).map { String($0) }.joined(separator: "|")
+        return "\(family.rawValue)|\(size)|\(lineSpacing)|\(weight.rawValue)|\(characterSpacing)|\(wordSpacing)|\(margins)|\(colors)"
     }
 }

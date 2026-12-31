@@ -1,13 +1,18 @@
 import KoroBindings
 import SwiftUI
 
-/// The voice of the app, how recordings are kept, and the models.
 struct SettingsScreen: View {
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     let models: ModelsModel
     let player: PlayerModel
 
     var body: some View {
         Form {
+            Section {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }
             VoiceSection(
                 voice: player.voice, voices: models.facts.voices,
                 // One from another device or version has none here.

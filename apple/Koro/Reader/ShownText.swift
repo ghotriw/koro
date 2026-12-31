@@ -7,6 +7,7 @@ import SwiftUI
 /// offset on the screen is not one in the text; `source` and `shown` lead from one to the other. Everything outside this
 /// type and the view counts in the text of the core.
 nonisolated final class ShownText: @unchecked Sendable {
+    let paint: ReaderPaint
     let source: ReadingText
     let style: ReaderStyle
     /// Never changed after `init`.
@@ -24,7 +25,8 @@ nonisolated final class ShownText: @unchecked Sendable {
     init(_ source: ReadingText, images: [String: String], style: ReaderStyle) {
         self.source = source
         self.style = style
-        var looks = Looks(style: style)
+        paint = ReaderPaint(style)
+        var looks = Looks(style: style, paint: paint)
         let text = source.text as NSString
         let result = NSMutableAttributedString()
         var insertions: [Insertion] = []
@@ -233,24 +235,19 @@ private nonisolated struct Looks {
     private var fonts: [FontKey: PlatformFont] = [:]
     private var em: CGFloat { style.size }
 
-    private static let ink = KoroTheme.ink
-    private static let link = KoroTheme.link
-    #if os(macOS)
-        private static let quiet = NSColor.secondaryLabelColor
-    #else
-        private static let quiet = UIColor.secondaryLabel
-    #endif
+    private let paint: ReaderPaint
 
-    init(style: ReaderStyle) {
+    init(style: ReaderStyle, paint: ReaderPaint) {
         self.style = style
+        self.paint = paint
         let font = style.family.font(size: style.size, weight: style.weight)
         let paragraph = Self.paragraph(height: style.lineHeight(for: font))
-        plain = [.font: font, .foregroundColor: Self.ink, .paragraphStyle: paragraph.copy()]
+        plain = [.font: font, .foregroundColor: paint.ink, .paragraphStyle: paragraph.copy()]
         let middle = NSMutableParagraphStyle()
         middle.alignment = .center
         middle.paragraphSpacing = style.size * 0.8
         middle.paragraphSpacingBefore = style.size * 0.8
-        centered = [.font: font, .foregroundColor: Self.quiet, .paragraphStyle: middle.copy()]
+        centered = [.font: font, .foregroundColor: paint.ink, .paragraphStyle: middle.copy()]
     }
 
     private static func paragraph(height: CGFloat) -> NSMutableParagraphStyle {
@@ -311,7 +308,7 @@ private nonisolated struct Looks {
         func attributes(_ paragraph: NSMutableParagraphStyle, spaced: Bool) -> Attributes {
             let copy = paragraph.mutableCopy() as! NSMutableParagraphStyle
             if !spaced { copy.paragraphSpacing = 0 }
-            return [.font: font, .foregroundColor: Self.ink, .paragraphStyle: copy.copy()]
+            return [.font: font, .foregroundColor: paint.ink, .paragraphStyle: copy.copy()]
         }
         let made = Block(
             first: attributes(paragraph, spaced: true), broken: attributes(paragraph, spaced: false),
@@ -329,10 +326,10 @@ private nonisolated struct Looks {
         case .strong: return [.font: font(for: key, bold: true, italic: italic)]
         case .emphasis: return [.font: font(for: key, bold: bold, italic: true)]
         case .strongEmphasis: return [.font: font(for: key, bold: true, italic: true)]
-        case .link: return [.foregroundColor: Self.link]
+        case .link: return [.foregroundColor: paint.link]
         case .noteReference:
             return [
-                .font: font(for: key, bold: bold, italic: false, small: true), .foregroundColor: Self.link,
+                .font: font(for: key, bold: bold, italic: false, small: true), .foregroundColor: paint.link,
                 .baselineOffset: em * 0.35,
             ]
         }

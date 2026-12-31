@@ -213,3 +213,35 @@ private func sample() -> ReadingText {
         }
     }
 #endif
+
+@Test func readerPalettesSurviveTypographyReset() {
+    var style = ReaderStyle(size: 30)
+    style.light.warmth = -80
+    style.dark.brightness = 0
+    style.dark.contrast = 100
+    #expect(ReaderStyle(rawValue: style.rawValue) == style)
+    let saved = style
+    style.typography = ReaderStyle()
+    #expect(style.size == ReaderStyle().size)
+    #expect(style.light == saved.light)
+    #expect(style.dark == saved.dark)
+    #expect(ReaderStyle(rawValue: "New York|22.0|1.55|Regular|0|0|0") == ReaderStyle())
+}
+
+@Test func readerColorsAtTheEndsOfTheSliders() {
+    var colors = ReaderColors(contrast: 100, brightness: 0, warmth: 100)
+    let night = colors.palette(dark: true)
+    #expect(night.page == .zero)
+    #expect(night.ink == SIMD3<Double>(repeating: 255))
+    colors.brightness = 100
+    colors.warmth = 0
+    let day = colors.palette(dark: false)
+    #expect(day.page == SIMD3<Double>(repeating: 255))
+    #expect(day.ink == .zero)
+    colors.contrast = 0
+    colors.warmth = 100
+    let paper = colors.palette(dark: false)
+    #expect(paper.page.x > paper.page.z)
+    #expect(paper.ink.x > paper.ink.z)
+    #expect(paper.ink.x < paper.page.x)
+}

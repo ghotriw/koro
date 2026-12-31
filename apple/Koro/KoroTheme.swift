@@ -14,12 +14,16 @@ nonisolated enum KoroTheme {
                 red: CGFloat(value >> 16) / 255, green: CGFloat((value >> 8) & 255) / 255,
                 blue: CGFloat(value & 255) / 255, alpha: 1)
         }
+        return dynamic { rgb($0 ? dark : light) }
+    }
+
+    static func dynamic(_ resolve: @escaping @Sendable (Bool) -> PlatformColor) -> PlatformColor {
         #if os(macOS)
             return NSColor(name: nil) { appearance in
-                rgb(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
+                resolve(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             }
         #else
-            return UIColor { rgb($0.userInterfaceStyle == .dark ? dark : light) }
+            return UIColor { resolve($0.userInterfaceStyle == .dark) }
         #endif
     }
 }

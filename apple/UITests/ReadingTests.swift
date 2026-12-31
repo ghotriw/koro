@@ -119,7 +119,7 @@ final class ReadingTests: XCTestCase {
 
         // Another size breaks the lines elsewhere: the same words are in the line that is there now.
         text.tap()
-        app.buttons["Text Style"].tap()
+        app.buttons["Reading Style"].tap()
         let size = app.staticTexts["readerFontSize"]
         XCTAssert(size.waitForExistence(timeout: 5))
         let previous = size.label
@@ -196,7 +196,7 @@ final class ReadingTests: XCTestCase {
         sleep(1)
         // The first presentation must have the sample even if the reader has never scrolled.
         app.navigationBars.buttons["More"].tap()
-        app.buttons["Text Style"].tap()
+        app.buttons["Reading Style"].tap()
         let preview = app.staticTexts["styleSample"]
         XCTAssert(preview.waitForExistence(timeout: 5))
         XCTAssertEqual(preview.label, "wonderful")

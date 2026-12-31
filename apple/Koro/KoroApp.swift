@@ -1,6 +1,20 @@
 import KoroBindings
 import SwiftUI
 
+enum AppAppearance: String, CaseIterable {
+    case system = "System"
+    case light = "Light"
+    case dark = "Dark"
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 @main
 struct KoroApp: App {
     #if os(macOS)
@@ -8,6 +22,7 @@ struct KoroApp: App {
     #else
         @Environment(\.scenePhase) private var phase
     #endif
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     @State private var launcher = Launcher.shared
 
     var body: some Scene {
@@ -22,6 +37,7 @@ struct KoroApp: App {
             #if os(macOS)
                 .frame(minWidth: 420, minHeight: 480)
             #endif
+            .preferredColorScheme(appearance.scheme)
             .onOpenURL { launcher.open(file: $0) }
         }
         #if os(iOS)
@@ -42,6 +58,7 @@ struct KoroApp: App {
             Settings {
                 if let library = launcher.library, let models = library.models {
                     SettingsScreen(models: models, player: library.player).frame(width: 480, height: 560)
+                        .preferredColorScheme(appearance.scheme)
                 }
             }
         #endif

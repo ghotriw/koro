@@ -89,9 +89,10 @@
 
             func showWord() {
                 let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
-                let stored = (delegate as? Coordinator)?.state.storedWord
+                let state = (delegate as? Coordinator)?.state
+                let stored = state?.storedWord
                 let path = stored.flatMap { textLayoutManager?.background(of: $0, origin: origin) }
-                let fill = KoroTheme.spoken.resolvedColor(with: traitCollection).cgColor
+                let fill = (state?.parent.text.paint.spoken ?? KoroTheme.spoken).resolvedColor(with: traitCollection).cgColor
                 guard path != word.path || word.fillColor != fill else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)

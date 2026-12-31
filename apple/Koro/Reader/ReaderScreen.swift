@@ -472,6 +472,7 @@ struct ReaderScreen: View {
                     ContentUnavailableView("There Is No Text Here", systemImage: "text.page")
                 } else {
                     SpokenText(model: model, text: shown, scroll: scroll) { probe = $0 }
+                        .background(Color(shown.paint.page))
                 }
             } else if let failure = model.failure {
                 ContentUnavailableView {
@@ -543,7 +544,7 @@ struct ReaderScreen: View {
                     Button("Contents", systemImage: "list.bullet") { showsChapters = true }
                         .disabled(model?.shown == nil)
                 }
-                Button("Text Style", systemImage: "textformat.size") {
+                Button("Reading Style", systemImage: "textformat.size") {
                     draft = ReaderStyleDraft(style)
                     preview = StylePreview(sample: scroll.styleSample())
                 }

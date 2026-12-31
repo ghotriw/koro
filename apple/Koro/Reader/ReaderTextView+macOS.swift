@@ -231,7 +231,7 @@
             override func draw(_ dirty: NSRect) {
                 if let word, let context = NSGraphicsContext.current?.cgContext {
                     context.saveGState()
-                    context.setFillColor(KoroTheme.spoken.cgColor)
+                    context.setFillColor((state?.parent.text.paint.spoken ?? KoroTheme.spoken).cgColor)
                     context.addPath(word)
                     context.fillPath()
                     context.restoreGState()
