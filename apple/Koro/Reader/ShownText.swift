@@ -370,6 +370,10 @@ private nonisolated final class ImageAttachment: NSTextAttachment, @unchecked Se
         self.size = size
         super.init(data: nil, ofType: nil)
         allowsTextAttachmentView = false
+        #if os(macOS)
+            // AppKit only asks image(for:...) to draw if an image is present. Keep decoding lazy.
+            self.image = NSImage(size: size)
+        #endif
     }
 
     required init?(coder: NSCoder) { nil }

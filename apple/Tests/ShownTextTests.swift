@@ -189,3 +189,27 @@ private func sample() -> ReadingText {
         #expect(abs(paragraph.firstLineHeadIndent + label.size().width - paragraph.headIndent) < 0.01)
     }
 }
+
+#if os(macOS)
+    struct BookImageTests {
+        @MainActor @Test func bookImageDrawsInTheMacReader() throws {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tiff")
+            let picture = NSImage(size: NSSize(width: 80, height: 60), flipped: false) { rect in
+                NSColor.red.setFill()
+                rect.fill()
+                return true
+            }
+            try #require(picture.tiffRepresentation).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let shown = ShownText(sample(), images: ["x": file.path], style: ReaderStyle())
+            let view = NSTextView(usingTextLayoutManager: true)
+            view.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+            view.textStorage?.setAttributedString(shown.attributed)
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let pixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: Int(30 * CGFloat(bitmap.pixelsHigh) / view.bounds.height)))
+            #expect(pixel.redComponent > 0.9 && pixel.greenComponent < 0.1)
+        }
+    }
+#endif
