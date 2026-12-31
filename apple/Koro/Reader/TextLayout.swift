@@ -100,7 +100,10 @@ extension NSTextLayoutManager {
         let lines = fragment.textLineFragments
         guard let line = lines.first(where: { $0.typographicBounds.maxY >= inside.y }) ?? lines.last else { return start }
         let bounds = line.typographicBounds
-        return start + line.characterIndex(for: CGPoint(x: inside.x - bounds.minX, y: inside.y - bounds.minY))
+        let index = line.characterIndex(for: CGPoint(x: inside.x - bounds.minX, y: inside.y - bounds.minY))
+        if index != NSNotFound { return start + index }
+        // Beside a centered line TextKit may find no character.
+        return start + (inside.x < bounds.midX ? line.characterRange.location : NSMaxRange(line.characterRange))
     }
 
     /// The character under a point, or beside it within `tolerance`: the label of a note is small.

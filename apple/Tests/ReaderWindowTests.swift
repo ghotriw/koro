@@ -25,6 +25,48 @@ func long(_ paragraphs: Int = 6000) -> ShownText {
     return ShownText(source, images: [:], style: ReaderStyle())
 }
 
+/// Shows all of a short text.
+private final class Viewport: NSObject, NSTextViewportLayoutControllerDelegate {
+    func viewportBounds(for controller: NSTextViewportLayoutController) -> CGRect {
+        CGRect(x: 0, y: 0, width: 350, height: 1000)
+    }
+    func textViewportLayoutController(
+        _ controller: NSTextViewportLayoutController, configureRenderingSurfaceFor fragment: NSTextLayoutFragment
+    ) {}
+}
+
+/// Beside a centered line TextKit names no character, and the lower edge of the screen comes to every line.
+@MainActor @Test func theScreenCanEndAtASceneBreak() throws {
+    func block(_ start: UInt32, _ end: UInt32, _ kind: ReadingBlockKind) -> ReadingBlock {
+        ReadingBlock(start: start, end: end, kind: kind, quotes: 0, lists: 0, marker: .none)
+    }
+    let chapter = ReadingChapter(
+        entry: "a", title: "a", start: 0, end: 12, firstBlock: 0, text: TextIdentity(version: 1, hash: "a"))
+    let source = ReadingText(
+        text: "Before\nAfter", blocks: [block(0, 6, .paragraph), block(6, 6, .sceneBreak), block(7, 12, .paragraph)],
+        spans: [], chapters: [chapter])
+    let shown = ShownText(source, images: [:], style: ReaderStyle()).attributed
+    let mark = (shown.string as NSString).range(of: "* * *")
+
+    let content = NSTextContentStorage()
+    let manager = NSTextLayoutManager()
+    let container = NSTextContainer(size: CGSize(width: 350, height: 0))
+    content.addTextLayoutManager(manager)
+    manager.textContainer = container
+    try #require(content.textStorage).setAttributedString(shown)
+    let viewport = Viewport()
+    manager.textViewportLayoutController.delegate = viewport
+    manager.ensureLayout(for: manager.documentRange)
+    manager.textViewportLayoutController.layoutViewport()
+    let line = try #require(manager.textRange(mark).flatMap(manager.firstLine))
+
+    func offset(_ x: CGFloat) -> Int? { manager.nearestOffset(to: CGPoint(x: x, y: line.midY)) }
+    let end = try #require(offset(.greatestFiniteMagnitude))
+    #expect(end >= NSMaxRange(mark) && end <= NSMaxRange(mark) + 1)
+    #expect(offset(-.greatestFiniteMagnitude) == mark.location)
+    #expect(offset(1) == mark.location)
+}
+
 @Test func aWindowHoldsWholeParagraphsAroundAPlace() throws {
     // Of 10 characters each, with the line break.
     let text = String(repeating: "123456789\n", count: 100) as NSString
