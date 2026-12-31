@@ -45,4 +45,6 @@ elif [ "$1" = compile ]; then
 else
     set -- -scheme Koro -destination 'platform=macOS' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-
 fi
-xcodebuild -project apple/Koro.xcodeproj -derivedDataPath target/xcode "$@" -quiet $action
+# -quiet hides the assertion and the arguments of a failing test in the CI log.
+if [ -z "${CI:-}" ] || [ "$action" != test ]; then set -- "$@" -quiet; fi
+xcodebuild -project apple/Koro.xcodeproj -derivedDataPath target/xcode "$@" $action

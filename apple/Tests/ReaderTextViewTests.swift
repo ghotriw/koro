@@ -158,7 +158,10 @@ private struct Page: View {
     #expect(read > place)
     try await Task.sleep(for: .milliseconds(100))
     #expect(abs(try shown.y(place) - shown.view.readingLine) > 200, "it waits")
-    try await Task.sleep(for: .milliseconds(1000))
+    let deadline = ContinuousClock.now + .seconds(5)
+    while try abs(shown.y(place) - shown.view.readingLine) >= 1, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(30))
+    }
     #expect(abs(try shown.y(place) - shown.view.readingLine) < 1)
 }
 

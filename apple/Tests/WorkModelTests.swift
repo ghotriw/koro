@@ -297,10 +297,14 @@ final class FakeAwake: Awake {
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
                 AVLinearPCMIsBigEndianKey: false, AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1,
             ])
-        reader.add(output)
-        reader.startReading()
+        let provider = reader.outputProvider(for: output)
+        try reader.start()
         var data = Data()
-        while let buffer = output.copyNextSampleBuffer() { if let block = buffer.dataBuffer { data += try block.dataBytes() } }
+        while let sample = try await provider.next() {
+            try sample.withUnsafeSampleBuffer { buffer in
+                if let block = buffer.dataBuffer { data += try block.dataBytes() }
+            }
+        }
         return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
 }

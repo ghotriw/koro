@@ -27,7 +27,10 @@ nonisolated final class RecordingFile: RecordingConverter, @unchecked Sendable {
 
     func copySize() -> UInt64? { if case .copy(_, _, let size) = work { size } else { nil } }
 
-    func step() throws -> Double? {
+    func step() throws -> Double? { try step(until: .infinity) }
+
+    /// Stop at a buffer boundary so tests can interrupt at a known point in the audio.
+    func step(until seconds: Double) throws -> Double? {
         try told {
             switch work {
             case .copy(let from, let to, _):
@@ -35,7 +38,7 @@ nonisolated final class RecordingFile: RecordingConverter, @unchecked Sendable {
                 try FileManager.default.copyItem(at: from, to: to)
                 return nil
             case .encode(let encoding):
-                guard try waiting({ try await encoding.step() }) else { return nil }
+                guard try waiting({ try await encoding.step(until: seconds) }) else { return nil }
                 return min(encoding.seconds / length, 1)
             }
         }
@@ -79,11 +82,11 @@ private nonisolated final class Encoding: @unchecked Sendable {
     }
 
     /// Converts for a while. False once the file is whole.
-    func step() async throws -> Bool {
+    func step(until limit: Double) async throws -> Bool {
         do {
             let sound = try open?.sound ?? start()
             let start = ContinuousClock.now
-            while ContinuousClock.now - start < .milliseconds(300) {
+            while ContinuousClock.now - start < .milliseconds(300), seconds < limit {
                 guard let piece = try await sound.next() else {
                     try file.finish()
                     return false

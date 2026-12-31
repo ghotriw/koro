@@ -156,22 +156,27 @@ import Testing
     @Test(arguments: [1, 1.25]) func anInterruptedConversionGoesOn(tempo: Double) async throws {
         let from = folder.appending(path: "beeps.wav")
         // One every second.
-        try write(from, rate: 44_100, channels: 1, seconds: 10, times: 60) { _, second in beep(second, at: [second.rounded(.down)]) }
+        try write(from, rate: 44_100, channels: 1, seconds: 10, times: 3) { _, second in beep(second, at: [second.rounded(.down)]) }
         let to = folder.appending(path: "a.m4a")
         let (source, target, format) = (path(from), path(to), format(tempo: tempo))
         try await blocking {
             let converter = try RecordingFile(source, target, Conversion(skip: 0, format: format))
-            converter.interrupt()
-            _ = try converter.step()
-            converter.interrupt()
-            _ = try converter.step()
-            converter.interrupt()
+            // Interrupt between clicks, even on a slow runner. Restarting the time stretcher
+            // during a click can change that click itself.
+            for second in [8.5, 17.5] {
+                let limit = second / tempo
+                var progress = 0.0
+                repeat {
+                    progress = try #require(try converter.step(until: limit))
+                } while progress < limit / converter.seconds()
+                converter.interrupt()
+            }
             while try converter.step() != nil {}
         }
         let heard = try await sound(of: to)[0]
-        #expect(abs(Double(heard.count) / 48_000 - 600 / tempo) < 0.05)
+        #expect(abs(Double(heard.count) / 48_000 - 30 / tempo) < 0.05)
         let found = clicks(heard, apart: 0.2)
-        #expect(found.isNear((0..<600).map { Double($0) / tempo }, 0.03), "\(found.count)")
+        #expect(found.isNear((0..<30).map { Double($0) / tempo }, 0.03), "\(found.count)")
     }
 
     @Test func whatCannotBeConvertedSaysWhy() async throws {
@@ -258,10 +263,14 @@ import Testing
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
                 AVLinearPCMIsBigEndianKey: false, AVSampleRateKey: 48_000,
             ])
-        reader.add(output)
-        reader.startReading()
+        let provider = reader.outputProvider(for: output)
+        try reader.start()
         var data = Data()
-        while let buffer = output.copyNextSampleBuffer() { if let block = buffer.dataBuffer { data += try block.dataBytes() } }
+        while let sample = try await provider.next() {
+            try sample.withUnsafeSampleBuffer { buffer in
+                if let block = buffer.dataBuffer { data += try block.dataBytes() }
+            }
+        }
         let all = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         return (0..<channels).map { channel in stride(from: channel, to: all.count, by: channels).map { all[$0] } }
     }
