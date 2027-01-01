@@ -48,6 +48,7 @@ struct KoroApp: App {
                     launcher.library?.player.send(.cameToFront)
                     launcher.library?.nowPlaying.cameToFront()
                     launcher.library?.work?.pause(false)
+                    launcher.library?.sync?.automatic?.cameToFront()
                 default: break
                 }
             }
@@ -69,11 +70,14 @@ struct KoroApp: App {
     private final class Delegate: NSObject, NSApplicationDelegate {
         private var isLeaving = false
 
-        /// Waits until the place of the user is stored, but not for a change that takes long.
+        func applicationDidBecomeActive(_: Notification) { Launcher.shared.library?.sync?.automatic?.cameToFront() }
+
+        /// Waits until what the user did is stored and published, but not for anything that takes long.
         func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
             guard let library = Launcher.shared.library, !isLeaving else { return .terminateNow }
             isLeaving = true
             library.work?.pause(true)
+            library.sync?.automatic?.wentAway()
             let reply = { [weak self] in
                 guard self?.isLeaving == true else { return }
                 self?.isLeaving = false
@@ -81,6 +85,7 @@ struct KoroApp: App {
             }
             Task {
                 await library.leave(.quitting)
+                await library.sync?.automatic?.publish()
                 reply()
             }
             Task {
@@ -160,10 +165,11 @@ final class Launcher {
     #endif
 
     #if os(iOS)
-        /// The system lets the app store where the user is before it stops it.
+        /// The system lets the app store where the user is, and publish it, before it stops it.
         func wentToBackground() {
             guard let library else { return }
             library.work?.pause(true)
+            library.sync?.automatic?.wentAway()
             let app = UIApplication.shared
             var time = UIBackgroundTaskIdentifier.invalid
             let done: @MainActor @Sendable () -> Void = {
@@ -173,6 +179,7 @@ final class Launcher {
             time = app.beginBackgroundTask(expirationHandler: done)
             Task {
                 await library.leave(.wentToBackground)
+                await library.sync?.automatic?.publish()
                 if time != .invalid { done() }
             }
         }
@@ -199,8 +206,14 @@ final class Launcher {
             let library = LibraryModel(
                 core, player: player, models: models, work: making, sound: SystemSound(player),
                 lockScreen: SystemLockScreen(), background: Self.background,
-                sync: SyncModel(KoroSync(library: core), background: Self.syncing))
+                sync: Self.sync(core))
             state = .open(library)
+            #if os(iOS)
+                let isInFront = UIApplication.shared.applicationState != .background
+            #else
+                let isInFront = true
+            #endif
+            if isInFront { library.sync?.automatic?.cameToFront() }
             for file in waiting { library.importBook(file) }
             waiting = []
         } catch let error as LibraryError {
@@ -208,6 +221,13 @@ final class Launcher {
         } catch {
             state = .failed(.Failed(reason: error.localizedDescription))
         }
+    }
+
+    /// The folder it shares is that of the user's own library: one that a test or a trial made must not get into it by itself.
+    private static func sync(_ core: KoroLibrary) -> SyncModel? {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return nil }
+        let isTheUsers = UserDefaults.standard.string(forKey: "libraryFolder") == nil
+        return SyncModel(KoroSync(library: core), background: syncing, schedule: isTheUsers ? KoroSyncSchedule() : nil)
     }
 
     func open(file: URL) {

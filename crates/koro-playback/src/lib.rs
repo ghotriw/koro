@@ -75,6 +75,8 @@ pub enum Source {
     System,
 }
 
+// One at a time is made and taken.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Button {

@@ -151,7 +151,7 @@ fun note(id: String, entry: String, range: TextRange?, comment: String = "") =
     EntryNote(id, entry, "Quote $id", comment, range, TextIdentity(1u, entry), 0)
 
 fun changes(folders: Set<String> = emptySet(), folderPlaces: Set<String> = emptySet(), entries: Set<String> = emptySet(), places: Set<String> = emptySet()) =
-    Changes(folders, folderPlaces, entries, places, emptySet(), emptySet())
+    Changes(folders, folderPlaces, entries, places, emptySet(), emptySet(), false)
 
 /** A book of chapters named 0, 1, 2, each of paragraphs. A link is written as `[link]`, brackets included in its text. */
 fun book(vararg chapters: List<String>): ReadingText {

@@ -82,7 +82,16 @@ fn run(seed: u64) {
                     4 => _ = folder.refused.lock().unwrap().insert(format!("objects/{:x}", chance.below(16))),
                     _ => {}
                 }
-                if let Err(error) = device.try_sync(&folder) {
+                let device_of = |name: String| crate::layout::parse_manifest(&name).unwrap().0;
+                let others = folder.names("devices/").into_iter().map(device_of);
+                let others: Vec<_> = others.filter(|id| *id != device.sync_device().unwrap()).collect();
+                let wish = match chance.below(6) {
+                    0 | 1 => Some(Wish::CleanUp),
+                    2 => chance.one(&others).map(|device| Wish::Forget { device, anyway: false }),
+                    _ => None,
+                };
+                let options = Options { wish, ..device.options(&folder) };
+                if let Err(error) = sync(device, &folder, &options, &Silent) {
                     assert!(matches!(error, Error::Folder(FolderError::Full)), "{error:?}");
                 }
                 device.check();
@@ -95,6 +104,9 @@ fn run(seed: u64) {
     settle(&folder, &all);
     assert_same(&all);
     all.iter().for_each(|device| device.check());
+    for (one, other) in [(0, 1), (1, 2), (2, 0)] {
+        assert!(!all[one].lacks_something_of(&all[other].manifest().unwrap()).unwrap(), "nothing is left behind");
+    }
 }
 
 /// `KORO_SEEDS=100..400` tries others.

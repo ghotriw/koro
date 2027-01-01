@@ -16,7 +16,7 @@ pub fn sync(library: &Path, folder: &Path, syncs_audio: bool) -> Result<()> {
         FolderState::Library(id) => id,
         _ => create_library(&library, &folder)?,
     };
-    let options = Options { library: shared, device_name: name, syncs_audio, patience: Duration::ZERO };
+    let options = Options { library: shared, device_name: name, syncs_audio, patience: Duration::ZERO, wish: None };
     let started = Instant::now();
     let outcome = koro_sync::sync(&library, &folder, &options, &Silent)?;
     println!("library {shared}, synced in {:.2} s", started.elapsed().as_secs_f64());

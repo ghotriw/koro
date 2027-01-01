@@ -254,7 +254,7 @@ class WorkModelTest {
         fake.changed(changes(folders = setOf("a")))
         runCurrent()
         assertEquals(2 to 0, core.called to library.work.revision)
-        fake.changed(Changes(emptySet(), emptySet(), emptySet(), emptySet(), emptySet(), setOf("a")))
+        fake.changed(Changes(emptySet(), emptySet(), emptySet(), emptySet(), emptySet(), setOf("a"), false))
         runCurrent()
         assertEquals(3 to 1, core.called to library.work.revision)
 

@@ -650,6 +650,10 @@ fn a_merge_is_one_change_or_none() {
     pair.to_phone();
     let told = recorder.0.lock().unwrap();
     assert!(told.len() == 1 && told[0].folders.len() == 3 && told[0].entries.contains(&entry));
+    assert!(told[0].are_merged);
+    drop(told);
+    pair.phone.new_folder("The user's", None);
+    assert!(!recorder.0.lock().unwrap()[1].are_merged);
 }
 
 /// The comment and the place are taken each from where it is right: the quote is there twice, and only the edit says which.

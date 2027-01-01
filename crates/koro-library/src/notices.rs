@@ -28,6 +28,8 @@ pub struct Changes {
     pub notes: HashSet<Uuid>,
     /// Entries whose job came, went, failed or is tried again, or whose chosen file is another.
     pub jobs: HashSet<Uuid>,
+    /// They came from another device. What the user did here just before can be among them.
+    pub are_merged: bool,
 }
 
 /// The columns of an entry and of a folder with the place of the user.

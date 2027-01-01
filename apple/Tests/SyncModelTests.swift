@@ -8,15 +8,35 @@ import Testing
 /// A sync that a test answers.
 private final class FakeSync: KoroSyncProtocol {
     let looks = Calls<Void, FolderState> { .empty }
-    let syncs = Calls<any SyncListener, SyncOutcome> { _ in
-        SyncOutcome(devices: [], missing: 0, isComplete: true, blocked: [], leftOut: [])
-    }
+    let syncs = Calls<(wish: SyncWish?, listener: any SyncListener), SyncOutcome> { _ in .usual }
+    let news = Calls<Void, Bool> { false }
+    func hasNews(folder: any SyncFolder) throws -> Bool { try news.call(()) }
     func look(folder: any SyncFolder) throws -> FolderState { try looks.call(()) }
     let creations = Calls<Void, String> { "library" }
     func createLibrary(folder: any SyncFolder) throws -> String { try creations.call(()) }
     func sync(folder: any SyncFolder, options: SyncOptions, listener: any SyncListener) throws -> SyncOutcome {
-        try syncs.call(listener)
+        try syncs.call((options.wish, listener))
     }
+}
+
+extension SyncOutcome {
+    fileprivate static let usual = SyncOutcome(devices: [], missing: 0, isComplete: true, blocked: [], leftOut: [], space: nil, kept: nil)
+}
+
+/// Says what a test wants.
+private final class FakeSchedule: KoroSyncScheduleProtocol {
+    private let state = Mutex<(told: [SyncEvent], due: Double?, unpublished: Bool)>(([], nil, false))
+    var told: [SyncEvent] { state.withLock { $0.told } }
+    func set(due: Double? = nil, unpublished: Bool = false) { state.withLock { ($0.due, $0.unpublished) = (due, unpublished) } }
+    func tell(event: SyncEvent) {
+        state.withLock {
+            $0.told.append(event)
+            // As the real one: it is over with the sync.
+            if event == .began { ($0.due, $0.unpublished) = (nil, false) }
+        }
+    }
+    func due() -> Double? { state.withLock { $0.due } }
+    func hasUnpublished() -> Bool { state.withLock { $0.unpublished } }
 }
 
 private final class FakeTime: BackgroundTime {
@@ -43,8 +63,8 @@ private final class Place {
     private let name = "SyncModelTests-\(UUID().uuidString)"
     private let fake = FakeSync()
 
-    private func model(_ core: any KoroSyncProtocol, _ device: String = "", background: (any BackgroundTime)? = nil) -> SyncModel {
-        SyncModel(core, defaults: UserDefaults(suiteName: name + device)!, background: background, patience: 0, allowsCopies: true)
+    private func model(_ core: any KoroSyncProtocol, _ device: String = "", background: (any BackgroundTime)? = nil, schedule: (any KoroSyncScheduleProtocol)? = nil) -> SyncModel {
+        SyncModel(core, defaults: UserDefaults(suiteName: name + device)!, background: background, schedule: schedule, allowsCopies: true)
     }
 
     private func forget(_ devices: [String] = [""]) {
@@ -120,7 +140,7 @@ private final class Place {
         fake.looks.answer { _ in .library("library") }
         await later.choose(second)
         #expect(later.folderName == "Second" && later.problem == nil)
-        later.disconnect()
+        await later.disconnect()
         #expect(!later.isConnected && !model(fake).isConnected)
     }
 
@@ -136,9 +156,9 @@ private final class Place {
         for stop in [{ sync.stop() }, { time.expires?() }] {
             let run = Task { await sync.sync() }
             let call = await fake.syncs.next()
-            #expect(sync.isSyncing && call.asked.step(step: .merging))
+            #expect(sync.isSyncing && call.asked.listener.step(step: .merging) == .go)
             stop()
-            #expect(!call.asked.step(step: .merging))
+            #expect(call.asked.listener.step(step: .merging) == .stop)
             call.fail(SyncError.Cancelled)
             await run.value
             #expect(!sync.isSyncing && sync.problem == nil && time.expires == nil)
@@ -189,7 +209,7 @@ private final class Place {
         player.storeCalls.answer { _ in stored.set(true) }
         fake.syncs.answer { _ in
             #expect(stored.isSet)
-            return SyncOutcome(devices: [], missing: 0, isComplete: true, blocked: [], leftOut: [])
+            return .usual
         }
         await sync.choose(place.url)
         await sync.connect()
@@ -213,11 +233,287 @@ private final class Place {
         }
     }
 
-    @Test func audioStaysOutWhenTheUserSaysSo() {
+    @Test func whatTheUserTurnsOffStaysOff() {
         defer { forget() }
-        #expect(model(fake).syncsAudio)
+        #expect(model(fake).syncsAudio && model(fake).syncsAutomatically)
         model(fake).syncsAudio = false
-        #expect(!model(fake).syncsAudio)
+        model(fake).syncsAutomatically = false
+        #expect(!model(fake).syncsAudio && !model(fake).syncsAutomatically)
+    }
+
+    private func connected(_ schedule: FakeSchedule? = nil) async -> SyncModel {
+        fake.looks.answer { _ in .library("library") }
+        let sync = model(fake, schedule: schedule)
+        await sync.choose(place.url)
+        await sync.connect()
+        #expect(sync.isConnected && fake.syncs.asked.count == 1)
+        return sync
+    }
+
+    private func isSoon(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
+    }
+
+    @Test func whatTheUserAgreedToWaitsForTheSyncThatRunsAndGoesWithIt() async throws {
+        defer { forget() }
+        let sync = await connected()
+        for stops in [false, true] {
+            fake.syncs.hold()
+            let count = fake.syncs.asked.count
+            let first = Task { await sync.sync() }
+            let call = await fake.syncs.next()
+            let second = Task { await sync.sync(.cleanUp) }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(fake.syncs.asked.count == count + 1)
+            fake.syncs.answer { _ in .usual }
+            if stops { sync.stop() }
+            call.answer(.usual)
+            await first.value
+            await second.value
+            #expect(fake.syncs.asked.count == count + (stops ? 1 : 2))
+            if !stops {
+                // Nobody knows what is needed.
+                #expect(fake.syncs.asked.last?.wish == .cleanUp && sync.problem != nil)
+            }
+        }
+    }
+
+    @Test func aDeviceThatWasNotForgottenIsAskedAboutAgain() async throws {
+        defer { forget() }
+        let sync = await connected()
+        let phone = SeenDevice(id: "phone", name: "Phone", publishedAt: 0, state: .merged)
+        fake.syncs.answer {
+            var outcome = SyncOutcome.usual
+            if case .forget(_, anyway: false) = $0.wish { (outcome.devices, outcome.kept) = ([phone], .hasMore) }
+            return outcome
+        }
+        await sync.sync(.forget(device: "phone", anyway: false))
+        #expect(sync.notForgotten?.device == phone && sync.notForgotten?.reason == .hasMore)
+        sync.notForgotten = nil
+        await sync.sync(.forget(device: "phone", anyway: true))
+        #expect(sync.notForgotten == nil && sync.problem == nil)
+    }
+
+    /// It is seen to run before it does anything.
+    @Test func aStopRightAtTheBeginningIsNotLost() async throws {
+        defer { forget() }
+        let sync = await connected()
+        fake.syncs.answer {
+            #expect($0.listener.step(step: .merging) == .stop)
+            throw SyncError.Cancelled
+        }
+        let run = Task { await sync.sync(.cleanUp) }
+        while !sync.isSyncing { await Task.yield() }
+        sync.stop()
+        await run.value
+        #expect(fake.syncs.asked.count == 2 && sync.problem == nil)
+    }
+
+    /// One can have begun by itself while the dialog was open.
+    @Test func aFolderIsGivenUpOrChosenAlsoDuringASync() async throws {
+        defer { forget() }
+        let sync = await connected()
+        for disconnects in [false, true] {
+            fake.syncs.hold()
+            let run = Task { await sync.sync() }
+            let call = await fake.syncs.next()
+            let other = Task { if disconnects { await sync.disconnect() } else { await sync.choose(place.url) } }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(sync.isConnected && sync.isSyncing)
+            #expect(call.asked.listener.step(step: .merging) == (disconnects ? .stop : .go))
+            call.fail(SyncError.Cancelled)
+            await run.value
+            await other.value
+            #expect(sync.isConnected == !disconnects && sync.problem == nil && !sync.isLooking)
+        }
+    }
+
+    // MARK: - By itself
+
+    @Test func itSyncsWhenItIsDueAndOnlyInAnOpenedApp() async throws {
+        defer { forget() }
+        let schedule = FakeSchedule()
+        let sync = await connected(schedule)
+        #expect(schedule.told == [.began, .ended(.complete)])
+        schedule.set(due: 0)
+        sync.automatic?.tell(.libraryChanged)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fake.syncs.asked.count == 1)
+        sync.automatic?.cameToFront()
+        #expect(await isSoon { fake.syncs.asked.count == 2 && !sync.isSyncing })
+
+        sync.syncsAutomatically = false
+        schedule.set(due: 0)
+        sync.automatic?.cameToFront()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fake.syncs.asked.count == 2)
+        sync.syncsAutomatically = true
+        #expect(await isSoon { fake.syncs.asked.count == 3 && !sync.isSyncing })
+        #expect(schedule.told.filter { $0 == .wanted }.count == 3 && schedule.told.contains(.returned))
+
+        // The user is choosing another folder.
+        fake.looks.hold()
+        let choosing = Task { await sync.choose(place.url) }
+        let look = await fake.looks.next()
+        schedule.set(due: 0)
+        sync.automatic?.tell(.libraryChanged)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fake.syncs.asked.count == 3)
+        look.answer(.library("library"))
+        await choosing.value
+        #expect(await isSoon { fake.syncs.asked.count == 4 })
+    }
+
+    @Test func aFailureAndAStopAreToldApart() async throws {
+        defer { forget() }
+        let schedule = FakeSchedule()
+        let sync = await connected(schedule)
+        fake.syncs.answer { _ in throw SyncError.Failed(reason: "no") }
+        await sync.sync()
+        fake.syncs.answer { _ in throw SyncError.Cancelled }
+        await sync.sync()
+        fake.syncs.answer { _ in
+            var outcome = SyncOutcome.usual
+            outcome.isComplete = false
+            return outcome
+        }
+        await sync.sync()
+        #expect(schedule.told.suffix(5) == [.ended(.failed), .began, .ended(.stopped), .began, .ended(.incomplete)])
+        // A folder that is gone is tried again later, and not at once for ever.
+        try FileManager.default.removeItem(at: place.url)
+        let later = model(fake, schedule: schedule)
+        await later.sync()
+        #expect(schedule.told.last == .ended(.failed) && later.problem != nil)
+    }
+
+    @Test func onlyWhatTheUserChangedIsPublished() async throws {
+        defer { forget() }
+        let schedule = FakeSchedule()
+        let (sync, core) = (model(fake, schedule: schedule), FakeCore())
+        let library = LibraryModel(core, player: FakePlayer(), sound: FakeSound(), sync: sync)
+        core.tell(jobs: ["a"])
+        core.tell(entries: ["a"], areMerged: true)
+        core.tell(places: ["a"])
+        #expect(await isSoon { !schedule.told.isEmpty })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(schedule.told == [.libraryChanged] && library.sync != nil)
+    }
+
+    @Test func leavingTheAppPublishesAtOnceWhatIsNotPublished() async throws {
+        defer { forget() }
+        let schedule = FakeSchedule()
+        let sync = await connected(schedule)
+        let automatic = try #require(sync.automatic)
+        automatic.cameToFront()
+        automatic.wentAway()
+        await automatic.publish()
+        #expect(fake.syncs.asked.count == 1)
+
+        automatic.cameToFront()
+        schedule.set(unpublished: true)
+        fake.syncs.hold()
+        automatic.wentAway()
+        let leaving = Task { await automatic.publish() }
+        let call = await fake.syncs.next()
+        #expect(call.asked.listener.step(step: .merging) == .hurry)
+        // Back before it ended.
+        automatic.cameToFront()
+        #expect(call.asked.listener.step(step: .merging) == .go)
+        call.answer(.usual)
+        await leaving.value
+        #expect(!sync.isSyncing && fake.syncs.asked.count == 2)
+
+        // Back while the library was still storing: nothing hurries any more.
+        schedule.set(unpublished: true)
+        automatic.wentAway()
+        automatic.cameToFront()
+        await automatic.publish()
+        #expect(fake.syncs.asked.count == 2 && !automatic.hurries.isSet)
+
+        sync.syncsAutomatically = false
+        schedule.set(unpublished: true)
+        automatic.wentAway()
+        await automatic.publish()
+        #expect(fake.syncs.asked.count == 2)
+    }
+
+    @Test func itLooksWhenSomethingChangesInTheFolder() async throws {
+        defer { forget() }
+        let schedule = FakeSchedule()
+        let sync = await connected(schedule)
+        sync.automatic?.cameToFront()
+        #expect(await isSoon { !fake.news.asked.isEmpty })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!schedule.told.contains(.folderChanged))
+        fake.news.answer { true }
+        // As another process does.
+        let (file, folder) = (place.url.appending(path: "devices/a/b.gz"), place.url.appending(path: "devices/a"))
+        try await blocking {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var refused: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: file, error: &refused) { try? Data("x".utf8).write(to: $0) }
+        }
+        #expect(await isSoon { schedule.told.contains(.folderChanged) })
+    }
+
+    @Test func aFolderThatWasMovedMeanwhileIsFoundOnReturn() async throws {
+        defer { forget() }
+        let folder = try place.folder("Before")
+        fake.looks.answer { _ in .library("library") }
+        let sync = model(fake, schedule: FakeSchedule())
+        await sync.choose(folder)
+        await sync.connect()
+        try FileManager.default.moveItem(at: folder, to: place.url.appending(path: "After"))
+        sync.automatic?.cameToFront()
+        #expect(await isSoon { sync.folderName == "After" && !sync.isLooking })
+        // What is asked for meanwhile is done.
+        sync.automatic?.cameToFront()
+        let opening = Task { await sync.open() }
+        await Task.yield()
+        await sync.sync()
+        await opening.value
+        #expect(fake.syncs.asked.count == 2)
+    }
+
+    @Test func theFolderIsWatchedOnlyWhileItIsNeeded() async throws {
+        defer { forget() }
+        let sync = await connected(FakeSchedule())
+        let automatic = try #require(sync.automatic)
+        #expect(!automatic.isWatching)
+        automatic.cameToFront()
+        #expect(await isSoon { automatic.isWatching && !sync.isLooking })
+        automatic.wentAway()
+        #expect(!automatic.isWatching)
+        automatic.cameToFront()
+        #expect(await isSoon { automatic.isWatching && !sync.isLooking })
+        sync.syncsAutomatically = false
+        #expect(!automatic.isWatching)
+        sync.syncsAutomatically = true
+        #expect(automatic.isWatching)
+        await sync.disconnect()
+        #expect(!automatic.isWatching && sync.folder == nil)
+    }
+
+    /// With the real core and its times, which begin with a sync at once.
+    @Test func aDeviceThatIsOpenedTakesWhatTheOtherPublished() async throws {
+        defer { forget(["mac", "phone"]) }
+        let shared = try place.folder("Koro")
+        let mine = try KoroLibrary.open(folder: place.url.appending(path: "mac").path(percentEncoded: false))
+        let other = try KoroLibrary.open(folder: place.url.appending(path: "phone").path(percentEncoded: false))
+        let (mac, phone) = (model(KoroSync(library: mine), "mac"), model(KoroSync(library: other), "phone"))
+        for sync in [mac, phone] {
+            await sync.choose(shared)
+            await sync.connect()
+        }
+        _ = try mine.addFolder(new: FolderProperties(name: "Mine", icon: "star", continuousPlayback: true), cover: nil, parent: nil)
+        await mac.sync()
+        let news = (await phone.hasNews(), await mac.hasNews())
+        #expect(news == (true, false))
+        let later = model(KoroSync(library: other), "phone", schedule: KoroSyncSchedule())
+        later.automatic?.cameToFront()
+        #expect(await isSoon { later.summary != nil && !later.isSyncing })
+        #expect(try other.folders().count == 1)
     }
 }
 
@@ -300,6 +596,22 @@ private final class Place {
             #expect { try call() } throws: { if case FolderProblem.AccessLost = $0 { true } else { false } }
         }
         #expect(!FileManager.default.fileExists(atPath: place.url.path(percentEncoded: false)))
+    }
+
+    @Test func onlyObjectsAreRemovedFromTheDevice() {
+        let hash = "ab" + String(repeating: "0", count: 62)
+        #expect(CloudFolder.isObject("objects/ab/" + hash))
+        for name in ["objects/ab/", "objects/cd/" + hash, "objects/ab/note.txt", "objects/" + hash, "objects/ab/\(hash).pdf"] {
+            #expect(!CloudFolder.isObject(name))
+        }
+    }
+
+    /// What iCloud does not have is never removed.
+    @Test func copiesOutsideICloudStay() throws {
+        try folder.put(file: file("a"), name: "objects/ab/a")
+        let (gone, areLeft) = folder.freeCopies(except: [])
+        #expect(gone.isEmpty && !areLeft)
+        #expect(try folder.list(prefix: "objects/").count == 1)
     }
 
     /// Another process that does not let go must not hold up the sync for ever.

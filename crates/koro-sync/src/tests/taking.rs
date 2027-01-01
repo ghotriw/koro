@@ -159,7 +159,7 @@ fn two_recordings_of_one_entry_stay_and_are_named_where_the_later_one_is_refused
 }
 
 /// A manifest of `device` as it is in the folder, changed and put in place of the one there.
-fn change_manifest(folder: &Shared, device: &Device, change: impl FnOnce(&mut DeviceManifest)) {
+pub fn change_manifest(folder: &Shared, device: &Device, change: impl FnOnce(&mut DeviceManifest)) {
     let name = folder.manifests(device).remove(0);
     let path = folder.root.path().join(&name);
     let mut manifest = DeviceManifest::read(&path).unwrap().unwrap();
@@ -416,4 +416,19 @@ fn audio_whose_file_was_lost_here_comes_back() {
     // Nobody has the other one, so the entry goes on saying that its file is lost.
     assert!(!folder.object(&hash).exists());
     assert_eq!(mac.track(unshared).unwrap().unwrap().audio, TrackAudio::Lost);
+}
+
+/// Otherwise its images would be needed by nobody.
+#[test]
+fn a_manifest_that_does_not_say_the_images_of_a_book_is_damaged() {
+    let (folder, mac, phone) = pair();
+    mac.import();
+    mac.sync(&folder);
+    change_manifest(&folder, &mac, |theirs| {
+        let mut json = serde_json::to_value(&theirs.manifest).unwrap();
+        json["book_images"] = serde_json::json!({});
+        theirs.manifest = serde_json::from_value(json).unwrap();
+    });
+    let outcome = phone.sync(&folder);
+    assert!(outcome.devices[0].state == DeviceState::Damaged && outcome.space.is_none());
 }

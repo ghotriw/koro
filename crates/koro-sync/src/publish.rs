@@ -7,12 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use koro_library::{Library, Manifest, Need, Published, Time, Uuid};
 
+use crate::Result;
 use crate::fetch::{Fetch, is_empty, objects};
 use crate::folder::SharedFolder;
 use crate::layout::{self, object};
 use crate::manifest::{DeviceManifest, Format, Header};
-use crate::sync::{AUDIO_AT_ONCE, Options, Step, SyncObserver};
-use crate::{Error, Result};
+use crate::sync::{AUDIO_AT_ONCE, Options, Step, SyncObserver, tell};
 
 /// A library that changes faster than it is published is published as it is the last time. The rest goes with the next sync.
 const ATTEMPTS: usize = 5;
@@ -20,6 +20,8 @@ const ATTEMPTS: usize = 5;
 pub struct Publication {
     /// Whether there was anything new to tell.
     pub is_new: bool,
+    /// Of the manifest that says what this device has now.
+    pub hash: String,
     pub left_out: BTreeSet<Uuid>,
     /// Files that others found damaged, and that have not come to be looked at.
     pub unchecked: BTreeSet<Need>,
@@ -59,18 +61,20 @@ pub fn publish(
         one.device == device && one.contents == contents && !one.is_deleted && !suspects.contains(&one.hash)
     };
     let current = earlier.iter().position(is_current).map(|index| earlier.remove(index));
-    if current.is_none() {
+    let is_new = current.is_none();
+    let hash = if let Some(current) = current {
+        current.hash
+    } else {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         own.header.published_at = Time(since.as_millis() as i64);
         let file = fetch.place();
         own.write(&file)?;
         let hash = koro_book::hash_of_file(&mut File::open(&file)?)?;
-        if !observer.step(Step::Publishing { done: 1, total: 1 }) {
-            return Err(Error::Cancelled);
-        }
+        tell(observer, Step::Publishing { done: 1, total: 1 })?;
         library.note_published(&hash, &contents)?;
         folder.put(&file, &layout::manifest(device, &hash))?;
-    }
+        hash
+    };
     // Only its own, and only once the later one is there. The others have that now, so what cannot be deleted is no failure:
     // it says nothing new, and goes with the next sync.
     let is_gone = |one: &Published| folder.delete(&layout::manifest(one.device, &one.hash)).is_ok();
@@ -78,7 +82,7 @@ pub fn publish(
     if !gone.is_empty() {
         let _ = library.note_unpublished(&gone);
     }
-    Ok(Publication { is_new: current.is_none(), left_out, unchecked })
+    Ok(Publication { is_new, hash, left_out, unchecked })
 }
 
 /// Looks at the files that others found damaged and this library has the contents of. They may have seen one that was not
@@ -98,11 +102,13 @@ fn check(
         is_wanted && suspects.contains(&named.hash) && shared.contains(&named.hash)
     });
     let mut unchecked: BTreeSet<_> = named.map(|o| Need { is_audio: o.is_audio(), hash: o.hash }).collect();
-    let hashes: Vec<_> = unchecked.iter().map(|need| need.hash.clone()).collect();
-    for hashes in hashes.chunks(AUDIO_AT_ONCE) {
-        fetch.bring_objects(hashes.iter().cloned())?;
-        unchecked.retain(|need| fetch.path(&need.hash).is_none() && !fetch.damaged.contains(&need.hash));
-        fetch.drop_objects(hashes);
+    for is_audio in [false, true] {
+        let hashes = unchecked.iter().filter(|need| need.is_audio == is_audio).map(|need| need.hash.clone());
+        for hashes in hashes.collect::<Vec<_>>().chunks(AUDIO_AT_ONCE) {
+            fetch.bring_objects(hashes.iter().cloned(), is_audio)?;
+            unchecked.retain(|need| fetch.path(&need.hash).is_none() && !fetch.damaged.contains(&need.hash));
+            fetch.drop_objects(hashes);
+        }
     }
     Ok(unchecked)
 }
@@ -127,9 +133,7 @@ fn put_objects(
             .collect();
         let mut absent = HashSet::new();
         for (index, named) in lacking.iter().enumerate() {
-            if !observer.step(Step::Publishing { done: index, total: lacking.len() }) {
-                return Err(Error::Cancelled);
-            }
+            tell(observer, Step::Publishing { done: index, total: lacking.len() })?;
             // Records can share an object, and one of them can have it when another does not.
             let (is_there, is_damaged) = (shared.contains(&named.hash), fetch.damaged.contains(&named.hash));
             if is_there && !is_damaged {

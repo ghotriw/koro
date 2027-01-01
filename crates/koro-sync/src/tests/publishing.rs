@@ -185,8 +185,8 @@ fn remove_named(folder: &Path, name: &str) {
 fn a_sync_that_is_stopped_publishes_nothing() {
     struct Stops;
     impl SyncObserver for Stops {
-        fn step(&self, step: Step) -> bool {
-            !matches!(step, Step::Publishing { .. })
+        fn step(&self, step: Step) -> Pace {
+            if matches!(step, Step::Publishing { .. }) { Pace::Stop } else { Pace::Go }
         }
     }
     let (folder, mac, _) = pair();

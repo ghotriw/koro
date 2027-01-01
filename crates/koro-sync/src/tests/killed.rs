@@ -50,8 +50,13 @@ fn child() {
     let library = Library::open(Path::new(&library)).unwrap();
     let folder = Killing { disk: DiskFolder::new(folder), left: AtomicUsize::new(after.parse().unwrap()) };
     let FolderState::Library(id) = look(&folder.disk).unwrap() else { panic!() };
-    let options =
-        Options { library: id, device_name: "killed".into(), syncs_audio: true, patience: Duration::from_millis(20) };
+    let options = Options {
+        library: id,
+        device_name: "killed".into(),
+        syncs_audio: true,
+        patience: Duration::from_millis(20),
+        wish: None,
+    };
     sync(&library, &folder, &options, &Silent).unwrap();
     println!("result: done");
 }

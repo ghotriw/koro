@@ -342,6 +342,7 @@ pub struct Changes {
     pub places: HashSet<Uuid>,
     pub notes: HashSet<Uuid>,
     pub jobs: HashSet<Uuid>,
+    pub are_merged: bool,
 }
 
 #[uniffi::remote(Enum)]

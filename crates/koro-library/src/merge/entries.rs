@@ -48,7 +48,7 @@ impl EntryRecord {
     }
 
     /// The user deleted or replaced the recording this entry has on the other device, once more than is known here.
-    fn recording_is_deleted_by(&self, theirs: &Self) -> bool {
+    pub(super) fn recording_is_deleted_by(&self, theirs: &Self) -> bool {
         let Some(hash) = audio_hash(self).filter(|_| self.has_recording()) else { return false };
         let times = |entry: &Self| entry.deleted_recordings.iter().filter(|other| *other == hash).count();
         audio_hash(theirs) != Some(hash) && times(theirs) > times(self)

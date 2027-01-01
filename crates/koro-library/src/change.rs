@@ -29,6 +29,8 @@ pub struct Change<'a> {
     pub replaced: Replaced,
     /// What the change did to the texts of entries.
     pub edits: HashMap<Uuid, TextEdit>,
+    /// What it stores comes from another device.
+    pub is_merge: bool,
 }
 
 impl Deref for Change<'_> {
@@ -51,14 +53,16 @@ impl Library {
                 added: Unfinished::default(),
                 replaced: Replaced::default(),
                 edits: HashMap::new(),
+                is_merge: false,
             };
             // First: a new text, other audio and a merge find the last place of the user.
             let noted = self.recent().clone();
             noted.store(&change)?;
             let result = work(&mut change)?;
-            let Change { store, added, mut replaced, edits, files, .. } = change;
+            let Change { store, added, mut replaced, edits, files, is_merge, .. } = change;
             notices::gone_files(&store)?.iter().for_each(|file| replaced.add(files.chosen.join(file)));
-            let changes = notices::take(&store)?;
+            let mut changes = notices::take(&store)?;
+            changes.are_merged = is_merge && changes != Changes::default();
             checkpoint("before the commit");
             // An edit is known together with the new text, and before anybody is told of it.
             let recent = (!edits.is_empty()).then(|| self.recent());

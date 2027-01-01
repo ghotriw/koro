@@ -1,10 +1,12 @@
 //! Those of `SyncFolderTests`, `FolderSyncTests` and `FolderMergeTests` of koro-swift that are about the folder. What the
 //! merge does is tested in `koro-library`.
 
+mod cleaning;
 mod histories;
 mod killed;
 mod layout;
 mod publishing;
+mod schedule;
 mod taking;
 
 use std::collections::{BTreeMap, HashSet};
@@ -37,6 +39,7 @@ pub struct Shared {
     /// Told the name of each file before it is put.
     before_put: Mutex<Option<Tell>>,
     before_copy: Mutex<Option<Tell>>,
+    after_delete: Mutex<Option<Tell>>,
     pub asked: Mutex<Vec<String>>,
     pub put: Mutex<Vec<String>>,
 }
@@ -55,6 +58,7 @@ impl Shared {
             keeps: AtomicBool::default(),
             before_put: Mutex::default(),
             before_copy: Mutex::default(),
+            after_delete: Mutex::default(),
             asked: Mutex::default(),
             put: Mutex::default(),
         }
@@ -115,7 +119,11 @@ impl SharedFolder for Shared {
         if self.keeps.load(Ordering::Relaxed) {
             return Err(FolderError::Failed { reason: "kept".into() });
         }
-        self.disk.delete(name)
+        self.disk.delete(name)?;
+        if let Some(tell) = self.after_delete.lock().unwrap().as_mut() {
+            tell(name);
+        }
+        Ok(())
     }
 
     fn wait(&self, _: Duration) {}
@@ -145,7 +153,7 @@ impl Device {
         let FolderState::Library(library) = look(folder).unwrap() else { panic!("no library") };
         let name = self.root.path().file_name().unwrap().to_string_lossy().into_owned();
         let patience = Duration::from_millis(20);
-        Options { library, device_name: name, syncs_audio: self.syncs_audio, patience }
+        Options { library, device_name: name, syncs_audio: self.syncs_audio, patience, wish: None }
     }
 
     fn try_sync(&self, folder: &dyn SharedFolder) -> crate::Result<Outcome> {
@@ -154,6 +162,10 @@ impl Device {
 
     fn sync(&self, folder: &dyn SharedFolder) -> Outcome {
         self.try_sync(folder).unwrap()
+    }
+
+    fn sync_and(&self, folder: &dyn SharedFolder, wish: Wish) -> Outcome {
+        sync(self, folder, &Options { wish: Some(wish), ..self.options(folder) }, &Silent).unwrap()
     }
 
     /// Replaces the library by the one in `state`, or by an empty one.

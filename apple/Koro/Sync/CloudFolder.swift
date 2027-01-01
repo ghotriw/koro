@@ -143,6 +143,29 @@ nonisolated final class CloudFolder: SyncFolder {
 
     func wait(seconds: Double) { Thread.sleep(forTimeInterval: min(seconds, 0.5)) }
 
+    /// Somebody else's file can be beside them.
+    static func isObject(_ name: String) -> Bool { name.wholeMatch(of: /objects\/([0-9a-f]{2})\/\1[0-9a-f]{62}/) != nil }
+
+    /// Removes the copies of objects that iCloud has, never the objects. Returns those that are gone, and whether there are others that iCloud
+    /// does not have yet. What the devices say stays: it is small, and every sync reads it. Nothing waits for other processes here, as the
+    /// system wants it.
+    func freeCopies(except kept: Set<String>) -> (Set<String>, areLeft: Bool) {
+        var (freed, areLeft) = (Set<String>(), false)
+        for file in (try? list(prefix: "objects/")) ?? [] where Self.isObject(file.name) && !kept.contains(file.name) {
+            if isStopped.isSet { return (freed, true) }
+            var item = root.appending(path: file.name)
+            item.removeAllCachedResourceValues()
+            let values = try? item.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemDownloadingStatusKey])
+            guard values?.isUbiquitousItem == true, values?.ubiquitousItemDownloadingStatus != .notDownloaded else { continue }
+            if values?.ubiquitousItemIsUploaded != true {
+                areLeft = true
+            } else if (try? FileManager.default.evictUbiquitousItem(at: item)) != nil {
+                freed.insert(file.name)
+            }
+        }
+        return (freed, areLeft)
+    }
+
     // MARK: -
 
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey]

@@ -59,6 +59,7 @@ impl Library {
         let found = self.find_objects(published, objects)?;
         let shared = Shared { found: &found, audio: &published.shared_audio };
         let (mut merged, audio) = self.change(|change| {
+            change.is_merge = true;
             let mut merge = Merge::new(self, change, shared, None);
             merge.run(published)?;
             Ok((merge.merged, merge.to_bring))
@@ -75,6 +76,7 @@ impl Library {
             let brought = |(entry, hash): &(Uuid, String)| Some((*entry, self.bring_audio(found.get(hash)?, hash)?));
             let brought = audio.iter().filter_map(brought).collect();
             let more = self.change(|change| {
+                change.is_merge = true;
                 let mut merge = Merge::new(self, change, shared, Some(brought));
                 for (id, _) in audio {
                     merge.take_audio(entries[id], notes.get(id).map_or(&[], Vec::as_slice))?;
@@ -88,6 +90,49 @@ impl Library {
         let needs = &merged.needs;
         merged.replacing.retain(|hash| needs.contains(&Need { is_audio: true, hash: hash.clone() }));
         Ok(merged)
+    }
+
+    /// Whether another device says something that a merge did not take, and that the user did not delete here: a later record, such as a text
+    /// that does not go with the recording here, or a recording of its own.
+    pub fn lacks_something_of(&self, theirs: &Manifest) -> Result<bool> {
+        fn lacks<R: Record + Versioned>(
+            store: &rusqlite::Connection,
+            theirs: &[R],
+            id: fn(&R) -> Uuid,
+        ) -> Result<bool> {
+            for record in theirs {
+                let is_lacking = match R::find(store, id(record))? {
+                    Some(mine) => is_later(record, &mine),
+                    None => !is_deleted(store, id(record))?,
+                };
+                if is_lacking {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        fn is_deleted(store: &rusqlite::Connection, id: Uuid) -> Result<bool> {
+            Ok(Tombstone::find(store, id)?.is_some())
+        }
+        self.read(|store| {
+            for entry in theirs.entries.iter().filter(|entry| entry.has_recording()) {
+                let hash = |entry: &EntryRecord| entry.audio.as_ref().map(|audio| audio.hash.clone());
+                let mine = EntryRecord::find(store, entry.id)?;
+                if mine.is_some_and(|mine| hash(&mine) != hash(entry) && !entry.recording_is_deleted_by(&mine)) {
+                    return Ok(true);
+                }
+            }
+            // They go with their entry, without a deletion of their own.
+            let mut notes = vec![];
+            for note in &theirs.notes {
+                if EntryRecord::find(store, note.entry_id)?.is_some() || !is_deleted(store, note.entry_id)? {
+                    notes.push(note.clone());
+                }
+            }
+            Ok(lacks(store, &theirs.folders, |folder| folder.id)?
+                || lacks(store, &theirs.entries, |entry| entry.id)?
+                || lacks(store, &notes, |note| note.id)?)
+        })
     }
 
     /// Copies audio into the library. None when that fails, as on a full disk, or when it is not the audio its name says.

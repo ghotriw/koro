@@ -1,12 +1,16 @@
 //! Sharing the library between devices, for the apps: docs/phase-5.md says how. The app gives the folder.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use koro_library::{Time, Uuid};
-use koro_sync::{Copied, DeviceState, FolderError, FolderState, SeenDevice, SharedFile, Step};
+use koro_sync::{
+    Copied, DeviceState, End as SyncEnd, Event as SyncEvent, FolderError, FolderState, Kept as DeviceKept,
+    Pace as SyncPace, Schedule, SeenDevice, SharedFile, Space as SharedSpace, Step, Wish as SyncWish,
+};
 
 use crate::library::KoroLibrary;
 
@@ -146,8 +150,19 @@ pub struct SyncOptions {
     /// What the other devices call this one.
     pub device_name: String,
     pub syncs_audio: bool,
-    /// Seconds to wait for downloads when nothing comes any more.
-    pub patience: f64,
+    pub wish: Option<SyncWish>,
+}
+
+/// So long a sync waits for downloads when nothing comes any more.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// What the user asked for beside the sync, once they agreed: both delete something for good.
+#[uniffi::remote(Enum)]
+pub enum SyncWish {
+    /// All files in the folder that an earlier sync found unneeded.
+    CleanUp,
+    /// A device that is used no more. `anyway`: also when something of it is not here.
+    Forget { device: Uuid, anyway: bool },
 }
 
 /// What a sync is doing, with counts of files.
@@ -156,22 +171,32 @@ pub enum SyncStep {
     Fetching { done: u32, total: u32 },
     Merging,
     Publishing { done: u32, total: u32 },
+    Cleaning,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SyncPace {
+    Go,
+    /// There is little time, as when the app is left: what is here is published, and downloads are left for later.
+    Hurry,
+    Stop,
 }
 
 #[uniffi::export(with_foreign)]
 pub trait SyncListener: Send + Sync {
-    /// Says whether to go on.
-    fn step(&self, step: SyncStep) -> bool;
+    /// Says how to go on. Asked all the time.
+    fn step(&self, step: SyncStep) -> SyncPace;
 }
 
 struct Listener(Arc<dyn SyncListener>);
 
 impl koro_sync::SyncObserver for Listener {
-    fn step(&self, step: Step) -> bool {
+    fn step(&self, step: Step) -> SyncPace {
         self.0.step(match step {
             Step::Fetching { done, total } => SyncStep::Fetching { done: done as u32, total: total as u32 },
             Step::Merging => SyncStep::Merging,
             Step::Publishing { done, total } => SyncStep::Publishing { done: done as u32, total: total as u32 },
+            Step::Cleaning => SyncStep::Cleaning,
         })
     }
 }
@@ -208,6 +233,28 @@ pub struct SyncOutcome {
     /// The names of folders, books and texts that were not shared, since something of them is damaged here. Without the chapters of such a
     /// book.
     pub left_out: Vec<String>,
+    /// None when a device said something that could not be read, or there was no time. Nothing was cleaned up then.
+    pub space: Option<SharedSpace>,
+    /// Why the device is still there that was to be forgotten.
+    pub kept: Option<DeviceKept>,
+}
+
+/// Bytes in the folder, without what the devices say.
+#[uniffi::remote(Record)]
+pub struct SharedSpace {
+    pub total: u64,
+    /// Of files that no device needs. They are deleted a week after they were seen like that.
+    pub unneeded: u64,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DeviceKept {
+    /// It shared something that is not here: a file that has not come, or a recording of its own.
+    HasMore,
+    /// Its latest changes are not here.
+    Arriving,
+    /// What it said is damaged or of another version of Koro.
+    Unusable,
 }
 
 /// Shares one library.
@@ -216,6 +263,8 @@ pub struct KoroSync {
     library: Arc<KoroLibrary>,
     /// No lock: the app is called back during a sync.
     is_busy: AtomicBool,
+    /// What the others had published when the last sync began. None before the first.
+    seen: Mutex<Option<HashSet<String>>>,
 }
 
 struct Turn<'a>(&'a AtomicBool);
@@ -244,7 +293,7 @@ fn name(library: &koro_library::Library, id: Uuid) -> Option<String> {
 impl KoroSync {
     #[uniffi::constructor]
     pub fn new(library: Arc<KoroLibrary>) -> Self {
-        Self { library, is_busy: AtomicBool::new(false) }
+        Self { library, is_busy: AtomicBool::new(false), seen: Mutex::default() }
     }
 
     /// Changes nothing.
@@ -268,11 +317,13 @@ impl KoroSync {
             return Err(SyncError::Busy);
         }
         let _turn = Turn(&self.is_busy);
-        let SyncOptions { library, device_name, syncs_audio, patience } = options;
-        let patience = Duration::try_from_secs_f64(patience).unwrap_or_default();
-        let options = koro_sync::Options { library, device_name, syncs_audio, patience };
-        let library = &self.library.0;
-        let outcome = koro_sync::sync(library, &Folder(folder), &options, &Listener(listener))?;
+        let SyncOptions { library, device_name, syncs_audio, wish } = options;
+        let options = koro_sync::Options { library, device_name, syncs_audio, patience: PATIENCE, wish };
+        let (library, folder) = (&self.library.0, Folder(folder));
+        // Before it, and also when it fails: the next one has its time then, and only what comes from now on is a reason.
+        let seen = koro_sync::others(library, &folder)?;
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(seen);
+        let outcome = koro_sync::sync(library, &folder, &options, &Listener(listener))?;
         // Its book says it.
         let chapter = |id: &Uuid| library.entry(*id).is_ok_and(|entry| outcome.left_out.contains(&entry.folder));
         let name = |id: &Uuid| name(library, *id);
@@ -282,7 +333,67 @@ impl KoroSync {
             blocked: outcome.blocked.iter().filter_map(name).collect(),
             left_out: outcome.left_out.iter().filter(|id| !chapter(id)).filter_map(name).collect(),
             devices: outcome.devices,
+            space: outcome.space,
+            kept: outcome.kept,
         })
+    }
+
+    /// Whether another device published since the last sync began. False before the first: that one is due anyway.
+    pub fn has_news(&self, folder: Arc<dyn SyncFolder>) -> Result<bool> {
+        let Some(seen) = self.seen.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return Ok(false) };
+        Ok(!koro_sync::others(&self.library.0, &Folder(folder))?.is_subset(&seen))
+    }
+}
+
+#[uniffi::remote(Enum)]
+pub enum SyncEnd {
+    Complete,
+    /// Files are still on their way.
+    Incomplete,
+    Failed,
+    /// The user stopped it, or the system took the time away.
+    Stopped,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SyncEvent {
+    /// The user changed something here.
+    LibraryChanged,
+    /// Another device published.
+    FolderChanged,
+    /// The app began, or a folder or another setting was chosen.
+    Wanted,
+    /// The user is back in the app.
+    Returned,
+    Began,
+    Ended(SyncEnd),
+}
+
+/// Says when the next sync is due that nobody asked for. It starts nothing: the app tells it what happens, asks after each time
+/// when to sync, and does it then.
+#[derive(uniffi::Object, Default)]
+pub struct KoroSyncSchedule(Mutex<Schedule>);
+
+#[uniffi::export]
+impl KoroSyncSchedule {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn tell(&self, event: SyncEvent) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).tell(event, Instant::now());
+    }
+
+    /// Seconds until then. None as long as there is no reason for one.
+    pub fn due(&self) -> Option<f64> {
+        let due = self.0.lock().unwrap_or_else(PoisonError::into_inner).due()?;
+        Some(due.saturating_duration_since(Instant::now()).as_secs_f64())
+    }
+
+    /// Whether something here may not be published: what goes at once when the app is left.
+    pub fn has_unpublished(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).has_unpublished()
     }
 }
 
@@ -320,16 +431,16 @@ mod tests {
     /// Syncs again from inside of a sync.
     struct Again(Arc<KoroSync>, Arc<Plain>, Uuid);
     impl SyncListener for Again {
-        fn step(&self, _: SyncStep) -> bool {
-            let options = SyncOptions { library: self.2, device_name: String::new(), syncs_audio: true, patience: 0.0 };
-            let again = self.0.sync(self.1.clone(), options, Arc::new(Goes(true)));
-            matches!(again, Err(SyncError::Busy))
+        fn step(&self, _: SyncStep) -> SyncPace {
+            let options = SyncOptions { library: self.2, device_name: String::new(), syncs_audio: true, wish: None };
+            let again = self.0.sync(self.1.clone(), options, Arc::new(Goes(SyncPace::Go)));
+            if matches!(again, Err(SyncError::Busy)) { SyncPace::Go } else { SyncPace::Stop }
         }
     }
 
-    struct Goes(bool);
+    struct Goes(SyncPace);
     impl SyncListener for Goes {
-        fn step(&self, _: SyncStep) -> bool {
+        fn step(&self, _: SyncStep) -> SyncPace {
             self.0
         }
     }
@@ -347,18 +458,19 @@ mod tests {
         let folder = || Arc::new(Plain(koro_sync::DiskFolder::new(&shared)));
         assert!(matches!(mac.look(folder()).unwrap(), FolderState::Empty));
         let library = mac.create_library(folder()).unwrap();
-        let options = || SyncOptions { library, device_name: "One".into(), syncs_audio: true, patience: 0.0 };
+        let options = || SyncOptions { library, device_name: "One".into(), syncs_audio: true, wish: None };
         let new =
             koro_library::FolderProperties { name: "Mine".into(), icon: "star".into(), continuous_playback: true };
         let id = mine.add_folder(new, None, None).unwrap();
-        assert!(matches!(mac.sync(folder(), options(), Arc::new(Goes(false))), Err(SyncError::Cancelled)));
-        mac.sync(folder(), options(), Arc::new(Goes(true))).unwrap();
+        assert!(matches!(mac.sync(folder(), options(), Arc::new(Goes(SyncPace::Stop))), Err(SyncError::Cancelled)));
+        mac.sync(folder(), options(), Arc::new(Goes(SyncPace::Go))).unwrap();
         let outcome = phone.sync(folder(), options(), Arc::new(Again(phone.clone(), folder(), library))).unwrap();
         assert!(outcome.is_complete && outcome.devices[0].name.as_deref() == Some("One"));
         assert_eq!(other.folder(id).unwrap().name, "Mine");
+        assert!(mac.has_news(folder()).unwrap() && !phone.has_news(folder()).unwrap());
 
         let other = SyncOptions { library: Uuid::new_v4(), ..options() };
-        assert!(matches!(mac.sync(folder(), other, Arc::new(Goes(true))), Err(SyncError::OtherLibrary)));
+        assert!(matches!(mac.sync(folder(), other, Arc::new(Goes(SyncPace::Go))), Err(SyncError::OtherLibrary)));
         std::fs::remove_dir_all(&shared).unwrap();
         assert!(matches!(mac.look(folder()), Err(SyncError::AccessLost)));
     }

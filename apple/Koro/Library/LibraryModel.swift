@@ -92,6 +92,7 @@ final class LibraryModel {
             work?.wake()
         }
         player.send(.libraryChanged(changes))
+        sync?.automatic?.libraryChanged(changes)
         if !changes.folderPlaces.isEmpty { hasOldPlaces = true }
         if !changes.folders.isEmpty || hasOldPlaces && lists > 0 { Task { await refresh() } }
     }

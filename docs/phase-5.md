@@ -4,11 +4,14 @@
 
 **State:** 5a is built: `koro-sync`, with a plain folder, and `koro-cli sync`. 5b is built: the settings have the
 folder, a sync by hand and what came of it, and all imports wait for files that are in iCloud alone. The developer synced an iPhone and a Mac by hand through a
-real iCloud Drive (1 January 2027). Staging on another disk than that of the app is not tried. Cleaning up, forgetting a device and the times of
-a sync come with 5c.
+real iCloud Drive (1 January 2027). Staging on another disk than that of the app is not tried. 5c is built: automatic sync, freeing the
+copies of iCloud Drive, cleaning up, and forgetting a device. The developer tried it with an iPhone and a Mac in a real iCloud Drive
+(1 January 2027): a place read on one reaches the other by itself in about half a minute, both ways. An iPhone publishes two seconds after the app is left. A deleted book of
+382 chapters went on both. All copies on the Mac were evicted, and "Delete Now" took 405 files out of the folder and left the 45 that are needed. "Forget Device" is not tried
+there, and whether the iPhone evicts its copies was not seen.
 
 **How 5a is tested.** Besides the written cases, three devices change a library at random and share it through a folder that delays, loses and damages files and
-refuses new ones, and some go back to an older library or an empty one. In the end all have to say the same and everything has to be whole
+refuses new ones, and some go back to an older library or an empty one. At random they also clean up at once and forget each other. In the end all have to say the same and everything has to be whole
 (`KORO_SEEDS=100..400 cargo test -p koro-sync histories` tries others). Another test kills a sync at every call to the folder, one after the other.
 
 **Measured on a Mac** with 39 books and 2,232 chapters, in 2,500 files: the first publication takes 17 s and the other device 8.5 s, both mostly to put every file on the
@@ -87,15 +90,24 @@ objects/ab/<SHA-256>                            texts, documents, timings, audio
 
 13. **The times of koro-swift,** decided in the core for both apps: at launch and on return, 15 s after the last change or 5 minutes after the first, 5 s after another
     device published, and after an incomplete sync in 1, 2, 4 and up to 15 minutes. "Sync Now" always works, and automatic sync can be turned off.
-14. **When the app is left,** changes that are not published yet go at once, without waiting for downloads. In the background nothing
-    is synced, except while Koro plays or makes audio there.
+    What a sync took from another device is no change of this one (`Changes.are_merged`), so a sync starts no other.
+    What another device published is seen by the names of its manifests: no file is opened for that.
+14. **When the app is left,** changes that are not published yet go at once, without waiting for downloads. A sync that runs then is told to hurry (`Pace`): it
+    waits for nothing more, fetches no more audio and does not clean up. In the background nothing
+    is synced, except while Koro plays or makes audio there, and then in the same way.
+    A library opened with `-libraryFolder`, for a trial, never syncs by itself: the folder in the settings is that of the user's own library.
 
 ## Space
 
 15. **On Apple the local copies in iCloud Drive are evicted** after a sync that misses nothing: the library has its own files.
 16. **Objects that no manifest names are deleted 7 days after this device first saw them like that.** The age of the file says nothing: an object can arrive before
     the manifest that names it. As in koro-swift every manifest is read again right before, and one that cannot be read, or a book whose files are not known,
-    stops the cleaning. After a day without a look the device first watches for half an hour. "Delete Now" and "Forget Device" ask first.
+    stops the cleaning. They need not be fetched for that: no manifest is ever changed, so it is enough that the folder lists none which this sync did not read,
+    and no earlier one of this device that could not be deleted.
+    Since when an object is unneeded is kept in the library, for one shared folder. After a day without a look the device first watches for half an hour. "Delete Now" asks first and
+    takes only what an earlier sync had found: what is new can have been put a moment ago.
+    **"Forget Device"** deletes the manifests of a device, which would keep its files for ever. It asks first, and once more when something the device shared is
+    not here: a file, a recording of its own, a text that does not go with the recording here, its latest manifest, or one that cannot be read.
 17. **"Sync Audio" can be turned off on a device,** as in koro-swift. It then puts no audio in the folder and fetches none for a chapter without a file. Recordings are audio like
     any other. Texts, titles and places go on as before.
     Audio that is missing here is looked for by the device's own records, so it still comes when the device that made it was forgotten.

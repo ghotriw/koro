@@ -9,12 +9,14 @@
 //!
 //! No thread is started here, and every call blocks the one it is made on.
 
+mod clean;
 mod disk;
 mod fetch;
 mod folder;
 mod layout;
 mod manifest;
 mod publish;
+mod schedule;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -22,7 +24,10 @@ mod tests;
 pub use disk::DiskFolder;
 pub use folder::{Copied, FolderError, SharedFile, SharedFolder};
 pub use layout::{FolderState, create_library, look};
-pub use sync::{DeviceState, Options, Outcome, SeenDevice, Silent, Step, SyncObserver, sync};
+pub use schedule::{End, Event, Schedule};
+pub use sync::{
+    DeviceState, Kept, Options, Outcome, Pace, SeenDevice, Silent, Space, Step, SyncObserver, Wish, others, sync,
+};
 
 use koro_library::Uuid;
 

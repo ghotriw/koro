@@ -1,13 +1,13 @@
 //! What a sync needs of the library beside the merge: the objects its records name, this device's ID, and what this device
 //! published.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use koro_book::{hash_of_file, sha256_hex};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 
 use crate::error::Result;
@@ -27,10 +27,20 @@ const TABLES: &str = "
         contents TEXT NOT NULL,
         deleted_at INTEGER
     ) STRICT;
+    -- Objects of the shared folder that no device names, and since when this one has seen them like that.
+    CREATE TABLE IF NOT EXISTS unneeded (hash TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT;
+    -- The looks for them: of which shared library, the first since the last long gap, and the last.
+    CREATE TABLE IF NOT EXISTS looks (library BLOB NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL) STRICT;
 ";
 
 /// A folder can list a file for a while after it was deleted. So long it is known as this device's own.
-const REMEMBERED: i64 = 30 * 24 * 3_600_000;
+const REMEMBERED: i64 = 30 * DAY;
+const DAY: i64 = 24 * 3_600_000;
+/// So long an object has to be seen unneeded. Its own age says nothing: it can arrive before the manifest that names it.
+const GRACE: i64 = 7 * DAY;
+/// Nothing may arrive while the app is closed for long, and what came meanwhile needs some time after that.
+const LONGEST_GAP: i64 = DAY;
+const WARM_UP: i64 = 30 * 60_000;
 
 pub fn prepare(store: &Connection) -> Result<()> {
     store.execute_batch(TABLES)?;
@@ -142,6 +152,9 @@ impl Manifest {
         are_unique(self.folders.iter().map(|folder| folder.id))
             && are_unique(self.entries.iter().map(|entry| entry.id))
             && are_unique(self.notes.iter().map(|note| note.id))
+            // Or its images would seem to be needed by nobody.
+            && (self.folders.iter())
+                .all(|folder| folder.book_data_hash.is_none() || self.book_images.contains_key(&folder.id))
             && are_unique(self.tombstones.iter().map(|tombstone| tombstone.id))
             && { versions }.all(|version| (0..1 << 53).contains(&version))
     }
@@ -207,6 +220,7 @@ impl Library {
             return Ok(());
         }
         self.change(|change| {
+            change.is_merge = true;
             for mut entry in EntryRecord::all(change)?.into_iter().filter(is_lost) {
                 entry.audio_file = None;
                 entry.save(change)?;
@@ -256,6 +270,56 @@ impl Library {
                 change.execute("UPDATE published SET deleted_at = ? WHERE hash = ?", (change.now, hash))?;
             }
             change.execute("DELETE FROM published WHERE deleted_at < ?", [Time(change.now.0 - REMEMBERED)])?;
+            Ok(())
+        })
+    }
+
+    /// Takes the objects of a shared library that nobody needs now. Returns those that an earlier look had found, and those that have
+    /// not been needed for long enough.
+    pub fn watch_unneeded(
+        &self,
+        shared: Uuid,
+        hashes: &HashSet<String>,
+        now: Time,
+    ) -> Result<(HashSet<String>, HashSet<String>)> {
+        self.change(|change| {
+            let looks = change.query_row("SELECT first, last FROM looks WHERE library = ?", [shared], |row| {
+                Ok((row.get::<_, Time>(0)?, row.get::<_, Time>(1)?))
+            });
+            let looks = looks.optional()?;
+            if looks.is_none() {
+                change.execute("DELETE FROM unneeded", [])?;
+            }
+            // Also when the clock was set back.
+            let goes_on = |last: Time| (0..=LONGEST_GAP).contains(&(now.0 - last.0));
+            let first = looks.filter(|&(_, last)| goes_on(last)).map_or(now, |(first, _)| first);
+            change.execute("DELETE FROM looks", [])?;
+            change.execute("INSERT INTO looks VALUES (?, ?, ?)", (shared, first, now))?;
+
+            let mut query = change.prepare("SELECT hash, since FROM unneeded")?;
+            let known = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let known = known.collect::<rusqlite::Result<HashMap<String, Time>>>()?;
+            for hash in known.keys().filter(|hash| !hashes.contains(*hash)) {
+                change.execute("DELETE FROM unneeded WHERE hash = ?", [hash])?;
+            }
+            for hash in hashes {
+                // A clock that was set back must not keep one for ever.
+                let sql = "INSERT INTO unneeded VALUES (?1, ?2) ON CONFLICT DO UPDATE SET since = min(since, ?2)";
+                change.execute(sql, (hash, now))?;
+            }
+            let is_due = |since: &Time| now.0 - since.0 >= GRACE && now.0 - first.0 >= WARM_UP;
+            let known: HashMap<_, _> = known.into_iter().filter(|(hash, _)| hashes.contains(hash)).collect();
+            let due = known.iter().filter(|(_, since)| is_due(since)).map(|(hash, _)| hash.clone()).collect();
+            Ok((known.into_keys().collect(), due))
+        })
+    }
+
+    /// After they were deleted: one that is put again begins anew.
+    pub fn forget_unneeded(&self, hashes: &[String]) -> Result<()> {
+        self.change(|change| {
+            for hash in hashes {
+                change.execute("DELETE FROM unneeded WHERE hash = ?", [hash])?;
+            }
             Ok(())
         })
     }

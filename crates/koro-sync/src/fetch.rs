@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use koro_library::{Library, Object, Objects, Uuid};
 
+use crate::Result;
 use crate::folder::{Copied, SharedFolder};
 use crate::layout::{OBJECTS, object, parse_object};
-use crate::sync::{Step, SyncObserver};
-use crate::{Error, Result};
+use crate::sync::{Step, SyncObserver, tell};
 
 /// So long a wait lasts before the folder is asked again, whatever it says.
 const LOOK: Duration = Duration::from_secs(2);
@@ -64,26 +64,29 @@ impl<'a> Fetch<'a> {
     }
 
     /// Brings objects that are not here yet, and returns how many came. Each is asked for once in a sync.
-    pub fn bring_objects(&mut self, hashes: impl IntoIterator<Item = String>) -> Result<usize> {
+    pub fn bring_objects(&mut self, hashes: impl IntoIterator<Item = String>, is_audio: bool) -> Result<usize> {
         let is_wanted = |hash: &String| !self.here.contains_key(hash) && !self.damaged.contains(hash);
         let wanted: Vec<_> = hashes
             .into_iter()
             .filter(|hash| is_wanted(hash) && (is_empty(hash) || self.listed.contains(hash)))
             .filter_map(|hash| Some(Wanted { name: object(&hash)?, hash }))
             .collect();
-        self.bring(wanted)
+        self.bring(wanted, is_audio)
     }
 
-    /// Asks for all of them at once and takes them as they come, so that one which does not come holds up no other.
-    pub fn bring(&mut self, mut wanted: Vec<Wanted>) -> Result<usize> {
+    /// Asks for all of them at once and takes them as they come, so that one which does not come holds up no other. In a hurry only what is
+    /// here already is taken, and no audio, which can be a lot.
+    pub fn bring(&mut self, mut wanted: Vec<Wanted>, is_audio: bool) -> Result<usize> {
         let total = wanted.len();
         let mut came = 0;
         let mut last = Instant::now();
         loop {
             let mut coming = vec![];
+            let mut hurries = false;
             for file in wanted {
-                if !self.observer.step(Step::Fetching { done: came, total }) {
-                    return Err(Error::Cancelled);
+                hurries = tell(self.observer, Step::Fetching { done: came, total })?;
+                if hurries && is_audio {
+                    return Ok(came);
                 }
                 match self.take(&file)? {
                     Copied::Here => (came, last) = (came + 1, Instant::now()),
@@ -92,7 +95,8 @@ impl<'a> Fetch<'a> {
                 }
             }
             let waited = last.elapsed();
-            if coming.is_empty() {
+            // Not for good: the user can be back before the next file.
+            if coming.is_empty() || hurries {
                 return Ok(came);
             }
             if waited >= self.patience {
