@@ -29,6 +29,7 @@ impl DiskFolder {
     }
 
     fn add_files(&self, folder: &Path, name: &str, files: &mut Vec<SharedFile>) -> std::io::Result<()> {
+        let before = files.len();
         for item in fs::read_dir(folder)? {
             let item = item?;
             let own = item.file_name().to_string_lossy().into_owned();
@@ -42,6 +43,9 @@ impl DiskFolder {
             } else {
                 files.push(SharedFile { name, size: item.metadata()?.len() });
             }
+        }
+        if files.len() == before && !name.is_empty() {
+            files.push(SharedFile { name: name.into(), size: 0 });
         }
         Ok(())
     }

@@ -4,6 +4,7 @@
 mod library;
 mod player;
 mod speech;
+mod sync;
 mod work;
 
 use std::ops::{ControlFlow, Deref, DerefMut};

@@ -25,6 +25,7 @@ koro-book.workspace = true
 koro-library.workspace = true
 koro-playback.workspace = true
 koro-speech.workspace = true
+koro-sync.workspace = true
 koro-work.workspace = true
 thiserror.workspace = true
 uniffi.workspace = true

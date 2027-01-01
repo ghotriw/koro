@@ -69,7 +69,7 @@ impl Shared {
     }
 
     fn names(&self, prefix: &str) -> Vec<String> {
-        self.disk.list(prefix).unwrap().into_iter().map(|file| file.name).collect()
+        self.disk.list(prefix).unwrap().into_iter().map(|file| file.name).filter(|name| !name.ends_with('/')).collect()
     }
 
     fn manifests(&self, device: &Device) -> Vec<String> {

@@ -29,6 +29,8 @@ final class LibraryModel {
     let models: ModelsModel?
     /// What makes audio; none in most tests.
     let work: WorkModel?
+    /// What shares it with other devices; none in most tests.
+    let sync: SyncModel?
     /// What the lock screen shows of it.
     let nowPlaying: NowPlayingPublisher
 
@@ -53,12 +55,13 @@ final class LibraryModel {
     init(
         _ core: any KoroLibraryProtocol, player: any KoroPlayerProtocol, models: ModelsModel? = nil, work: WorkModel? = nil,
         sound: any SoundOutput,
-        lockScreen: (any LockScreen)? = nil, background: (any BackgroundTime)? = nil
+        lockScreen: (any LockScreen)? = nil, background: (any BackgroundTime)? = nil, sync: SyncModel? = nil
     ) {
         self.core = core
         storage = player
         self.models = models
         self.work = work
+        self.sync = sync
         self.player = PlayerModel(player, sound: sound, background: background)
         nowPlaying = NowPlayingPublisher(lockScreen)
         self.player.store = { [weak self] in self?.store() }
@@ -69,6 +72,7 @@ final class LibraryModel {
         }
         self.player.wantsFile = { [weak self] in self?.alignToListen($0) }
         self.player.speechEnded = { [weak work] in work?.wake() }
+        sync?.stores = { [weak self] in await self?.storeAll() }
         work?.failed = { [weak self] in self?.show($0) }
         nowPlaying.press = { [weak self] in self?.player.press($0, from: .system) }
         core.setObserver(observer: Observer(library: self))
@@ -193,9 +197,11 @@ final class LibraryModel {
     }
 
     /// The app is about to be stopped: returns when all that the user did is stored.
-    func leave(_ event: PlayerEvent) async {
+    func leave(_ event: PlayerEvent) async { await storeAll(after: event) }
+
+    private func storeAll(after event: PlayerEvent? = nil) async {
         player.tellPlaces()
-        player.send(event)
+        if let event { player.send(event) }
         await player.settle()
         store()
         try? await inOrder { _ in }
@@ -227,6 +233,7 @@ final class LibraryModel {
             return true
         } catch is CancellationError {
         } catch LibraryError.Cancelled {
+        } catch CocoaError.userCancelled {
         } catch {
             show(error.text, in: window)
         }
@@ -273,12 +280,12 @@ final class LibraryModel {
         return Task {
             await attempt(in: window) {
                 let listener = Listener(library: self, isCancelled: isCancelled)
-                let outcome = try await blocking { [core] in
-                    let scoped = file.startAccessingSecurityScopedResource()
-                    defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                    let path = file.path(percentEncoded: false)
-                    let request = ImportRequest(file: path, fileName: file.lastPathComponent, parent: parent, speech: voice)
-                    return try core.importBook(request: request, listener: listener)
+                let outcome = try await blocking { [core, isCancelled] in
+                    try FileAccess.reading(file, isCancelled: isCancelled) { there in
+                        let path = there.path(percentEncoded: false)
+                        let request = ImportRequest(file: path, fileName: file.lastPathComponent, parent: parent, speech: voice)
+                        return try core.importBook(request: request, listener: listener)
+                    }
                 }
                 if !outcome.losses.isEmpty {
                     let some = outcome.losses.prefix(8).joined(separator: ", ")
@@ -303,13 +310,28 @@ final class LibraryModel {
     func addTextFiles(_ files: [URL], to folder: String, in window: WindowModel) {
         Task {
             await attempt(in: window) {
+                // Read before it is their turn: one that iCloud has to bring must not hold up other changes.
+                let copies = await blocking {
+                    files.map { file in
+                        Result {
+                            let copy = URL.temporaryDirectory.appending(path: UUID().uuidString)
+                            try FileAccess.reading(file, longest: FileAccess.short) {
+                                // A folder that was dropped here would be copied with all that is in it.
+                                guard try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                                    throw LibraryError.Failed(reason: String(localized: "it is no text file"))
+                                }
+                                try FileManager.default.copyItem(at: $0, to: copy)
+                            }
+                            return copy
+                        }
+                    }
+                }
                 let failed = try await inOrder { core in
-                    files.compactMap { file -> String? in
-                        let scoped = file.startAccessingSecurityScopedResource()
-                        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                        let path = file.path(percentEncoded: false)
+                    zip(files, copies).compactMap { file, copy -> String? in
                         do {
-                            _ = try core.addTextFile(folder: folder, file: path, name: file.lastPathComponent)
+                            let copy = try copy.get()
+                            defer { try? FileManager.default.removeItem(at: copy) }
+                            _ = try core.addTextFile(folder: folder, file: copy.path(percentEncoded: false), name: file.lastPathComponent)
                             return nil
                         } catch {
                             return "\(file.lastPathComponent): \(error.text)"

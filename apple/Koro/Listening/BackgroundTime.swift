@@ -12,10 +12,13 @@ protocol BackgroundTime: AnyObject {
 #if os(iOS)
     final class BackgroundTask: BackgroundTime {
         private var id = UIBackgroundTaskIdentifier.invalid
+        private let name: String
+
+        init(_ name: String) { self.name = name }
 
         func hold(_ expires: @escaping @MainActor @Sendable () -> Void) {
             guard id == .invalid else { return }
-            id = UIApplication.shared.beginBackgroundTask(withName: "Preparing speech", expirationHandler: expires)
+            id = UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expires)
         }
 
         func letGo() {

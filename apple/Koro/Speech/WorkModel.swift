@@ -104,19 +104,11 @@ final class WorkModel {
         guard copying.insert(entry).inserted else { throw LibraryError.Failed(reason: "another file is still being copied for this text") }
         defer { copying.remove(entry) }
         try await blocking { [core, folder] in
-            let scoped = file.startAccessingSecurityScopedResource()
-            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
             let free = SystemTools(folder: folder) { _, _ in }.freeSpace()
-            // Another app can still be loading or writing it, such as iCloud Drive.
-            var (refused, result) = (NSError?.none, Result<Void, any Error>?.none)
-            NSFileCoordinator().coordinate(readingItemAt: file, error: &refused) { there in
-                result = Result {
-                    try core.chooseFile(
-                        entry: entry, file: there.path(percentEncoded: false), name: file.lastPathComponent, format: format, free: free)
-                }
+            try FileAccess.reading(file) { there in
+                try core.chooseFile(
+                    entry: entry, file: there.path(percentEncoded: false), name: file.lastPathComponent, format: format, free: free)
             }
-            guard let result else { throw refused ?? CocoaError(.fileReadUnknown) }
-            try result.get()
         }
     }
 

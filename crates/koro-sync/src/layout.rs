@@ -59,7 +59,9 @@ pub fn look(folder: &dyn SharedFolder) -> Result<FolderState> {
     let files = folder.list("")?;
     let id = |name: &str| parse_id(name.strip_prefix(LIBRARY)?.strip_suffix(".json")?);
     let libraries: Vec<_> = files.iter().filter_map(|file| id(&file.name)).collect();
-    let is_own = |name: &str| parse_manifest(name).is_some() || parse_object(name).is_some();
+    let is_folder =
+        |name: &str| name.ends_with('/') && [LIBRARY, DEVICES, OBJECTS].iter().any(|own| name.starts_with(own));
+    let is_own = |name: &str| parse_manifest(name).is_some() || parse_object(name).is_some() || is_folder(name);
     Ok(match libraries[..] {
         [id] => FolderState::Library(id),
         [] if files.is_empty() => FolderState::Empty,

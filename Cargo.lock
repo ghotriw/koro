@@ -1031,6 +1031,7 @@ dependencies = [
  "koro-library",
  "koro-playback",
  "koro-speech",
+ "koro-sync",
  "koro-work",
  "rusqlite",
  "tempfile",

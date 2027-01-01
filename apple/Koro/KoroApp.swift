@@ -57,7 +57,7 @@ struct KoroApp: App {
         #if os(macOS)
             Settings {
                 if let library = launcher.library, let models = library.models {
-                    SettingsScreen(models: models, player: library.player).frame(width: 480, height: 560)
+                    SettingsScreen(models: models, player: library.player, sync: library.sync).frame(width: 480, height: 560)
                         .preferredColorScheme(appearance.scheme)
                 }
             }
@@ -152,9 +152,11 @@ final class Launcher {
     private init() { Task { await open() } }
 
     #if os(iOS)
-        private static let background: (any BackgroundTime)? = BackgroundTask()
+        private static let background: (any BackgroundTime)? = BackgroundTask("Preparing speech")
+        private static let syncing: (any BackgroundTime)? = BackgroundTask("Syncing")
     #else
         private static let background: (any BackgroundTime)? = nil
+        private static let syncing: (any BackgroundTime)? = nil
     #endif
 
     #if os(iOS)
@@ -196,7 +198,8 @@ final class Launcher {
             #endif
             let library = LibraryModel(
                 core, player: player, models: models, work: making, sound: SystemSound(player),
-                lockScreen: SystemLockScreen(), background: Self.background)
+                lockScreen: SystemLockScreen(), background: Self.background,
+                sync: SyncModel(KoroSync(library: core), background: Self.syncing))
             state = .open(library)
             for file in waiting { library.importBook(file) }
             waiting = []
@@ -261,7 +264,7 @@ extension Error {
         if case .NoSpace(let needed) = self as? LibraryError {
             return String(localized: "Not enough space: \(Int64(clamping: needed).formatted(.byteCount(style: .file))) are needed")
         }
-        let ofTheCore = (self as? LibraryError)?.description ?? (self as? ModelsError)?.text
+        let ofTheCore = (self as? LibraryError)?.description ?? (self as? ModelsError)?.text ?? (self as? SyncError)?.text
         guard let text = ofTheCore, let first = text.first else { return localizedDescription }
         return first.uppercased() + text.dropFirst()
     }

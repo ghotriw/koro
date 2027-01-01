@@ -33,6 +33,32 @@ final class ReadingTests: XCTestCase {
         XCTAssert(app.staticTexts["Nothing Here Yet"].waitForExistence(timeout: 10))
     }
 
+    /// Nothing is shared before the user chose a folder. What follows is tested with the real core, without an interface.
+    @MainActor
+    func testSyncingBeginsWithAFolder() throws {
+        continueAfterFailure = false
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path()]
+        app.launch()
+        app.buttons["Settings"].firstMatch.tap()
+        let choose = app.buttons["Choose Folder…"]
+        for _ in 0..<4 where !choose.isHittable { app.swipeUp() }
+        XCTAssert(choose.isHittable)
+        keep(app, "sync")
+        choose.tap()
+        // The dialog of the system opens, and goes again.
+        let cancel = app.navigationBars.buttons["Cancel"].firstMatch
+        XCTAssert(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssert(choose.waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testABookOpensWhereItWasLeft() throws {
         continueAfterFailure = false

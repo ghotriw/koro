@@ -8,7 +8,8 @@ pub type Result<T, E = FolderError> = std::result::Result<T, E>;
 /// Files by their names, such as `objects/ab/ab…`, always with `/`. A name is never given other contents, but for an object
 /// that was damaged, which is deleted and put again.
 pub trait SharedFolder: Send + Sync {
-    /// Every file whose name begins with `prefix`, also those whose contents are not on this device yet.
+    /// Every file whose name begins with `prefix`, also those whose contents are not on this device yet. A folder with nothing in
+    /// it is listed as `devices/`: what belongs there can still be on its way.
     fn list(&self, prefix: &str) -> Result<Vec<SharedFile>>;
 
     /// Copies the file to `destination`, a path on this device. One that is not here yet is asked for, and comes later:

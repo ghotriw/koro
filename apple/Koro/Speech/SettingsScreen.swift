@@ -5,6 +5,7 @@ struct SettingsScreen: View {
     @AppStorage("appearance") private var appearance = AppAppearance.system
     let models: ModelsModel
     let player: PlayerModel
+    let sync: SyncModel?
 
     var body: some View {
         Form {
@@ -20,6 +21,7 @@ struct SettingsScreen: View {
                 footer: "Reads whatever has no audio and no voice of its own."
             ) { player.choose($0) }
             RecordingSettingsSection()
+            if let sync { SyncSection(sync: sync) }
             Section {
                 ForEach(models.facts.names, id: \.self) { ModelRow(name: $0, models: models, deletes: true) }
             } header: {
@@ -28,6 +30,7 @@ struct SettingsScreen: View {
                 Text("They work on this device, without a network. Audio that was made stays when they are deleted.")
             }
         }
+        .task { await sync?.open() }
         .koroControls()
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -38,11 +41,12 @@ struct SettingsScreen: View {
 struct SettingsSheet: View {
     let models: ModelsModel
     let player: PlayerModel
+    let sync: SyncModel?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            SettingsScreen(models: models, player: player)
+            SettingsScreen(models: models, player: player, sync: sync)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }

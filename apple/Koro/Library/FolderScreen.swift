@@ -211,7 +211,7 @@ struct FolderScreen: View {
                         SettingsLink { Label("Settings", systemImage: "gearshape") }
                     #else
                         Button("Settings", systemImage: "gearshape") { showsSettings = true }
-                            .sheet(isPresented: $showsSettings) { SettingsSheet(models: models, player: library.player) }
+                            .sheet(isPresented: $showsSettings) { SettingsSheet(models: models, player: library.player, sync: library.sync) }
                     #endif
                 }
             }

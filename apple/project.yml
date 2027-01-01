@@ -51,7 +51,8 @@ targets:
       path: generated/Koro.entitlements
       properties:
         com.apple.security.app-sandbox: true
-        com.apple.security.files.user-selected.read-only: true
+        # Books to import, and the folder to sync through.
+        com.apple.security.files.user-selected.read-write: true
         # The Mac downloads the models.
         com.apple.security.network.client: true
     settings:

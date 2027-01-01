@@ -141,4 +141,14 @@ import Testing
         #expect(library.noteRevision == 1)
         #expect(library.entryRevision == 1)
     }
+
+    /// With all that is in it, before the core says that it is no text.
+    @Test func aFolderThatIsDroppedIsNotCopied() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        library.addTextFiles([folder], to: "folder", in: first)
+        while first.problem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(first.problem?.contains("It is no text file") == true)
+    }
 }

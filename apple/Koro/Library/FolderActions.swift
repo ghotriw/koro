@@ -82,6 +82,8 @@ struct FolderEditor: View {
     @State private var isChoosingFile = false
     /// The photo can be in iCloud.
     @State private var isLoadingPhoto = false
+    /// As `photo`, from Files.
+    @State private var file: URL?
     @State private var isSaving = false
     @State private var error: String?
 
@@ -137,13 +139,17 @@ struct FolderEditor: View {
             .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.image]) { result in
                 guard case .success(let file) = result else { return }
                 forgetPhoto()
-                let scoped = file.startAccessingSecurityScopedResource()
-                defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                use(Images.cover(of: file, book: folder?.kind == .book))
+                (self.file, isLoadingPhoto) = (file, true)
+                Task { [isBook = folder?.kind == .book] in
+                    let image = await blocking { try? FileAccess.reading(file, longest: FileAccess.short) { Images.cover(of: $0, book: isBook) } }
+                    guard file == self.file else { return }
+                    forgetPhoto()
+                    use(image)
+                }
             }
             .onChange(of: photo) { _, photo in
                 guard let photo else { return }
-                isLoadingPhoto = true
+                (file, isLoadingPhoto) = (nil, true)
                 Task {
                     let image = (try? await photo.loadTransferable(type: Data.self))
                         .flatMap { Images.cover(of: $0, book: folder?.kind == .book) }
@@ -188,7 +194,7 @@ struct FolderEditor: View {
 
     /// Another choice came after it: a photo that is still on its way must not replace that one.
     private func forgetPhoto() {
-        photo = nil
+        (photo, file) = (nil, nil)
         isLoadingPhoto = false
     }
 

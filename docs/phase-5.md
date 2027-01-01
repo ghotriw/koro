@@ -2,7 +2,9 @@
 
 **Agreed before code** (1 January 2027).
 
-**State:** 5a is built: `koro-sync`, with a plain folder, and `koro-cli sync`. The apps do not use it yet. Cleaning up, forgetting a device and the times of
+**State:** 5a is built: `koro-sync`, with a plain folder, and `koro-cli sync`. 5b is built: the settings have the
+folder, a sync by hand and what came of it, and all imports wait for files that are in iCloud alone. The developer synced an iPhone and a Mac by hand through a
+real iCloud Drive (1 January 2027). Staging on another disk than that of the app is not tried. Cleaning up, forgetting a device and the times of
 a sync come with 5c.
 
 **How 5a is tested.** Besides the written cases, three devices change a library at random and share it through a folder that delays, loses and damages files and

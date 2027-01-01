@@ -92,3 +92,15 @@ fn a_file_put_beside_a_library_stops_nothing_and_stays() {
     assert_same(&[&mac, &phone]);
     assert!(folder.names("").contains(&"holiday.jpg".to_owned()));
 }
+
+/// iCloud can bring the folders before what is in them.
+#[test]
+fn folders_without_files_are_a_library_still_arriving() {
+    for name in ["library", "devices", "objects/ab", "holiday"] {
+        let (folder, mac) = (Shared::new(), Device::new());
+        std::fs::create_dir_all(folder.root.path().join(name)).unwrap();
+        let state = if name == "holiday" { FolderState::OtherFiles } else { FolderState::Arriving };
+        assert_eq!(look(&folder).unwrap(), state, "{name}");
+        assert!(create_library(&mac, &folder).is_err());
+    }
+}
