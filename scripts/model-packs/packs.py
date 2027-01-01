@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 PHONON = ("gradium/phonon-40m-en", "7f272ab628805f627d4551034d9b7be3555723e9")
-VOICES = ("gradium/phonon-voices", "a0637bef1714e5a42545a52932fedd71ed9ed522")
+VOICES = ("gradium/phonon-voices", "6eb682034a8b7ddf8b0cc14664975b93f1bcb403")
 # Narrators. The "characters" of the catalog are roles.
 LOCALES = ("en-us", "en-gb")
 # The head and the shift that ptts has for this checkpoint.
@@ -87,9 +87,14 @@ def gated(name, folder):
     subprocess.run(["hf", "download", repository, name, "--revision", revision, "--local-dir", str(folder)], check=True)
 
 
+def catalog_folder():
+    """One for each revision, or a new one would be made of the old files."""
+    return SOURCES / f"catalog-{VOICES[1]}"
+
+
 def prepare_catalog():
     """The narrators as Gradium publishes them, each under its name, which is what the engine calls it. Gives the names."""
-    folder = SOURCES / "catalog"
+    folder = catalog_folder()
     catalog = folder / "voices.jsonl"
     if not catalog.is_file():
         fetch(hub(VOICES, "voices.jsonl"), catalog)
@@ -147,7 +152,7 @@ def prepare_phonon_apple():
     voices = SOURCES / "narrators"
     shutil.rmtree(voices, ignore_errors=True)
     for name in names:
-        copy(SOURCES / "catalog" / f"{name}.safetensors", voices / f"{name}.safetensors")
+        copy(catalog_folder() / f"{name}.safetensors", voices / f"{name}.safetensors")
     address, tag = EXPORTER
     source = SOURCES / f"xn-ptts-{tag}"
     if not source.is_dir():

@@ -302,12 +302,12 @@ recording: other audio that came meanwhile stays. So does that of a chapter whos
 
 24. **Two packs for each system,** `phonon` and `aligner`, each with a manifest in the core: address, commit, size and SHA-256 of every
     file, and the version of the model, and how much it takes once it was used: Core ML keeps a compiled copy beside the files of `phonon`,
-    242 MB together. That is what the check of the space, the settings and "Delete" count. The voices are read from it, so one can be chosen before the download. Offered
-    are the 25 narrators, as in koro-swift; the pack for Apple also has 12 characters.
+    250 MB together. That is what the check of the space, the settings and "Delete" count. The voices are read from it, so one can be chosen before the download. Offered
+    are the 30 narrators of the catalog, five more than in koro-swift.
 
     | | Apple | Android |
     |---|---|---|
-    | `phonon` | On Hugging Face, from koro-swift, 135 MB | [The q8 weights and 25 voices](https://huggingface.co/ghotriw/koro-phonon-40m-en-cpu), 81 MB |
+    | `phonon` | On Hugging Face, from koro-swift, 133 MB | [The q8 weights and 30 voices](https://huggingface.co/ghotriw/koro-phonon-40m-en-cpu), 83 MB |
     | `aligner` | [Compiled by speech-align](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en), 28 MB | In the same repository, 46 MB |
 
     speech-align publishes all formats in one repository. Koro pins one commit and downloads only the files for its platform.

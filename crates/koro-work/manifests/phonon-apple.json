@@ -2,18 +2,18 @@
   "id": "phonon",
   "version": "phonon-40m-en",
   "repository": "ghotriw/koro-phonon-40m-en-coreml",
-  "revision": "08ce5e32cefb4160c06c4d292bd4344fedc9e896",
+  "revision": "259e272054c5ae3dafdc82ea29f8665eee24113c",
   "unpacked": 116632453,
   "files": [
     {
       "path": "bundle.json",
-      "size": 9128,
-      "sha256": "dccd1a780217bcb1fd386b2737406c765d466467bfd9b7756e879f34880892d9"
+      "size": 7655,
+      "sha256": "09d99749096a039cf6bd2d65b713507abedd5ea78f2594f0d25414dca4019e69"
     },
     {
       "path": "flow-c1200.mlpackage/Data/com.apple.CoreML/model.mlmodel",
       "size": 1063664,
-      "sha256": "49b5fb5928d746a4900c6d315ca7753c75b2cf168d9fbbae6ddc0d91e75c15ac"
+      "sha256": "4dae9159d717ef66315c677633b0f491103783abb6eecec698be699d15af1fde"
     },
     {
       "path": "flow-c1200.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
@@ -23,7 +23,7 @@
     {
       "path": "flow-c1200.mlpackage/Manifest.json",
       "size": 534,
-      "sha256": "1ac343b210abb082928f67fffe89dd94754b20620a54a37ea065cee66f313df5"
+      "sha256": "1209f88997a9a5eea69fda76603c7a3e70b92a48465d58f54ac14c69d55e6fc2"
     },
     {
       "path": "host.safetensors",
@@ -33,7 +33,7 @@
     {
       "path": "mimi-c266.mlpackage/Data/com.apple.CoreML/model.mlmodel",
       "size": 391337,
-      "sha256": "b08916d2e6527acaf8ba1e84e62497690defb993bf1fedfcb3650f63f8031824"
+      "sha256": "16015996b5516438e7feceeaf02810ff40b9a6242ae703313002fef3abca5978"
     },
     {
       "path": "mimi-c266.mlpackage/Data/com.apple.CoreML/weights/weight.bin",
@@ -43,7 +43,7 @@
     {
       "path": "mimi-c266.mlpackage/Manifest.json",
       "size": 534,
-      "sha256": "489d734eb31a3077c0c876fbd9f5c26bb26a6c94861f9f8c31e6e5ebdb0d6a95"
+      "sha256": "339074c03e3e32ea3367f308f594ee2b2da8bdd4e11c2d877ed603794dd0bf08"
     },
     {
       "path": "tokenizer.json",
@@ -56,19 +56,14 @@
       "sha256": "79294099848e8df56d81a4f14ccbeaae4759ba40a1ab8b1df87eefd86e745d44"
     },
     {
-      "path": "voices/Azgorath.safetensors",
+      "path": "voices/Brooklyn.safetensors",
       "size": 256080,
-      "sha256": "22b51f2f86184dca5e625a1b3c738e0f990eba46a44cb8bd26c437b73c8c2597"
+      "sha256": "46da1537e3aa7e572b4122e4550b4d36bdbddc93b7422578796b91dd4e656d32"
     },
     {
       "path": "voices/Bryony.safetensors",
       "size": 256080,
       "sha256": "0cf8cd6cfa31300fe2f78b5515af5cf7eb6b37a009e07d23137e4d8c6043c889"
-    },
-    {
-      "path": "voices/Captain Silas Blackwater.safetensors",
-      "size": 256080,
-      "sha256": "523283f1d74b28d0cfcd516167b11878ec024cd348d4cf26648c268524381a37"
     },
     {
       "path": "voices/Delia.safetensors",
@@ -96,24 +91,9 @@
       "sha256": "9b6d552f476b2a47f92dd627bd994b0b4983963e951cc9c9fa23f27d3368b88b"
     },
     {
-      "path": "voices/Fairy Godmother.safetensors",
-      "size": 256080,
-      "sha256": "8e2dc4ad6dfddd85649f75622b196c189991d41866f66244f01bd70ba46d2572"
-    },
-    {
-      "path": "voices/Fennick the Young Elf.safetensors",
-      "size": 256080,
-      "sha256": "212f6f1e2b5f2f4a1a797200f8c7cfcd92d6223288bf6b82f87068b094d4139c"
-    },
-    {
       "path": "voices/Freya.safetensors",
       "size": 256080,
       "sha256": "56a9bfeb9718b5053d4f82ca970cda831a1045bfe879fe4a2d0c9c8fc92a70f8"
-    },
-    {
-      "path": "voices/Grub the Ogre.safetensors",
-      "size": 256080,
-      "sha256": "25abc32b79332770c015f7063eb16197f9dbeb0165a24c22bf8770b1b2914d33"
     },
     {
       "path": "voices/Hadley.safetensors",
@@ -151,9 +131,9 @@
       "sha256": "6156e22aadb89b0abb126e8ccc4bc811c6b17cf2230001453e8ff55ff9856da4"
     },
     {
-      "path": "voices/Master Aldric.safetensors",
+      "path": "voices/Marlowe.safetensors",
       "size": 256080,
-      "sha256": "b1903b2141cc9612696009d65988fa7ead1c1dfc2042e13134c729f71706d51c"
+      "sha256": "d704c91aabb6649a3fff7248511320bbe421c9bb7604ff87bd5100342d71c923"
     },
     {
       "path": "voices/Micah.safetensors",
@@ -166,16 +146,6 @@
       "sha256": "2379bc4126001f0adfe6bb193c378b03aa25c084f43e59a29430a98123dc5918"
     },
     {
-      "path": "voices/Morwenna of the Deep.safetensors",
-      "size": 256080,
-      "sha256": "8fc8e11440a8d1091d47f69f545e3f8ca9cf5d2f4a3ebea8ea2925c29b403eab"
-    },
-    {
-      "path": "voices/Old Mortlake.safetensors",
-      "size": 256080,
-      "sha256": "e5872d4df702ddf65a3ce3a82294ba48300d4a18996eaac13b1fa48c36b296e9"
-    },
-    {
       "path": "voices/Pippa.safetensors",
       "size": 256080,
       "sha256": "4b93383348a48a44a6e10eb4ffc9c44f18e9197b5d9a771ff602b6932c782939"
@@ -186,14 +156,14 @@
       "sha256": "92d4bf793b71232165c4cfed792e8648e256adbf217f661a8c547dcd2dd5819a"
     },
     {
+      "path": "voices/Reuben.safetensors",
+      "size": 256080,
+      "sha256": "22d71d9fe038482a1dd687e26c3be786ee0e0f1bd95632b92f5d3d3514fad62f"
+    },
+    {
       "path": "voices/Russell.safetensors",
       "size": 256080,
       "sha256": "12952c64f2924be15a19753c8c57cb239c641ee2788cc84ea951b9fe7cd1a31d"
-    },
-    {
-      "path": "voices/Sir Bramwell.safetensors",
-      "size": 256080,
-      "sha256": "2b97e97ade20dd2d7e0b35d7c4ed58b15b2d06f7585da545627d5b777cf3ac63"
     },
     {
       "path": "voices/Spencer.safetensors",
@@ -201,19 +171,19 @@
       "sha256": "8de1626b7e1204036cc246f097dee29036c92ccd356ac23dc0f302aa7789547d"
     },
     {
+      "path": "voices/Sterling.safetensors",
+      "size": 256080,
+      "sha256": "c70ff09347053d6a50bb4956076e9673282b52273be060742e6c1b2ffa8440a2"
+    },
+    {
       "path": "voices/Teddy.safetensors",
       "size": 256080,
       "sha256": "d2c4e01bf9bc5238efaa555433cb5ef9eed618501febf690d69a412a400ea800"
     },
     {
-      "path": "voices/The Snow Queen.safetensors",
+      "path": "voices/Tilly.safetensors",
       "size": 256080,
-      "sha256": "71c24021124b7ecb90dfbf83a3db02cbd1183e0f1c5ac20403ae50959bddc4aa"
-    },
-    {
-      "path": "voices/The Thing Under the Stairs.safetensors",
-      "size": 256080,
-      "sha256": "2316c22c94a9c9fb804599e20639cd0ffa93cacf97039a60fb40b798c4b37f53"
+      "sha256": "52a375822971d8710401ae6c0bba4c57b79a79d704db8c7ded709a98b146367e"
     },
     {
       "path": "voices/Toby.safetensors",
@@ -224,11 +194,6 @@
       "path": "voices/Trevor.safetensors",
       "size": 256080,
       "sha256": "9da0d787ce50924c31f08db449395d16f170e187154e42bbee10cefdf171eb0a"
-    },
-    {
-      "path": "voices/Vyrmathrax the Ancient.safetensors",
-      "size": 256080,
-      "sha256": "677635297907cf4f7d12f821330cec7101953facbea068904114f971ebd3968a"
     },
     {
       "path": "voices/Zoey.safetensors",

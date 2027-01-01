@@ -14,10 +14,10 @@ pub struct Voice {
 
 /// The narrators of Phonon, from the catalog of its voices. The others in its packs are made for roles, not to read a book.
 const PHONON: [(&str, bool, &[&str]); 4] = [
-    ("en-US", true, &["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia"]),
-    ("en-US", false, &["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles"]),
-    ("en-GB", true, &["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony"]),
-    ("en-GB", false, &["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy"]),
+    ("en-US", true, &["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Marlowe", "Brooklyn"]),
+    ("en-US", false, &["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles", "Sterling"]),
+    ("en-GB", true, &["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony", "Tilly"]),
+    ("en-GB", false, &["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy", "Reuben"]),
 ];
 
 /// Those of the packs by name, also before a model is here. Without a pack of Phonon, all of its narrators: then its model was

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -119,7 +120,7 @@ class DownloadTest {
         assertTrue(context.getExternalFilesDir("Downloads")!!.list()!!.isEmpty())
 
         compose.waitUntil(30_000) { library.player.held.state == PlayerState.Finished }
-        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete").performScrollTo().performClick()
         compose.onAllNodes(hasText("Delete"))[1].performClick()
         // It is free once the last call has ended.
         compose.waitUntil(20_000) { status() is ModelsModel.Status.Missing || models?.problem != null }

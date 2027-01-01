@@ -2,7 +2,7 @@
   "id": "phonon",
   "version": "phonon-40m-en",
   "repository": "ghotriw/koro-phonon-40m-en-cpu",
-  "revision": "da15c25e4fe260b0d2fcc17dd321136515058ffa",
+  "revision": "c49a5168af8f53ffc2afe5f26781dd08d1e8940a",
   "unpacked": 0,
   "files": [
     {
@@ -24,6 +24,11 @@
       "path": "voices/Alfie.safetensors",
       "size": 256080,
       "sha256": "79294099848e8df56d81a4f14ccbeaae4759ba40a1ab8b1df87eefd86e745d44"
+    },
+    {
+      "path": "voices/Brooklyn.safetensors",
+      "size": 256080,
+      "sha256": "46da1537e3aa7e572b4122e4550b4d36bdbddc93b7422578796b91dd4e656d32"
     },
     {
       "path": "voices/Bryony.safetensors",
@@ -96,6 +101,11 @@
       "sha256": "6156e22aadb89b0abb126e8ccc4bc811c6b17cf2230001453e8ff55ff9856da4"
     },
     {
+      "path": "voices/Marlowe.safetensors",
+      "size": 256080,
+      "sha256": "d704c91aabb6649a3fff7248511320bbe421c9bb7604ff87bd5100342d71c923"
+    },
+    {
       "path": "voices/Micah.safetensors",
       "size": 256080,
       "sha256": "111e91f66e25cb2c2b6b0b489ac63388e526490b0f5f35bab68a866207636330"
@@ -116,6 +126,11 @@
       "sha256": "92d4bf793b71232165c4cfed792e8648e256adbf217f661a8c547dcd2dd5819a"
     },
     {
+      "path": "voices/Reuben.safetensors",
+      "size": 256080,
+      "sha256": "22d71d9fe038482a1dd687e26c3be786ee0e0f1bd95632b92f5d3d3514fad62f"
+    },
+    {
       "path": "voices/Russell.safetensors",
       "size": 256080,
       "sha256": "12952c64f2924be15a19753c8c57cb239c641ee2788cc84ea951b9fe7cd1a31d"
@@ -126,9 +141,19 @@
       "sha256": "8de1626b7e1204036cc246f097dee29036c92ccd356ac23dc0f302aa7789547d"
     },
     {
+      "path": "voices/Sterling.safetensors",
+      "size": 256080,
+      "sha256": "c70ff09347053d6a50bb4956076e9673282b52273be060742e6c1b2ffa8440a2"
+    },
+    {
       "path": "voices/Teddy.safetensors",
       "size": 256080,
       "sha256": "d2c4e01bf9bc5238efaa555433cb5ef9eed618501febf690d69a412a400ea800"
+    },
+    {
+      "path": "voices/Tilly.safetensors",
+      "size": 256080,
+      "sha256": "52a375822971d8710401ae6c0bba4c57b79a79d704db8c7ded709a98b146367e"
     },
     {
       "path": "voices/Toby.safetensors",

@@ -26,7 +26,7 @@ fn the_manifests_of_all_systems_are_right() {
         assert_eq!(apple.version, cpu.version);
     }
     let offered = voices(&[read("phonon-apple.json")]);
-    assert_eq!(offered.len(), 25);
+    assert_eq!(offered.len(), 30);
     assert_eq!(offered, voices(&[read("phonon-cpu.json")]));
 }
 

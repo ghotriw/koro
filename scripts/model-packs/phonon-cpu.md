@@ -26,9 +26,9 @@ It is not an official Gradium release. The same model for Apple systems is
 
 - Model and tokenizer: [gradium/phonon-40m-en](https://huggingface.co/gradium/phonon-40m-en)
   at revision `7f272ab628805f627d4551034d9b7be3555723e9`, CC BY-NC 4.0.
-- Voices: the 25 English narrator voices (en-us, en-gb) of
+- Voices: the 30 English narrator voices (en-us, en-gb) of
   [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) at revision
-  `a0637bef1714e5a42545a52932fedd71ed9ed522`, Apache-2.0.
+  `6eb682034a8b7ddf8b0cc14664975b93f1bcb403`, Apache-2.0.
 
 ## Changes
 
@@ -37,7 +37,7 @@ It is not an official Gradium release. The same model for Apple systems is
   These are the values `ptts` publishes for this checkpoint.
 - The voices are brought from the latents of the catalog into the embeddings this checkpoint is
   conditioned on, by the `export_coreml` example of `ptts` from
-  [ghotriw/xn-ptts](https://github.com/ghotriw/xn-ptts) at tag `v0.9.0-koro.1`. They are the files of
+  [ghotriw/xn-ptts](https://github.com/ghotriw/xn-ptts) at tag `v0.9.0-koro.2`. They are the files of
   [koro-phonon-40m-en-coreml](https://huggingface.co/ghotriw/koro-phonon-40m-en-coreml).
 - Each voice file is named after its voice, such as `voices/Zoey.safetensors`.
 - `model.q8.gguf` and `tokenizer.json` are unchanged.
@@ -46,7 +46,7 @@ It is not an official Gradium release. The same model for Apple systems is
 
 - `config.json`, `tokenizer.json`: the configuration and the tokenizer.
 - `model.q8.gguf`: the weights.
-- `voices/<name>.safetensors`: 25 English narrator voices.
+- `voices/<name>.safetensors`: 30 English narrator voices.
 
 ## License
 

@@ -19,8 +19,8 @@ scripts/model-packs/packs.sh pin aligner COMMIT # writes both manifests directly
 
 - PHONON is `phonon-apple` or `phonon-cpu`. The sources are pinned at the top of `packs.py`. Phonon is gated: accept its terms on
   [its page](https://huggingface.co/gradium/phonon-40m-en) and log in with `hf auth login`. To publish, the login needs write access.
-- `phonon-apple` is exported to Core ML by xn-ptts, which takes some minutes and Rust. The published commit has 37 voices; the next
-  one will have the 25 narrators the apps offer.
+- `phonon-apple` is exported to Core ML by xn-ptts, which takes some minutes and Rust. Publish it before
+  `phonon-cpu`, which takes its voices from the published one.
 - [speech-align](https://github.com/ghotriw/speech-align) builds and publishes the aligner. Pin its full commit ID without a local build.
 - Only `publish` changes anything outside this Mac. The cards and licenses are uploaded with a pack; the apps do not load them.
 - Another model needs another version in `VERSIONS`: audio made with the old one is then outdated. Files that are only packed anew
