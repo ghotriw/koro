@@ -234,19 +234,20 @@ After this phase the Apple app can replace koro-swift for a user with one device
 
 ### Phase 5. Sync and backup
 
+[The page of the phase](phase-5.md) has the details, as agreed.
+
 - Port the manifests, publication, fetching of objects and cleanup around the merge of phase 2b.
 - The core sees a folder through a small interface: list, read, put, delete, "is it here yet". iCloud Drive is its first
   implementation, in Swift.
 - Backup and restore.
-- On Android the ID of the device goes into `noBackupFilesDir`: the library moves to a new phone, and two phones must not
-  have one ID.
+- A library that was copied or went back to an older state takes a new device ID: two phones must not have one.
+- Android syncs through Google Drive, once iCloud is done and if a trial succeeds.
 
 **Check:** iPhone and Mac in real iCloud Drive; a backup made on one system restores on the other.
 
 ### Phase 6. Android as a product, and release
 
 - The look of the Android screens brought to the level of the Apple app, and sharing. What they can do is there since phase 4.
-- The shared folder for Android, as decided below.
 - Licenses, release builds, documentation. koro-swift is archived.
 
 ## Risks
@@ -262,9 +263,8 @@ After this phase the Apple app can replace koro-swift for a user with one device
 
 ## Open questions
 
-1. **How do an iPhone and an Android phone sync?** iCloud Drive has no Android side, and Google Drive is reported not to
-   offer whole folders to other apps. Candidates: WebDAV (such as Nextcloud) from the core, a local folder kept by
-   Syncthing, the Google Drive API. Proposal: decide before phase 5, and keep the core's folder interface free of iCloud.
+1. **How do an iPhone and an Android phone sync?** Decided on 1 January 2027: through Google Drive, by its API, if a trial succeeds
+   ([phase 5](phase-5.md)). The core's folder interface stays free of iCloud.
 2. **On which phone is speech on the fly promised?** The Redmi 10C is the lower bound for the rest. It takes 230 s to align
    a 56-minute chapter; an iPhone 14 Pro takes 10 s. Answered after phase 0.
 3. **Does the Mac app stay in the first version?** The plan assumes so, as it shares nearly everything with iOS.
