@@ -58,7 +58,6 @@ audio, covers and books, some of them late, damaged or missing.
   high when an older record takes a newer text: that record then won over the audio made for the text, and deleted it.
 - **A recording that goes with neither the text nor the recording of the other device blocks that entry.** The merge names it
   (`Merged::blocked`), and its notes come all the same. The app has to say it, in phase 5.
-- **A recording comes in place of freed speech:** only speech was freed.
 - **A quote that is in a text twice is never guessed,** not even where it was before. A note moves over the edits that are
   known, and else waits without a place until the device that made the edit has told of it.
 - **An edit is applied only from the text it began with to the one it led to** (`TextEdit::to`). An entry that was deleted and

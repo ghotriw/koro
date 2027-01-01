@@ -124,11 +124,48 @@ fn generate_passes_over_what_needs_nothing() {
     assert_eq!(test.jobs(), [(outdated, JobKind::Replace)]);
 
     test.library.cancel_jobs(&test.chapters).unwrap();
-    test.library.free_audio(outdated).unwrap();
-    assert_eq!(test.generate(&test.chapters), 0);
+    // Audio that the user removed is no audio, whether it was outdated or not.
+    test.library.remove_all_audio(&[current, outdated]);
+    assert_eq!(test.generate(&test.chapters), 2);
+    assert_eq!(test.jobs(), [(current, JobKind::Create), (outdated, JobKind::Create)]);
+    assert!(test.finish(&test.input(current).unwrap()));
+    assert!(matches!(test.library.entry(current).unwrap().audio, AudioState::Here(_)));
 
     let empty = test.library.new_entry(test.library.new_folder("Mine", None), "");
     assert_eq!(test.generate(&[empty, Uuid::new_v4()]), 0);
+}
+
+#[test]
+fn what_plays_or_waits_for_its_turn_keeps_its_audio() {
+    let test = test();
+    let [first, second, outside] = test.chapters[..] else { panic!() };
+    test.chapters.iter().for_each(|&entry| test.spoken(entry, "Teddy"));
+    let can_remove_audio = |entry| {
+        let audio = test.library.entry_audio(entry, &voice("Anna"), &one).unwrap().audio;
+        let page = test.library.book_audio(test.book, &voice("Anna"), &one).unwrap();
+        let row = page.chapters.iter().find(|row| row.entry.id == entry);
+        assert!(row.is_none_or(|row| row.can_remove_audio == audio.can_remove_audio));
+        audio.can_remove_audio
+    };
+    test.generate(&[first]);
+    assert_eq!(test.chapters.iter().map(|&entry| can_remove_audio(entry)).collect::<Vec<_>>(), [false, true, true]);
+    // One can have been deleted while they were on the screen.
+    let mut agreed = test.library.agreed(&test.chapters);
+    agreed.push(AgreedAudio { entry: Uuid::new_v4(), ..agreed[0].clone() });
+    assert_eq!(test.library.remove_audio(&agreed, Some(second)).unwrap(), 1);
+    assert_eq!(test.library.entry(outside).unwrap().audio, AudioState::None);
+    assert!(can_remove_audio(second) && !can_remove_audio(outside));
+
+    // A job that failed is not about to replace the audio, and can be tried again without it.
+    let (job, input) = (test.job(first).id, test.input(first).unwrap());
+    let failure = JobFailure::NoSpace { needed: 1 };
+    assert!(test.library.fail_job(job, Some(&input), failure, &one).unwrap());
+    assert!(can_remove_audio(first));
+    assert_eq!(test.library.remove_all_audio(&[first]), 1);
+    test.library.retry_job(first).unwrap();
+    let input = test.input(first).unwrap();
+    assert!(test.finish(&input));
+    assert!(can_remove_audio(first));
 }
 
 #[test]

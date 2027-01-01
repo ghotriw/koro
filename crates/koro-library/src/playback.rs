@@ -53,8 +53,6 @@ pub enum TrackAudio {
     Lost,
     /// Another device has it.
     Missing,
-    /// The user freed its space.
-    Freed,
 }
 
 /// Where the user is in an entry and in its book, with the dates: another date is another place, noted or stored.
@@ -137,7 +135,6 @@ impl Library {
                 (Some(_), Some(name)) => Some(self.files.audio.join(name))
                     .filter(|file| file.exists())
                     .map_or(TrackAudio::Lost, TrackAudio::Here),
-                (Some(_), None) if record.audio_is_freed => TrackAudio::Freed,
                 (Some(_), None) => TrackAudio::Missing,
             };
             Ok(Some(Track {

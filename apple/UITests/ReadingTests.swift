@@ -380,6 +380,30 @@ final class ReadingTests: XCTestCase {
         XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: false, timeout: 20))
         keep(app, "made audio plays")
         app.buttons["Pause"].tap()
+
+        // Next leaves a chapter that was begun only after a yes.
+        app.buttons["Next"].firstMatch.tap()
+        XCTAssert(app.alerts.buttons["Stay Here"].waitForExistence(timeout: 5))
+        keep(app, "asks before it leaves the chapter")
+        app.alerts.buttons["Stay Here"].tap()
+        XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: false, timeout: 5))
+        app.buttons["Next"].firstMatch.tap()
+        app.alerts.buttons["Next Chapter"].tap()
+        XCTAssert(app.sliders["Chapter progress"].wait(for: \.isAtStart, toEqual: true, timeout: 10))
+
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Audio"].firstMatch.tap()
+        let menu = app.navigationBars.buttons["Generate"]
+        XCTAssert(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Select All"].tap()
+        menu.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove Selected Audio'")).firstMatch.tap()
+        XCTAssert(app.alerts.staticTexts["You can generate it again."].waitForExistence(timeout: 5))
+        keep(app, "asks before it removes")
+        app.alerts.buttons["Remove Audio"].tap()
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label == 'No audio'")).firstMatch.waitForExistence(timeout: 10))
+        keep(app, "removed")
     }
 
     /// A new entry with the recording `KORO_RECORDING`, which is in Files under "On My iPhone", and beside `KORO_TEXT`, what it says. The model of the aligner
@@ -428,9 +452,9 @@ final class ReadingTests: XCTestCase {
         app.sliders["Speed"].adjust(toNormalizedSliderPosition: 0.5)
         keep(app, "speed of a recording")
         app.buttons["Align"].firstMatch.tap()
-        XCTAssert(app.buttons["Delete the Recording"].waitForExistence(timeout: 5))
+        XCTAssert(app.alerts.buttons["Replace Recording"].waitForExistence(timeout: 5))
         keep(app, "a recording would be lost")
-        app.buttons["Delete the Recording"].tap()
+        app.alerts.buttons["Replace Recording"].tap()
         let aligning = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Aligning'")).firstMatch
         XCTAssert(aligning.waitForExistence(timeout: 20))
         keep(app, "aligning again")

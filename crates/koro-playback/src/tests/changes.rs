@@ -100,9 +100,9 @@ fn an_edit_that_takes_the_audio_stops_and_leaves_the_place() {
 fn freed_audio_leaves_the_chapter_waiting() {
     let mut test = book(&[Audio]);
     test.play_at(0, 60.0, false);
-    test.library().free_audio(test.entries[0]).unwrap();
+    test.remove_audio(test.entries[0]);
     test.tell();
-    assert_eq!((test.held(), &test.shown.state), (Some(0), &State::Waiting(Waiting::Freed)));
+    assert_eq!((test.held(), &test.shown.state), (Some(0), &State::Waiting(Waiting::Model)));
     assert_eq!((test.book_place(), test.shown.share), (Some((0, WORDS[2])), 0.5));
     test.press(Button::Play);
     test.install(test.entries[0], 1.0);

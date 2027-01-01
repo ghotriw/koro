@@ -31,6 +31,9 @@ final class FakeWork: KoroWorkProtocol {
     func alignToListen(entry: String) throws { try listened.call(entry) }
     func forgetFile(entry: String) throws { throw Broken() }
     func align(entries: [String], agreed: [String]) throws -> UInt32 { throw Broken() }
+    struct Removal: Equatable { let agreed: [AgreedAudio]; let playing: String? }
+    let removed = Calls<Removal, UInt32> { _ in 1 }
+    func removeAudio(agreed: [AgreedAudio], playing: String?) throws -> UInt32 { try removed.call(Removal(agreed: agreed, playing: playing)) }
     func cancel(entries: [String]) throws { try cancelled.call(entries) }
     func retry(entry: String) throws { throw Broken() }
 }
@@ -184,6 +187,23 @@ final class FakeAwake: Awake {
         try await shows("b", isWanted: true)
         try await shows("c", isWanted: true, .waiting(.model))
         #expect(core.listened.asked == ["a", "b", "b"])
+    }
+
+    /// Paused, the entry has no need of its audio.
+    @Test func onlyWhatPlaysKeepsItsAudio() async throws {
+        let player = FakePlayer()
+        let model = LibraryModel(FakeCore(), player: player, work: work, sound: FakeSound())
+        let agreed = [AgreedAudio(entry: "a", hash: "1", isRecording: false), AgreedAudio(entry: "b", hash: "2", isRecording: true)]
+        for isWanted in [true, false] {
+            player.calls.answer { _ in
+                PlayerAnswer(commands: [], shown: .sample("a", isWanted: isWanted), stores: false, wantsSpeech: false)
+            }
+            model.player.send(.cameToFront)
+            await model.player.settle()
+            model.removeAudio(agreed)
+            try await model.inOrder { _ in }
+        }
+        #expect(core.removed.asked == ["a", nil].map { .init(agreed: agreed, playing: $0) })
     }
 
     @Test func aRecordingIsChosenAsTheSettingsSay() async throws {

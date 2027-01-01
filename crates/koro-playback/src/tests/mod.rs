@@ -303,6 +303,11 @@ impl Test {
         self.library().install_audio(entry, NewAudio { file, origin, text, words }).unwrap();
     }
 
+    fn remove_audio(&self, entry: Uuid) {
+        let hash = self.library().entry(entry).unwrap().audio_hash.unwrap();
+        assert_eq!(self.library().remove_audio(&[AgreedAudio { entry, hash, is_recording: false }], None).unwrap(), 1);
+    }
+
     fn edit(&self, entry: Uuid, body: &str) {
         let from = self.library().markdown(entry).unwrap();
         self.library()

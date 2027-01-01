@@ -512,7 +512,6 @@ impl EntryRecord {
             listened: None,
             audio: None,
             audio_file: None,
-            audio_is_freed: false,
             deleted_recordings: Json(vec![]),
         }
     }

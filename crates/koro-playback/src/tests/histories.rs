@@ -681,7 +681,9 @@ impl History {
                 let count = self.random.one(&[4, 4, 2]);
                 self.test.install_words(id, even_words(pace)[..count].to_vec());
             }
-            2 if matches!(entry.audio, AudioState::Here(_)) => self.test.library().free_audio(id).unwrap(),
+            2 if matches!(entry.audio, AudioState::Here(_)) => {
+                self.test.remove_audio(id);
+            }
             3 if !self.in_book => {
                 let body = self.random.one(&["New: alpha beta gamma delta", "alpha beta gamma \u{1F600}", TEXT]);
                 self.test.edit(id, body);

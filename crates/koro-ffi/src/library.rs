@@ -117,7 +117,6 @@ pub enum AudioState {
     None,
     Here(PathBuf),
     Missing,
-    Freed,
 }
 
 #[uniffi::remote(Record)]

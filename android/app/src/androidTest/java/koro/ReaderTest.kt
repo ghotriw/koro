@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isToggleable
@@ -332,7 +331,7 @@ class ReaderTest {
         val file = File(dir, "draft-new-$parent")
         compose.waitUntil(5000) { file.exists() }
         click("Cancel")
-        click("Discard")
+        click("Discard changes")
         compose.waitUntil(5000) { !file.exists() }
     }
 
@@ -658,10 +657,10 @@ class ReaderTest {
         assertEquals("This is too much text to copy at once.", library.problem)
     }
 
-    /** How wide the yellow under a paragraph is, in pixels. */
+    /** How wide the line under a paragraph is, in pixels. */
     private fun underlined(text: String): Int {
         val image = compose.onNodeWithText(text, substring = true).captureToImage().toPixelMap()
-        return (0..<image.width).count { x -> (0..<image.height).any { y -> image[x, y] == Color(0xFFFFCC00) } }
+        return (0..<image.width).count { x -> (0..<image.height).any { y -> image[x, y] == koroAccent } }
     }
 
     @Test fun theWordsOfANoteAreUnderlined() {
@@ -690,7 +689,7 @@ class ReaderTest {
         compose.onNode(hasSetTextAction()).assertTextContains("Mine")
         compose.onNodeWithText("Copy the comment and close").assertExists()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithText("Discard changes").performClick()
         waitFor("There are no notes yet")
         assertTrue(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
     }

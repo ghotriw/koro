@@ -210,19 +210,20 @@ private fun CommentEditor(id: String, note: EntryNote?, dismiss: () -> Unit) {
     )
     if (asksToDiscard) AlertDialog(
         onDismissRequest = { asksToDiscard = false },
-        text = { Text("Discard your changes?") },
-        confirmButton = { TextButton(::close) { Text("Discard") } },
+        title = { Text("Discard your changes?") },
+        confirmButton = { DeletingChoice("Discard changes", ::close) },
         dismissButton = { TextButton({ asksToDiscard = false }) { Text("Keep editing") } },
     )
     if (asksToReplace && note != null) AlertDialog(
         onDismissRequest = { operation.conflict = null },
-        text = { Text("The comment was changed elsewhere meanwhile. It is now:\n\n${note.comment.ifEmpty { "(empty)" }}") },
+        title = { Text("The comment was changed elsewhere") },
+        text = { Text("It is now:\n\n${note.comment.ifEmpty { "(empty)" }}") },
         confirmButton = {
-            TextButton({
+            DeletingChoice("Replace it with mine") {
                 operation.conflict = null
                 // What it is now, as the user was shown.
                 save(note.comment)
-            }) { Text("Replace it with mine") }
+            }
         },
         dismissButton = { TextButton({ operation.conflict = null }) { Text("Keep editing") } },
     )

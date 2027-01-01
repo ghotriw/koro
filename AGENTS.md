@@ -132,6 +132,9 @@ Both read, open and follow the sound at one line, a third down the screen. Text 
 picture that loads, is no reading. While something plays its time changes 20 times a second: only the view that shows it may
 read it, or an open menu beside it closes.
 
+A question to the user is a dialog in the middle of the screen, with the same title, text and choices in both apps. On Apple
+that is `alert`, not `confirmationDialog`: it comes with an arrow that points at whatever view it is attached to.
+
 - Apple: one text view with TextKit 2. On the Mac it holds the whole book, only the text around the place laid out; on iOS
   a window of the book, all laid out, which moves on when the text rests. The app target is `MainActor` by default, with
   complete strict concurrency. The bindings are a module of their own, so that their blocking calls do not belong to the

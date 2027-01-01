@@ -95,13 +95,14 @@ struct EntryEditor: View {
                 }
             }
             .discardQuestion($asksToDiscard, hasChanges: hasChanges) { dismiss() }
-            .confirmationDialog("Delete the recording?", isPresented: .isSet($recordingToDelete), titleVisibility: .visible, presenting: recordingToDelete) { hash in
+            .alert("Delete the recording?", isPresented: .isSet($recordingToDelete), presenting: recordingToDelete) { hash in
+                Button("Cancel", role: .cancel) {}
                 Button("Save and Delete the Recording", role: .destructive) { save(agreed: hash) }
             } message: { _ in
                 Text("Nothing in the new text matches the recording of this entry.")
             }
-            .confirmationDialog(
-                "This entry was changed elsewhere", isPresented: .isSet($other), titleVisibility: .visible, presenting: other
+            .alert(
+                "This entry was changed elsewhere", isPresented: .isSet($other), presenting: other
             ) { other in
                 Button("Replace It with Mine", role: .destructive) {
                     // What the user left alone is taken as it is now.
@@ -119,8 +120,8 @@ struct EntryEditor: View {
             } message: { _ in
                 Text("Another window or device saved it while you were writing. If you take the other one, your title and text are copied.")
             }
-            .confirmationDialog(
-                isNew ? "This folder was deleted" : "This entry was deleted", isPresented: $isDeleted, titleVisibility: .visible
+            .alert(
+                isNew ? "This folder was deleted" : "This entry was deleted", isPresented: $isDeleted
             ) {
                 if case .entry(let entry, _) = subject, library.folder(entry.folder) != nil {
                     Button("Save as a New Entry") { save(asNewIn: entry.folder) }
@@ -213,7 +214,7 @@ extension View {
     /// asks whether to give them up.
     func discardQuestion(_ asks: Binding<Bool>, hasChanges: Bool, discard: @escaping () -> Void) -> some View {
         modifier(KeepsWhatIsWritten(hasChanges: hasChanges))
-            .confirmationDialog("Discard your changes?", isPresented: asks, titleVisibility: .visible) {
+            .alert("Discard your changes?", isPresented: asks) {
                 Button("Discard Changes", role: .destructive, action: discard)
                 Button("Keep Editing", role: .cancel) {}
             }

@@ -173,11 +173,12 @@ struct LosesRecording {
 extension View {
     func asksToLoseRecording(_ losing: Binding<LosesRecording?>) -> some View {
         let count = losing.wrappedValue?.count ?? 1
-        return confirmationDialog(
-            count == 1 ? "Replace your recording?" : "Replace \(count) of your recordings?", isPresented: .isSet(losing), titleVisibility: .visible,
+        return alert(
+            count == 1 ? "Replace your recording?" : "Replace \(count) of your recordings?", isPresented: .isSet(losing),
             presenting: losing.wrappedValue
         ) { losing in
-            Button(losing.count == 1 ? "Delete the Recording" : "Delete the Recordings", role: .destructive, action: losing.replace)
+            Button("Cancel", role: .cancel) {}
+            Button(losing.count == 1 ? "Replace Recording" : "Replace Recordings", role: .destructive, action: losing.replace)
         } message: { _ in
             Text(count == 1 ? "It is deleted once the new audio is ready. Koro cannot bring it back." : "Each is deleted once its new audio is ready. Koro cannot bring them back.")
         }

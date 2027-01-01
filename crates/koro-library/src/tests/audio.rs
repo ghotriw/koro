@@ -136,19 +136,80 @@ fn a_replaced_recording_is_remembered_once_for_each_time() {
 }
 
 #[test]
-fn only_generated_audio_is_freed_and_all_that_is_known_of_it_stays() {
-    let (library, entry) = with_audio(recording());
-    assert!(matches!(library.free_audio(entry), Err(Error::NotGenerated)));
-    install(&library, entry, "B", generated());
+fn an_entry_whose_audio_was_removed_has_none() {
+    let (library, entry) = with_audio(generated());
     let version = library.entry_record(entry).version;
-    library.free_audio(entry).unwrap();
+    library.listen(entry, 0.4, None).unwrap();
+    assert!(library.start_time(entry).unwrap().is_some());
+    let agreed = library.agreed(&[entry]);
+    assert_eq!(library.remove_all_audio(&[entry]), 1);
     let shown = library.entry(entry).unwrap();
-    assert!(shown.audio == AudioState::Freed && shown.audio_size == Some(1));
-    assert!(library.file_names().is_empty() && library.words(entry).unwrap().len() == 3);
-    assert_eq!(library.entry_record(entry).version, version);
-    assert!(matches!(library.free_audio(entry), Err(Error::NoAudioFile)));
+    assert_eq!(
+        (shown.audio, shown.audio_hash, shown.audio_size, shown.audio_origin),
+        (AudioState::None, None, None, None)
+    );
+    let track = library.track(entry).unwrap().unwrap();
+    assert!(track.is_spoken() && track.words.is_empty() && track.audio_hash.is_none());
+    assert!(library.words(entry).unwrap().is_empty() && library.start_time(entry).unwrap().is_none());
+    let record = library.entry_record(entry);
+    assert!(library.file_names().is_empty() && record.audio.is_none() && library.count("timings") == 0);
+    // The later record tells the other devices.
+    assert!(record.version > version && record.deleted_recordings.is_empty());
+    assert_eq!(library.remove_audio(&agreed, None).unwrap(), 0);
     install(&library, entry, "B", generated());
-    assert!(file(&library, entry).exists());
+    assert!(file(&library, entry).exists() && library.words(entry).unwrap().len() == 3);
+}
+
+#[test]
+fn a_removed_recording_is_forgotten_and_remembered_as_deleted() {
+    let (library, entry) = with_audio(recording());
+    let version = library.entry_record(entry).version;
+    let hash = library.entry(entry).unwrap().audio_hash.unwrap();
+    assert_eq!(library.remove_all_audio(&[entry]), 1);
+    let record = library.entry_record(entry);
+    assert!(record.audio.is_none() && library.file_names().is_empty());
+    assert!(record.version > version && record.deleted_recordings.0 == [hash]);
+}
+
+#[test]
+fn a_library_that_still_marks_removed_audio_opens_without_it() {
+    let (Fixture { library, root }, entry) = with_audio(generated());
+    drop(library);
+    let sql = "ALTER TABLE entries ADD COLUMN audio_is_freed INTEGER NOT NULL DEFAULT 0;
+        UPDATE entries SET audio_is_freed = 1, audio_file = NULL";
+    rusqlite::Connection::open(root.path().join("library.sqlite")).unwrap().execute_batch(sql).unwrap();
+    let library = Library::open(root.path()).unwrap();
+    assert!(library.entry(entry).unwrap().audio == AudioState::None && library.words(entry).unwrap().is_empty());
+    let folder = library.entry(entry).unwrap().folder;
+    library.add_entry(folder, "New".into(), "text", None).unwrap();
+}
+
+/// Another window can have replaced it while the question was there, also by a recording with the same bytes.
+#[test]
+fn only_the_audio_the_user_was_asked_about_is_removed() {
+    for (asked, name, origin) in [
+        (generated(), "B", generated()),
+        (recording(), "B", recording()),
+        (generated(), "A", recording()),
+        (recording(), "A", generated()),
+    ] {
+        let (library, entry) = with_audio(asked);
+        let agreed = library.agreed(&[entry]);
+        install(&library, entry, name, origin);
+        assert_eq!(library.remove_audio(&agreed, None).unwrap(), 0);
+        assert!(file(&library, entry).exists());
+    }
+}
+
+#[test]
+fn a_yes_for_one_entry_is_none_for_another() {
+    let (library, one) = with_audio(generated());
+    let other = library.new_entry(library.entry(one).unwrap().folder, "alpha beta gamma");
+    install(&library, other, "B", generated());
+    let agreed = library.agreed(&[one, other]);
+    install(&library, one, "B", generated());
+    assert_eq!(library.remove_audio(&agreed, None).unwrap(), 1);
+    assert!(file(&library, one).exists() && library.entry(other).unwrap().audio == AudioState::None);
 }
 
 // Timings over an edit.

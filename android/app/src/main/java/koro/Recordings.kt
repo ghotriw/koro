@@ -271,7 +271,7 @@ fun AskToLoseRecordings(count: Int, close: () -> Unit, replace: () -> Unit) = Al
     onDismissRequest = close,
     confirmButton = {
         TextButton({ close(); replace() }) {
-            Text(if (count == 1) "Delete the recording" else "Delete the recordings", color = MaterialTheme.colorScheme.error)
+            Text(if (count == 1) "Replace recording" else "Replace recordings", color = MaterialTheme.colorScheme.error)
         }
     },
     dismissButton = { TextButton(close) { Text("Cancel") } },

@@ -351,7 +351,7 @@ fn new_audio_replaces_the_old_only_when_it_is_here_or_was_never_shared() {
 }
 
 #[test]
-fn a_new_entry_comes_before_its_audio_and_freed_audio_does_not_come_back() {
+fn a_new_entry_comes_before_its_audio() {
     let pair = Pair::new();
     let entry = pair.mac().new_entry(pair.mac.new_folder("Mine", None), "one two three");
     install(pair.mac(), entry, "speech", generated());
@@ -364,12 +364,6 @@ fn a_new_entry_comes_before_its_audio_and_freed_audio_does_not_come_back() {
     assert_eq!(pair.phone.entry(entry).unwrap().place, Some(8));
     pair.settle();
     assert_eq!(heard(&pair.phone, entry).as_deref(), Some("speech"));
-
-    pair.phone().free_audio(entry).unwrap();
-    install(pair.mac(), entry, "other", generated());
-    pair.settle();
-    assert_eq!(pair.phone.entry(entry).unwrap().audio, AudioState::Freed);
-    assert_eq!(pair.phone.entry_record(entry).audio.unwrap().hash, sha("other"));
 }
 
 /// The place stays at its word when the audio is another one.
@@ -970,22 +964,6 @@ fn an_entry_that_a_recording_blocks_is_told_of_and_gets_its_notes() {
     assert!(recorder.0.lock().unwrap().is_empty());
 }
 
-/// What the user freed was speech. A recording was never freed, and comes.
-#[test]
-fn a_recording_comes_in_place_of_freed_speech() {
-    // The file of the speech itself can be chosen too.
-    for name in ["recording", "speech"] {
-        let pair = Pair::new();
-        let entry = pair.entry();
-        install(pair.mac(), entry, "speech", generated());
-        pair.settle();
-        pair.phone().free_audio(entry).unwrap();
-        install(pair.mac(), entry, name, recording());
-        pair.settle();
-        assert_eq!(heard(&pair.phone, entry).as_deref(), Some(name));
-    }
-}
-
 /// Its text is neither the one before the edit that is remembered nor the one after.
 #[test]
 fn an_edit_of_a_deleted_entry_says_nothing_of_the_one_that_comes_back() {
@@ -1010,6 +988,26 @@ fn an_edit_of_a_deleted_entry_says_nothing_of_the_one_that_comes_back() {
     assert_eq!(pair.mac.current_offset(entry, 5, &text), None);
 }
 
+#[test]
+fn audio_removed_on_one_device_goes_from_the_other_and_does_not_come_back() {
+    for origin in [generated(), recording()] {
+        let pair = Pair::new();
+        let entry = pair.entry();
+        install(pair.mac(), entry, "old", origin);
+        pair.settle();
+        assert_eq!(heard(&pair.phone, entry).as_deref(), Some("old"));
+        assert_eq!(pair.phone().remove_all_audio(&[entry]), 1);
+        pair.settle();
+        for device in [&pair.mac, &pair.phone] {
+            assert!(device.entry(entry).unwrap().audio == AudioState::None && device.file_names().is_empty());
+        }
+        // What is made later is new audio for both.
+        install(pair.mac(), entry, "new", generated());
+        pair.settle();
+        assert_eq!(heard(&pair.phone, entry).as_deref(), Some("new"));
+    }
+}
+
 /// Though the seconds in the audio before are the later ones.
 #[test]
 fn seconds_in_replaced_audio_do_not_hide_those_in_the_new() {
@@ -1017,10 +1015,9 @@ fn seconds_in_replaced_audio_do_not_hide_those_in_the_new() {
     let entry = pair.entry();
     install(pair.mac(), entry, "old", generated());
     pair.settle();
-    pair.phone().free_audio(entry).unwrap();
     install(pair.mac(), entry, "new", generated());
     pair.mac().listen(entry, 0.4, None).unwrap();
-    pair.phone().listen(entry, 1.4, None).unwrap();
+    pair.phone().save_listened(entry, &sha("old"), 1.4, None).unwrap();
     pair.settle();
     assert_eq!(pair.mac.manifest().unwrap().entries, pair.phone.manifest().unwrap().entries);
 }

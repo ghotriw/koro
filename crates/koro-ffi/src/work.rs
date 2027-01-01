@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use koro_library::{ChosenFile, Entry, JobFailure, RecordingFormat, Speech, Uuid};
+use koro_library::{AgreedAudio, ChosenFile, Entry, JobFailure, RecordingFormat, Speech, Uuid};
 use koro_work::{Conversion, JobState, Work};
 
 use crate::library::{KoroLibrary, LibraryError};
@@ -82,6 +82,16 @@ pub struct RecordingFormat {
 pub struct ChosenFile {
     pub name: String,
     pub format: RecordingFormat,
+}
+
+/// Audio that the user agreed to lose: what they were asked about, and no other one.
+#[uniffi::remote(Record)]
+pub struct AgreedAudio {
+    pub entry: Uuid,
+    /// Its `audio_hash`.
+    pub hash: String,
+    /// They were told that it is a recording, or that it was generated.
+    pub is_recording: bool,
 }
 
 /// A file that is being encoded. It can rest for hours between two calls. After `finish` or `cancel` nothing follows.
@@ -210,6 +220,8 @@ pub struct ChapterAudio {
     pub is_outdated: bool,
     /// "Generate" takes it.
     pub is_needed: bool,
+    /// `remove_audio` takes it, unless it plays.
+    pub can_remove_audio: bool,
     /// "Align" takes it, and nothing speaks it.
     pub chosen: Option<ChosenFile>,
     pub job: Option<JobState>,
@@ -308,6 +320,12 @@ impl KoroWork {
         Ok(self.library.0.align_to_listen(entry, &self.versions())?)
     }
 
+    /// Ask first, and say what the user was asked about: audio that came meanwhile stays. So does that of `playing`, the entry the
+    /// player holds while it is wanted. Generated audio goes from this device, a recording from all. Says of how many.
+    pub fn remove_audio(&self, agreed: Vec<AgreedAudio>, playing: Option<Uuid>) -> Result<u32> {
+        Ok(self.library.0.remove_audio(&agreed, playing)?)
+    }
+
     pub fn cancel(&self, entries: Vec<Uuid>) -> Result<()> {
         Ok(self.library.0.cancel_jobs(&entries)?)
     }
@@ -325,6 +343,7 @@ impl KoroWork {
             entry: chapter.entry,
             is_outdated: chapter.is_outdated,
             is_needed: chapter.is_needed,
+            can_remove_audio: chapter.can_remove_audio,
             chosen: chapter.chosen,
         }
     }

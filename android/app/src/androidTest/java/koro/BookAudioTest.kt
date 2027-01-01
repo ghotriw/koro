@@ -96,6 +96,22 @@ class BookAudioTest {
         compose.waitUntil(20_000) { library.player.word != null }
         compose.onNodeWithContentDescription("Pause").performClick()
 
+        // Removed on a pause, the audio of the other chapter is made again as if there never was any.
+        val other = entries.first { it.title == "Two" }
+        compose.runOnUiThread { showsAudio.value = true }
+        appears("2 of 2 chapters are ready")
+        compose.onNodeWithContentDescription("Select Two").performClick()
+        compose.onNodeWithContentDescription("Generate").performClick()
+        compose.onNodeWithText("Remove selected audio (1)…").performClick()
+        appears("You can generate it again.")
+        compose.onNodeWithText("Remove audio").performClick()
+        appears("1 of 2 chapters are ready")
+        appears("No audio")
+        assertEquals(false, File((other.audio as AudioState.Here).v1).exists())
+        compose.onNodeWithContentDescription("Generate").performClick()
+        compose.onNodeWithText("Generate all").performClick()
+        appears("2 of 2 chapters are ready", 60_000)
+
         // The speech of the first chapter is a recording for the same book without audio, and Play has it aligned.
         if (!File(models, "aligner").exists()) return
         val spoken = entries.first { it.title == "One" }
@@ -128,6 +144,16 @@ class BookAudioTest {
         assertEquals(words[0].size, words[1].size)
         for ((old, new) in words[0].zip(words[1])) assertEquals("${old.startOffset}", old.start / 1.25, new.start, 0.15)
         compose.onNodeWithContentDescription("Pause").performClick()
+
+        val recording = File((runBlocking { library.ask { it.entry(chapter.id) } }.audio as AudioState.Here).v1)
+        compose.runOnUiThread { showsAudio.value = true }
+        appears("Your recording")
+        compose.onAllNodes(hasContentDescription("More"))[0].performClick()
+        compose.onNodeWithText("Delete recording…").performClick()
+        appears("Koro cannot bring it back.")
+        compose.onNodeWithText("Delete recording").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Your recording", substring = true)).fetchSemanticsNodes().isEmpty() }
+        assertEquals(false, recording.exists())
     }
 
     private val listener = object : ImportListener {

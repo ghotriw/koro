@@ -150,7 +150,8 @@ private struct CommentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var asksToDiscard = false
-    @State private var asksToReplace = false
+    /// The comment there is now, when it was changed elsewhere meanwhile.
+    @State private var other: String?
     @State private var isSaving = false
     /// What the user started from.
     @State private var started: String
@@ -182,11 +183,13 @@ private struct CommentEditor: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(isSaving) }
             }
             .discardQuestion($asksToDiscard, hasChanges: text != started) { dismiss() }
-            .confirmationDialog("The comment was changed elsewhere", isPresented: $asksToReplace, titleVisibility: .visible) {
-                Button("Replace It with Mine", role: .destructive) { save(replacing: true) }
+            .alert("The comment was changed elsewhere", isPresented: .isSet($other), presenting: other) { other in
+                Button("Replace It with Mine", role: .destructive) { save(over: other) }
                 Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("It is now:\n\n\($0.isEmpty ? String(localized: "(empty)") : $0)")
             }
-            .confirmationDialog("This note was deleted", isPresented: $isDeleted, titleVisibility: .visible) {
+            .alert("This note was deleted", isPresented: $isDeleted) {
                 Button("Copy the Comment and Close") {
                     guard Clipboard.copy(text) else { return error = Clipboard.failure }
                     dismiss()
@@ -202,25 +205,33 @@ private struct CommentEditor: View {
         }
     }
 
-    private func save(replacing: Bool = false) {
+    private func save(over agreed: String? = nil) {
         let comment = text.trimmingCharacters(in: .whitespacesAndNewlines)
         isSaving = true
         Task {
             defer { isSaving = false }
             do {
                 try await library.inOrder { [note, started] core in
-                    let now = try replacing ? core.notes(scope: .entry(note.entry)).flatMap(\.notes) : []
-                    let from = now.first { $0.id == note.id }?.comment
-                    try core.setComment(id: note.id, comment: TextChange(from: from ?? started, to: comment))
+                    try core.setComment(id: note.id, comment: TextChange(from: agreed ?? started, to: comment))
                 }
                 dismiss()
             } catch LibraryError.ChangedMeanwhile {
-                asksToReplace = true
+                await askToReplace()
             } catch LibraryError.NoteDeleted {
                 isDeleted = true
             } catch {
                 self.error = error.text
             }
+        }
+    }
+
+    /// Only what the user is shown is replaced.
+    private func askToReplace() async {
+        do {
+            let notes = try await library.ask { [note] in try $0.notes(scope: .entry(note.entry)).flatMap(\.notes) }
+            if let now = notes.first(where: { $0.id == note.id }) { other = now.comment } else { isDeleted = true }
+        } catch {
+            self.error = error.text
         }
     }
 }

@@ -1089,7 +1089,6 @@ impl Turn<'_> {
             }
             Phase::Waiting => State::Waiting(match held.track.audio {
                 _ if held.track.has_chosen_file => Waiting::File,
-                TrackAudio::Freed => Waiting::Freed,
                 TrackAudio::Missing | TrackAudio::Lost => Waiting::Missing,
                 _ if held.track.text_length == 0 => Waiting::NoText,
                 _ => Waiting::Model,

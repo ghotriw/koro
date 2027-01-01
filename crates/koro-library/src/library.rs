@@ -95,8 +95,6 @@ pub enum AudioState {
     Here(PathBuf),
     /// Another device has it.
     Missing,
-    /// The user freed its space.
-    Freed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,12 +269,11 @@ impl Library {
             audio: match (&record.audio, &record.audio_file) {
                 (None, _) => AudioState::None,
                 (Some(_), Some(name)) => AudioState::Here(self.files.audio.join(name)),
-                (Some(_), None) if record.audio_is_freed => AudioState::Freed,
                 (Some(_), None) => AudioState::Missing,
             },
             audio_hash: record.audio.as_ref().map(|audio| audio.hash.clone()),
             audio_size: record.audio.as_ref().map(|audio| audio.size),
-            audio_origin: record.audio.map(|audio| audio.0.origin),
+            audio_origin: record.audio.as_ref().map(|audio| audio.origin.clone()),
             id: record.id,
             folder: record.folder_id,
             title: record.title,

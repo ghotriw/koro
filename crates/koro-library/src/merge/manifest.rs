@@ -80,8 +80,7 @@ impl Library {
             if own.is_none_or(|own| own.timings_hash != audio.timings_hash) {
                 find(&audio.timings_hash);
             }
-            let has_file =
-                mine.is_some_and(|mine| mine.audio_file.is_some() || mine.audio_is_freed && !theirs.has_recording());
+            let has_file = mine.is_some_and(|mine| mine.audio_file.is_some());
             if !has_file || own.is_none_or(|own| own.hash != audio.hash) {
                 find(&audio.hash);
             }
@@ -101,7 +100,6 @@ impl Library {
             let mut entries = EntryRecord::all(store)?;
             for entry in &mut entries {
                 entry.audio_file = None;
-                entry.audio_is_freed = false;
                 // Seconds of other audio mean nothing to anybody else.
                 let audio = entry.audio.as_ref().map(|audio| &audio.hash);
                 entry.listened.take_if(|listened| Some(&listened.audio) != audio);

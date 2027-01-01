@@ -107,9 +107,6 @@ record! {
         /// The name of the file of `audio` on this device.
         #[serde(skip)]
         audio_file: Option<String>,
-        /// The user freed the space of the file. It is fetched again only when they ask.
-        #[serde(skip)]
-        audio_is_freed: bool,
         /// The recordings the user deleted or replaced, by hash, once for each time. Another device gives up its recording,
         /// which may be the only one, only to a copy that deleted it once more than it knows of.
         deleted_recordings: Json<Vec<String>>,

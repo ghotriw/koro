@@ -112,7 +112,8 @@ struct ModelRow: View {
         }
         // Otherwise a tap on the row of a form presses all of them.
         .buttonStyle(.borderless)
-        .confirmationDialog("Delete this model?", isPresented: $asks, titleVisibility: .visible) {
+        .alert("Delete this model?", isPresented: $asks) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 Task { do { try await models.delete(name) } catch { problem = error.text } }
             }

@@ -116,7 +116,6 @@ data class HeldEntry(
                     WaitingFor.NO_TEXT -> "There is no text to speak here"
                     WaitingFor.FILE -> "Its recording is not aligned yet"
                     WaitingFor.MISSING -> "Its audio is not on this device"
-                    WaitingFor.FREED -> "Its audio was removed from this device"
                 },
                 false,
             )

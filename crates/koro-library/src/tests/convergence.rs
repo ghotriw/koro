@@ -716,7 +716,7 @@ fn assert_sound(device: &Fixture, when: &str) {
         }
         let words = device.read(|store| entry.stored_words(store)).unwrap();
         let Some(audio) = &entry.audio else {
-            assert!(entry.audio_file.is_none() && words.is_empty() && !entry.audio_is_freed, "{when}: {entry:?}");
+            assert!(entry.audio_file.is_none() && words.is_empty(), "{when}: {entry:?}");
             continue;
         };
         assert!(audio.text == *entry.text && !words.is_empty(), "{when}: {entry:?}");
@@ -724,10 +724,9 @@ fn assert_sound(device: &Fixture, when: &str) {
             .read(|store| Ok(store::value(store, "SELECT words FROM timings WHERE entry_id = ?", entry.id)?.unwrap()))
             .unwrap();
         assert_eq!(sha256_hex(&json), audio.timings_hash, "{when}");
-        assert!(!(entry.has_recording() && entry.audio_is_freed), "{when}: only speech is freed");
         if let Some(file) = &entry.audio_file {
             let bytes = std::fs::read(device.files.audio.join(file)).unwrap();
-            assert!(sha256_hex(&bytes) == audio.hash && !entry.audio_is_freed, "{when}");
+            assert!(sha256_hex(&bytes) == audio.hash, "{when}");
             files.push(file.clone());
         }
     }
@@ -821,8 +820,7 @@ fn change_a_field(device: &Fixture, id: Uuid, random: &mut Random, may_record: b
             device.set_finished(id, random.below(2) == 0).unwrap();
         }
         11 => {
-            // Refused for a recording, and for audio that is not here.
-            let _ = device.free_audio(id);
+            device.remove_all_audio(&[id]);
         }
         12 if is_chapter => {
             // Seldom, or there would be nothing to change.
@@ -860,7 +858,7 @@ fn change_text_or_audio(device: &Fixture, random: &mut Random, may_record: bool)
             device.edit_now(ONE, None, Some(body), false).unwrap();
             format!("write {body}")
         }
-        2 => format!("free: {}", device.free_audio(ONE).is_ok()),
+        2 => format!("remove: {}", device.remove_all_audio(&[ONE]) == 1),
         _ => {
             let (name, is_recording) = (format!("audio {}", random.next()), may_record && random.below(2) == 0);
             let origin = if is_recording { recording() } else { generated() };
@@ -1014,7 +1012,7 @@ fn any_changes_of_fields_end_the_same() {
                 }
             }
         }
-        // Freed by all, or replaced before another device had it.
+        // Removed, or replaced before another device had it.
         let has = |need: &Need| devices.all.iter().any(|d| matches!(Shared::new(d).find(&need.hash), Object::Here(_)));
         assert!(!needs.iter().any(has), "seed {seed}: {needs:?}");
         for device in &devices.all {

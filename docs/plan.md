@@ -218,7 +218,7 @@ Previous never restarts the current entry. This is the phase with the most to lo
 
 ### Phase 4. Audio that stays
 
-- The queue of jobs, generation to a file, encoding, alignment with the user's recording, freeing audio.
+- The queue of jobs, generation to a file, encoding, alignment with the user's recording, removing audio.
 - Before an alignment the app makes the final file, as today: it cuts the start (`{skip}`), changes the tempo and encodes
   AAC, with the system's means. A file that fits already is only copied. The core aligns that final file. Why there is no Opus
   is told in [the page of the phase](phase-4.md). It silences the `{ignore}` ranges in the

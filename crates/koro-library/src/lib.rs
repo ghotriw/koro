@@ -30,7 +30,7 @@ mod tests;
 mod time;
 mod timings;
 
-pub use audio::{AudioOrigin, NewAudio};
+pub use audio::{AgreedAudio, AudioOrigin, NewAudio};
 pub use change::Observer;
 pub use chosen::{ChosenFile, RecordingFormat, Script};
 pub use commands::{CoverChange, FolderProperties, NewNote, TextChange};

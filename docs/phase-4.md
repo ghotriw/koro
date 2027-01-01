@@ -87,9 +87,9 @@ The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live
 differs.
 
 After this phase the user can download the models in the app, choose a voice, make the audio of a chapter or a whole book, give
-a chapter their own recording, and free the space again.
+a chapter their own recording, and remove the audio again.
 
-What is there already: speech on the fly, `install_audio` and `free_audio` with their crash tests, the voice of a book, the directives of a transcript, and an `Aligner` that finds words in a file. The core
+What is there already: speech on the fly, `install_audio` and `remove_audio` with their crash tests, the voice of a book, the directives of a transcript, and an `Aligner` that finds words in a file. The core
 decodes MP3, AAC, ALAC, FLAC, Vorbis and WAV itself. The encoder is the system's.
 
 ## Who does what
@@ -173,7 +173,7 @@ The core still starts no thread. The app has one thread for this work, beside th
 11. **Audio of a book is outdated** when its voice, speed or model is not what the book has now. It stays and plays until the user makes it
     anew. Editing the text removes it, as today, so no hash of the input is needed: `AudioOrigin::Generated` has all three.
     **"Generate" for several chapters** takes those with text and without a chosen file that have no audio or outdated audio. The others
-    are passed over: with a recording, a chosen file, current audio, or audio that was freed or is on another device.
+    are passed over: with a recording, a chosen file, current audio, or audio that is on another device.
 12. **The version of a model is a name of its own in the manifest,** the same for Core ML and the CPU. The commit of the download differs
     between them, so audio made on the Mac would be outdated on Android after a sync. Files can also
     be packed anew without making every book outdated.
@@ -212,6 +212,16 @@ The core still starts no thread. The app has one thread for this work, beside th
     goes on, and before a chosen file is copied; a disk that fills up later fails the job in the same way. The estimates, half as much again
     for safety: speech takes 22 MB an hour, its length guessed by the characters a second of the chapters made here, at first 15; a
     recording takes its length after `{skip}` and the tempo at the bit rate chosen, or its own size when it is only copied; a copy its size.
+
+**Removed audio is no audio** (decided on 1 January 2027, in place of the freeing of koro-swift). The user can remove the audio of a chapter.
+Koro-swift does it to save space: the chapter stays "freed", "Generate" passes over it, and a command of its own fetches the file again. But an hour takes
+22 MB, and who has finished a book deletes the book. So who removes audio does not want it, and the chapter is from then on as one that never had any: the screens say
+"No audio", every "Generate" takes it, and it is spoken on the fly, outside a book too. There is no state "freed" in what the core shows, and none is to be added.
+**It is removed everywhere,** generated or a recording: the record says "no audio" in a later version, like any other change, and a sync takes that to the
+other devices. Nothing remembers that it was removed, and nothing in the screens tells devices apart.
+Koro-swift refuses to remove a recording, since it may be the only copy. Here a warning of its own says so, and it is removed alone, not with the selected
+chapters. The yes counts for the audio the user was asked about, told by its entry, its hash and whether it is a
+recording: other audio that came meanwhile stays. So does that of a chapter whose job is still to be done, or that plays. The apps always ask, since on a phone it takes hours to make audio again.
 
 ## The user's own recording
 
@@ -323,7 +333,7 @@ The core still starts no thread. The app has one thread for this work, beside th
 is chosen and can be aligned. The rest is there already. When the audio comes, playback starts at the place the user chose, if
 they still want it to play. That rule and its tests are there since 3a.
 
-Fetching freed audio from another device needs a sync and comes with phase 5. Until then a freed chapter is spoken on the fly or made again.
+Audio that is on another device alone comes with the sync of phase 5.
 
 ## Away from the screen
 
@@ -339,7 +349,7 @@ Fetching freed audio from another device needs a sync and comes with phase 5. Un
 Both systems get all of them, on Android in a plain form:
 
 - **The audio of a book:** voice and speed, and for each chapter its audio, its chosen file and its job. Generate selected, all, or from here
-  to the end; align the chosen files; free; cancel; for one chapter also "Generate Again", "Choose File…" and "Use the Book's Voice". A
+  to the end; align the chosen files; remove audio; cancel; for one chapter also "Generate Again", "Choose File…" and "Use the Book's Voice". A
   question comes before audio is replaced. Both apps omit chapters without text from the audio screen. The contents and reading order stay the same.
 - **An entry outside a book:** "Generate Audio…" and "Align with Audio File…" with a tempo, in the reader. A new entry can be begun with a
   recording.
@@ -373,7 +383,7 @@ Each step ends with something to try on both systems, and with a commit once it 
    *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
    system ends the app or the text was changed meanwhile.
 
-5. **4e. What is left:** freeing, the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
+5. **4e. What is left:** removing audio (done on 1 January 2027), the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
    hours a day, and MIUI has rules of its own), and long runs on both phones.
 
 ## How it is tested

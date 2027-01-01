@@ -362,8 +362,8 @@ The sound does not go through the event queue, and no text or voice crosses the 
 
 ### What is spoken, and by which voice
 
-13. **Spoken is** a text without a file here whose source is speech: in a book also when the audio is lost, freed or on
-    another device; outside a book only when there never was any, else it is missing, as in koro-swift. A file that is here
+13. **Spoken is** a text without a file here whose source is speech: in a book also when the audio is lost or on
+    another device; outside a book only when there is none, else it is missing, as in koro-swift. Audio that the user removed is none (phase 4). A file that is here
     always wins. A collection that plays on still passes over entries without audio.
 14. **`Track` has the voice and speed of the book.** Without one it is that of the app, which the app tells
     at launch and on a change (`VoiceChosen`). It starts as `phonon:Teddy` at speed 1, as in koro-swift. The screens to choose a voice

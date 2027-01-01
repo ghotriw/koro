@@ -230,7 +230,8 @@ private struct NotOpened: View {
             if case .OtherFormat = error { Button("Start Over…") { asks = true } }
         }
         .koroActionText()
-        .confirmationDialog("Delete the library and start over?", isPresented: $asks, titleVisibility: .visible) {
+        .alert("Delete the library and start over?", isPresented: $asks) {
+            Button("Cancel", role: .cancel) {}
             Button("Delete Everything", role: .destructive) { Task { await launcher.open(startingOver: true) } }
         } message: {
             Text("All books, entries, notes and audio of the library on this device will be deleted.")

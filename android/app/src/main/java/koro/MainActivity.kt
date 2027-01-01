@@ -93,9 +93,10 @@ internal fun NotOpened(failure: LibraryException) {
     }
     if (asksToDelete) AlertDialog(
         onDismissRequest = { asksToDelete = false },
-        confirmButton = { TextButton({ library.open(startOver = true) }) { Text("Delete and start over") } },
+        confirmButton = { TextButton({ library.open(startOver = true) }) { Text("Delete everything", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ asksToDelete = false }) { Text("Cancel") } },
-        text = { Text("All books, entries, notes and audio of the library on this phone will be deleted.") },
+        title = { Text("Delete the library and start over?") },
+        text = { Text("All books, entries, notes and audio of the library on this device will be deleted.") },
     )
 }
 

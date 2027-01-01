@@ -59,7 +59,6 @@ CREATE TABLE entries (
     listened TEXT,
     audio TEXT,
     audio_file TEXT,
-    audio_is_freed INTEGER NOT NULL,
     deleted_recordings TEXT NOT NULL
 ) STRICT;
 

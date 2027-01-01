@@ -13,6 +13,7 @@ struct BookAudioScreen: View {
     /// What waits for a yes, since it replaces audio.
     @State private var replacing: Request?
     @State private var losing: LosesRecording?
+    @State private var removing: RemovesAudio?
     @State private var picker = RecordingPicker()
 
     private struct Request {
@@ -45,7 +46,7 @@ struct BookAudioScreen: View {
                     ForEach(page.chapters, id: \.entry.id) { chapter in
                         ChapterRow(
                             chapter: chapter, percent: work.percent(of: chapter.entry.id), isCopying: work.copying.contains(chapter.entry.id),
-                            isSelected: selection.contains(chapter.entry.id),
+                            isSelected: selection.contains(chapter.entry.id), canRemoveAudio: library.canRemoveAudio(of: chapter),
                             speed: spoken(chapter.entry), toggle: { selection.formSymmetricDifference([chapter.entry.id]) },
                             act: { act($0, on: chapter.entry.id) }
                         )
@@ -68,12 +69,14 @@ struct BookAudioScreen: View {
             id: Version(
                 entries: library.entryRevision, jobs: work.revision, book: library.folder(id)?.speech, app: library.player.voice)
         ) { await load() }
-        .confirmationDialog("Replace the audio?", isPresented: .isSet($replacing), titleVisibility: .visible, presenting: replacing) { request in
+        .alert("Replace the audio?", isPresented: .isSet($replacing), presenting: replacing) { request in
+            Button("Cancel", role: .cancel) {}
             Button("Generate \(request.count) Chapters") { generate(request.entries) }
         } message: {
             Text("\($0.replaced) of these chapters have audio with another voice, speed or model. It plays until the new one is ready.")
         }
         .asksToLoseRecording($losing)
+        .asksToRemoveAudio($removing)
         .picksRecording(picker)
     }
 
@@ -97,6 +100,8 @@ struct BookAudioScreen: View {
             Divider()
             let jobs = page.chapters.filter { $0.job != nil }.map(\.entry.id)
             Button("Cancel All", role: .destructive) { change { try $0.cancel(entries: jobs) } }.disabled(jobs.isEmpty)
+            let removed = chosen.filter { library.canRemoveAudio(of: $0) && !$0.entry.hasRecording }
+            Button("Remove Selected Audio (\(removed.count))…", role: .destructive) { remove(chosen.filter { !$0.entry.hasRecording }) }.disabled(removed.isEmpty)
         }
     }
 
@@ -117,7 +122,12 @@ struct BookAudioScreen: View {
         case .chooseFile: picker.open(for: chapter.entry, aligns: false)
         case .align: align([chapter])
         case .forgetFile: change { try $0.forgetFile(entry: id) }
+        case .removeAudio: remove([chapter])
         }
+    }
+
+    private func remove(_ chapters: [ChapterAudio]) {
+        removing = RemovesAudio(chapters, library: library) { selection = [] }
     }
 
     /// Asks first when some of them have a recording already.
@@ -153,20 +163,22 @@ struct BookAudioScreen: View {
 
 /// One chapter, compared by what it shows: a long book has hundreds, and the progress comes often.
 private struct ChapterRow: View, Equatable {
-    enum Command { case generate, generateAgain, generateFromHere, retry, cancel, chooseFile, align, forgetFile }
+    enum Command { case generate, generateAgain, generateFromHere, retry, cancel, chooseFile, align, forgetFile, removeAudio }
 
     let chapter: ChapterAudio
     let percent: Int?
     /// Another window can have chosen a file.
     let isCopying: Bool
     let isSelected: Bool
+    let canRemoveAudio: Bool
     /// The one it was made with.
     let speed: Double?
     let toggle: () -> Void
     let act: (Command) -> Void
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
-        one.chapter == other.chapter && one.percent == other.percent && one.isCopying == other.isCopying && one.isSelected == other.isSelected && one.speed == other.speed
+        one.chapter == other.chapter && one.percent == other.percent && one.isCopying == other.isCopying && one.isSelected == other.isSelected
+            && one.canRemoveAudio == other.canRemoveAudio && one.speed == other.speed
     }
 
     var body: some View {
@@ -211,6 +223,11 @@ private struct ChapterRow: View, Equatable {
         Button("Choose File…", systemImage: "doc.badge.plus") { act(.chooseFile) }.disabled(chapter.entry.textLength == 0 || isCopying)
         if chapter.chosen != nil {
             Button(chapter.entry.forgetTitle(isInBook: true), systemImage: "person.wave.2") { act(.forgetFile) }.disabled(isCopying)
+        }
+        if chapter.canRemoveAudio {
+            Divider()
+            // Disabled while it plays.
+            Button(chapter.entry.removeTitle, systemImage: "trash", role: .destructive) { act(.removeAudio) }.disabled(!canRemoveAudio)
         }
     }
 }
@@ -260,6 +277,7 @@ struct EntryAudioSheet: View {
     @State private var shown: EntryAudio?
     @State private var chosen: Speech?
     @State private var losing: LosesRecording?
+    @State private var removing: RemovesAudio?
     @State private var picker = RecordingPicker()
 
     private struct Version: Equatable {
@@ -297,6 +315,7 @@ struct EntryAudioSheet: View {
         }
         .task(id: Version(entries: library.entryRevision, jobs: work.revision, app: library.player.voice)) { await load() }
         .asksToLoseRecording($losing)
+        .asksToRemoveAudio($removing)
         .picksRecording(picker)
     }
 
@@ -324,6 +343,10 @@ struct EntryAudioSheet: View {
                     }
                 }
                 .disabled(audio.entry.textLength == 0)
+            }
+            if audio.canRemoveAudio {
+                Button(audio.entry.removeTitle, role: .destructive) { removing = RemovesAudio([audio], library: library) }
+                    .disabled(!library.canRemoveAudio(of: audio))
             }
         }
     }
@@ -366,6 +389,50 @@ struct EntryAudioSheet: View {
     private func change(_ work: @escaping @Sendable (any KoroWorkProtocol) throws -> Void) { library.changeJobs(in: window, work) }
 }
 
+/// Audio that the user is asked about before it is removed.
+private struct RemovesAudio {
+    let count: Int
+    let isRecording: Bool
+    /// One of those asked for plays, and is left.
+    let leavesPlaying: Bool
+    let remove: @MainActor () -> Void
+
+    /// Recordings are only removed one by one.
+    @MainActor init(_ chapters: [ChapterAudio], library: LibraryModel, done: @escaping @MainActor () -> Void = {}) {
+        let removed = chapters.filter(library.canRemoveAudio)
+        let agreed = removed.map(\.entry).compactMap { entry in
+            entry.audioHash.map { AgreedAudio(entry: entry.id, hash: $0, isRecording: entry.hasRecording) }
+        }
+        count = agreed.count
+        isRecording = removed.contains(where: \.entry.hasRecording)
+        leavesPlaying = chapters.count(where: \.canRemoveAudio) > removed.count
+        remove = {
+            library.removeAudio(agreed)
+            done()
+        }
+    }
+
+    var title: LocalizedStringKey {
+        if isRecording { "Delete your recording?" } else if count == 1 { "Remove the audio?" } else { "Remove the audio of \(count) chapters?" }
+    }
+
+    var message: LocalizedStringKey {
+        if isRecording { return "Koro cannot bring it back." }
+        return leavesPlaying ? "You can generate it again. The chapter that is playing keeps its audio." : "You can generate it again."
+    }
+}
+
+extension View {
+    fileprivate func asksToRemoveAudio(_ removing: Binding<RemovesAudio?>) -> some View {
+        alert(removing.wrappedValue?.title ?? "", isPresented: .isSet(removing), presenting: removing.wrappedValue) { removing in
+            Button("Cancel", role: .cancel) {}
+            Button(removing.isRecording ? "Delete Recording" : "Remove Audio", role: .destructive, action: removing.remove)
+        } message: {
+            Text($0.message)
+        }
+    }
+}
+
 extension ChapterAudio {
     /// "Align the Chosen Files" takes it. One that failed is tried again by itself.
     fileprivate var isToAlign: Bool { chosen != nil && job == nil }
@@ -394,6 +461,8 @@ extension Entry {
     /// What gives a chosen file up: then the audio it has stays, or it is spoken.
     fileprivate func forgetTitle(isInBook: Bool) -> LocalizedStringKey { isInBook && !hasRecording ? "Use the Book's Voice" : "Remove the Chosen File" }
 
+    fileprivate var removeTitle: LocalizedStringKey { hasRecording ? "Delete Recording…" : "Remove Audio…" }
+
     var hasRecording: Bool { if case .userFile = audioOrigin { true } else { false } }
 
     /// What audio there is, and what it was made with. `speed` is that of the engine: the library keeps it in steps.
@@ -406,7 +475,6 @@ extension Entry {
             }
         return switch audio {
         case .missing: String(localized: "Not on this device · \(made)")
-        case .freed: String(localized: "Removed from this device · \(made)")
         case .none, .here: isOutdated ? String(localized: "Outdated · \(made)") : made
         }
     }

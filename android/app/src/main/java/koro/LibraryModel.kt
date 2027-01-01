@@ -18,6 +18,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.koro.AgreedAudio
+import uniffi.koro.ChapterAudio
 import uniffi.koro.Changes
 import uniffi.koro.Folder
 import uniffi.koro.KoroLibrary
@@ -261,6 +263,17 @@ class LibraryModel(
     fun changeJobs(change: (KoroWorkInterface) -> Unit) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { attempt { work.call(changes, change) } }
     }
+
+    /** The one that plays keeps its audio. */
+    fun canRemoveAudio(audio: ChapterAudio) = audio.canRemoveAudio && audio.entry.id != playing
+
+    /** What the user was asked about. The entry that plays by now keeps its own. */
+    fun removeAudio(agreed: List<AgreedAudio>) {
+        val playing = playing
+        changeJobs { it.removeAudio(agreed, playing) }
+    }
+
+    private val playing get() = player.held.run { entry.takeIf { isWanted } }
 
     /** What is still copied takes the place of the file there is now, so it is waited for. */
     private fun alignToListen(entry: String) { if (entry !in work.copying) changeJobs { it.alignToListen(entry) } }

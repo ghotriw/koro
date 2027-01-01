@@ -64,6 +64,16 @@ fn remove_old(store: &Connection) -> Result<()> {
     if has("entries", "audio_source")? {
         store.execute_batch("ALTER TABLE entries DROP COLUMN audio_source")?;
     }
+    // Audio that was removed stayed in the record, marked. Now it has none.
+    if has("entries", "audio_is_freed")? {
+        store.execute_batch(
+            "BEGIN IMMEDIATE;
+             DELETE FROM timings WHERE entry_id IN (SELECT id FROM entries WHERE audio_is_freed);
+             UPDATE entries SET audio = NULL, listened = NULL WHERE audio_is_freed;
+             ALTER TABLE entries DROP COLUMN audio_is_freed;
+             COMMIT",
+        )?;
+    }
     // The jobs are asked for again.
     if has("jobs", "id")? && !has("jobs", "chosen")? {
         store.execute_batch("DROP TABLE jobs")?;

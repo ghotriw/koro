@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.koro.AgreedAudio
 import uniffi.koro.BookAudio
 import uniffi.koro.Changes
 import uniffi.koro.EntryAudio
@@ -46,6 +47,8 @@ class FakeWork : KoroWorkInterface {
     override fun forgetFile(entry: String) = error("not expected")
     override fun align(entries: List<String>, agreed: List<String>): UInt { aligned += entries to agreed; return 1u }
     val aligned = mutableListOf<Pair<List<String>, List<String>>>()
+    val removed = mutableListOf<Pair<List<AgreedAudio>, String?>>()
+    override fun removeAudio(agreed: List<AgreedAudio>, playing: String?): UInt { removed += agreed to playing; return 1u }
     override fun cancel(entries: List<String>) { cancelled += entries }
     override fun retry(entry: String) = error("not expected")
 }
@@ -165,6 +168,21 @@ class WorkModelTest {
         shows("b", isWanted = true)
         shows("c", isWanted = true, WaitingFor.MODEL)
         assertEquals(listOf("a", "b", "b"), core.listened)
+    }
+
+    /** Paused, the entry has no need of its audio. */
+    @Test fun onlyWhatPlaysKeepsItsAudio() = runTest {
+        val player = FakePlayer()
+        val library = library(player)
+        val agreed = listOf(AgreedAudio("a", "1", false), AgreedAudio("b", "2", true))
+        for (isWanted in listOf(true, false)) {
+            player.answer = { PlayerAnswer(emptyList(), shown("a", isWanted = isWanted), false, false) }
+            library.player.send(PlayerEvent.CameToFront)
+            runCurrent()
+            library.removeAudio(agreed)
+            runCurrent()
+        }
+        assertEquals(listOf("a", null).map { agreed to it }, core.removed)
     }
 
     @Test fun aRecordingIsCopiedChosenAndThenAligned() = runTest {

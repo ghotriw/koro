@@ -64,8 +64,6 @@ pub enum Waiting {
     File,
     /// Another device has it.
     Missing,
-    /// The user freed its space.
-    Freed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

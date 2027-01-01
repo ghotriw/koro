@@ -152,6 +152,8 @@ pub struct ChapterAudio {
     pub is_outdated: bool,
     /// "Generate" takes it.
     pub is_needed: bool,
+    /// `Library::remove_audio` takes it, unless it plays.
+    pub can_remove_audio: bool,
     /// "Align" takes it, and nothing speaks it.
     pub chosen: Option<ChosenFile>,
     pub job: Option<Job>,
@@ -195,6 +197,11 @@ fn is_outdated(entry: &EntryRecord, speech: &Speech, versions: Versions) -> bool
     }
 }
 
+/// A job that failed is not about to replace it.
+pub(crate) fn can_remove_audio(entry: &EntryRecord, job: Option<&JobRecord>) -> bool {
+    entry.audio_file.is_some() && job.is_none_or(|job| job.failure.is_some())
+}
+
 fn hash_of_audio(entry: &EntryRecord) -> Option<String> {
     entry.audio.as_ref().map(|audio| audio.hash.clone())
 }
@@ -204,7 +211,7 @@ fn hash_of_recording(entry: &EntryRecord) -> Option<String> {
     hash_of_audio(entry).filter(|_| entry.has_recording())
 }
 
-/// What "Generate" for many chapters does with one: nothing where there is a recording, chosen or aligned, or audio that is current, freed or on
+/// What "Generate" for many chapters does with one: nothing where there is a recording, chosen or aligned, or audio that is current or on
 /// another device.
 fn kind_for(entry: &EntryRecord, is_chosen: bool, speech: &Speech, versions: Versions) -> Option<JobKind> {
     if entry.text_length == 0 || is_chosen {
@@ -546,6 +553,7 @@ impl Library {
                 // Outside a book the voice was chosen for this text alone, and no other one makes it outdated.
                 is_outdated: book.is_some() && is_outdated(&record, &speech, versions),
                 is_needed: kind_for(&record, chosen.is_some(), &speech, versions).is_some(),
+                can_remove_audio: can_remove_audio(&record, job.as_ref()),
                 chosen: chosen.map(show_file),
                 job: job.map(|job| show(job, voice)),
                 entry: self.show_entry(record, kind),
@@ -564,12 +572,13 @@ impl Library {
             let mut jobs: HashMap<_, _> = JobRecord::all(store)?.into_iter().map(|job| (job.entry_id, job)).collect();
             let mut files: HashMap<_, _> = ChosenRecord::all(store)?.into_iter().map(|it| (it.entry_id, it)).collect();
             let chapter = |record: EntryRecord| {
-                let chosen = files.remove(&record.id);
+                let (chosen, job) = (files.remove(&record.id), jobs.remove(&record.id));
                 ChapterAudio {
                     is_outdated: is_outdated(&record, &speech, versions),
                     is_needed: kind_for(&record, chosen.is_some(), &speech, versions).is_some(),
+                    can_remove_audio: can_remove_audio(&record, job.as_ref()),
                     chosen: chosen.map(show_file),
-                    job: jobs.remove(&record.id).map(|job| {
+                    job: job.map(|job| {
                         let own = job.speech.as_ref().map(|speech| speech.voice.clone());
                         let voice = (job.kind != JobKind::Align).then(|| own.unwrap_or_else(|| speech.voice.clone()));
                         show(job, voice)

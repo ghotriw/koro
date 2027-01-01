@@ -143,10 +143,10 @@ fn a_chapter_that_waits_in_its_middle_asks_before_it_is_left() {
 fn what_is_waited_for_is_said() {
     let mut test = book(&[Audio, Audio]);
     test.play(0);
-    test.library().free_audio(test.entries[1]).unwrap();
+    test.remove_audio(test.entries[1]);
     test.tell();
     test.end();
-    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Waiting(Waiting::Freed)));
+    assert_eq!((test.held(), &test.shown.state), (Some(1), &State::Waiting(Waiting::Model)));
 }
 
 #[test]

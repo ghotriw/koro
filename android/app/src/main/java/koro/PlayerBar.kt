@@ -241,11 +241,10 @@ fun AsksToLeaveChapter(playback: ReaderPlayback) {
     AlertDialog(
         onDismissRequest = { playback.press(PlayerButton.Decline) },
         confirmButton = {
-            TextButton({ playback.press(PlayerButton.Confirm) }) { Text(if (isBack) "Go to the previous chapter" else "Go to the next chapter") }
+            TextButton({ playback.press(PlayerButton.Confirm) }) { Text(if (isBack) "Previous chapter" else "Next chapter") }
         },
         dismissButton = { TextButton({ playback.press(PlayerButton.Decline) }) { Text("Stay here") } },
-        title = { Text(if (isBack) "Go to the previous chapter?" else "Go to the next chapter?") },
-        text = { Text("It starts from the beginning. You have already gone through part of this chapter.") },
+        title = { Text(if (isBack) "Go to the start of the previous chapter?" else "Go to the start of the next chapter?") },
     )
 }
 

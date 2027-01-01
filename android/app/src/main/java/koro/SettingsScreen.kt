@@ -71,7 +71,7 @@ fun SettingsScreen(close: () -> Unit, appearance: Appearance, choose: (Appearanc
             RecordingRows()
             Heading("Models")
             for (name in facts.names) ModelRow(name, models, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), deletes = true)
-            Footer("They work on this phone, without a network. Audio that was made stays when they are deleted.")
+            Footer("They work on this device, without a network. Audio that was made stays when they are deleted.")
         }
     }
     models?.problem?.let { problem ->
@@ -200,7 +200,7 @@ fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, d
     }
     if (asks) AlertDialog(
         onDismissRequest = { asks = false },
-        confirmButton = { TextButton({ asks = false; models.delete(name) }) { Text("Delete") } },
+        confirmButton = { TextButton({ asks = false; models.delete(name) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ asks = false }) { Text("Cancel") } },
         title = { Text("Delete this model?") },
         text = { Text("It can be downloaded again.") },

@@ -226,9 +226,9 @@ fn the_word_is_the_place_also_before_the_player_has_its_sound() {
 
 #[test]
 fn only_what_has_no_file_and_no_chosen_one_is_spoken() {
-    // The file of a chapter that was freed is made up for, the user's own is waited for.
+    // Audio that the user removed is made up for, the user's own file is waited for.
     let mut test = spoken(&[Audio, Silent]);
-    test.library().free_audio(test.entries[0]).unwrap();
+    test.remove_audio(test.entries[0]);
     test.choose_file(1, true);
     test.tell();
     test.play(0);
@@ -249,13 +249,14 @@ fn only_what_has_no_file_and_no_chosen_one_is_spoken() {
     test.start(0);
     assert_eq!(test.shown.state, State::Waiting(Waiting::File));
 
-    // Audio that is somewhere else is no reason to speak there.
+    // There too, a text whose audio was removed is as one that never had any.
     let mut test = collection(&[Audio]);
     test.speaks();
-    test.library().free_audio(test.entries[0]).unwrap();
+    test.remove_audio(test.entries[0]);
     test.tell();
     test.start(0);
-    assert!(test.player.sound.is_none() && matches!(test.shown.state, State::Waiting(Waiting::Freed)));
+    test.settle();
+    assert_eq!((&test.shown.state, test.player.sound.as_ref().unwrap().file.is_none()), (&State::Playing, true));
 }
 
 // Pausing, and what is noted.
@@ -890,10 +891,24 @@ fn a_file_that_comes_takes_over_at_the_word() {
 fn a_file_that_goes_is_made_up_for_at_the_word() {
     let mut test = spoken(&[Audio]);
     test.play_at(0, 55.0, true);
-    test.library().free_audio(test.entries[0]).unwrap();
-    test.tell();
+    let AudioState::Here(file) = test.entry(0).audio else { panic!() };
+    std::fs::remove_file(file).unwrap();
+    test.send(Event::LibraryChanged(Changes::default()));
     test.settle();
     assert_eq!((&test.shown.state, test.offset(), test.shown.seconds), (&State::Playing, Some(11), 4.0));
+}
+
+/// The apps remove no audio that plays, but it can begin to play meanwhile.
+#[test]
+fn audio_that_is_removed_while_it_plays_leaves_the_place() {
+    let mut test = spoken(&[Audio]);
+    test.play_at(0, 55.0, true);
+    test.remove_audio(test.entries[0]);
+    test.tell();
+    assert_eq!((&test.shown.state, test.entry(0).place), (&State::Paused, Some(11)));
+    test.press(Button::Play);
+    test.settle();
+    assert_eq!((&test.shown.state, test.offset()), (&State::Playing, Some(11)));
 }
 
 #[test]

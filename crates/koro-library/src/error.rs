@@ -38,16 +38,12 @@ pub enum Error {
     InvalidNumber,
     #[error("the audio has no word timings that fit the text")]
     UnusableTimings,
-    #[error("audio from a file of the user's may exist in one copy only, so it cannot be freed")]
-    NotGenerated,
     /// It would be spoken in place of the recording that was chosen for it.
     #[error("a recording was chosen for the entry")]
     FileIsChosen,
     /// Bytes that have to be free.
     #[error("not enough free space: {needed} bytes")]
     NoSpace { needed: u64 },
-    #[error("the entry has no audio file on this device")]
-    NoAudioFile,
     #[error("the text is missing")]
     MissingText,
     /// The bytes are not those the entry recorded.

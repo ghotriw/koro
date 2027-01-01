@@ -57,8 +57,8 @@ fun EntryActions(entry: Entry, entries: List<Entry>, edit: () -> Unit) {
     if (move) Move(entry.title, entry.folder, null, { move = false }) { folder ->
         library.change { it.moveEntry(entry.id, requireNotNull(folder)) }
     }
-    if (delete) Question("Delete “${entry.title}”? Its notes go with it. This cannot be undone.", { delete = false }) {
-        TextButton({ delete = false; library.change { it.deleteEntry(entry.id) } }) { Text("Delete") }
+    if (delete) Question("Delete “${entry.title}”?", { delete = false }, "Its notes go with it. This cannot be undone.") {
+        DeletingChoice("Delete") { delete = false; library.change { it.deleteEntry(entry.id) } }
     }
 }
 
@@ -147,23 +147,29 @@ fun EntryEditor(folder: String, id: String?, dismiss: () -> Unit) {
     }
     fun cancel() { discard = false; operation.conflict = null }
     when (ask) {
-        Ask.Discard -> Question("Discard your changes?", ::cancel) {
-            TextButton(::finish) { Text("Discard") }
+        Ask.Discard -> Question("Discard your changes?", ::cancel, cancelTitle = "Keep editing") {
+            DeletingChoice("Discard changes", ::finish)
         }
-        Ask.Recording -> Question("Delete the recording? Nothing in the new text matches the recording of this entry.", ::cancel) {
+        Ask.Recording -> Question("Delete the recording?", ::cancel, "Nothing in the new text matches the recording of this entry.") {
             val hash = (conflict as LibraryException.RecordingWouldBeLost).recording
-            TextButton({ save(agreed = hash) }) { Text("Save and delete the recording") }
+            DeletingChoice("Save and delete the recording") { save(agreed = hash) }
         }
-        Ask.Replace -> Question("This entry was changed elsewhere. If you take the other one, your title and text are copied.", ::cancel) {
+        Ask.Replace -> Question(
+            "This entry was changed elsewhere", ::cancel,
+            "Another window or device saved it while you were writing. If you take the other one, your title and text are copied.", "Keep editing",
+        ) {
             val latest = requireNotNull(operation.other)
-            TextButton({
+            DeletingChoice("Replace it with mine") {
                 val merged = draft.replace(latest)
                 writing.update(merged)
                 save(merged)
-            }) { Text("Replace it with mine") }
+            }
             TextButton({ copy(draft.copied) { writing.update(latest); cancel() } }) { Text("Take the other one") }
         }
-        Ask.Deleted -> Question(if (operation.conflict is LibraryException.FolderDeleted) "This folder was deleted" else "This entry was deleted", ::cancel) {
+        Ask.Deleted -> Question(
+            if (operation.conflict is LibraryException.FolderDeleted) "This folder was deleted" else "This entry was deleted", ::cancel,
+            "It was deleted in another window or on another device while you were writing.", "Keep editing",
+        ) {
             if (operation.conflict is LibraryException.EntryDeleted && library.folders.orEmpty().any { it.id == folder }) {
                 TextButton({ save(draft.asNew(), target = null) }) { Text("Save as a new entry") }
             }

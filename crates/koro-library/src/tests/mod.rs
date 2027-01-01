@@ -93,6 +93,24 @@ impl Library {
         self.save_listened(id, &audio, seconds, duration)
     }
 
+    /// Whatever audio they have, as the user sees it.
+    fn remove_all_audio(&self, entries: &[Uuid]) -> u32 {
+        self.remove_audio(&self.agreed(entries), None).unwrap()
+    }
+
+    /// What the user is asked about now.
+    fn agreed(&self, entries: &[Uuid]) -> Vec<AgreedAudio> {
+        let agreed = |&id: &Uuid| {
+            let entry = self.entry(id).ok()?;
+            Some(AgreedAudio {
+                entry: id,
+                hash: entry.audio_hash?,
+                is_recording: matches!(entry.audio_origin, Some(AudioOrigin::UserFile { .. })),
+            })
+        };
+        entries.iter().filter_map(agreed).collect()
+    }
+
     fn save_listened(&self, id: Uuid, audio: &str, seconds: f64, duration: Option<f64>) -> Result<()> {
         let audio = audio.to_owned();
         self.note(&[Progress::Listened { entry: id, audio, seconds, duration, place: None, moves_book: true }])?;

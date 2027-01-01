@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::change::Change;
 use crate::error::{Error, Result};
 use crate::files::Unfinished;
+use crate::jobs::{JobRecord, can_remove_audio};
 use crate::library::Library;
 use crate::notes;
 use crate::position::Position;
@@ -38,6 +39,15 @@ pub struct Audio {
     /// The text the timings were made for, and their hash.
     pub text: TextIdentity,
     pub timings_hash: String,
+}
+
+/// Audio that the user agreed to lose: what they were asked about, and no other one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgreedAudio {
+    pub entry: Uuid,
+    pub hash: String,
+    /// They were told that it is a recording, or that it was generated.
+    pub is_recording: bool,
 }
 
 /// Audio that was made for an entry.
@@ -99,7 +109,7 @@ impl EntryRecord {
         json.map_or(Ok(vec![]), |json| timings::decode(&json))
     }
 
-    /// The audio came from a file of the user's: an edit does not drop it, and its file is not freed.
+    /// The audio came from a file of the user's: an edit does not drop it, and it may be the only copy.
     pub fn has_recording(&self) -> bool {
         self.audio.as_ref().is_some_and(|audio| matches!(audio.origin, AudioOrigin::UserFile { .. }))
     }
@@ -150,7 +160,6 @@ impl EntryRecord {
         self.discard_file(change);
         change.forget_audio_in_job(self)?;
         self.audio = None;
-        self.audio_is_freed = false;
         self.listened = None;
         change.execute("DELETE FROM timings WHERE entry_id = ?", [self.id])?;
         Ok(())
@@ -262,21 +271,33 @@ impl Library {
         Ok(BroughtIn { new, hash, size, name, unfinished })
     }
 
-    /// Frees the space of generated audio on this device. All that is known of it stays: it belongs to audio that can be
-    /// elsewhere, and applies again if the same file returns. The version does not move, so no other device is told.
-    pub fn free_audio(&self, entry: Uuid) -> Result<()> {
+    /// Removes this audio and says of how many entries: to the user each is then as one that never had any. Audio that came
+    /// meanwhile stays, and so does audio that is about to be replaced, and that of `playing`.
+    ///
+    /// It goes from all devices, generated or a recording, like everything else that the user deletes.
+    pub fn remove_audio(&self, agreed: &[AgreedAudio], playing: Option<Uuid>) -> Result<u32> {
         self.change(|change| {
-            let mut record = EntryRecord::find(change, entry)?.ok_or(Error::EntryDeleted)?;
-            if record.audio_file.is_none() {
-                return Err(Error::NoAudioFile);
+            let mut count = 0;
+            for AgreedAudio { entry, hash, is_recording } in agreed.iter().filter(|it| Some(it.entry) != playing) {
+                // One can have been deleted while they were on the screen.
+                let Some(mut record) = EntryRecord::find(change, *entry)? else { continue };
+                // A recording can have the bytes of the speech.
+                let is_same = record.audio.as_ref().is_some_and(|audio| audio.hash == *hash);
+                if !is_same || record.has_recording() != *is_recording {
+                    continue;
+                }
+                if !can_remove_audio(&record, JobRecord::find(change, *entry)?.as_ref()) {
+                    continue;
+                }
+                record.remove_audio(change)?;
+                if *is_recording {
+                    record.deleted_recordings.push(hash.clone());
+                }
+                record.mark_updated(change.now);
+                record.save(change)?;
+                count += 1;
             }
-            if record.has_recording() {
-                return Err(Error::NotGenerated);
-            }
-            record.keep_place(change, false)?;
-            record.discard_file(change);
-            record.audio_is_freed = true;
-            record.save(change)
+            Ok(count)
         })
     }
 }
@@ -302,7 +323,6 @@ impl Change<'_> {
         let timings_hash = record.set_words(self, &new.words)?;
         record.audio = Some(Json(Audio { hash: hash.clone(), size, origin: new.origin, text: new.text, timings_hash }));
         record.audio_file = Some(name);
-        record.audio_is_freed = false;
 
         let mut position = record.position();
         position.settle(&hash, is_in_book(self, &record)?, &new.words, record.text_length);

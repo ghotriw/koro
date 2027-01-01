@@ -261,8 +261,6 @@ impl Merge<'_, '_> {
                 if !is_same {
                     mine.discard_file(self.change);
                 }
-                // What the user freed was speech, which can be made again.
-                mine.audio_is_freed &= !theirs.has_recording();
                 mine.audio.clone_from(&theirs.audio);
                 if let Some(file) = file {
                     self.settle_audio(mine, theirs, file, &words)?;
@@ -350,10 +348,10 @@ impl Merge<'_, '_> {
         mine.set_position(position);
     }
 
-    /// The file of the audio the entry has the record of. Freed audio comes back only when the user asks.
+    /// The file of the audio the entry has the record of.
     fn find_missing_audio(&mut self, mine: &mut EntryRecord, theirs: &EntryRecord) -> Result<()> {
         let Some(hash) = audio_hash(mine).map(str::to_owned) else { return Ok(()) };
-        if mine.audio_file.is_some() || mine.audio_is_freed || audio_hash(theirs) != Some(&hash) {
+        if mine.audio_file.is_some() || audio_hash(theirs) != Some(&hash) {
             return Ok(());
         }
         let words = mine.words(self.change)?;
@@ -377,7 +375,6 @@ impl Merge<'_, '_> {
     ) -> Result<()> {
         let Some(hash) = audio_hash(mine).map(str::to_owned) else { return Ok(()) };
         mine.audio_file = Some(file);
-        mine.audio_is_freed = false;
         // Seconds of the audio before have no way into this one, so that even older ones measured in it can be taken.
         mine.listened.take_if(|listened| listened.audio != hash);
         self.take_position(mine, theirs);

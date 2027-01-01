@@ -16,6 +16,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.koro.Contents
 import uniffi.koro.CoverChange
 import uniffi.koro.Folder
 import uniffi.koro.FolderKind
@@ -56,11 +58,23 @@ fun Actions(label: String, items: @Composable ((() -> Unit) -> Unit) -> Unit) {
 fun Action(name: String, run: () -> Unit) = DropdownMenuItem({ Text(name) }, run)
 
 @Composable
-fun Question(message: String, cancel: () -> Unit, choices: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = cancel, text = { Text(message) },
+fun Question(title: String, cancel: () -> Unit, message: String? = null, cancelTitle: String = "Cancel", choices: @Composable ColumnScope.() -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = message?.let { { Text(it) } },
         confirmButton = { Column(content = choices) },
-        dismissButton = { TextButton(cancel) { Text("Cancel") } })
+        dismissButton = { TextButton(cancel) { Text(cancelTitle) } })
 }
+
+/** What goes with a folder that is deleted. */
+private val Contents.warning: String get() {
+    val parts = listOf(Triple(folders, "folder", "folders"), Triple(books, "book", "books"), Triple(entries, "entry", "entries"))
+        .filter { it.first > 0u }.map { (count, one, many) -> "$count ${if (count == 1u) one else many}" }
+    val list = if (parts.size < 3) parts.joinToString(" and ") else "${parts.dropLast(1).joinToString()}, and ${parts.last()}"
+    return (if (parts.isEmpty()) "" else "With $list in it. ") + "This cannot be undone."
+}
+
+/** The choice of a question that deletes something. */
+@Composable
+fun DeletingChoice(name: String, run: () -> Unit) = TextButton(run) { Text(name, color = MaterialTheme.colorScheme.error) }
 
 fun destinations(folders: List<Folder>, moving: String?) = buildList<Pair<Folder, Int>> {
     val children = folders.filter { it.kind == FolderKind.COLLECTION && it.id != moving }.groupBy { it.parent }
@@ -111,12 +125,14 @@ fun FolderActions(folder: Folder) {
         library.change { it.moveFolder(folder.id, parent) }
     }
     delete?.let { asked ->
-        val count = asked.contents
-        Question("Delete “${asked.name}”?\n${count.folders} folders, ${count.books} books, ${count.entries} entries. This cannot be undone.", { delete = null }) {
-            TextButton({
+        Question(
+            "Delete “${asked.name}”?", { delete = null },
+            asked.contents.warning,
+        ) {
+            DeletingChoice("Delete") {
                 delete = null
                 library.change { it.deleteFolder(asked.id, asked.members) }
-            }) { Text("Delete") }
+            }
         }
     }
 }

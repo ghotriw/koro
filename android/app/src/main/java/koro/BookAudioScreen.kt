@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import uniffi.koro.AgreedAudio
 import uniffi.koro.AudioOrigin
 import uniffi.koro.AudioState
 import uniffi.koro.BookAudio
@@ -62,6 +63,8 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
     var replacing by remember { mutableStateOf<List<ChapterAudio>?>(null) }
     /** Recordings that would be replaced, and what is done once the user agrees to that. */
     var losing by remember { mutableStateOf<Losing?>(null) }
+    /** Audio that the user is asked about before it is removed. */
+    var removing by remember { mutableStateOf<List<ChapterAudio>?>(null) }
     val pick = rememberRecordingPicker()
     val speech = library.folders?.find { it.id == id }?.speech
     LaunchedEffect(id, library.entryRevision, library.work.revision, speech, voice) {
@@ -108,6 +111,9 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                             Item("Select all") { act { selection = page.chapters.map { it.entry.id }.toSet() } }
                             Item("Clear selection", selection.isNotEmpty()) { act { selection = emptySet() } }
                             Item("Cancel all", jobs.isNotEmpty()) { act { library.changeJobs { it.cancel(jobs) } } }
+                            val generated = chosen.filter { !it.entry.hasRecording }
+                            val removed = generated.count { library.canRemoveAudio(it) }
+                            Item("Remove selected audio ($removed)…", removed > 0) { act { removing = generated } }
                         }
                     }
                 },
@@ -155,6 +161,8 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
                             }
                             Item("Choose file…", entry.textLength > 0u && entry.id !in library.work.copying) { act { pick(entry, false) } }
                             if (chapter.chosen != null) Item(entry.forgetTitle(isInBook = true), entry.id !in library.work.copying) { act { library.changeJobs { it.forgetFile(entry.id) } } }
+                            // Disabled while it plays.
+                            if (chapter.canRemoveAudio) Item(entry.removeTitle, library.canRemoveAudio(chapter)) { act { removing = listOf(chapter) } }
                         }
                     },
                 )
@@ -178,9 +186,36 @@ fun BookAudioScreen(id: String, close: () -> Unit) {
         )
     }
     losing?.let { AskToLoseRecordings(it.count, { losing = null }, it.replace) }
+    removing?.let { AskToRemoveAudio(it, { removing = null }) { selection = emptySet() } }
 }
 
 private class Losing(val count: Int, val replace: () -> Unit)
+
+/** Recordings are only removed one by one. */
+@Composable
+private fun AskToRemoveAudio(chapters: List<ChapterAudio>, close: () -> Unit, done: () -> Unit = {}) {
+    val library = LocalLibrary.current
+    // As it was when the user was asked: playback can go on to another chapter while the question is there.
+    val removed = remember(chapters) { chapters.filter { library.canRemoveAudio(it) }.map { it.entry } }
+    val agreed = removed.mapNotNull { entry -> entry.audioHash?.let { AgreedAudio(entry.id, it, entry.hasRecording) } }
+    val isRecording = chapters.any { it.entry.hasRecording }
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = {
+            TextButton({ close(); library.removeAudio(agreed); done() }, enabled = removed.isNotEmpty()) {
+                Text(if (isRecording) "Delete recording" else "Remove audio", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+        title = { Text(if (isRecording) "Delete your recording?" else if (removed.size <= 1) "Remove the audio?" else "Remove the audio of ${removed.size} chapters?") },
+        text = {
+            val playing = if (removed.size < chapters.count { it.canRemoveAudio }) " The chapter that is playing keeps its audio." else ""
+            Text(if (isRecording) "Koro cannot bring it back." else "You can generate it again.$playing")
+        },
+    )
+}
+
+private val Entry.removeTitle get() = if (hasRecording) "Delete recording…" else "Remove audio…"
 
 @Composable
 private fun VoiceOfBook(page: BookAudio, choose: (Speech) -> Unit) {
@@ -226,6 +261,7 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
     var shown by remember { mutableStateOf<EntryAudio?>(null) }
     var chosen by remember { mutableStateOf<Speech?>(null) }
     var losing by remember { mutableStateOf<Losing?>(null) }
+    var removing by remember { mutableStateOf<ChapterAudio?>(null) }
     val pick = rememberRecordingPicker()
     LaunchedEffect(id, library.entryRevision, library.work.revision, app) {
         library.attempt { shown = library.work.ask { it.entryAudio(id, app) } }
@@ -271,7 +307,9 @@ fun EntryAudioSheet(id: String, close: () -> Unit) {
                     Text(if (audio.chosen == null) "Align with audio file…" else "Choose another file…")
                 }
                 if (audio.chosen != null) TextButton({ library.changeJobs { it.forgetFile(id) } }, enabled = id !in library.work.copying) { Text(entry.forgetTitle(isInBook)) }
+                if (audio.canRemoveAudio) TextButton({ removing = audio }, enabled = library.canRemoveAudio(audio)) { Text(entry.removeTitle) }
             }
+            removing?.let { AskToRemoveAudio(listOf(it), { removing = null }) }
             losing?.let { AskToLoseRecordings(it.count, { losing = null }, it.replace) }
         }
     }
@@ -310,8 +348,7 @@ fun Entry.audioText(isOutdated: Boolean, facts: ModelsModel.Facts?): String {
         is AudioOrigin.UserFile -> "Your recording · ${origin.name}"
     }
     return when (audio) {
-        AudioState.Missing -> "Not on this phone · $made"
-        AudioState.Freed -> "Removed from this phone · $made"
+        AudioState.Missing -> "Not on this device · $made"
         AudioState.None, is AudioState.Here -> if (isOutdated) "Outdated · $made" else made
     }
 }
@@ -319,7 +356,7 @@ fun Entry.audioText(isOutdated: Boolean, facts: ModelsModel.Facts?): String {
 /** What it waits for, or why it failed. */
 private fun JobState.text(context: Context) = when (this) {
     JobState.Waiting, is JobState.Working -> "Waiting for its turn"
-    is JobState.NoModel -> "Its model is not on this phone yet"
+    is JobState.NoModel -> "Its model is not on this device yet"
     is JobState.Failed -> when (val reason = v1) {
         JobFailure.NothingToSay -> "There is nothing to say in this text"
         JobFailure.OtherRecording -> "The recording does not say this text"

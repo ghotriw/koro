@@ -71,10 +71,9 @@ struct PlayerBar: View {
         return button(isBack ? "Previous" : "Next", isBack ? "backward.end.fill" : "forward.end.fill", 14) {
             press(isBack ? .previous : .next)
         }
-        .confirmationDialog(
+        .alert(
             isBack ? "Go to the start of the previous chapter?" : "Go to the start of the next chapter?",
-            isPresented: Binding { asks } set: { if !$0 { playback.press(.decline) } },
-            titleVisibility: .visible
+            isPresented: Binding { asks } set: { if !$0 { playback.press(.decline) } }
         ) {
             Button(isBack ? "Previous Chapter" : "Next Chapter") { playback.press(.confirm) }
             Button("Stay Here", role: .cancel) {}
@@ -325,7 +324,6 @@ extension PlayerModel.Held {
         case .waiting(.noText): ("There is no text to speak here", false)
         case .waiting(.file): ("Its recording is not aligned yet", false)
         case .waiting(.missing): ("Its audio is not on this device", false)
-        case .waiting(.freed): ("Its audio was removed from this device", false)
         case .failed(.noAudio): ("The audio file is missing", true)
         case .failed(.unplayable): ("The audio can't be played", true)
         case .failed(.library(let reason)): ("The library cannot be read: \(reason)", true)

@@ -233,6 +233,16 @@ final class LibraryModel {
         return false
     }
 
+    /// The one that plays keeps its audio.
+    func canRemoveAudio(of audio: ChapterAudio) -> Bool { audio.canRemoveAudio && audio.entry.id != playing }
+
+    /// What the user was asked about. The entry that plays by now keeps its own.
+    func removeAudio(_ agreed: [AgreedAudio]) {
+        changeJobs { [playing = self.playing] in _ = try $0.removeAudio(agreed: agreed, playing: playing) }
+    }
+
+    private var playing: String? { player.held.isWanted ? player.held.entry : nil }
+
     /// The entry gets this recording to be aligned, in place of one chosen before.
     func chooseRecording(_ file: URL, for entry: String, tempo: Double) async throws {
         // The user can have pressed Play before or meanwhile.
