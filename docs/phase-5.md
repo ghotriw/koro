@@ -1,6 +1,16 @@
 # Phase 5: sync and backup
 
-**Agreed before code** (1 January 2027). Nothing of it is built yet.
+**Agreed before code** (1 January 2027).
+
+**State:** 5a is built: `koro-sync`, with a plain folder, and `koro-cli sync`. The apps do not use it yet. Cleaning up, forgetting a device and the times of
+a sync come with 5c.
+
+**How 5a is tested.** Besides the written cases, three devices change a library at random and share it through a folder that delays, loses and damages files and
+refuses new ones, and some go back to an older library or an empty one. In the end all have to say the same and everything has to be whole
+(`KORO_SEEDS=100..400 cargo test -p koro-sync histories` tries others). Another test kills a sync at every call to the folder, one after the other.
+
+**Measured on a Mac** with 39 books and 2,232 chapters, in 2,500 files: the first publication takes 17 s and the other device 8.5 s, both mostly to put every file on the
+disk for good. A sync without news takes 0.08 s.
 
 The devices of one user share a folder, in which each says what it has. There is no server and no account of Koro. The merge is there since
 phase 2b (`phase-2.md`). What is missing is everything around it: the folder, publishing, fetching, the screens, and when to sync. A backup is the same
@@ -35,8 +45,8 @@ objects/ab/<SHA-256>                            texts, documents, timings, audio
 5. **Objects first, the manifest last.** It may still arrive before them, so an object that is not here is waited for.
    A damaged object is named in the manifest of the device that found it, and a device that has the contents deletes it and puts it again. This is the one name that is
    written twice. It does no harm: only one content is right for it, and whoever reads it checks that.
-6. **A library is created only by the user's choice,** and the other devices join it. A folder with other files is refused, and so is
-   one with two libraries.
+6. **A library is created only by the user's choice,** and the other devices join it. It is created in an empty folder only.
+   A file that somebody puts beside a library later is left alone and stops nothing. A folder with two libraries is refused.
 
 ## A library that was lost, restored or copied
 
@@ -66,7 +76,8 @@ objects/ab/<SHA-256>                            texts, documents, timings, audio
     text says that its audio is missing, as the player does already.
     Removed audio needs no rule here: it is a change of the record, and goes everywhere.
 11. **An entry that keeps its recording against another device** (`Merged::blocked`) is named on the sync screen: the other one has another recording, or a text
-    the recording does not fit. Both stay as they are until the user removes a recording or changes the text.
+    the recording does not fit. Both stay as they are until the user removes a recording or changes the text. Only the device whose record is the earlier one tells
+    of it: nothing is to be taken on the other.
 12. **What is read or played can be deleted by a sync.** The screens close on it as on any deletion. koro-swift waits for the screen, since its screens hold
     live objects.
 
@@ -85,6 +96,7 @@ objects/ab/<SHA-256>                            texts, documents, timings, audio
     stops the cleaning. After a day without a look the device first watches for half an hour. "Delete Now" and "Forget Device" ask first.
 17. **"Sync Audio" can be turned off on a device,** as in koro-swift. It then puts no audio in the folder and fetches none for a chapter without a file. Recordings are audio like
     any other. Texts, titles and places go on as before.
+    Audio that is missing here is looked for by the device's own records, so it still comes when the device that made it was forgotten.
     Audio that replaces a file here is still fetched, with its record: the merge keeps what plays until the other is there, and would wait for ever.
     What is not fetched on purpose is nothing missing: the sync counts as complete.
     An hour takes 22 MB, a book often 200 MB, and iCloud gives 5 GB for nothing. A full iCloud stops places and notes too.

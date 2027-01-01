@@ -1019,6 +1019,7 @@ dependencies = [
  "koro-book",
  "koro-library",
  "koro-speech",
+ "koro-sync",
  "tempfile",
 ]
 
@@ -1074,6 +1075,20 @@ dependencies = [
  "thiserror 2.0.24",
  "unicode-segmentation",
  "unicode_categories",
+]
+
+[[package]]
+name = "koro-sync"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "koro-book",
+ "koro-library",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "zip",
 ]
 
 [[package]]

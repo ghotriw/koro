@@ -25,6 +25,7 @@ cargo test -p koro-library a_book_is_one_text      # one test, by a part of its 
 cargo run -p koro-cli -- import book.epub          # what an import makes of a file; --dump for every range
 cargo run -p koro-cli -- library FOLDER add FILE   # fill or list a library, never that of a running app
 cargo run -p koro-cli -- library FOLDER align ENTRY RECORDING MODEL   # give an entry its recording, to listen to
+cargo run -p koro-cli -- sync LIBRARY FOLDER        # share a library through a plain folder, as the devices do
 
 # Apple (needs xcodegen)
 scripts/apple-core.sh                              # core and Swift bindings into apple/generated
@@ -71,6 +72,8 @@ scripts/test-android.sh emulator                   # with the real core, in an e
   models and voices.
 - `koro-work`: what takes long: the models on the device, with their manifests, the engine that speaks, and `Work`, which does
   the jobs that make audio (`docs/phase-4.md`). `koro-library` keeps the jobs, on this device alone.
+- `koro-sync`: shares the library between devices through a folder that the app gives it (`SharedFolder`): one sync merges what the
+  others published and publishes this one's library (`docs/phase-5.md`).
 - `koro-cli`: the core from a terminal.
 - `koro-playback`: what plays, a machine without threads. One event in, commands and what to show out (`docs/phase-3.md`).
   `KoroPlayer` in `koro-ffi/src/player.rs` gives it to the apps. `machine.rs` has the whole state and the way of an event;

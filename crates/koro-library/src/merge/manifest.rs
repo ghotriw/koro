@@ -1,14 +1,15 @@
 //! What a device says of its library to the others.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::Result;
 use crate::library::Library;
-use crate::records::{BookData, ContentKind, EntryRecord, FolderRecord, NoteRecord, Tombstone};
+use crate::records::{BookData, BookRecord, ContentKind, EntryRecord, FolderRecord, NoteRecord, Tombstone};
 use crate::store::Record;
 
 /// The records of a library, without what is true on its device alone. Texts, timings, audio, covers and what a book is
@@ -19,6 +20,8 @@ pub struct Manifest {
     pub(crate) entries: Vec<EntryRecord>,
     pub(crate) notes: Vec<NoteRecord>,
     pub(crate) tombstones: Vec<Tombstone>,
+    /// The images of every book, which its data names: what is still needed is known without reading that.
+    pub(crate) book_images: BTreeMap<Uuid, BTreeSet<String>>,
     /// The audio that others can have. A record is taken without audio that is not among it.
     pub shared_audio: BTreeSet<String>,
 }
@@ -88,7 +91,8 @@ impl Library {
         Ok(found)
     }
 
-    /// What this device can tell the others. No audio is shared yet.
+    /// What this device can tell the others, in an order of its own: a library that did not change says the same. No audio is
+    /// shared yet.
     pub fn manifest(&self) -> Result<Manifest> {
         self.read(|store| {
             let mut folders = FolderRecord::all(store)?;
@@ -104,11 +108,20 @@ impl Library {
                 let audio = entry.audio.as_ref().map(|audio| &audio.hash);
                 entry.listened.take_if(|listened| Some(&listened.audio) != audio);
             }
+            let (mut notes, mut tombstones) = (NoteRecord::all(store)?, Tombstone::all(store)?);
+            folders.sort_by_key(|folder| folder.id);
+            entries.sort_by_key(|entry| entry.id);
+            notes.sort_by_key(|note| note.id);
+            tombstones.sort_by_key(|tombstone| tombstone.id);
+            let images = |book: BookRecord| {
+                (book.folder_id, book.data.0.resources.into_iter().map(|image| image.hash).collect())
+            };
             Ok(Manifest {
                 folders,
                 entries,
-                notes: NoteRecord::all(store)?,
-                tombstones: Tombstone::all(store)?,
+                notes,
+                tombstones,
+                book_images: BookRecord::all(store)?.into_iter().map(images).collect(),
                 shared_audio: BTreeSet::new(),
             })
         })

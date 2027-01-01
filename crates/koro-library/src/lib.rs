@@ -24,6 +24,7 @@ mod reading;
 mod recent;
 mod records;
 mod screens;
+mod shared;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -49,5 +50,6 @@ pub use reading::{Marker, ReadingBlock, ReadingBlockKind, ReadingChapter, Readin
 pub use recent::Progress;
 pub use records::{ContentKind, Credit, FolderKind, Speech};
 pub use screens::{BookPage, BookRow, NoteSection, NotesScope, OpenText, OpeningPlace};
+pub use shared::{NamedObject, Published};
 pub use time::Time;
 pub use uuid::Uuid;

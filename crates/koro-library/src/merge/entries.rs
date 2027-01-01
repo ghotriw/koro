@@ -312,6 +312,7 @@ impl Merge<'_, '_> {
             let may_come =
                 self.shared.audio.contains(&audio.hash) || self.shared.found.get(&audio.hash) != Some(&Object::Missing);
             if file.is_none() && may_come {
+                self.merged.replacing.insert(audio.hash.clone());
                 return Ok(None);
             }
         }

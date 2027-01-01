@@ -5,9 +5,12 @@
 //! into it. `entries ID` lists what is in one of its folders, and `align ENTRY RECORDING MODEL` finds the words of an entry
 //! in a recording and gives it that as its audio, to listen to in an app: MODEL is that of speech-align, compiled for Core
 //! ML on a Mac. Not for the library of an app that is running.
+//!
+//! `koro-cli sync LIBRARY FOLDER` shares it with the others that were synced through FOLDER. `--no-audio` leaves audio out.
 
 mod dump;
 mod library;
+mod sync;
 
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -29,9 +32,11 @@ fn main() -> ExitCode {
         ["library", folder, "align", entry, recording, model] => {
             library::align(Path::new(folder), entry, Path::new(recording), Path::new(model))
         }
+        ["sync", library, folder] => sync::sync(Path::new(library), Path::new(folder), true),
+        ["sync", "--no-audio", library, folder] => sync::sync(Path::new(library), Path::new(folder), false),
         _ => {
             eprintln!(
-                "usage: koro-cli import [--dump] FILE\n       koro-cli library FOLDER [add FILE... | entries ID | align ENTRY RECORDING MODEL]"
+                "usage: koro-cli import [--dump] FILE\n       koro-cli library FOLDER [add FILE... | entries ID | align ENTRY RECORDING MODEL]\n       koro-cli sync [--no-audio] LIBRARY FOLDER"
             );
             return ExitCode::from(2);
         }

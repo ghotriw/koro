@@ -41,6 +41,8 @@ use crate::time::Dated;
 pub struct Merged {
     /// What could not be had. The next merge asks for it again.
     pub needs: BTreeSet<Need>,
+    /// Of the audio among `needs`, by hash, what is to replace a file that is here. The record waits for it.
+    pub replacing: BTreeSet<String>,
     /// Entries whose recording here goes with neither the text nor the recording of the other device. Both stay as they are
     /// until the user changes one of them.
     pub blocked: BTreeSet<Uuid>,
@@ -80,8 +82,11 @@ impl Library {
                 Ok(merge.merged)
             })?;
             merged.needs.extend(more.needs);
+            merged.replacing.extend(more.replacing);
             merged.blocked.extend(more.blocked);
         }
+        let needs = &merged.needs;
+        merged.replacing.retain(|hash| needs.contains(&Need { is_audio: true, hash: hash.clone() }));
         Ok(merged)
     }
 

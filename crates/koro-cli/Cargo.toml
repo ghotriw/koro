@@ -11,4 +11,5 @@ publish.workspace = true
 koro-book.workspace = true
 koro-library.workspace = true
 koro-speech.workspace = true
+koro-sync.workspace = true
 tempfile = "3"

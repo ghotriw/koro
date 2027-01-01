@@ -53,6 +53,7 @@ pub fn open(root: &Path) -> Result<Connection> {
     remove_old(&store)?;
     crate::jobs::prepare(&store)?;
     crate::chosen::prepare(&store)?;
+    crate::shared::prepare(&store)?;
     Ok(store)
 }
 

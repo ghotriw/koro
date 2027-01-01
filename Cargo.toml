@@ -14,6 +14,7 @@ koro-book = { path = "crates/koro-book" }
 koro-library = { path = "crates/koro-library" }
 koro-playback = { path = "crates/koro-playback" }
 koro-speech = { path = "crates/koro-speech" }
+koro-sync = { path = "crates/koro-sync" }
 koro-work = { path = "crates/koro-work" }
 # Phonon, from the branch koro-integration of the fork.
 ptts-ffi = { git = "https://github.com/ghotriw/xn-ptts", rev = "90a02e52c8cc7effd0adefa81569207dbdfdf7e7" }
