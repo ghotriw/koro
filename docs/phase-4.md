@@ -1,6 +1,6 @@
 # Phase 4: audio that stays
 
-**Agreed before code** (28 December 2026).
+**Agreed before code** (28 December 2026). **Done** on 1 January 2027.
 
 **Release preparation.** [Releases](releases.md) cover the three local packages and the manual GitHub Actions
 workflow. A version entered on main starts a tag build with separate Android signing, followed by a draft
@@ -18,8 +18,8 @@ Of 4c the rule for a recording that does not fit is measured (22), and the core 
 a recording step by step and aligns it, `fit.rs` has the rule, and the player waits for a chosen file instead of an `AudioSource`. `RecordingFile` in
 both apps converts the recordings (18). Both apps have the screens, and Play has the chosen file aligned. All of it was tried in a simulator and in an
 emulator, with the real files dialog and the real aligner: a recording that was made 1.25 times faster has every word within 0.15 s of its place. A chapter of 56 minutes (8,600 words) took the
-Redmi 7 minutes with the app on the screen: 3:37 to convert it, 3:33 to align it, with 422 MB of memory at most. To be done: a book aligned by the developer on each phone, and the
-slider of the lock screen. A new entry with a recording (23) came to Android in 4d.
+Redmi 7 minutes with the app on the screen: 3:37 to convert it, 3:33 to align it, with 422 MB of memory at most. The developer aligned a recording and tried
+the slider of the lock screen on both phones (by 1 January 2027); on the Redmi the words were also right after an edit. A new entry with a recording (23) came to Android in 4d.
 
 Of 4b the encoders are tried (8, 14), the core has the queue (`jobs.rs` in `koro-library` keeps the jobs, `work.rs` in `koro-work` does them), and both apps use it:
 `WorkModel` gives it a thread and calls it when there can be something to do, `SpeechFile` encodes, and the audio of a book has its screen, that of another entry a
@@ -77,8 +77,8 @@ changed contents. A JVM test recreates the editor during the add and checks the 
 The parent checks the disk after ending a child JVM immediately after a simulated commit and during the audio copy.
 The tests also inject a failed deletion and a blocked download. The Rust test retries the same ID after an edit and
 after deletion. The emulator restores the
-screen during an add and restores a folder editor after another change to the folder. The full picker and alignment
-on the Redmi and an actual Android process kill while writing remain to be tried.
+screen during an add and restores a folder editor after another change to the folder. On the Redmi the developer
+chose a file and aligned it, and a new entry that was being written was there again after Koro had been swiped away (1 January 2027).
 
 On the iPhone Koro keeps the screen on while it makes something. On Android it need not (31).
 
@@ -115,7 +115,7 @@ The core still starts no thread. The app has one thread for this work, beside th
   - the free space;
   - the progress, for the screen only, at most once for a percent.
 - **Whether to go on** is another matter than the progress. The core looks after every block of sound, without a call to the app. Between
-  two pieces of a conversion, which the app does, the core looks too. On the Redmi the engine has to be free within a second after Play;
+  two pieces of a conversion, which the app does, the core looks too. On the Redmi the engine has to be free within a second after Play (0.96 and 0.81 s on 1 January 2027, with the sound 5.3 and 7.5 s after Play);
   a pause of speech takes 0.3 to 0.6 s there today. For the aligner that is ten seconds of the recording, about 0.7 s; its last step
   cannot be stopped, and is measured.
 
@@ -395,7 +395,10 @@ Each step ends with something to try on both systems, and with a commit once it 
    *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
    system ends the app or the text was changed meanwhile.
 
-5. **4e. What is left:** removing audio (done on 1 January 2027), the background on Android (31, done on the same day), and long runs on both phones.
+5. **4e. What is left:** removing audio (done on 1 January 2027), the background on Android (31, done on the same day), and two
+   measurements of 1 January. From Play to the sound on the Redmi while it makes audio: see "Whether to go on". On the iPhone 14 Pro 14 minutes of work gave 4.7 hours of speech, 20 times
+   real time, the second half 4 % slower than the first; the phone got warm and an old battery went from 28 to 12 %. Runs of hours were dropped: half an
+   hour on the Redmi showed neither heat nor a stop, and what ends early loses one chapter at most.
 
 ## How it is tested
 
