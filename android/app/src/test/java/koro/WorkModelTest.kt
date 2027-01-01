@@ -16,13 +16,16 @@ import uniffi.koro.AgreedAudio
 import uniffi.koro.BookAudio
 import uniffi.koro.Changes
 import uniffi.koro.EntryAudio
+import uniffi.koro.JobToDo
 import uniffi.koro.KoroWorkInterface
+import uniffi.koro.LibraryException
 import uniffi.koro.PlayerAnswer
 import uniffi.koro.PlayerEvent
 import uniffi.koro.PlayerState
 import uniffi.koro.RecordingFormat
 import uniffi.koro.Speech
 import uniffi.koro.WaitingFor
+import uniffi.koro.WorkToDo
 import uniffi.koro.WorkTools
 
 /** Work that does what the test says at each call, and answers whether to call again. */
@@ -31,7 +34,13 @@ class FakeWork : KoroWorkInterface {
     var called = 0
     var unloaded = 0
     override fun work(tools: WorkTools): Boolean { called += 1; return calls.removeFirstOrNull()?.invoke(tools) ?: false }
-    override fun setPaused(isPaused: Boolean) = error("not on Android")
+    val paused = mutableListOf<Boolean>()
+    override fun setPaused(isPaused: Boolean) { paused += isPaused }
+    var jobs = listOf<String>()
+    var listens = false
+    var isBroken = false
+    var name = "Chapter"
+    override fun toDo() = if (isBroken) throw LibraryException.Failed("Broken") else WorkToDo(jobs.map { JobToDo(it, "$name $it") }, listens)
     override fun unloadModel(): Boolean { unloaded += 1; return true }
     override fun bookAudio(book: String, app: Speech): BookAudio = error("not expected")
     override fun entryAudio(entry: String, app: Speech): EntryAudio = error("not expected")
@@ -106,6 +115,124 @@ class WorkModelTest {
         assertEquals(0, core.unloaded)
         advanceTimeBy(20_000)
         assertEquals(1, core.unloaded)
+    }
+
+    private class Lock : Awake {
+        val told = mutableListOf<Boolean>()
+        override fun hold() { told += true }
+        override fun letGo() { told += false }
+    }
+
+    private fun TestScope.shownWork(lock: Lock? = null): Pair<WorkModel, MutableList<WorkShown?>> {
+        val shown = mutableListOf<WorkShown?>()
+        val work = WorkModel({ 7uL }, this, StandardTestDispatcher(testScheduler), said::add, lock) { core }
+        work.surface = WorkSurface { if (shown.isEmpty() || shown.last() != it) shown += it }
+        return work to shown
+    }
+
+    @Test fun theSystemShowsWhatIsMadeAndThePhoneStaysAwakeForIt() = runTest {
+        val lock = Lock()
+        val (work, shown) = shownWork(lock)
+        core.jobs = listOf("a", "b")
+        core.calls += { it.progress("a", 40u); core.jobs = listOf("b"); true }
+        core.calls += { core.jobs = listOf(); false }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(WorkShown.Making(null, null, 1), shown[1])
+        assertEquals(null to null, shown.first() to shown.last())
+        val percents = shown.filterIsInstance<WorkShown.Making>().groupBy({ it.title }, { it.percent })
+        assertEquals("only what a job has told itself", mapOf(null to listOf(null, null), "Chapter a" to listOf(40)), percents)
+        assertEquals(listOf(true, false), lock.told)
+    }
+
+    /** Else the service would go, and could not come back in the background. */
+    @Test fun whatWaitsForAListenerIsShownAndThePhoneMaySleep() = runTest {
+        val lock = Lock()
+        val (work, shown) = shownWork(lock)
+        core.jobs = listOf("a")
+        core.calls += { core.listens = true; false }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(WorkShown.WaitsForListener, shown.last())
+        assertEquals(false, lock.told.last())
+        core.listens = false
+        core.calls += { assertEquals(WorkShown.Making(null, null, 0), shown.last()); core.jobs = listOf(); false }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(1, shown.drop(1).count { it == null })
+    }
+
+    @Test fun whoseTimeIsOverPausesUntilTheAppIsOpened() = runTest {
+        val (work, shown) = shownWork()
+        core.jobs = listOf("a")
+        core.calls += { work.pause(); true }
+        core.calls += { false }
+        work.wake()
+        runCurrent()
+        assertEquals(WorkShown.Paused to listOf(true), shown.last() to core.paused)
+        val called = core.called
+        work.wake()
+        runCurrent()
+        assertEquals("nothing is done", called, core.called)
+        core.calls.clear()
+        core.calls += { assertEquals(WorkShown.Making(null, null, 0), shown.last()); core.jobs = listOf(); false }
+        work.goOn()
+        advanceUntilIdle()
+        assertEquals(listOf(true, false) to null, core.paused to shown.last())
+    }
+
+    /** An entry has another title, which is no change of its job. */
+    @Test fun whatChangesMeanwhileIsShown() = runTest {
+        val (work, shown) = shownWork()
+        core.jobs = listOf("a")
+        core.calls += {
+            it.progress("a", 40u)
+            core.name = "Part"
+            work.wake()
+            true
+        }
+        core.calls += { core.jobs = listOf(); false }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(WorkShown.Making("Part a", 40, 0), shown[shown.size - 2])
+    }
+
+    /** The job runs on, and its service could not come back in the background. */
+    @Test fun whatCannotBeReadDoesNotEndTheService() = runTest {
+        val (work, shown) = shownWork()
+        core.jobs = listOf("a")
+        core.calls += { core.isBroken = true; true }
+        core.calls += {
+            assertEquals(WorkShown.Making(null, null, 0), shown.last())
+            core.isBroken = false
+            core.jobs = listOf()
+            false
+        }
+        work.wake()
+        advanceUntilIdle()
+        assertEquals(1, shown.drop(1).count { it == null })
+    }
+
+    /** A service that stays over work nobody does would never go. */
+    @Test fun whatTheLibraryDoesNotLetItDoIsNotShown() = runTest {
+        val (work, shown) = shownWork()
+        core.jobs = listOf("a")
+        core.calls += { throw IOException("Broken") }
+        work.wake()
+        advanceUntilIdle()
+        assertNull(shown.last())
+    }
+
+    @Test fun theNotificationCancelsAllThatCanBeDone() = runTest {
+        val library = library()
+        core.jobs = listOf("a", "b")
+        library.work.changed()
+        runCurrent()
+        // Nobody was shown this one.
+        core.jobs += "c"
+        library.cancelWork()
+        runCurrent()
+        assertEquals(listOf(listOf("a", "b")), core.cancelled)
     }
 
     @Test fun jobsAndTheEndOfListeningWakeIt() = runTest {

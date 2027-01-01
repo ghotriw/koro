@@ -15,6 +15,7 @@ final class FakeWork: KoroWorkProtocol {
     func work(tools: any WorkTools) throws -> Bool { try calls.call(tools) }
     let unloads = Calls<Void, Bool> { _ in true }
     func unloadModel() -> Bool { try! unloads.call(()) }
+    func toDo() throws -> WorkToDo { throw Broken() }
     func setPaused(isPaused: Bool) { paused.withLock { $0.append(isPaused) } }
     func bookAudio(book: String, app: Speech) throws -> BookAudio { throw Broken() }
     func entryAudio(entry: String, app: Speech) throws -> EntryAudio { throw Broken() }

@@ -699,6 +699,28 @@ fn a_job_without_its_model_waits_and_the_others_go_on() {
     app.assert_whole(two);
 }
 
+/// The app stays alive for these, and for no others.
+#[test]
+fn what_can_be_done_is_told() {
+    let app = app();
+    let [one, two, three] = [ONE, TWO, ONE].map(|text| app.entry(text));
+    let to_do =
+        || -> Vec<Uuid> { app.work.to_do(&app.library, &app.models).unwrap().iter().map(|job| job.entry).collect() };
+    assert!(to_do().is_empty());
+    let other = Voiced { voice: "other:Eve".into(), speed: 1.0 };
+    app.library.generate_again(one, other, None, &app.versions()).unwrap();
+    app.generate(&[two, three]);
+    assert_eq!(to_do(), [two, three]);
+    assert_eq!(app.work.to_do(&app.library, &app.models).unwrap()[0].title, "Entry");
+    app.listens(true);
+    assert!(!app.step());
+    assert_eq!(to_do(), [two, three], "they wait for the listener");
+    app.listens(false);
+    app.fails_at.lock().unwrap().push("Uno");
+    app.run();
+    assert!(to_do().is_empty());
+}
+
 #[test]
 fn a_model_that_works_is_not_deleted() {
     let app = app();

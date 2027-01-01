@@ -227,6 +227,20 @@ pub struct ChapterAudio {
     pub job: Option<JobState>,
 }
 
+#[derive(uniffi::Record)]
+pub struct WorkToDo {
+    /// Those that can be done. The first need not be the next: one that was interrupted, or that somebody waits to hear, comes before it.
+    pub jobs: Vec<JobToDo>,
+    /// Speech is made for somebody who listens, and nothing else until then.
+    pub waits_for_listener: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct JobToDo {
+    pub entry: Uuid,
+    pub title: String,
+}
+
 /// Makes audio, one job after the other: one for a library, for as long as the app has it open.
 #[derive(uniffi::Object)]
 pub struct KoroWork {
@@ -252,6 +266,13 @@ impl KoroWork {
     /// In the background of iOS nothing is done. Returns at once; what runs stops soon and goes on later.
     pub fn set_paused(&self, is_paused: bool) {
         self.work.set_paused(is_paused);
+    }
+
+    /// What keeps an app alive in the background, with what it shows of it.
+    pub fn to_do(&self) -> Result<WorkToDo> {
+        let jobs = self.work.to_do(&self.library.0, &self.models.0)?;
+        let jobs = jobs.into_iter().map(|job| JobToDo { entry: job.entry, title: job.title }).collect();
+        Ok(WorkToDo { jobs, waits_for_listener: self.models.0.engine().is_wanted() })
     }
 
     /// Frees the memory of the model, a minute after the last `work` found nothing to do. False while somebody speaks or listens: then it is
@@ -321,7 +342,7 @@ impl KoroWork {
     }
 
     /// Ask first, and say what the user was asked about: audio that came meanwhile stays. So does that of `playing`, the entry the
-    /// player holds while it is wanted. Generated audio goes from this device, a recording from all. Says of how many.
+    /// player holds while it is wanted. It goes from all devices. Says of how many.
     pub fn remove_audio(&self, agreed: Vec<AgreedAudio>, playing: Option<Uuid>) -> Result<u32> {
         Ok(self.library.0.remove_audio(&agreed, playing)?)
     }

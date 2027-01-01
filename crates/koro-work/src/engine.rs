@@ -168,7 +168,7 @@ impl SpeechEngine {
     }
 
     /// Whether somebody wants to listen. The jobs leave the engine to them.
-    pub(crate) fn is_wanted(&self) -> bool {
+    pub fn is_wanted(&self) -> bool {
         self.is_wanted.load(Ordering::Relaxed)
     }
 

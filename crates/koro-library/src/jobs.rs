@@ -76,6 +76,8 @@ record! {
 pub struct Job {
     pub id: Uuid,
     pub entry: Uuid,
+    /// Of the entry.
+    pub title: String,
     pub kind: JobKind,
     pub is_single: bool,
     /// The one it is spoken with now; none for a recording.
@@ -159,9 +161,10 @@ pub struct ChapterAudio {
     pub job: Option<Job>,
 }
 
-fn show(job: JobRecord, voice: Option<String>) -> Job {
+fn show(job: JobRecord, entry: &EntryRecord, voice: Option<String>) -> Job {
+    let title = entry.title.clone();
     let failure = job.failure.map(|failure| failure.0);
-    Job { id: job.id, entry: job.entry_id, kind: job.kind, is_single: job.is_single, voice, failure }
+    Job { id: job.id, entry: job.entry_id, title, kind: job.kind, is_single: job.is_single, voice, failure }
 }
 
 fn show_file(chosen: ChosenRecord) -> ChosenFile {
@@ -425,8 +428,9 @@ impl Library {
     pub fn job(&self, id: Uuid) -> Result<Option<Job>> {
         self.read(|store| {
             let Some(job) = JobRecord::find(store, id)? else { return Ok(None) };
-            let speech = speech_for(store, &entry(store, id)?, &job)?;
-            Ok(Some(show(job, speech.map(|speech| speech.voice))))
+            let entry = entry(store, id)?;
+            let speech = speech_for(store, &entry, &job)?;
+            Ok(Some(show(job, &entry, speech.map(|speech| speech.voice))))
         })
     }
 
@@ -438,7 +442,7 @@ impl Library {
             for job in JobRecord::all(store)? {
                 let entry = entry(store, job.entry_id)?;
                 let voice = speech_for(store, &entry, &job)?.map(|speech| speech.voice);
-                jobs.push(((!job.is_single, job.asked, entry.folder_id, entry.sort_key()), show(job, voice)));
+                jobs.push(((!job.is_single, job.asked, entry.folder_id, entry.sort_key()), show(job, &entry, voice)));
             }
             jobs.sort_by_key(|(place, _)| *place);
             Ok(jobs.into_iter().map(|(_, job)| job).collect())
@@ -555,7 +559,7 @@ impl Library {
                 is_needed: kind_for(&record, chosen.is_some(), &speech, versions).is_some(),
                 can_remove_audio: can_remove_audio(&record, job.as_ref()),
                 chosen: chosen.map(show_file),
-                job: job.map(|job| show(job, voice)),
+                job: job.map(|job| show(job, &record, voice)),
                 entry: self.show_entry(record, kind),
             };
             Ok(EntryAudio { audio, speech, is_in_book: book.is_some() })
@@ -581,7 +585,7 @@ impl Library {
                     job: job.map(|job| {
                         let own = job.speech.as_ref().map(|speech| speech.voice.clone());
                         let voice = (job.kind != JobKind::Align).then(|| own.unwrap_or_else(|| speech.voice.clone()));
-                        show(job, voice)
+                        show(job, &record, voice)
                     }),
                     entry: self.show_entry(record, folder.kind),
                 }

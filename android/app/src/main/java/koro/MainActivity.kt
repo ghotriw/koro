@@ -1,11 +1,15 @@
 package koro
 
+import android.Manifest.permission.POST_NOTIFICATIONS
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +30,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +40,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import uniffi.koro.LibraryException
@@ -48,6 +51,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as KoroApp
         app.library.nowPlaying.surface = app.sessionPlayer
+        app.library.work.surface = app.workNotice
         app.library.open()
         if (state == null) importFrom(intent)
         setContent {
@@ -59,7 +63,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as KoroApp).library.player.send(PlayerEvent.CameToFront)
+        val library = (application as KoroApp).library
+        library.player.send(PlayerEvent.CameToFront)
+        library.work.goOn()
     }
 
     /** From here on the system can end the process any time. */
@@ -100,6 +106,16 @@ internal fun NotOpened(failure: LibraryException) {
     )
 }
 
+/** Asks when there is something to show for the first time. Without a yes audio is made all the same, and the system asks no more after the second no. */
+@Composable
+private fun ComponentActivity.AskForNotifications() {
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val isBusy = LocalLibrary.current.work.isBusy
+    LaunchedEffect(isBusy) {
+        if (isBusy && checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(POST_NOTIFICATIONS)
+    }
+}
+
 /** What is on the screen: the last of the places the user went to. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,9 +150,7 @@ private fun ComponentActivity.Koro() {
                 path = path.dropLast(1)
             }
             BackHandler(path.isNotEmpty(), ::close)
-            // The phone does not fall asleep over the work, while Koro is on the screen.
-            val isWorking by remember { derivedStateOf { library.work.progress != null } }
-            LocalView.current.keepScreenOn = isWorking
+            AskForNotifications()
             val playback = if (path.lastOrNull() is Opening) readers.getOrPut(path.size, library.player::reader) else null
             val hasMiniPlayer = library.player.held.hasMiniPlayer(playback?.status?.entry)
             Column {

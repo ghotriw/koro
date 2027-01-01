@@ -80,7 +80,7 @@ after deletion. The emulator restores the
 screen during an add and restores a folder editor after another change to the folder. The full picker and alignment
 on the Redmi and an actual Android process kill while writing remain to be tried.
 
-Until 4e Android works only while the system lets the app: Koro keeps the screen on while it makes something, and on the iPhone too.
+On the iPhone Koro keeps the screen on while it makes something. On Android it need not (31).
 
 The behaviour is that of koro-swift: `books-speech.md` as changed by `books-live-speech.md`, `SpeechWork`, `AudioQueue`, `AudioJob`, `BookAudio`,
 `AlignmentBookCreationService`, `KoroAlignment` and `KoroModels`, with their tests. This page says who does what here, and where it
@@ -342,7 +342,19 @@ Audio that is on another device alone comes with the sync of phase 5.
     for later. By Apple's documentation iOS 27 wants that entitlement for any use of the Neural Engine in the background, so also for speech on
     the fly. On the iPhone 14 Pro it speaks behind the locked screen without it (`phase-3.md`).
 30. **Mac:** work goes on, and the Mac does not fall asleep meanwhile.
-31. **Android:** work goes on with the screen off, with a notification (4e).
+31. **Android:** work goes on with the screen off, in a service of its own beside that of the player (`WorkService`), with a notification that shows the
+    progress and cancels all.
+    - **The type is `mediaProcessing`,** and `dataSync` on Android 13 and 14, which do not know the first. Since Android 15 either may run for
+      [six hours of a day](https://developer.android.com/develop/background-work/services/fgs/timeout) in the background, and has six new ones once the user
+      opens the app. Then the work pauses, a notification says so, and it goes on when Koro is opened. On 13 and 14 there is no limit. `specialUse` has
+      none either, but is meant for what no other type covers, and Google Play reviews it.
+    - **The service stays while the work waits for a listener:** Android lets none begin in the background, where the listening may end. It is there only while the core
+      has a job that can be done (`to_do`).
+    - The user is asked for notifications when the first audio is made. Without them the work goes on all the same.
+    - Tried in the emulator with Android 15: the screen off in forced Doze, the limit set to 20 s, cancelling in the notification, listening meanwhile, and swiping the app
+      away, which ends nothing.
+    - **MIUI lets it work.** On the Redmi (1 January 2027, Android 13, MIUI 14, no setting changed) it made audio for 31 minutes with the screen off and without a cable: the same
+      process, its service in the foreground, and 3.6 cores busy on average, in the light Doze too. The battery went from 100 to 94 % and from 27 to 33 °C.
 
 ## Screens
 
@@ -383,8 +395,7 @@ Each step ends with something to try on both systems, and with a commit once it 
    *Check:* on the Redmi a folder with an entry is made, edited, moved and deleted, also with a recording and with notes; nothing that is written gets lost when the
    system ends the app or the text was changed meanwhile.
 
-5. **4e. What is left:** removing audio (done on 1 January 2027), the background on Android (which kind of service may work for hours: Android 15 and later stop some after six
-   hours a day, and MIUI has rules of its own), and long runs on both phones.
+5. **4e. What is left:** removing audio (done on 1 January 2027), the background on Android (31, done on the same day), and long runs on both phones.
 
 ## How it is tested
 

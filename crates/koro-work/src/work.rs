@@ -142,6 +142,20 @@ impl Work {
         self.is_paused.store(is_paused, Ordering::Relaxed);
     }
 
+    /// The jobs `work` would do, though not always in this order: not those that failed or lack their model. Reads no texts, so one that is no longer needed can
+    /// be among them until its turn comes.
+    pub fn to_do(&self, library: &Library, models: &Models) -> Result<Vec<Job>> {
+        let mut jobs = library.jobs()?;
+        jobs.retain(|job| {
+            job.failure.is_none()
+                && match &job.voice {
+                    Some(voice) => models.can_speak(voice),
+                    None => job.kind == JobKind::Align && models.is_installed(ALIGNER),
+                }
+        });
+        Ok(jobs)
+    }
+
     pub fn state(&self, job: &Job, models: &Models) -> JobState {
         if let Some(failure) = &job.failure {
             return JobState::Failed(failure.clone());

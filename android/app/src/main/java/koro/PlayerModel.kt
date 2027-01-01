@@ -60,10 +60,10 @@ interface Awake {
     fun letGo()
 }
 
-class WakeLock(context: Context) : Awake {
+class WakeLock(context: Context, name: String) : Awake {
     private val lock = context.getSystemService(PowerManager::class.java)
-        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Koro:playback").apply { setReferenceCounted(false) }
-    // It is let go when nothing plays any more, however long that takes: a book can be of twenty hours.
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Koro:$name").apply { setReferenceCounted(false) }
+    // It is let go when nothing plays or is made any more, however long that takes: a book can be of twenty hours.
     @SuppressLint("WakelockTimeout")
     override fun hold() { if (!lock.isHeld) lock.acquire() }
     override fun letGo() { if (lock.isHeld) lock.release() }

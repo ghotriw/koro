@@ -68,6 +68,8 @@ class LibraryModel(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     awake: Awake? = null,
+    /** While audio is made. */
+    stays: Awake? = null,
     free: () -> ULong = { ULong.MAX_VALUE },
 ) {
     private val editors = mutableMapOf<String, EditorSave>()
@@ -94,7 +96,7 @@ class LibraryModel(
     val nowPlaying = NowPlaying()
 
     /** What makes audio. */
-    val work = WorkModel(free, scope, io, { problem = it }) { core.await().work }
+    val work = WorkModel(free, scope, io, { problem = it }, stays) { core.await().work }
 
     init {
         player.told = { nowPlaying.show(it, folder(it.folder)) }
@@ -276,6 +278,12 @@ class LibraryModel(
     private val playing get() = player.held.run { entry.takeIf { isWanted } }
 
     /** What is still copied takes the place of the file there is now, so it is waited for. */
+    /** All that the notification stands for, and nothing that came since. What failed stays, and so do chosen files. */
+    fun cancelWork() {
+        val entries = work.toDo.jobs.map { it.entry }
+        changeJobs { it.cancel(entries) }
+    }
+
     private fun alignToListen(entry: String) { if (entry !in work.copying) changeJobs { it.alignToListen(entry) } }
 
     /** The entry gets a recording, which outlives the screen as a change does. With `agreed` it is aligned then, and those are the recordings the
