@@ -67,8 +67,8 @@ opening the library, when no copy is running. It scans only new-entry drafts and
 If the directory cannot be listed or any new-entry draft cannot be read, it releases nothing.
 A new-entry draft without a UUID is damaged.
 
-Android uses a list with menus and Move up/down, the system document picker for covers and audio, and a sheet for all
-notes. Visual polish is in phase 6.
+Android opens the menu of a folder or a book with a long press and moves entries with Move up/down. It uses the system
+document picker for covers and audio, and a sheet for all notes. Visual polish is in phase 6.
 
 **4d checks.** The JVM tests restore a long entry and comment in fresh models, check the original values and remove the
 draft. On the API 35 emulator the tests create a folder and entry, edit through a conflict and a deletion, discard a draft,

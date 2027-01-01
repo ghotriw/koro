@@ -4,9 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The image no larger than a width needs: a book can have one of 100 MB, which Android refuses to draw. */
 fun decodeImage(path: String, width: Int): Bitmap? {
@@ -17,6 +22,18 @@ fun decodeImage(path: String, width: Int): Bitmap? {
     var step = 1
     while (wide / (step * 2) >= width || maxOf(wide, high) / step > 4096 || wide.toLong() * high / step / step > 4_000_000) step *= 2
     return BitmapFactory.decodeFile(path, sampled(step))
+}
+
+/** Covers that were read, so that a tile that scrolls back has its own at once. The name of a file is never given to another cover. */
+object Covers {
+    private val images = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024 + 1
+    }
+
+    fun known(path: String, width: Int): ImageBitmap? = images["$width $path"]
+
+    suspend fun read(path: String, width: Int): ImageBitmap? = known(path, width)
+        ?: withContext(Dispatchers.IO) { decodeImage(path, width)?.asImageBitmap() }?.also { images.put("$width $path", it) }
 }
 
 /** Keep the whole book jacket. Only thumbnails crop it to a square. */

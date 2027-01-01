@@ -10,8 +10,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -110,24 +114,23 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 100.dp)) {
-                items(folders.orEmpty().filter { it.parent == folderId }, key = { it.id }) { item ->
-                    ListItem(
-                        headlineContent = { Text(item.name) },
-                        supportingContent = { Text(about(item)) },
-                        leadingContent = {
-                            if (item.cover == null && item.kind == FolderKind.COLLECTION) Text(symbols.getOrNull(folderIcons.indexOf(item.icon)) ?: "📁")
-                            else Cover(item.cover, 48.dp)
-                        },
-                        trailingContent = { FolderActions(item) },
-                        modifier = Modifier.clickable { open(FolderRoute(item.id, item.kind == FolderKind.BOOK)) },
-                    )
+            val children = remember(folders, folderId) { folders.orEmpty().filter { it.parent == folderId } }
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Adaptive(150.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 100.dp),
+            ) {
+                items(children, key = { it.id }) { item ->
+                    FolderActions(item) { menu ->
+                        FolderTile(item, menu) { open(FolderRoute(item.id, item.kind == FolderKind.BOOK)) }
+                    }
                 }
-                items(entries, key = { it.id }) { entry ->
+                items(entries, key = { it.id }, span = { StaggeredGridItemSpan.FullLine }) { entry ->
                     ListItem(headlineContent = { Text(entry.title) },
                         leadingContent = if (entry.finishedAt == null) null else ({ Icon(painterResource(R.drawable.check), "Finished") }),
                         trailingContent = { EntryActions(entry, entries) { editing = entry.id } },
-                        modifier = Modifier.clickable { open(Opening(entry.id, isBook = false)) })
+                        modifier = Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable { open(Opening(entry.id, isBook = false)) })
                 }
             }
             importer.progress?.let { progress ->
@@ -140,9 +143,6 @@ fun LibraryScreen(folderId: String?, open: (Route) -> Unit, close: () -> Unit) {
         }
     }
 }
-
-private fun about(folder: Folder): String =
-    if (folder.kind == FolderKind.BOOK) folder.authors else "${folder.itemCount} items"
 
 val Folder.authors: String get() = credits.filter { it.role == "author" }.joinToString { it.name }
 

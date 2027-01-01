@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -220,12 +221,25 @@ class ReaderTest {
         assertEquals(draft.title.trim(), saved.title)
     }
 
+    @Test fun booksAndFoldersKeepTheirShapes() {
+        val title = runBlocking { library.askInOrder {
+            it.addFolder(FolderProperties("Square", "folder.fill", true), null, null)
+            it.folder(book).name
+        } }
+        compose.runOnIdle { showLibrary = true }
+        waitFor("Square")
+        val folder = compose.onNodeWithText("Square").fetchSemanticsNode().size
+        val jacket = compose.onNodeWithText(title).fetchSemanticsNode().size
+        assertEquals(folder.width, folder.height)
+        assertEquals(jacket.width * 1.5, jacket.height.toDouble(), 1.0)
+    }
+
     @Test fun changingOnlyPlaybackLeavesARenameOfASpacedFolderAlone() {
         val props = FolderProperties(" Original ", "folder.fill", true)
         val id = runBlocking { library.askInOrder { it.addFolder(props, null, null) } }
         compose.runOnIdle { showLibrary = true }
         waitFor("Original")
-        compose.onNodeWithContentDescription("Actions for  Original ").performClick()
+        compose.onNodeWithText(" Original ").performTouchInput { longClick() }
         compose.onNodeWithText("Edit").performClick()
         compose.onNode(isToggleable()).performClick()
         runBlocking { library.askInOrder { it.changeFolder(id, props, props.copy(name = "Other"), null) } }
@@ -239,7 +253,7 @@ class ReaderTest {
         val id = runBlocking { library.askInOrder { it.addFolder(props, null, null) } }
         compose.runOnIdle { showLibrary = true }
         waitFor("Original")
-        compose.onNodeWithContentDescription("Actions for Original").performClick()
+        compose.onNodeWithText("Original").performTouchInput { longClick() }
         compose.onNodeWithText("Edit").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Mine")
         compose.runOnIdle { showLibrary = false }

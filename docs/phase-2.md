@@ -285,7 +285,7 @@ do, first of all to keep the list of the system until the text changes.
 | `observedVersion` keeps the version of a deletion that waits for a screen (`ItemsInUse`) | No such field, and no deletion waits | The screens show copies, so nothing breaks when a record goes. The one other use, a folder that stays for an entry moved into it, takes its new version from the deletion in the same merge |
 | A quote is found by canonical equivalence | Unit by unit | The quote is cut from the same text |
 | The caller says what a note quotes | The library cuts it from the text | It cannot differ from its range |
-| The user switches between a grid and a list (Apple) | No switch: folders and books are always covers, entries always a list | A cover says what a book is, and an entry has none |
+| The user switches between a grid and a list | No switch: folders and books are always covers, entries always a list | A cover says what a book is, and an entry has none |
 
 The rules for a sync are kept from the start: versions, dates of their own, tombstones with the folder something went with.
 
