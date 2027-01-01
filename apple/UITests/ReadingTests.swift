@@ -12,14 +12,14 @@ final class ReadingTests: XCTestCase {
             app.terminate()
             try? FileManager.default.removeItem(at: root)
         }
-        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path(), "-displayMode", "list"]
+        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path()]
         app.launch()
         app.open(book)
         let alert = app.alerts.firstMatch
         if alert.waitForExistence(timeout: 5) { alert.buttons.firstMatch.tap() }
-        let row = app.collectionViews.cells.firstMatch
+        let row = app.scrollViews.buttons["A Hundred Days on Foot"]
         XCTAssert(row.waitForExistence(timeout: 20))
-        row.swipeLeft()
+        row.press(forDuration: 1)
         app.buttons["Delete"].firstMatch.tap()
         XCTAssert(alert.waitForExistence(timeout: 5))
         alert.buttons["Cancel"].tap()
@@ -74,7 +74,7 @@ final class ReadingTests: XCTestCase {
         }
         app.launchArguments = [
             "-libraryFolder", root.appending(path: "Library").path(percentEncoded: false),
-            "-displayMode", "grid", "-hidesTextFromTests", "YES",
+            "-hidesTextFromTests", "YES",
         ]
         app.launch()
         app.open(book)
@@ -202,20 +202,20 @@ final class ReadingTests: XCTestCase {
     func testAnEntryIsWrittenReadAndEdited() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-hidesTextFromTests", "YES", "-displayMode", "list"]
+        app.launchArguments = ["-hidesTextFromTests", "YES"]
         app.launch()
         let name = "Folder \(Int(Date.now.timeIntervalSince1970))"
         choose("New Folder", in: app)
         type(name, into: app.textFields["Name"])
         app.buttons["Save"].tap()
-        app.staticTexts[name].tap()
+        app.scrollViews.buttons[name].tap()
 
         choose("New Entry", in: app)
         type("My Entry", into: app.textFields["Title"])
         type("wonderful", into: app.textViews.firstMatch)
         app.buttons["Save"].tap()
-        XCTAssert(app.staticTexts["My Entry"].waitForExistence(timeout: 5))
-        app.staticTexts["My Entry"].tap()
+        XCTAssert(entry("My Entry", in: app).waitForExistence(timeout: 5))
+        entry("My Entry", in: app).tap()
 
         // The only word, at the top on the left.
         XCTAssert(app.navigationBars["My Entry"].waitForExistence(timeout: 5))
@@ -283,7 +283,7 @@ final class ReadingTests: XCTestCase {
         }
         app.launchArguments = [
             "-libraryFolder", root.appending(path: "Library").path(), "-modelsFolder", root.appending(path: "Models").path(),
-            "-displayMode", "grid", "-hidesTextFromTests", "YES",
+            "-hidesTextFromTests", "YES",
         ]
         app.launch()
         app.open(book)
@@ -424,14 +424,14 @@ final class ReadingTests: XCTestCase {
         continueAfterFailure = false
         guard let models = ProcessInfo.processInfo.environment["KORO_MODELS"], !models.isEmpty else { throw XCTSkip("MODELS names no folder") }
         let app = XCUIApplication()
-        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launchArguments = ["-mutesSound", "YES", "-modelsFolder", models]
         app.launch()
         let close = app.buttons["Close"]
         if close.waitForExistence(timeout: 3) { close.tap() }
         app.open(try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Short", withExtension: "epub")))
         sleep(3)
         // The one that was imported last is the first.
-        app.collectionViews.firstMatch.cells.firstMatch.tap()
+        app.scrollViews.buttons.firstMatch.tap()
         XCTAssert(app.buttons["Audio"].waitForExistence(timeout: 5))
         app.buttons["Audio"].tap()
         let generate = app.navigationBars.buttons["Generate"]
@@ -491,7 +491,7 @@ final class ReadingTests: XCTestCase {
             let text = environment["KORO_TEXT"], !text.isEmpty
         else { throw XCTSkip("RECORDING and TEXT are not set") }
         let app = XCUIApplication()
-        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launchArguments = ["-mutesSound", "YES", "-modelsFolder", models]
         app.launch()
         let close = app.buttons["Close"]
         if close.waitForExistence(timeout: 3) { close.tap() }
@@ -499,7 +499,7 @@ final class ReadingTests: XCTestCase {
         choose("New Folder", in: app)
         type(folder, into: app.textFields["Name"])
         app.buttons["Save"].tap()
-        app.staticTexts[folder].tap()
+        app.scrollViews.buttons[folder].tap()
         choose("New Entry", in: app)
         type("Lesson", into: app.textFields["Title"])
         type(try String(contentsOfFile: text, encoding: .utf8), into: app.textViews.firstMatch)
@@ -508,8 +508,8 @@ final class ReadingTests: XCTestCase {
         XCTAssert(app.buttons["Remove the File"].waitForExistence(timeout: 10))
         keep(app, "new entry with a recording")
         app.buttons["Save"].tap()
-        XCTAssert(app.staticTexts["Lesson"].waitForExistence(timeout: 20))
-        app.staticTexts["Lesson"].tap()
+        XCTAssert(entry("Lesson", in: app).waitForExistence(timeout: 20))
+        entry("Lesson", in: app).tap()
         XCTAssert(app.buttons["Play"].waitForExistence(timeout: 5))
         app.buttons["Play"].tap()
         keep(app, "aligning")
@@ -558,7 +558,7 @@ final class ReadingTests: XCTestCase {
             throw XCTSkip("MODELS names no folder")
         }
         let app = XCUIApplication()
-        app.launchArguments = ["-displayMode", "list", "-mutesSound", "YES", "-modelsFolder", models]
+        app.launchArguments = ["-mutesSound", "YES", "-modelsFolder", models]
         app.launch()
         // What played last has a mini player, with a button and a title of the same names.
         let close = app.buttons["Close"]
@@ -567,19 +567,90 @@ final class ReadingTests: XCTestCase {
         choose("New Folder", in: app)
         type(name, into: app.textFields["Name"])
         app.buttons["Save"].tap()
-        app.staticTexts[name].tap()
+        app.scrollViews.buttons[name].tap()
         choose("New Entry", in: app)
         type("Spoken Text", into: app.textFields["Title"])
         type(text, into: app.textViews.firstMatch)
         app.buttons["Save"].tap()
-        XCTAssert(app.staticTexts["Spoken Text"].waitForExistence(timeout: 5))
-        app.staticTexts["Spoken Text"].tap()
+        XCTAssert(entry("Spoken Text", in: app).waitForExistence(timeout: 5))
+        entry("Spoken Text", in: app).tap()
         return app
     }
 
     /// The offset at the reading line, from what the app says of its text view.
     private func line(_ probe: String) throws -> Int {
         try XCTUnwrap(probe.split(separator: ";").first?.split(separator: " ").last.flatMap { Int($0) }, probe)
+    }
+
+    /// The same rows are tapped, swiped and moved, and the screen takes files: none may get in the way of another.
+    @MainActor
+    func testEntriesAreMovedAndNotOpenedByASwipe() throws {
+        continueAfterFailure = false
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path(), "-hidesTextFromTests", "YES"]
+        app.launch()
+        choose("New Folder", in: app)
+        type("Texts", into: app.textFields["Name"])
+        app.buttons["Save"].tap()
+        app.scrollViews.buttons["Texts"].tap()
+        for title in ["One", "Two", "Three"] {
+            choose("New Entry", in: app)
+            type(title, into: app.textFields["Title"])
+            type("words", into: app.textViews.firstMatch)
+            app.buttons["Save"].tap()
+            XCTAssert(entry(title, in: app).waitForExistence(timeout: 5))
+        }
+        let rows = app.scrollViews.buttons
+        let (first, last) = (rows.element(boundBy: 0).label, rows.element(boundBy: 2))
+        // Held any longer, the menu opens below the row and takes the finger.
+        rows.element(boundBy: 0).press(forDuration: 0.6, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 1)
+        let moved = expectation(for: NSPredicate { _, _ in rows.element(boundBy: 0).label != first }, evaluatedWith: nil)
+        wait(for: [moved], timeout: 5)
+        rows.element(boundBy: 1).swipeRight()
+        sleep(1)
+        XCTAssert(app.navigationBars["Texts"].exists)
+        keep(app, "entries")
+    }
+
+    /// The columns have a fixed width, which must not hold the screen at the width it had.
+    @MainActor
+    func testTheLibraryFitsTheScreenAfterATurn() throws {
+        continueAfterFailure = false
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = ["-libraryFolder", root.appending(path: "Library").path()]
+        app.launch()
+        choose("New Folder", in: app)
+        type("Texts", into: app.textFields["Name"])
+        keep(app, "new folder")
+        app.buttons["Save"].tap()
+        let tile = app.scrollViews.buttons["Texts"]
+        XCTAssert(tile.waitForExistence(timeout: 5))
+        let before = tile.frame
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        XCTAssertEqual(tile.frame.minX, before.minX, accuracy: 1)
+        XCTAssertEqual(tile.frame.width, before.width, accuracy: 1)
+    }
+
+    /// Its row in a folder, which also says the date.
+    @MainActor
+    private func entry(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.scrollViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
     @MainActor

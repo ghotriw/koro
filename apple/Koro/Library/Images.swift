@@ -97,16 +97,18 @@ struct Cover: View {
             image = nil
             return
         }
-        let side = max(size, height ?? size) * scale
-        let key = "\(side) \(path)" as NSString
-        if let known = Self.decoded.object(forKey: key) {
-            image = known
-            return
-        }
-        let loaded = await blocking { Images.load(URL(filePath: path), side: side) }
+        let loaded = await Self.image(path, side: max(size, height ?? size) * scale)
         guard !Task.isCancelled else { return }
         image = loaded
-        if let image { Self.decoded.setObject(image, forKey: key) }
+    }
+
+    /// The cover in a file, with its longer side of `side` pixels at most.
+    static func image(_ path: String, side: CGFloat) async -> CGImage? {
+        let key = "\(side) \(path)" as NSString
+        if let known = decoded.object(forKey: key) { return known }
+        let loaded = await blocking { Images.load(URL(filePath: path), side: side) }
+        if let loaded { decoded.setObject(loaded, forKey: key) }
+        return loaded
     }
 }
 
@@ -118,9 +120,8 @@ struct DrawnCover: View {
     var height: CGFloat? = nil
 
     var body: some View {
-        let color = Self.color(for: title)
         ZStack {
-            LinearGradient(colors: [color, color.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Self.background(for: title)
             if size >= 100 {
                 Text(Self.initial(of: title))
                     .font(.system(size: size * 0.4, weight: .bold, design: .serif))
@@ -135,6 +136,11 @@ struct DrawnCover: View {
             }
         }
         .frame(width: size, height: height ?? size)
+    }
+
+    static func background(for title: String) -> LinearGradient {
+        let color = color(for: title)
+        return LinearGradient(colors: [color, color.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     /// Always the same for a title.

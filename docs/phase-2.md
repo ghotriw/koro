@@ -9,7 +9,7 @@ differs, and what was measured.
   timings. 182 tests, with those of the merge.
 - The interface for both apps in `koro-ffi`, tried from Swift 6 on a Mac and from Kotlin.
 - `koro-cli library FOLDER [add FILE...]`, which fills and lists a library.
-- Apple, one app for iPhone and Mac: the library as a grid or a list, folders with their properties, moving and deletion,
+- Apple, one app for iPhone and Mac: the library as its covers, folders with their properties, moving and deletion,
   the book screen, the reader, notes, and an editor for entries. `scripts/build-apple.sh macos` builds the core and the app.
   `scripts/test-apple.sh` tests it.
 - The check of the phase on an iPhone simulator, as a test: the largest book is imported, read, closed after the app was
@@ -285,6 +285,7 @@ do, first of all to keep the list of the system until the text changes.
 | `observedVersion` keeps the version of a deletion that waits for a screen (`ItemsInUse`) | No such field, and no deletion waits | The screens show copies, so nothing breaks when a record goes. The one other use, a folder that stays for an entry moved into it, takes its new version from the deletion in the same merge |
 | A quote is found by canonical equivalence | Unit by unit | The quote is cut from the same text |
 | The caller says what a note quotes | The library cuts it from the text | It cannot differ from its range |
+| The user switches between a grid and a list (Apple) | No switch: folders and books are always covers, entries always a list | A cover says what a book is, and an entry has none |
 
 The rules for a sync are kept from the start: versions, dates of their own, tombstones with the folder something went with.
 

@@ -169,19 +169,10 @@ struct FolderEditor: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     @ViewBuilder private var coverSection: some View {
-        Group {
-            if case .image(let data) = cover, let image = CGImageSourceCreateWithData(data as CFData, nil)
-                .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) })
-            {
-                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 120, height: folder?.kind == .book ? 180 : 120).clipShape(.rect(cornerRadius: 12))
-            } else {
-                Cover(
-                    title: name, path: cover == .unchanged ? folder?.cover : nil,
-                    symbol: folder?.kind == .book ? "book.fill" : icon, size: 120, height: folder?.kind == .book ? 180 : nil)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .overlay { if isLoadingPhoto { ProgressView() } }
+        preview
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity)
+            .overlay { if isLoadingPhoto { ProgressView() } }
         PhotosPicker("Choose from Photos…", selection: $photo, matching: .images).koroActionText()
         Button("Choose from Files…") { isChoosingFile = true }.koroActionText()
         if cover == .unchanged ? folder?.cover != nil : cover != .none {
@@ -189,6 +180,23 @@ struct FolderEditor: View {
                 forgetPhoto()
                 cover = .none
             }
+        }
+    }
+
+    /// As the library will show it.
+    @ViewBuilder private var preview: some View {
+        let isBook = folder?.kind == .book
+        let symbol = isBook ? "book.fill" : icon
+        let count = folder?.itemCount ?? 0
+        if case .image(let data) = cover, let image = CGImageSourceCreateWithData(data as CFData, nil)
+            .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) })
+        {
+            FolderArt(
+                name: name, image: image, symbol: symbol, isBook: isBook, count: count, width: 150, height: isBook ? 225 : 150)
+        } else {
+            FolderCover(
+                name: name, path: cover == .unchanged ? folder?.cover : nil, symbol: symbol, isBook: isBook,
+                authors: folder?.authors ?? "", count: count, width: 150, height: isBook ? 225 : 150)
         }
     }
 

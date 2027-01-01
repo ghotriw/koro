@@ -2,8 +2,6 @@ import KoroBindings
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum DisplayMode: String { case grid, list }
-
 /// A folder with the folders, books and entries in it, or the top of the library.
 struct FolderScreen: View {
     @State private var showsSettings = false
@@ -12,7 +10,7 @@ struct FolderScreen: View {
 
     @Environment(LibraryModel.self) private var library
     @Environment(WindowModel.self) private var window
-    @AppStorage("displayMode") private var mode = DisplayMode.grid
+    @State private var width: CGFloat = 0
     @State private var entries: [Entry] = []
     @State private var actions = FolderActions()
     @State private var edited: EntryEditor.Subject?
@@ -26,9 +24,7 @@ struct FolderScreen: View {
     private var inside: [Folder] { library.folders(in: id) }
 
     var body: some View {
-        Group {
-            if mode == .grid { grid } else { list }
-        }
+        contents
         .navigationTitle(id == nil ? "Library" : folder?.name ?? "")
         .toolbar { toolbar }
         .overlay {
@@ -65,10 +61,6 @@ struct FolderScreen: View {
             case .failure(let error): library.show(error.localizedDescription, in: window)
             }
         }
-        .dropDestination(for: URL.self) { files, _ in
-            add(files)
-            return !files.isEmpty
-        }
         .sheet(item: $edited) { EntryEditor(subject: $0) }
         .sheet(item: $moved) { MoveSheet(item: .entry($0)) }
         .alert(
@@ -94,63 +86,50 @@ struct FolderScreen: View {
         }
     }
 
-    // MARK: - Lists
+    // MARK: - Contents
 
-    private var grid: some View {
+    /// The folders and books, and below them the entries.
+    private var contents: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20)], spacing: 25) {
-                ForEach(inside) { folder in
-                    Tile(title: folder.name, path: folder.cover, symbol: folder.symbol) { open(.folder(folder.id)) }
-                        .overlay(alignment: .topTrailing) { if folder.kind != .book { CountBadge(folder.itemCount) } }
-                        .contextMenu { FolderMenu(folder: folder, actions: actions) }
+            VStack(spacing: 24) {
+                if !inside.isEmpty, width > 0 {
+                    FolderMasonry(folders: inside, width: width, actions: actions) { open(.folder($0.id)) }
                 }
-                ForEach(entries) { entry in
-                    Tile(title: entry.title, symbol: "doc.text") { open(entry) }
-                        .overlay(alignment: .topTrailing) { if entry.finishedAt != nil { FinishedMark().padding(8) } }
-                        .contextMenu { menu(for: entry) }
-                }
+                if !entries.isEmpty { list }
             }
+            // Without the 0 the columns, which are as wide as was measured, would keep it from ever getting narrower.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding()
         }
+        .swipeActionsContainer()
+        // Both on the same view and in this order: files accepted anywhere further out take the moved entries too, and nothing moves.
+        .reorderContainer(for: Entry.self) { change in
+            switch change.destination.position {
+            case .before(let next): reorder(change.sources, before: next)
+            case .end: reorder(change.sources, before: nil)
+            }
+        }
+        .dropDestination(for: URL.self) { files, _ in add(files) }
         .koroControls()
         .koroPage()
     }
 
     private var list: some View {
-        List {
-            if !inside.isEmpty {
-                Section {
-                    ForEach(inside) { folder in
-                        Button { open(.folder(folder.id)) } label: { FolderRow(folder: folder, detail: folder.summary) }
-                            .buttonStyle(.plain)
-                            .contextMenu { FolderMenu(folder: folder, actions: actions) }
-                            // A destructive swipe removes the row before the user confirms.
-                            .swipeActions {
-                                Button("Delete", systemImage: "trash") { actions.deleted = folder }.tint(.red)
-                                Button("Edit", systemImage: "pencil") { actions.edited = folder }.tint(.orange)
-                                Button("Move", systemImage: "folder") { actions.moved = folder }.tint(.indigo)
-                            }
+        LazyVStack(spacing: 8) {
+            ForEach(entries) { entry in
+                Button { open(entry) } label: { row(for: entry) }
+                    .buttonStyle(TapStyle())
+                    .contextMenu { menu(for: entry) }
+                    // A destructive swipe removes the row before the user confirms.
+                    .swipeActions {
+                        Button("Delete", systemImage: "trash") { deleted = entry }.tint(.red)
+                        Button("Edit", systemImage: "pencil") { edit(entry) }.tint(.orange)
+                        Button("Move", systemImage: "folder") { moved = entry }.tint(.indigo)
                     }
-                }
-                .koroRow()
             }
-            Section {
-                ForEach(entries) { entry in
-                    Button { open(entry) } label: { row(for: entry) }
-                        .buttonStyle(.plain)
-                        .contextMenu { menu(for: entry) }
-                        .swipeActions {
-                            Button("Delete", systemImage: "trash") { deleted = entry }.tint(.red)
-                            Button("Edit", systemImage: "pencil") { edit(entry) }.tint(.orange)
-                            Button("Move", systemImage: "folder") { moved = entry }.tint(.indigo)
-                        }
-                }
-                .onMove(perform: reorder)
-                .koroRow()
-            }
+            .reorderable()
         }
-        .koroControls()
-        .koroPage()
     }
 
     private func row(for entry: Entry) -> some View {
@@ -162,6 +141,8 @@ struct FolderScreen: View {
             Spacer(minLength: 0)
             if entry.finishedAt != nil { FinishedMark() }
         }
+        .padding(12)
+        .background(Color(KoroTheme.card), in: .rect(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
     }
 
@@ -192,10 +173,12 @@ struct FolderScreen: View {
         }
     }
 
-    private func reorder(from source: IndexSet, to destination: Int) {
+    private func reorder(_ moving: [String], before next: String?) {
         guard let id else { return }
         // Shown at once; the core says the same a moment later.
-        entries.move(fromOffsets: source, toOffset: destination)
+        let moved = entries.filter { moving.contains($0.id) }
+        entries.removeAll { moving.contains($0.id) }
+        entries.insert(contentsOf: moved, at: entries.firstIndex { $0.id == next } ?? entries.endIndex)
         let order = entries.map(\.id)
         library.change(in: window) { try $0.orderEntries(folder: id, order: order) }
     }
@@ -215,11 +198,6 @@ struct FolderScreen: View {
                     #endif
                 }
             }
-            Picker("View", selection: $mode) {
-                Label("Grid", systemImage: "square.grid.2x2").tag(DisplayMode.grid)
-                Label("List", systemImage: "list.bullet").tag(DisplayMode.list)
-            }
-            .pickerStyle(.menu)
             Menu("Add", systemImage: "plus") {
                 if let id {
                     Button("New Entry", systemImage: "doc.badge.plus") { edited = .new(folder: id) }
@@ -239,44 +217,6 @@ struct FolderScreen: View {
 }
 
 // MARK: - Parts
-
-private struct Tile: View {
-    let title: String
-    var path: String?
-    let symbol: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Cover(title: title, path: path, symbol: symbol, size: 150)
-                    .shadow(color: .black.opacity(0.1), radius: 10, y: 5)
-                Text(title).font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: 150, maxHeight: .infinity, alignment: .topLeading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct CountBadge: View {
-    let count: UInt32
-    init(_ count: UInt32) { self.count = count }
-
-    var body: some View {
-        if count > 0 {
-            Text("\(count)")
-                .font(.caption2.bold())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.black.opacity(0.35), in: .capsule)
-                .padding(8)
-                .accessibilityLabel("\(count) items")
-        }
-    }
-}
 
 struct FinishedMark: View {
     var body: some View {
@@ -305,18 +245,14 @@ struct FinishedButton: View {
     }
 }
 
-/// A folder's small cover, its name and a line about it.
+/// A folder's small cover and its name.
 struct FolderRow: View {
     let folder: Folder
-    var detail: String?
 
     var body: some View {
         HStack(spacing: 12) {
             Cover(title: folder.name, path: folder.cover, symbol: folder.symbol, size: 36)
-            VStack(alignment: .leading) {
-                Text(folder.name).font(.headline)
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-            }
+            Text(folder.name).font(.headline)
             Spacer(minLength: 0)
         }
         .contentShape(.rect)
@@ -326,11 +262,12 @@ struct FolderRow: View {
 extension Folder {
     var symbol: String { kind == .book ? "book.fill" : icon }
 
-    /// What a list says about it.
-    var summary: String {
-        if kind == .book { return authors }
-        return "\(itemCount) \(itemCount == 1 ? "item" : "items")"
-    }
-
     var authors: String { credits.filter { $0.role == "author" }.map(\.name).joined(separator: ", ") }
+}
+
+/// Acts on a tap alone. In a scroll view a plain button also acts when a swipe ends on it.
+private struct TapStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onTapGesture { configuration.trigger() }
+    }
 }
