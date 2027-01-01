@@ -270,6 +270,55 @@ final class ReadingTests: XCTestCase {
         keep(app, "bold")
     }
 
+    @MainActor
+    func testVoiceDownloadAppearsAboveBothPlayers() throws {
+        continueAfterFailure = false
+        let book = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Long", withExtension: "epub"))
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            try? FileManager.default.removeItem(at: root)
+        }
+        app.launchArguments = [
+            "-libraryFolder", root.appending(path: "Library").path(), "-modelsFolder", root.appending(path: "Models").path(),
+            "-displayMode", "grid", "-hidesTextFromTests", "YES",
+        ]
+        app.launch()
+        app.open(book)
+        let alert = app.alerts.firstMatch
+        if alert.waitForExistence(timeout: 5) { alert.buttons.firstMatch.tap() }
+        let tile = app.scrollViews.buttons["A Hundred Days on Foot"]
+        XCTAssert(tile.waitForExistence(timeout: 20))
+        tile.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Read'")).firstMatch.tap()
+        let play = app.buttons["Play"]
+        XCTAssert(play.waitForExistence(timeout: 10))
+        play.tap()
+        let download = app.buttons["Download"]
+        XCTAssert(download.waitForExistence(timeout: 10))
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            if orientation.isLandscape { sleep(2) }
+            XCTAssertEqual(app.frame.width > app.frame.height, orientation.isLandscape)
+            XCTAssert(download.isHittable)
+            XCTAssertFalse(app.staticTexts["The voice is not on this device yet"].exists)
+            XCTAssertLessThan(download.frame.maxY, app.sliders["Chapter progress"].frame.minY)
+            keep(XCUIScreen.main, orientation == .portrait ? "voice in reader" : "voice in landscape")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        app.navigationBars.buttons.firstMatch.tap()
+        let close = app.buttons["Close"]
+        XCTAssert(close.waitForExistence(timeout: 5))
+        keep(app, "voice in library")
+        XCTAssert(download.isHittable)
+        XCTAssertLessThan(download.frame.maxY, close.frame.minY)
+        close.tap()
+        XCTAssert(download.waitForNonExistence(timeout: 5))
+    }
+
     /// Loads the voices from the network into KORO_DOWNLOADS, a folder that is emptied first. The app ends in the middle.
     @MainActor
     func testTheVoicesAreDownloaded() throws {
@@ -547,8 +596,8 @@ final class ReadingTests: XCTestCase {
     }
 
     @MainActor @discardableResult
-    private func keep(_ app: XCUIApplication, _ name: String) -> Data {
-        let shot = app.screenshot()
+    private func keep(_ source: any XCUIScreenshotProviding, _ name: String) -> Data {
+        let shot = source.screenshot()
         if let folder = ProcessInfo.processInfo.environment["KORO_SHOTS"] {
             try? shot.pngRepresentation.write(to: URL(filePath: folder).appending(path: "\(name).png"))
         }

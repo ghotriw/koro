@@ -304,8 +304,9 @@ private fun AlignmentOf(id: String, modifier: Modifier) {
             shown = try { library.work.ask { it.entryAudio(id, voice) }.audio } catch (_: LibraryException.EntryDeleted) { null }
         }
     }
-    val audio = shown ?: return
-    val job = audio.job
+    // Until it is read, and when it cannot be, only the reason is there.
+    val audio = shown
+    val job = audio?.job
     fun align(agreed: List<String>) = library.changeJobs { it.align(listOf(id), agreed) }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +315,7 @@ private fun AlignmentOf(id: String, modifier: Modifier) {
                 else Text("Its recording is not aligned yet", style = MaterialTheme.typography.bodySmall)
             }
             if (job is JobState.Failed) TextButton({ library.changeJobs { it.retry(id) } }) { Text("Try again") }
-            if (job == null) TextButton({ if (audio.entry.hasRecording) losing = audio.entry.audioHash else align(listOf()) }, enabled = id !in library.work.copying) { Text("Align") }
+            if (audio != null && job == null) TextButton({ if (audio.entry.hasRecording) losing = audio.entry.audioHash else align(listOf()) }, enabled = id !in library.work.copying) { Text("Align") }
         }
         if (models != null) MissingModels(listOf(job), models)
     }

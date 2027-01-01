@@ -9,8 +9,9 @@ import Testing
 private struct Page: View {
     let reader: ReaderTextView
     var barHeight: CGFloat
+    var bannerHeight: CGFloat
     var body: some View {
-        reader.withPlayer { Color.clear.frame(height: barHeight) }
+        reader.withPlayer(bannerHeight: bannerHeight) { Color.clear.frame(height: barHeight) }
             .overlay {
                 if reader.scroll.isNeeded { ReaderScrollBar(scroll: reader.scroll).padding(.bottom, barHeight) }
             }
@@ -23,6 +24,7 @@ private struct Page: View {
     let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 600, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
     var barHeight: CGFloat = 0
+    var bannerHeight: CGFloat = 0
     var read: Int?
     var tapped: [Int] = []
     private var jumps = 0
@@ -48,8 +50,8 @@ private struct Page: View {
         let reader = ReaderTextView(
             text: text, notes: [], word: isSpoken ? word : nil, follow: word, jump: .init(number: jumps, offset: offset), scroll: scroll, onTap: { self.tapped.append($0) },
             onRead: { self.read = $0 }, onAddNote: { _ in }, onProbe: { _ in })
-        if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader, barHeight: barHeight) }
-        else { window.contentView = NSHostingView(rootView: Page(reader: reader, barHeight: barHeight)) }
+        if let host = window.contentView as? NSHostingView<Page> { host.rootView = Page(reader: reader, barHeight: barHeight, bannerHeight: bannerHeight) }
+        else { window.contentView = NSHostingView(rootView: Page(reader: reader, barHeight: barHeight, bannerHeight: bannerHeight)) }
         try await settle()
     }
 
@@ -73,7 +75,61 @@ private struct Page: View {
     shown.barHeight = 80
     try await shown.open(0)
     #expect(shown.view.contentView.bounds.height == shown.window.contentView!.bounds.height)
-    #expect(shown.view.contentInsets.bottom >= shown.barHeight)
+    let inset = shown.view.contentInsets.bottom
+    #expect(inset >= shown.barHeight)
+    for height in [70.0, 0] {
+        shown.bannerHeight = height
+        try await shown.follow(nil)
+        // The background of the player is as high as the inset.
+        #expect(abs(shown.view.contentInsets.bottom - inset) < 1)
+    }
+}
+
+@MainActor @Test func theLastLineScrollsAboveTheNotice() async throws {
+    let shown = Shown()
+    (shown.barHeight, shown.bannerHeight) = (80, 70)
+    let last = shown.text.attributed.length - 1
+    try await shown.open(last)
+    try await shown.settle()
+    shown.textView.scroll(NSPoint(x: 0, y: shown.textView.frame.maxY))
+    try await shown.settle()
+    let manager = try #require(shown.textView.textLayoutManager)
+    let range = try #require(manager.textRange(NSRange(location: last, length: 1)))
+    let line = try #require(manager.firstLine(of: range))
+    let bottom = try shown.y(last) + line.height
+    #expect(bottom <= shown.view.visibleHeight && bottom > shown.view.visibleHeight - 60)
+}
+
+@MainActor @Test func theKeyboardLeavesNothingBehindTheNotice() async throws {
+    let shown = Shown()
+    (shown.barHeight, shown.bannerHeight) = (80, 70)
+    let place = shown.text.attributed.length / 2
+    try await shown.open(place)
+    try await shown.settle()
+    let pages: [(Selector, CGFloat)] = [
+        (#selector(NSResponder.pageDown), 1), (#selector(NSResponder.scrollPageDown), 1),
+        (#selector(NSResponder.pageUp), -1), (#selector(NSResponder.scrollPageUp), -1),
+    ]
+    for (page, direction) in pages {
+        try await shown.open(place)
+        let before = try shown.y(place)
+        shown.textView.doCommand(by: page)
+        try await shown.settle()
+        let moved = direction * (before - (try shown.y(place)))
+        let height = shown.view.visibleHeight
+        #expect(moved > height - 60 && moved < height, "\(page): \(moved) of \(height)")
+    }
+    try await shown.open(place)
+    shown.textView.setSelectedRange(NSRange(location: place, length: 1))
+    for _ in 0..<40 { shown.textView.moveDownAndModifySelection(nil) }
+    try await Task.sleep(for: .milliseconds(500))
+    let end = NSMaxRange(shown.textView.selectedRange()) - 1
+    #expect(end > place + 100)
+    let manager = try #require(shown.textView.textLayoutManager)
+    let range = try #require(manager.textRange(NSRange(location: end, length: 1)))
+    let line = try #require(manager.firstLine(of: range))
+    let bottom = try shown.y(end) + line.height
+    #expect(bottom <= shown.view.visibleHeight + 1, "\(bottom) of \(shown.view.visibleHeight)")
 }
 
 @MainActor @Test func aFarPlaceComesToTheReadingLine() async throws {

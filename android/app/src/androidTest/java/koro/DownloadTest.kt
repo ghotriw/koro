@@ -37,7 +37,7 @@ import uniffi.koro.PlayerEvent
 import uniffi.koro.PlayerState
 import uniffi.koro.Speech
 
-/** The voices are downloaded from where they are published, 81 MB. `DOWNLOADS=1 scripts/test-android.sh emulator`. */
+/** With `DOWNLOADS=1 scripts/test-android.sh emulator` also downloads the voices from where they are published. */
 @RunWith(AndroidJUnit4::class)
 class DownloadTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -47,8 +47,14 @@ class DownloadTest {
     private val folder = File(context.cacheDir, name)
     private val files = File(context.getExternalFilesDir(null), name)
 
+    @Test fun theVoiceDownloadAppearsAboveThePlayer() = playWithoutVoices(download = false)
+
     @Test fun whatWaitsForTheVoicesIsSpokenOnceTheyAreHere() {
         assumeTrue("DOWNLOADS is not set", InstrumentationRegistry.getArguments().getString("downloads") != null)
+        playWithoutVoices(download = true)
+    }
+
+    private fun playWithoutVoices(download: Boolean) {
         setThreads()
         val core by lazy { KoroModels(files.path) }
         val library = LibraryModel(
@@ -95,6 +101,16 @@ class DownloadTest {
         compose.onNodeWithContentDescription("Play").performClick()
         // Beside the player and in the settings.
         compose.waitUntil(10_000) { library.player.held.waitsForModel && texts("Download") == 3 }
+        val offer = compose.onAllNodes(hasText("Download"))[0].fetchSemanticsNode().boundsInRoot
+        val slider = compose.onNodeWithContentDescription("Chapter progress").fetchSemanticsNode().boundsInRoot
+        assertTrue(offer.height > 0 && offer.bottom < slider.top)
+        assertEquals(0, texts("The voice is not on this device yet"))
+        if (!download) {
+            first.cancel()
+            folder.deleteRecursively()
+            files.deleteRecursively()
+            return
+        }
         compose.onAllNodes(hasText("Download"))[0].performClick()
         // Once a file is here, or there would be nothing to go on from.
         compose.waitUntil(60_000) { files.walk().any { it.extension == "safetensors" } }

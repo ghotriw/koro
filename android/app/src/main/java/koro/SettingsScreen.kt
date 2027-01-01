@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -168,24 +169,30 @@ private fun VoiceList(voices: List<Voice>, current: String, choose: (String) -> 
 
 /** What there is of a model, and what can be done about it. */
 @Composable
-fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, deletes: Boolean = false) {
+fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, deletes: Boolean = false, forPlayback: Boolean = false) {
     var asks by remember { mutableStateOf(false) }
     val status = models.statuses[name]
+    @Composable
+    fun Action(label: String, act: () -> Unit) {
+        if (forPlayback) Button(act, colors = koroButtonColors()) { Text(label) }
+        else TextButton(act) { Text(label) }
+    }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(modelTitle(name), style = MaterialTheme.typography.bodyLarge)
+                if (forPlayback) Text("English voices", style = MaterialTheme.typography.titleMedium)
+                else Text(modelTitle(name), style = MaterialTheme.typography.bodyLarge)
                 detail(status)?.let {
                     val color = if (status is ModelsModel.Status.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     Text(it, color = color, style = MaterialTheme.typography.bodySmall)
                 }
             }
             when (status) {
-                is ModelsModel.Status.Missing -> TextButton({ models.load(name) }) { Text("Download") }
-                is ModelsModel.Status.Cancelled -> TextButton({ models.load(name) }) { Text("Continue") }
-                is ModelsModel.Status.Loading -> TextButton({ models.cancel(name) }) { Text("Cancel") }
-                is ModelsModel.Status.Installed -> if (status.isOld) TextButton({ models.load(name) }) { Text("Update") }
-                is ModelsModel.Status.Failed -> TextButton({ models.load(name) }) { Text("Try again") }
+                is ModelsModel.Status.Missing -> Action("Download") { models.load(name) }
+                is ModelsModel.Status.Cancelled -> Action("Continue") { models.load(name) }
+                is ModelsModel.Status.Loading -> Action("Cancel") { models.cancel(name) }
+                is ModelsModel.Status.Installed -> if (status.isOld) Action("Update") { models.load(name) }
+                is ModelsModel.Status.Failed -> Action("Try again") { models.load(name) }
                 ModelsModel.Status.Checking, null ->
                     CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp).semantics { contentDescription = "Checking" }, color = koroAccent, strokeWidth = 2.dp)
             }
@@ -205,13 +212,6 @@ fun ModelRow(name: String, models: ModelsModel, modifier: Modifier = Modifier, d
         title = { Text("Delete this model?") },
         text = { Text("It can be downloaded again.") },
     )
-}
-
-/** Offers the model that the voice waits for. */
-@Composable
-fun MissingModel(held: HeldEntry, modifier: Modifier = Modifier) {
-    val models = LocalModels.current ?: return
-    if (held.waitsForModel && models.facts?.names.orEmpty().contains("phonon")) ModelRow("phonon", models, modifier)
 }
 
 @Composable

@@ -104,10 +104,13 @@ class PlayerModelTest {
 
     @Test fun whatWasPassedOverIsSaidWhateverPlays() {
         val held = HeldEntry(PlayerState.Playing)
-        assertEquals(0, held.messages.size)
-        assertEquals(listOf("Skipped “Broken”: the audio can't be played"), held.copy(skipped = "Broken").messages.map { it.text })
+        assertEquals(0, held.messages(offeringVoices = false).size)
+        assertEquals(listOf("Skipped “Broken”: the audio can't be played"), held.copy(skipped = "Broken").messages(offeringVoices = false).map { it.text })
+        val waiting = held.copy(state = PlayerState.Waiting(WaitingFor.MODEL), skipped = "Broken")
+        assertEquals(listOf("Skipped “Broken”: the audio can't be played"), waiting.messages(offeringVoices = true).map { it.text })
+        assertEquals(2, waiting.messages(offeringVoices = false).size)
         val failed = held.copy(state = PlayerState.Failed(PlayerFailure.Unplayable), skipped = "Broken")
-        assertEquals(listOf(true, false), failed.messages.map { it.isFailure })
+        assertEquals(listOf(true, false), failed.messages(offeringVoices = false).map { it.isFailure })
     }
 
     /** For a file nothing is made, and a pause needs nothing. */

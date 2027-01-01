@@ -264,7 +264,10 @@ private fun Reader(
                 }
                 TextButton({ text.selection = null }) { Text("Cancel") }
             } else if (playback.status != null) {
-                PlayerBar(playback, model.playedChapter, playback::press)
+                Column {
+                    if (playback.status?.controlsSound == true) PlayerBanner(LocalLibrary.current.player.held)
+                    PlayerBar(playback, model.playedChapter, playback::press)
+                }
             }
         },
     ) { padding ->

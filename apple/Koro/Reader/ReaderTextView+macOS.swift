@@ -2,14 +2,15 @@
     import SwiftUI
 
     extension ReaderTextView {
-        func withPlayer<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
-            Controller(reader: self, bar: bar())
+        func withPlayer<Bar: View>(bannerHeight: CGFloat, @ViewBuilder _ bar: () -> Bar) -> some View {
+            Controller(reader: self, bar: bar(), bannerHeight: bannerHeight)
         }
 
         // AppKit tracks the scroll edge when the scroll view is the item's content view.
         private struct Controller<Bar: View>: NSViewControllerRepresentable {
             let reader: ReaderTextView
             let bar: Bar
+            let bannerHeight: CGFloat
 
             func makeCoordinator() -> ReaderTextView.State { ReaderTextView.State(reader) }
 
@@ -33,6 +34,7 @@
                 else { return }
                 let host = item.bottomAlignedAccessoryViewControllers.first?.view as? NSHostingView<Bar>
                 host?.rootView = bar
+                scroll.bannerHeight = bannerHeight
                 reader.updateScrollView(scroll, context.coordinator)
             }
         }
@@ -45,7 +47,7 @@
             view.drawsBackground = false
             // Links look as the text says.
             view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-            view.textContainerInset = NSSize(width: 20, height: 12)
+            view.textContainerInset = NSSize(width: 20, height: TextView.margin)
             view.isVerticallyResizable = true
             view.autoresizingMask = [.width]
             view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -75,6 +77,10 @@
         final class ScrollView: NSScrollView {
             /// A place to show once the view has a size.
             var pending: NSRange?
+            /// The notice above the player. Not an inset: the system draws the background of the player behind all of that.
+            var bannerHeight: CGFloat = 0 {
+                didSet { if bannerHeight != oldValue { needsLayout = true } }
+            }
             private var width: CGFloat = 0
             private var visible = CGSize.zero
 
@@ -103,13 +109,14 @@
                     visible = size
                     (documentView as? TextView)?.showPlace()
                 }
+                (documentView as? TextView)?.room = bannerHeight
                 // Once, and not for every step while the user drags the edge.
                 if !inLiveResize {
                     keepPlace()
                     if let view = documentView as? TextView, let style = view.state?.parent.text.style {
                         let margin = style.margin(width: view.bounds.width)
                         if view.textContainerInset.width != margin {
-                            view.textContainerInset = NSSize(width: margin, height: 12)
+                            view.textContainerInset.width = margin
                         }
                     }
                 }
@@ -201,7 +208,7 @@
             }
 
             var visibleHeight: CGFloat {
-                max(0, contentView.bounds.height - contentInsets.top - contentInsets.bottom)
+                max(0, contentView.bounds.height - contentInsets.top - contentInsets.bottom - bannerHeight)
             }
 
             /// From the top of what the bars leave free.
@@ -211,7 +218,18 @@
         }
 
         final class TextView: NSTextView {
+            static let margin: CGFloat = 12
             var state: State?
+            /// Below the text, to scroll its last line above the notice.
+            var room: CGFloat = 0 {
+                didSet { if room != oldValue { textContainerInset.height = Self.margin + room / 2 } }
+            }
+
+            /// The inset is the same above and below, but the room is only below.
+            override var textContainerOrigin: NSPoint {
+                NSPoint(x: super.textContainerOrigin.x, y: Self.margin)
+            }
+
             private var click: Task<Void, Never>?
             private var report: Task<Void, Never>?
             /// Where the view was before the user began to scroll: a key can scroll nothing.
@@ -265,6 +283,20 @@
                     scroll(NSPoint(x: 0, y: clip.bounds.minY + missing))
                     super.layout()
                 }
+            }
+
+            override func pageDown(_ sender: Any?) { turnPage(1) }
+            override func pageUp(_ sender: Any?) { turnPage(-1) }
+            override func scrollPageDown(_ sender: Any?) { turnPage(1) }
+            override func scrollPageUp(_ sender: Any?) { turnPage(-1) }
+
+            /// For AppKit a page is as high as the whole view, whatever covers it and whatever `verticalPageScroll` says: the
+            /// lines behind the player would be passed over.
+            private func turnPage(_ direction: CGFloat) {
+                guard let scroll = enclosingScrollView as? ScrollView else { return }
+                var bounds = scroll.contentView.bounds
+                bounds.origin.y += direction * max(0, scroll.visibleHeight - 20)
+                self.scroll(scroll.contentView.constrainBoundsRect(bounds).origin)
             }
 
             override func scrollWheel(with event: NSEvent) {

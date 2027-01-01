@@ -97,6 +97,7 @@ struct ModelRow: View {
     let models: ModelsModel
     /// Also offers to delete it.
     var deletes = false
+    var forPlayback = false
     @State private var asks = false
     @State private var problem: String?
 
@@ -104,14 +105,24 @@ struct ModelRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ModelsModel.title(name))
+                    if forPlayback {
+                        Text("English voices").fontWeight(.semibold)
+                    } else {
+                        Text(ModelsModel.title(name))
+                    }
                     if let detail { Text(detail).font(.footnote).foregroundStyle(isFailed ? .red : .secondary) }
                 }
-                Spacer()
-                buttons.koroActionText()
+                Spacer(minLength: 0)
+                if forPlayback {
+                    buttons.buttonStyle(.borderedProminent).tint(Color(KoroTheme.buttonFill))
+                } else {
+                    buttons.koroActionText()
+                }
             }
             if case .loading(let loaded, let size, _) = status {
-                ProgressView(value: Double(loaded), total: Double(max(size, 1))).accessibilityLabel("Loaded")
+                ProgressView(value: Double(loaded), total: Double(max(size, 1)))
+                    .koroControls()
+                    .accessibilityLabel("Loaded")
             }
         }
         // Otherwise a tap on the row of a form presses all of them.

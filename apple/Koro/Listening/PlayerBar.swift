@@ -11,17 +11,11 @@ struct PlayerBar: View {
 
     static let skip = 10.0
 
-    private var controlsSound: Bool { playback.status?.controlsSound == true }
     private var isWanted: Bool { playback.status?.isWanted == true }
     private var hasAudio: Bool { playback.status?.hasAudio == true }
 
     var body: some View {
         VStack(spacing: 0) {
-            if controlsSound {
-                PlayerMessages(held: player.held)
-                MissingModel(held: player.held)
-                WaitingRecording(held: player.held)
-            }
             // Another chapter must not get what the user drags in this one.
             let entry = playback.status?.entry
             HStack(spacing: 10) {
@@ -101,25 +95,34 @@ extension View {
     }
 }
 
-/// What the user has to know of the sound, in the bar of a reader and in the mini player.
-struct PlayerMessages: View {
-    let held: PlayerModel.Held
-
-    var body: some View {
-        ForEach(held.messages, id: \.text) { message in
-            Text(message.text).font(.caption).foregroundStyle(message.isFailure ? .red : .orange).lineLimit(2)
-        }
-    }
-}
-
-/// Offers the model that the voice waits for.
-struct MissingModel: View {
+/// The same notice above the reader controls and the mini player.
+struct PlayerBanner: View {
     let held: PlayerModel.Held
     @Environment(ModelsModel.self) private var models: ModelsModel?
 
     var body: some View {
-        if held.state == .waiting(.model), let models, models.facts.names.contains("phonon") {
-            ModelRow(name: "phonon", models: models).font(.subheadline)
+        if held.notice != nil || held.skipped != nil {
+            let voices = models.flatMap { held.state == .waiting(.model) && $0.facts.names.contains("phonon") ? $0 : nil }
+            VStack(spacing: 8) {
+                if let voices {
+                    ModelRow(name: "phonon", models: voices, forPlayback: true)
+                }
+                WaitingRecording(held: held)
+                ForEach(held.messages(offeringVoices: voices != nil), id: \.text) { message in
+                    Text(message.text)
+                        .foregroundStyle(message.isFailure ? .red : .primary)
+                        .lineLimit(2)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 452)
+            .background(.regularMaterial, in: .rect(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.12)) }
+            .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+            .padding(.horizontal)
+            .padding(.bottom, 8)
         }
     }
 }
@@ -312,9 +315,9 @@ private struct PlayerProgress: View {
 
 extension PlayerModel.Held {
     /// Why it does not play, and what was passed over since it could not be played.
-    var messages: [(text: String, isFailure: Bool)] {
-        // `WaitingRecording` says more of a file.
-        [state == .waiting(.file) ? nil : notice, skipped.map { ("Skipped “\($0)”: the audio can't be played", false) }].compactMap(\.self)
+    func messages(offeringVoices: Bool) -> [(text: String, isFailure: Bool)] {
+        let hasDetails = offeringVoices || state == .waiting(.file)
+        return [hasDetails ? nil : notice, skipped.map { ("Skipped “\($0)”: the audio can't be played", false) }].compactMap(\.self)
     }
 
     /// Why it does not play.

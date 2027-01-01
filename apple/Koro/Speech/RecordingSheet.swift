@@ -191,11 +191,19 @@ struct WaitingRecording: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
-        if held.state == .waiting(.file), let entry = held.entry, let work = library.work {
-            // Another entry must not show what this one had.
-            AlignmentOfEntry(id: entry, work: work).id(entry)
+        if held.state == .waiting(.file) {
+            if let entry = held.entry, let work = library.work {
+                // Another entry must not show what this one had.
+                AlignmentOfEntry(id: entry, work: work).id(entry)
+            } else {
+                NotAligned()
+            }
         }
     }
+}
+
+private struct NotAligned: View {
+    var body: some View { Text("Its recording is not aligned yet").font(.caption).foregroundStyle(.secondary) }
 }
 
 private struct AlignmentOfEntry: View {
@@ -220,7 +228,7 @@ private struct AlignmentOfEntry: View {
                         Spacer(minLength: 0)
                         if case .failed = job { Button("Try Again") { change { [id] in try $0.retry(entry: id) } } }
                     } else {
-                        Text("Its recording is not aligned yet").font(.caption).foregroundStyle(.secondary)
+                        NotAligned()
                         Spacer(minLength: 0)
                         Button("Align") { align(audio.entry) }.disabled(work.copying.contains(id))
                     }
@@ -229,6 +237,9 @@ private struct AlignmentOfEntry: View {
                 if case .noModel(let name) = audio.job, let models = library.models, models.facts.names.contains(name) {
                     ModelRow(name: name, models: models).font(.subheadline)
                 }
+            } else {
+                // Until it is read, and when it cannot be.
+                NotAligned().frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(minHeight: 24)

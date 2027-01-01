@@ -318,11 +318,14 @@ import Testing
 
     @Test func whatWasPassedOverIsSaidWhateverPlays() {
         var held = PlayerModel.Held(state: .playing)
-        #expect(held.messages.isEmpty)
+        #expect(held.messages(offeringVoices: false).isEmpty)
         held.skipped = "Broken"
-        #expect(held.messages.map(\.text) == ["Skipped “Broken”: the audio can't be played"])
+        #expect(held.messages(offeringVoices: false).map(\.text) == ["Skipped “Broken”: the audio can't be played"])
+        held.state = .waiting(.model)
+        #expect(held.messages(offeringVoices: true).map(\.text) == ["Skipped “Broken”: the audio can't be played"])
+        #expect(held.messages(offeringVoices: false).count == 2)
         held.state = .failed(.unplayable)
-        #expect(held.messages.map(\.isFailure) == [true, false])
+        #expect(held.messages(offeringVoices: false).map(\.isFailure) == [true, false])
     }
 
     /// While the sound plays on, the core takes no other place from a reader that is away.

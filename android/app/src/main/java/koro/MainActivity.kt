@@ -170,7 +170,10 @@ private fun ComponentActivity.Koro() {
                         }
                     }
                 }
-                if (hasMiniPlayer) MiniPlayer(::open)
+                if (hasMiniPlayer) {
+                    PlayerBanner(library.player.held)
+                    MiniPlayer(::open)
+                }
             }
             library.problem?.let { problem ->
                 AlertDialog(

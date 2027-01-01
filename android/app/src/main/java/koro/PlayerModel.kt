@@ -104,9 +104,10 @@ data class HeldEntry(
     class Message(val text: String, val isFailure: Boolean)
 
     /** Why it does not play, and what was passed over since it could not be played. */
-    val messages: List<Message>
-        // `WaitingRecording` says more of a file.
-        get() = listOfNotNull(notice.takeIf { state != PlayerState.Waiting(WaitingFor.FILE) }, skipped?.let { Message("Skipped “$it”: the audio can't be played", false) })
+    fun messages(offeringVoices: Boolean): List<Message> {
+        val hasDetails = offeringVoices || state == PlayerState.Waiting(WaitingFor.FILE)
+        return listOfNotNull(notice.takeUnless { hasDetails }, skipped?.let { Message("Skipped “$it”: the audio can't be played", false) })
+    }
 
     val notice: Message?
         get() = when (state) {

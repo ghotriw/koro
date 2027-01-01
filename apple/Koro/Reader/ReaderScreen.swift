@@ -627,13 +627,17 @@ private struct SpokenText: View {
     @Environment(\.openURL) private var openURL
 
     @Environment(LibraryModel.self) private var library
-    @Environment(WindowModel.self) private var window
     @State private var barHeight: CGFloat = 0
+    @State private var bannerHeight: CGFloat = 0
 
     @ViewBuilder private var bar: some View {
         if model.playback.status != nil {
             PlayerBar(playback: model.playback, chapter: model.playedChapter, press: model.playback.press)
         }
+    }
+
+    @ViewBuilder private var banner: some View {
+        if model.playback.status?.controlsSound == true { PlayerBanner(held: library.player.held) }
     }
 
     private var overlays: some View {
@@ -668,17 +672,24 @@ private struct SpokenText: View {
                     .ignoresSafeArea()
             }
             .overlay(alignment: .bottom) { overlays }
+            .safeAreaInset(edge: .bottom, spacing: 0) { banner }
             .safeAreaBar(edge: .bottom, spacing: 0) { bar }
             .scrollEdgeEffectStyle(.hard, for: .bottom)
         #else
-            reader.withPlayer {
+            reader.withPlayer(bannerHeight: bannerHeight) {
                 bar.frame(maxWidth: .infinity)
-                    .environment(library).environment(window)
-                    .environment(library.player).environment(library.models)
+                    .environment(library.player)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
             .ignoresSafeArea(edges: [.top, .horizontal])
-            .overlay(alignment: .bottom) { overlays.padding(.bottom, barHeight) }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    overlays
+                    VStack(spacing: 0) { banner }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
+                }
+                .padding(.bottom, barHeight)
+            }
         #endif
     }
 }
